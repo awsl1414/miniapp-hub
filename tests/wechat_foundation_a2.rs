@@ -515,17 +515,26 @@ async fn enabled_bad_settings_fail_closed() {
         let good = fixture::settings();
         assert!(fixture.router(Some(good.clone()), None).await.is_err());
         let cases = [
-            (1, "key", json!(MAIN)),
-            (1, "key", json!(DISABLED)),
-            (1, "key", json!("not-registered")),
-            (1, "token_env", json!("A2_TOKEN_MAIN")),
-            (1, "encoding_aes_key_env", json!("A2_KEY_MAIN")),
-            (1, "encoding_aes_key_env", json!("A2_KEY_MISSING")),
-            (1, "wechat_app_id", json!("duplicate-config-source")),
+            (1, "/key", json!(MAIN)),
+            (1, "/enabled", json!(false)),
+            (1, "/key", json!("not-registered")),
+            (1, "/wechat/callback/token_env", json!("A2_TOKEN_MAIN")),
+            (
+                1,
+                "/wechat/callback/encoding_aes_key_env",
+                json!("A2_KEY_MAIN"),
+            ),
+            (
+                1,
+                "/wechat/callback/encoding_aes_key_env",
+                json!("A2_KEY_MISSING"),
+            ),
         ];
         for (index, field, value) in cases {
             let mut invalid = good.clone();
-            invalid["apps"][index][field] = value;
+            *invalid["platform"]["apps"][index]
+                .pointer_mut(field)
+                .unwrap() = value;
             assert!(
                 fixture
                     .router(Some(invalid), Some(fixture.handlers().unwrap()))

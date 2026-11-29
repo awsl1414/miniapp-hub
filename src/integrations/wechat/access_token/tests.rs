@@ -143,22 +143,24 @@ impl Fixture {
     }
 
     async fn with_budget(concurrency: usize, budget: Duration) -> Self {
+        Self::with_secret(concurrency, budget, SECRET_A).await
+    }
+
+    async fn with_secret(concurrency: usize, budget: Duration, secret_a: &str) -> Self {
         let now = Instant::now();
         let server = Server::start().await;
         let clock = Arc::new(AtomicU64::new(0));
         let ticks = Arc::clone(&clock);
         let tokens = Arc::new(AppAccessTokens::with_client(
             server.client(),
+            HashMap::from([
+                (id(A), credentials("synthetic-app-a", secret_a)),
+                (id(B), credentials("synthetic-app-b", SECRET_B)),
+            ]),
             budget,
             concurrency,
             move || now + Duration::from_secs(ticks.load(Ordering::Relaxed)),
         ));
-        tokens
-            .set_binding(id(A), 1, Some(credentials("synthetic-app-a", SECRET_A)))
-            .unwrap();
-        tokens
-            .set_binding(id(B), 1, Some(credentials("synthetic-app-b", SECRET_B)))
-            .unwrap();
         Self {
             tokens,
             clock,
@@ -170,23 +172,22 @@ impl Fixture {
         self.clock.store(elapsed_seconds, Ordering::Relaxed);
     }
 
-    fn get(&self, app: u128, epoch: u64) -> JoinHandle<Result<AccessTokenLease, TokenError>> {
-        self.wait(app, epoch, BUDGET)
+    fn get(&self, app: u128) -> JoinHandle<Result<AccessTokenLease, TokenError>> {
+        self.wait(app, BUDGET)
     }
 
     fn wait(
         &self,
         app: u128,
-        epoch: u64,
         budget: Duration,
     ) -> JoinHandle<Result<AccessTokenLease, TokenError>> {
         let tokens = Arc::clone(&self.tokens);
         let deadline = Instant::now() + budget;
-        tokio::spawn(async move { tokens.get(id(app), epoch, deadline).await })
+        tokio::spawn(async move { tokens.get(id(app), deadline).await })
     }
 
-    async fn issue(&mut self, app: u128, epoch: u64, value: &str, ttl: u64) -> AccessTokenLease {
-        let pending = self.get(app, epoch);
+    async fn issue(&mut self, app: u128, value: &str, ttl: u64) -> AccessTokenLease {
+        let pending = self.get(app);
         self.server.next().await.token(value, ttl);
         pending.await.unwrap().unwrap()
     }
@@ -216,10 +217,10 @@ fn credentials(app: &str, secret: &str) -> WechatCredentials {
 async fn cold_waiters_merge_per_app_but_other_app_is_independent() {
     let mut f = Fixture::new(2).await;
     f.server.no_more().await;
-    let waiters: Vec<_> = (0..16).map(|_| f.get(A, 1)).collect();
+    let waiters: Vec<_> = (0..16).map(|_| f.get(A)).collect();
     let a = f.server.next().await;
     a.assert_credentials("synthetic-app-a", SECRET_A);
-    let b = f.get(B, 1);
+    let b = f.get(B);
     let call = f.server.next().await;
     call.assert_credentials("synthetic-app-b", SECRET_B);
     call.token(TOKEN_B, 7200);
@@ -229,6 +230,8 @@ async fn cold_waiters_merge_per_app_but_other_app_is_independent() {
         f.tokens.token_for_request(id(A), &lease_b),
         Err(TokenError::UnusableLease)
     );
+    f.tokens.reject(id(A), &lease_b);
+    assert_eq!(f.tokens.token_for_request(id(B), &lease_b), Ok(TOKEN_B));
     f.server.no_more().await;
     a.token(TOKEN_A, 7200);
     for waiter in waiters {
@@ -242,12 +245,120 @@ async fn cold_waiters_merge_per_app_but_other_app_is_independent() {
 }
 
 #[tokio::test]
+async fn fresh_processes_resolve_only_their_current_secret_for_login_and_token() {
+    use axum::{extract::Query, routing::get};
+    use std::collections::BTreeMap;
+    use std::process::{Command, Stdio};
+
+    let (tx, mut observed) = mpsc::unbounded_channel();
+    let login = get(move |Query(params): Query<BTreeMap<String, String>>| {
+        let tx = tx.clone();
+        async move {
+            assert!(
+                tx.send((params["appid"].clone(), params["secret"].clone()))
+                    .is_ok()
+            );
+            axum::Json(json!({"openid":"synthetic-openid","session_key":"synthetic-key"}))
+        }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let login_addr = listener.local_addr().unwrap();
+    let login_server = tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/sns/jscode2session", login))
+            .await
+            .unwrap();
+    });
+    let mut token_server = Server::start().await;
+    for secret in ["synthetic-before-restart", "synthetic-after-restart"] {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "integrations::wechat::access_token::tests::controlled_exchange_child",
+                "--ignored",
+            ])
+            .env_clear()
+            .env("R1_CONTROLLED_LOGIN_ADDR", login_addr.to_string())
+            .env("R1_CONTROLLED_TOKEN_ADDR", token_server.addr.to_string())
+            .env("R1_CONTROLLED_ROTATING_SECRET", secret)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let check = async {
+            let (app, observed_secret) = observed.recv().await.unwrap();
+            assert!(app == "r1-process-app" && observed_secret == secret);
+            let call = token_server.next().await;
+            call.assert_credentials("r1-process-app", secret);
+            call.token(TOKEN_A, 7200);
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    return status.success();
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let sent_once = timeout(Duration::from_secs(6), check).await;
+        if sent_once.is_err() {
+            let _ = child.kill();
+        }
+        child.wait().unwrap();
+        assert!(sent_once.unwrap());
+        assert!(
+            timeout(Duration::from_millis(30), observed.recv())
+                .await
+                .is_err()
+        );
+        token_server.no_more().await;
+    }
+    login_server.abort();
+}
+
+#[tokio::test]
+#[ignore = "由换秘密的父进程测试注入独立回环端点"]
+async fn controlled_exchange_child() {
+    use crate::integrations::wechat::{
+        CodeSessionExchange as _, EnvSecretReader, SecretReader as _, WechatClient,
+    };
+    let login: std::net::SocketAddr = std::env::var("R1_CONTROLLED_LOGIN_ADDR")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let token: std::net::SocketAddr = std::env::var("R1_CONTROLLED_TOKEN_ADDR")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(login.ip().is_loopback() && token.ip().is_loopback());
+    let credentials = credentials(
+        "r1-process-app",
+        &EnvSecretReader
+            .read("R1_CONTROLLED_ROTATING_SECRET")
+            .unwrap(),
+    );
+    let client =
+        WechatClient::build(&format!("http://{login}/sns/jscode2session"), BUDGET, false).unwrap();
+    assert!(
+        client
+            .exchange(&credentials, "synthetic-code")
+            .await
+            .is_ok()
+    );
+    let tokens =
+        AppAccessTokens::prepare(HashMap::from([(id(A), credentials)]), Some(token)).unwrap();
+    let lease = tokens.get(id(A), Instant::now() + BUDGET).await.unwrap();
+    assert!(
+        tokens
+            .token_for_request(id(A), &lease)
+            .is_ok_and(|value| value == TOKEN_A)
+    );
+}
+
+#[tokio::test]
 async fn waiter_timeout_and_cancellation_do_not_cancel_shared_refresh() {
     let mut f = Fixture::new(1).await;
-    let cancelled = f.get(A, 1);
+    let cancelled = f.get(A);
     let upstream = f.server.next().await;
-    let short = f.wait(A, 1, Duration::from_millis(30));
-    let long = f.get(A, 1);
+    let short = f.wait(A, Duration::from_millis(30));
+    let long = f.get(A);
     cancelled.abort();
     assert!(cancelled.await.unwrap_err().is_cancelled());
     assert_eq!(short.await.unwrap().unwrap_err(), TokenError::Timeout);
@@ -257,67 +368,56 @@ async fn waiter_timeout_and_cancellation_do_not_cancel_shared_refresh() {
             .token_for_request(id(A), &long.await.unwrap().unwrap()),
         Ok(TOKEN_A)
     );
-    let elapsed = f.tokens.get(id(A), 1, Instant::now()).await;
+    let elapsed = f.tokens.get(id(A), Instant::now()).await;
     assert_eq!(elapsed.unwrap_err(), TokenError::Timeout);
     f.server.no_more().await;
 }
 
 #[tokio::test]
-async fn late_rotation_and_disable_cannot_republish_or_evict_new_binding() {
-    let mut f = Fixture::new(2).await;
-    let old = f.issue(A, 1, TOKEN_A, 200).await;
-    f.at(50);
-    f.get(A, 1).await.unwrap().unwrap();
-    let old_refresh = f.server.next().await;
-    f.tokens.set_binding(id(A), 2, None).unwrap();
-    assert_eq!(
-        f.get(A, 2).await.unwrap().unwrap_err(),
-        TokenError::Disabled
-    );
-    assert_eq!(
-        f.get(A, 1).await.unwrap().unwrap_err(),
-        TokenError::StaleBinding
-    );
-    assert_eq!(
-        f.tokens.token_for_request(id(A), &old),
-        Err(TokenError::UnusableLease)
-    );
-    assert_eq!(
-        f.tokens
-            .set_binding(id(A), 1, Some(credentials("old", SECRET_A))),
-        Err(TokenError::StaleBinding)
-    );
-    f.tokens
-        .set_binding(
-            id(A),
-            3,
-            Some(credentials("synthetic-app-a", "rotated-secret")),
-        )
-        .unwrap();
-    let pending = f.get(A, 3);
-    f.server.no_more().await;
-    old_refresh.token("late-old-binding", 7200);
-    let upstream = f.server.next().await;
+async fn restarted_binding_rejects_old_lease_even_when_upstream_returns_same_token() {
+    let mut old_runtime = Fixture::new(2).await;
+    let old_lease = old_runtime.issue(A, TOKEN_A, 200).await;
+    old_runtime.at(50);
+    old_runtime.get(A).await.unwrap().unwrap();
+    let delayed_old_refresh = old_runtime.server.next().await;
+
+    let mut new_runtime = Fixture::with_secret(2, BUDGET, "rotated-secret").await;
+    let pending = new_runtime.get(A);
+    let upstream = new_runtime.server.next().await;
     upstream.assert_credentials("synthetic-app-a", "rotated-secret");
     upstream.token(TOKEN_A, 7200);
-    let new = pending.await.unwrap().unwrap();
-    f.tokens.reject(id(A), &old);
-    assert_eq!(f.tokens.token_for_request(id(A), &new), Ok(TOKEN_A));
+    let new_lease = pending.await.unwrap().unwrap();
+    delayed_old_refresh.token("late-old-binding", 7200);
+    old_runtime.settled(A).await;
+    assert_eq!(
+        new_runtime.tokens.token_for_request(id(A), &old_lease),
+        Err(TokenError::UnusableLease)
+    );
+    new_runtime.tokens.reject(id(A), &old_lease);
+    assert_eq!(
+        new_runtime.tokens.token_for_request(id(A), &new_lease),
+        Ok(TOKEN_A)
+    );
+    assert_eq!(
+        new_runtime.get(3).await.unwrap().unwrap_err(),
+        TokenError::Disabled
+    );
+    new_runtime.server.no_more().await;
 }
 
 #[tokio::test]
 async fn refresh_window_fallback_and_expiry_use_request_start_and_safety_margin() {
     let mut f = Fixture::new(2).await;
-    let first = f.get(A, 1);
+    let first = f.get(A);
     let call = f.server.next().await;
     f.at(5);
     call.token(TOKEN_A, 200);
     let old = first.await.unwrap().unwrap();
     f.at(49);
-    f.get(A, 1).await.unwrap().unwrap();
+    f.get(A).await.unwrap().unwrap();
     f.server.no_more().await;
     f.at(50);
-    let fallback = f.get(A, 1).await.unwrap().unwrap();
+    let fallback = f.get(A).await.unwrap().unwrap();
     let refresh = f.server.next().await;
     assert_eq!(f.tokens.token_for_request(id(A), &fallback), Ok(TOKEN_A));
     refresh.respond(StatusCode::TOO_MANY_REQUESTS, "synthetic-sensitive-error");
@@ -325,7 +425,7 @@ async fn refresh_window_fallback_and_expiry_use_request_start_and_safety_margin(
     f.at(109);
     assert_eq!(
         f.tokens
-            .token_for_request(id(A), &f.get(A, 1).await.unwrap().unwrap()),
+            .token_for_request(id(A), &f.get(A).await.unwrap().unwrap()),
         Ok(TOKEN_A)
     );
     f.server.no_more().await;
@@ -336,14 +436,14 @@ async fn refresh_window_fallback_and_expiry_use_request_start_and_safety_margin(
         f.tokens.token_for_request(id(A), &old),
         Err(TokenError::UnusableLease)
     );
-    let pending = f.get(A, 1);
+    let pending = f.get(A);
     f.server.next().await.token(TOKEN_B, 30);
     assert_eq!(
         pending.await.unwrap().unwrap_err(),
         TokenError::ShortLifetime
     );
     assert_eq!(
-        f.get(A, 1).await.unwrap().unwrap_err(),
+        f.get(A).await.unwrap().unwrap_err(),
         TokenError::ShortLifetime
     );
     f.server.no_more().await;
@@ -352,12 +452,12 @@ async fn refresh_window_fallback_and_expiry_use_request_start_and_safety_margin(
 #[tokio::test]
 async fn short_positive_lifetime_never_gets_extended_by_the_refresh_cooldown() {
     let mut f = Fixture::new(1).await;
-    let old = f.issue(A, 1, TOKEN_A, 32).await;
+    let old = f.issue(A, TOKEN_A, 32).await;
     f.at(1);
     assert_eq!(f.tokens.token_for_request(id(A), &old), Ok(TOKEN_A));
     f.at(2);
     assert_eq!(
-        f.get(A, 1).await.unwrap().unwrap_err(),
+        f.get(A).await.unwrap().unwrap_err(),
         TokenError::ShortLifetime
     );
     assert_eq!(
@@ -366,7 +466,7 @@ async fn short_positive_lifetime_never_gets_extended_by_the_refresh_cooldown() {
     );
     f.server.no_more().await;
     f.at(10);
-    let pending = f.get(A, 1);
+    let pending = f.get(A);
     let call = f.server.next().await;
     f.at(12);
     call.token(TOKEN_A, 32);
@@ -379,32 +479,32 @@ async fn short_positive_lifetime_never_gets_extended_by_the_refresh_cooldown() {
 #[tokio::test]
 async fn same_value_rejection_is_fenced_but_late_other_value_does_not_evict_current() {
     let mut f = Fixture::new(1).await;
-    let first = f.issue(A, 1, TOKEN_A, 150).await;
+    let first = f.issue(A, TOKEN_A, 150).await;
     f.at(10);
-    f.get(A, 1).await.unwrap().unwrap();
+    f.get(A).await.unwrap().unwrap();
     let refresh = f.server.next().await;
     f.tokens.reject(id(A), &first);
     assert_eq!(
         f.tokens.token_for_request(id(A), &first),
         Err(TokenError::UnusableLease)
     );
-    let waiting = f.get(A, 1);
+    let waiting = f.get(A);
     refresh.token(TOKEN_A, 130);
     assert_eq!(
         waiting.await.unwrap().unwrap_err(),
         TokenError::RejectedToken
     );
     assert_eq!(
-        f.get(A, 1).await.unwrap().unwrap_err(),
+        f.get(A).await.unwrap().unwrap_err(),
         TokenError::RejectedToken
     );
     f.server.no_more().await;
     f.at(20);
-    let second = f.issue(A, 1, TOKEN_B, 150).await;
+    let second = f.issue(A, TOKEN_B, 150).await;
     f.tokens.reject(id(A), &first);
     assert_eq!(f.tokens.token_for_request(id(A), &second), Ok(TOKEN_B));
     f.at(30);
-    f.get(A, 1).await.unwrap().unwrap();
+    f.get(A).await.unwrap().unwrap();
     f.server.next().await.token(TOKEN_B, 140);
     f.settled(A).await;
     assert_eq!(f.tokens.token_for_request(id(A), &second), Ok(TOKEN_B));
@@ -420,45 +520,36 @@ async fn same_value_rejection_is_fenced_but_late_other_value_does_not_evict_curr
 #[tokio::test]
 async fn refresh_concurrency_limit_and_upstream_timeout_have_separate_backoffs() {
     let mut f = Fixture::with_budget(1, Duration::from_millis(150)).await;
-    let a = f.get(A, 1);
+    let a = f.get(A);
     let held = f.server.next().await;
-    assert_eq!(
-        f.get(B, 1).await.unwrap().unwrap_err(),
-        TokenError::Saturated
-    );
+    assert_eq!(f.get(B).await.unwrap().unwrap_err(), TokenError::Saturated);
     assert_eq!(a.await.unwrap().unwrap_err(), TokenError::Timeout);
     drop(held);
-    assert_eq!(f.get(A, 1).await.unwrap().unwrap_err(), TokenError::Timeout);
-    assert_eq!(
-        f.get(B, 1).await.unwrap().unwrap_err(),
-        TokenError::Saturated
-    );
+    assert_eq!(f.get(A).await.unwrap().unwrap_err(), TokenError::Timeout);
+    assert_eq!(f.get(B).await.unwrap().unwrap_err(), TokenError::Saturated);
     f.server.no_more().await;
     f.at(1);
-    f.issue(B, 1, TOKEN_B, 7200).await;
-    assert_eq!(f.get(A, 1).await.unwrap().unwrap_err(), TokenError::Timeout);
+    f.issue(B, TOKEN_B, 7200).await;
+    assert_eq!(f.get(A).await.unwrap().unwrap_err(), TokenError::Timeout);
     f.at(2);
-    f.issue(A, 1, TOKEN_A, 7200).await;
+    f.issue(A, TOKEN_A, 7200).await;
     f.server.no_more().await;
 }
 
 #[tokio::test]
 async fn daily_limit_blocks_refresh_for_the_app_until_the_backoff_boundary() {
     let mut f = Fixture::new(2).await;
-    let a = f.get(A, 1);
+    let a = f.get(A);
     f.server
         .next()
         .await
         .respond(StatusCode::OK, r#"{"errcode":45009}"#);
     assert_eq!(a.await.unwrap().unwrap_err(), TokenError::DailyQuota);
     f.at(86399);
-    assert_eq!(
-        f.get(A, 1).await.unwrap().unwrap_err(),
-        TokenError::DailyQuota
-    );
-    f.issue(B, 1, TOKEN_B, 7200).await;
+    assert_eq!(f.get(A).await.unwrap().unwrap_err(), TokenError::DailyQuota);
+    f.issue(B, TOKEN_B, 7200).await;
     f.at(86400);
-    f.issue(A, 1, TOKEN_A, 7200).await;
+    f.issue(A, TOKEN_A, 7200).await;
 }
 
 #[tokio::test]
@@ -524,7 +615,7 @@ async fn stable_protocol_rejects_http_and_invalid_json_without_echoing_details()
                 && !output.contains("untrusted")
         );
     }
-    let production = AppAccessTokens::new().unwrap();
+    let production = AppAccessTokens::new(HashMap::new()).unwrap();
     let (_, url) = production.refresh.client.outbound_fixture();
     assert_eq!(
         url.as_str(),
@@ -554,7 +645,7 @@ async fn stable_response_stream_is_bounded_without_a_content_length() {
 #[tokio::test]
 async fn stable_token_never_follows_a_redirect_and_lease_debug_is_redacted() {
     let mut f = Fixture::new(1).await;
-    let pending = f.get(A, 1);
+    let pending = f.get(A);
     f.server
         .next()
         .await
@@ -577,7 +668,7 @@ async fn stable_token_never_follows_a_redirect_and_lease_debug_is_redacted() {
     );
     f.server.no_more().await;
     f.at(60);
-    let lease = f.issue(A, 1, TOKEN_A, 7200).await;
+    let lease = f.issue(A, TOKEN_A, 7200).await;
     assert_eq!(format!("{lease:?}"), "AccessTokenLease { .. }");
 }
 

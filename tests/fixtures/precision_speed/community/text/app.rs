@@ -14,6 +14,7 @@ use loco_rs::{
     boot::{self, StartMode},
     environment::Environment,
 };
+use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -101,9 +102,8 @@ impl Isolation {
             .map_err(|_| Error::string("无法加载测试配置"))?;
         config.database.enable_logging = false;
         config.settings = Some(
-            json!({"miniapp_sessions": {"apps": APPS.iter().enumerate().map(|(i, (key, appid, enabled))| json!({
-            "key": key, "id": Uuid::from_u128(i as u128 + 1).to_string(), "wechat_app_id": appid,
-            "secret_env": "TEXT_FIXTURE_SECRET", "enabled": enabled,
+            json!({"platform": {"apps": APPS.iter().enumerate().map(|(i, (key, appid, enabled))| json!({
+            "key": key, "id": Uuid::from_u128(i as u128 + 1).to_string(), "wechat": {"app_id": appid, "secret_env": "TEXT_FIXTURE_SECRET"}, "enabled": enabled,
         })).collect::<Vec<_>>()}}),
         );
         let ctx = crate::common::db::context::<App>(config, self.db.clone())
@@ -112,11 +112,12 @@ impl Isolation {
         let clock: miniapp_hub::platform::auth::Clock =
             Arc::new(move || clock.load(Ordering::Acquire));
         let wechat = Arc::new(Wechat::default());
-        ctx.shared_store.insert(Dependencies {
+        ControlledDependencies::new(Dependencies {
             secrets: wechat.clone(),
             exchange: wechat,
             unix_millis: clock.clone(),
-        });
+        })
+        .stage(&ctx)?;
         if enable {
             let apps =
                 [1, 2].map(|id| AppId::new(Uuid::from_u128(id)).expect("合成应用 UUID 非 nil"));

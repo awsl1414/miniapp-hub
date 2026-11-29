@@ -1,7 +1,6 @@
 use std::{collections::HashSet, time::Duration};
 
 use async_trait::async_trait;
-use loco_rs::app::AppContext;
 use sea_orm::DatabaseConnection;
 use tokio::time::{Instant, timeout_at};
 
@@ -21,10 +20,6 @@ mod transport;
 #[path = "../../../tests/fixtures/miniapp_text_safety_t1/tests.rs"]
 mod tests;
 
-#[cfg(test)]
-#[derive(Clone, Copy)]
-struct LoopbackFixture(std::net::SocketAddr);
-
 use transport::{Reply, TextClient};
 
 const MAX_CONTENT_CHARS: usize = 2500;
@@ -43,18 +38,15 @@ impl WechatTextSafety {
         })
     }
 
-    pub(crate) fn initialize(
-        _ctx: &AppContext,
-        enabled_apps: HashSet<AppId>,
-    ) -> Result<Self, ClientBuildError> {
-        #[cfg(test)]
-        if let Some(LoopbackFixture(addr)) = _ctx.shared_store.get::<LoopbackFixture>() {
-            return Ok(Self {
-                client: TextClient::loopback(addr),
-                enabled_apps,
-            });
+    #[cfg(test)]
+    pub(crate) fn loopback(
+        addr: std::net::SocketAddr,
+        enabled_apps: impl IntoIterator<Item = AppId>,
+    ) -> Self {
+        Self {
+            client: TextClient::loopback(addr),
+            enabled_apps: enabled_apps.into_iter().collect(),
         }
-        Self::new(enabled_apps)
     }
 
     async fn check_once(

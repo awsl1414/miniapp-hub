@@ -1,7 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use loco_rs::{Error, app::AppContext};
-use sea_orm::TransactionTrait;
+use loco_rs::app::AppContext;
 use serde::Deserialize;
 
 use crate::{
@@ -11,59 +10,72 @@ use crate::{
         miniapp_profile::Profile,
     },
     platform::{
-        applications::AppId,
-        auth::{Authenticated, Sessions},
+        applications::AppId, auth::Authenticated, runtime::PlatformRuntime, settings::Object,
     },
 };
 
-#[derive(Default, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    miniapp_profile_privacy: HashMap<String, AppSettings>,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AppSettings {
+pub(crate) struct PrivacySettings {
+    pub version: String,
+    purposes: Vec<Object<Purpose>>,
+}
+
+impl PrivacySettings {
+    pub fn is_valid(&self) -> bool {
+        let [Object(purpose)] = self.purposes.as_slice() else {
+            return false;
+        };
+        let bounded = |text: &str, max: usize| {
+            !text.trim().is_empty() && text.len() <= max && !text.contains('\0')
+        };
+        valid_version(&self.version)
+            && purpose.id == NICKNAME
+            && bounded(&purpose.description, 1024)
+            && (1..=8).contains(&purpose.data_types.len())
+            && purpose.data_types.iter().all(|text| bounded(text, 64))
+    }
+
+    pub fn into_publication(self, app: AppId) -> Publication {
+        Publication {
+            app,
+            version: self.version,
+            purposes: self
+                .purposes
+                .into_iter()
+                .map(|Object(purpose)| purpose)
+                .collect(),
+        }
+    }
+}
+
+pub(crate) struct Publication {
+    pub app: AppId,
     version: String,
     purposes: Vec<Purpose>,
+}
+
+impl Publication {
+    pub async fn publish(&self, txn: &sea_orm::DatabaseTransaction) -> Result<()> {
+        PrivacyNotice::publish(txn, self.app, &self.version, &self.purposes).await
+    }
 }
 
 pub(crate) struct Privacy(HashMap<AppId, String>);
 
 impl Privacy {
-    pub async fn initialize(ctx: &AppContext) -> loco_rs::Result<()> {
-        let invalid = || Error::string("小程序资料隐私配置无效或声明版本已发布");
-        let settings = ctx.config.settings::<Settings>().map_err(|_| invalid())?;
-        if settings.miniapp_profile_privacy.is_empty() {
-            return Ok(());
-        }
-        let sessions = Sessions::get(ctx).ok_or_else(invalid)?;
-        let mut publications = Vec::new();
-        for (key, settings) in settings.miniapp_profile_privacy {
-            let app = sessions.resolve(&key).ok_or_else(invalid)?;
-            if !valid_settings(&settings) {
-                return Err(invalid());
-            }
-            publications.push((app.id(), settings));
-        }
-        publications.sort_by_key(|(id, _)| *id);
-        let txn = ctx.db.begin().await.map_err(|_| invalid())?;
-        let mut enabled = HashMap::new();
-        for (app, settings) in publications {
-            PrivacyNotice::publish(&txn, app, &settings.version, &settings.purposes)
-                .await
-                .map_err(|_| invalid())?;
-            enabled.insert(app, settings.version);
-        }
-        txn.commit().await.map_err(|_| invalid())?;
-        ctx.shared_store.insert(Arc::new(Self(enabled)));
-        Ok(())
+    pub fn prepare(publications: &[Publication]) -> Self {
+        Self(
+            publications
+                .iter()
+                .map(|p| (p.app, p.version.clone()))
+                .collect(),
+        )
     }
 
     pub fn get(ctx: &AppContext, app: AppId) -> Result<Arc<Self>> {
-        ctx.shared_store
-            .get::<Arc<Self>>()
+        PlatformRuntime::get(ctx)
+            .map(|runtime| Arc::clone(&runtime.privacy))
             .filter(|privacy| privacy.0.contains_key(&app))
             .ok_or(PrivacyError::NotFound)
     }
@@ -162,18 +174,4 @@ pub(crate) fn valid_version(version: &str) -> bool {
         && version
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
-}
-
-fn valid_settings(settings: &AppSettings) -> bool {
-    let [purpose] = settings.purposes.as_slice() else {
-        return false;
-    };
-    let bounded = |text: &str, max: usize| {
-        !text.trim().is_empty() && text.len() <= max && !text.contains('\0')
-    };
-    valid_version(&settings.version)
-        && purpose.id == NICKNAME
-        && bounded(&purpose.description, 1024)
-        && (1..=8).contains(&purpose.data_types.len())
-        && purpose.data_types.iter().all(|text| bounded(text, 64))
 }

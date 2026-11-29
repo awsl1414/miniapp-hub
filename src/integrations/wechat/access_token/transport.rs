@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, timeout_at};
 
 use super::{OutboundFailure, TokenError};
-use crate::integrations::wechat::{ClientBuildError, WechatCredentials, valid_session_field};
+use crate::integrations::wechat::{ClientBuildError, WechatCredentials, http, valid_session_field};
 
 const ENDPOINT: &str = "https://api.weixin.qq.com/cgi-bin/stable_token";
 const MAX_RESPONSE_BYTES: usize = 8 * 1024;
@@ -32,15 +32,7 @@ impl StableTokenClient {
     }
 
     fn build(endpoint: &str, https_only: bool) -> Result<Self, ClientBuildError> {
-        let client = Client::builder()
-            .tls_backend_rustls()
-            .https_only(https_only)
-            .http1_only()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()
-            .map_err(|_| ClientBuildError)?;
+        let client = http::client(https_only)?;
         Ok(Self {
             client,
             endpoint: Url::parse(endpoint).map_err(|_| ClientBuildError)?,
@@ -112,7 +104,7 @@ pub(super) async fn send_once(
     }
 }
 
-async fn read_body(mut response: Response) -> Result<Vec<u8>, TokenError> {
+async fn read_body(response: Response) -> Result<Vec<u8>, TokenError> {
     let status = response.status();
     if status == StatusCode::TOO_MANY_REQUESTS {
         return Err(TokenError::Throttled);
@@ -123,20 +115,12 @@ async fn read_body(mut response: Response) -> Result<Vec<u8>, TokenError> {
     if !status.is_success() {
         return Err(TokenError::UnexpectedUpstream);
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
-    {
-        return Err(TokenError::Malformed);
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| TokenError::Transport)? {
-        if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
-            return Err(TokenError::Malformed);
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    http::read_bounded(response, MAX_RESPONSE_BYTES)
+        .await
+        .map_err(|err| match err {
+            http::BodyError::Limit => TokenError::Malformed,
+            http::BodyError::Read(_) => TokenError::Transport,
+        })
 }
 
 #[derive(Serialize)]

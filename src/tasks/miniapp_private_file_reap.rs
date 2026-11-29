@@ -1,6 +1,6 @@
 use loco_rs::prelude::*;
 
-use crate::platform::storage::PrivateFiles;
+use crate::platform::{settings::PlatformSettings, storage::PrivateFiles};
 
 pub struct MiniappPrivateFileReap;
 
@@ -17,7 +17,9 @@ impl Task for MiniappPrivateFileReap {
         if !vars.args().is_empty() {
             return Err(Error::string("私有文件回收不接受参数"));
         }
-        let files = PrivateFiles::get(ctx).ok_or_else(|| Error::string("私有文件未启用"))?;
+        let settings = PlatformSettings::parse(&ctx.config)?;
+        let files = PrivateFiles::prepare(ctx, settings.private_files)?
+            .ok_or_else(|| Error::string("私有文件未启用"))?;
         let batch = files
             .reap(8)
             .await

@@ -47,8 +47,8 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 
 `config/development.yaml`、`config/production.yaml` 和 `config/test.yaml` 分别定义运行环境。生产环境通过 `DATABASE_URL` 连接 PostgreSQL，通过 `HOST` 设置对外地址。开发和生产用 `PORT` 设置进程监听端口，默认均为 `5150`。Compose 用 `APP_PORT` 设置宿主机的映射端口。测试从 `TEST_DATABASE_URL` 连接独立数据库。
 
-冻结版本分别从 `settings.miniapp_sessions.apps`、`settings.wechat.stable_token_apps`（A1）、`settings.wechat_callbacks.apps`（A2）、`settings.wechat_text_safety`（T1）、`settings.miniapp_profile_privacy`（P1）、`settings.wechat_customer_service.program_apps`（K1）和 `settings.private_files.enabled`（F1）装配。开关、微信权限和主体授权各自校验；R1 单一装配是后续变更，不是当前配置入口。
+平台只接受 [`settings.platform`](platform-configuration.md)，默认关闭。普通 `start` 先构造全部启用依赖，再在同一事务核对登记与声明，收到提交确认后才挂载运行态。`routes` 和 `task` 仅列出入口，不代表能力已启用。
 
-`start` 执行运行态 Hooks；`routes` 和 `task` 列出入口不代表 `before_run` 已执行或已绑定应用。F1 普通 CLI 回收经 `after_context`，需要显式启用与绝对独占私有根。K1 `read`/`clean` 需要受信单次作业绑定，普通 CLI 拒绝。P1 任务清理擦除栅栏，不是跨域或物理对象擦除。
+普通 F1 回收任务独立解析同一设置，只装配配置根上的 Local；它不读微信秘密，不写登记或声明。K1 `read`/`clean` 需要受信单次作业绑定，普通 CLI 拒绝。P1 任务清理擦除栅栏，不是跨域或物理对象擦除。
 
 `config/scheduler.yaml` 没有自动调度。原生启动不能证明 Linux 镜像、私有持久根重建、回收、网关体限/超时、备份恢复或断电一致性。F1 尚需 R3/R8 对账；微信、CloudBase 和真机接入由授权责任人单独签收。

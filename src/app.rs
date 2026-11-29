@@ -13,15 +13,11 @@ use loco_rs::{
     task::Tasks,
 };
 use migration::Migrator;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use crate::{
     controllers,
-    integrations::wechat::callback::Callbacks,
-    platform::{
-        auth::Sessions, content_safety::text::TextReviewers, customer_service::ProgramApps,
-        users::privacy::Privacy,
-    },
+    platform::runtime::{PlatformRuntime, StartupGate},
     tasks, telemetry,
 };
 #[allow(unused_imports)]
@@ -54,6 +50,13 @@ impl Hooks for App {
         create_app::<Self, Migrator>(mode, environment, config).await
     }
 
+    async fn load_config(environment: &Environment) -> Result<Config> {
+        // 框架的 YAML 与模板错误可能带入渲染后的配置文本。
+        environment
+            .load()
+            .map_err(|_| loco_rs::Error::string("无法加载应用配置，请检查 YAML、模板和重复键"))
+    }
+
     fn init_logger(ctx: &AppContext) -> Result<bool> {
         telemetry::init(ctx)?;
         Ok(true)
@@ -64,16 +67,13 @@ impl Hooks for App {
     }
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
-        Sessions::initialize(ctx).await?;
-        ProgramApps::initialize(ctx)?;
-        Callbacks::initialize(ctx)?;
-        TextReviewers::initialize(ctx)?;
-        Privacy::initialize(ctx).await?;
-        Ok(())
+        PlatformRuntime::assemble(ctx).await
     }
 
     async fn after_context(ctx: AppContext) -> Result<AppContext> {
-        crate::platform::storage::PrivateFiles::initialize(&ctx)?;
+        if !ctx.shared_store.contains::<Arc<StartupGate>>() {
+            ctx.shared_store.insert(Arc::new(StartupGate::default()));
+        }
         Ok(ctx)
     }
 

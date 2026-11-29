@@ -8,6 +8,7 @@ use loco_rs::{
     config::{LocalStorageConfig, StorageConfig},
     environment::Environment,
 };
+use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -69,20 +70,19 @@ impl Fixture {
         config.storage = StorageConfig::Local(LocalStorageConfig {
             path: Some(self.root.path().to_string_lossy().into_owned()),
         });
-        let apps=["alpha","beta"].map(|key|json!({"key":key,"id":Uuid::new_v4(),"enabled":true,"wechat_app_id":format!("fixture-{key}"),"secret_env":"F1_FIXTURE"}));
+        let apps=["alpha","beta"].map(|key|json!({"key":key,"id":Uuid::new_v4(),"enabled":true,"wechat":{"app_id":format!("fixture-{key}"),"secret_env":"F1_FIXTURE"}}));
         config.settings = Some(
-            json!({"miniapp_sessions":{"apps":apps,"wechat_timeout_ms":5},"private_files":{"enabled":false}}),
+            json!({"platform":{"apps":apps,"code_exchange_timeout_ms":5,"private_files":{"enabled":enabled}}}),
         );
-        let mut ctx = crate::common::db::context::<App>(config, self.db.clone())
+        let ctx = crate::common::db::context::<App>(config, self.db.clone())
             .await
             .map_err(|_| Error::string("F1 上下文初始化失败"))?;
-        ctx.config.settings.as_mut().unwrap()["private_files"]["enabled"] = json!(enabled);
-        ctx.shared_store.insert(Dependencies {
+        ControlledDependencies::new(Dependencies {
             secrets: Arc::new(Wechat),
             exchange: Arc::new(Wechat),
             unix_millis: Arc::new(|| 0),
-        });
-        let ctx = App::after_context(ctx).await?;
+        })
+        .stage(&ctx)?;
         boot::run_app::<App>(&StartMode::ServerOnly, ctx).await
     }
 }

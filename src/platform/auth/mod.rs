@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -7,19 +7,21 @@ use std::{
 use axum::http::{HeaderMap, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use loco_rs::{Error, Result, app::AppContext};
-use sea_orm::{ConnectionTrait, DatabaseConnection, prelude::Uuid};
-use serde::Deserialize;
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use sha2::{Digest, Sha256};
 use tokio::{
     sync::{Semaphore, SemaphorePermit},
     time::Instant,
 };
 
-use super::applications::{AppId, Binding, ensure_bindings, is_valid_key, validate_bindings};
+use super::{
+    applications::{AppId, is_valid_key},
+    runtime::PlatformRuntime,
+    settings::EnabledSettings,
+};
 use crate::{
     integrations::wechat::{
-        CodeSessionExchange, DEFAULT_EXCHANGE_TIMEOUT, EnvSecretReader, ExchangeError,
-        SecretReader, WechatClient, WechatCredentials,
+        CodeSessionExchange, ExchangeError, SecretReader, WechatClient, WechatCredentials,
         access_token::{AccessTokenLease, AppAccessTokens, TokenError},
     },
     models::{
@@ -42,64 +44,6 @@ pub struct Dependencies {
     pub unix_millis: Clock,
 }
 
-#[derive(Default, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    miniapp_sessions: SessionSettings,
-    #[serde(default)]
-    wechat: WechatSettings,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WechatSettings {
-    #[serde(default)]
-    stable_token_apps: Vec<String>,
-}
-
-impl WechatSettings {
-    fn stable_keys<'a>(&'a self, apps: &[AppSettings]) -> Result<HashSet<&'a str>> {
-        let enabled_keys: HashSet<_> = apps
-            .iter()
-            .filter(|app| app.enabled)
-            .map(|app| app.key.as_str())
-            .collect();
-        let mut stable_keys = HashSet::new();
-        for key in &self.stable_token_apps {
-            if !stable_keys.insert(key.as_str()) || !enabled_keys.contains(key.as_str()) {
-                return Err(Error::string("稳定凭证须唯一引用已启用的小程序登记"));
-            }
-        }
-        Ok(stable_keys)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct SessionSettings {
-    apps: Vec<AppSettings>,
-    wechat_timeout_ms: u64,
-}
-
-impl Default for SessionSettings {
-    fn default() -> Self {
-        Self {
-            apps: Vec::new(),
-            wechat_timeout_ms: DEFAULT_EXCHANGE_TIMEOUT.as_millis() as u64,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AppSettings {
-    key: String,
-    id: Uuid,
-    wechat_app_id: String,
-    secret_env: String,
-    enabled: bool,
-}
-
 pub struct Sessions {
     apps: HashMap<String, EnabledApp>,
     in_flight: Semaphore,
@@ -113,9 +57,6 @@ pub struct EnabledApp {
     quota: Mutex<Minute>,
     stable_tokens: Option<Arc<AppAccessTokens>>,
 }
-
-// 应用登记在进程启动时固定；修改密钥或开关须重启，不能沿用旧进程的票据。
-const BOOT_GENERATION: u64 = 1;
 
 #[derive(Default)]
 struct Minute {
@@ -132,112 +73,73 @@ pub enum AuthError {
 }
 
 impl Sessions {
-    pub(crate) async fn initialize(ctx: &AppContext) -> Result<()> {
-        let Settings {
-            miniapp_sessions: settings,
-            wechat,
-        } = ctx
-            .config
-            .settings::<Settings>()
-            .map_err(|_| Error::string("小程序会话设置格式无效"))?;
-        let timeout = ctx
-            .config
-            .server
-            .middlewares
-            .timeout_request
-            .as_ref()
-            .filter(|timeout| timeout.enable);
-        if settings.wechat_timeout_ms == 0
-            || timeout.is_none_or(|timeout| settings.wechat_timeout_ms >= timeout.timeout)
-        {
-            return Err(Error::string(
-                "微信兑换预算必须大于零且小于启用的请求总预算",
-            ));
-        }
-        let mut bindings = Vec::with_capacity(settings.apps.len());
-        for app in &settings.apps {
-            let id = AppId::new(app.id).map_err(|err| Error::string(&err.to_string()))?;
-            let binding = Binding::new(id, app.key.clone(), app.wechat_app_id.clone())
-                .map_err(|err| Error::string(&err.to_string()))?;
-            if !valid_env_name(&app.secret_env) {
-                return Err(Error::string("小程序密钥环境变量名无效"));
-            }
-            bindings.push(binding);
-        }
-        validate_bindings(&bindings).map_err(|err| Error::string(&err.to_string()))?;
-
-        let stable_keys = wechat.stable_keys(&settings.apps)?;
-        if settings.apps.is_empty() {
-            return Ok(());
-        }
-        let stable_tokens = if stable_keys.is_empty() {
-            None
+    pub(crate) fn prepare(
+        settings: &[EnabledSettings],
+        budget: Duration,
+        controlled: Option<&Dependencies>,
+        secrets: &dyn SecretReader,
+        #[cfg(test)] token_addr: Option<std::net::SocketAddr>,
+    ) -> Result<Self> {
+        let (exchange, unix_millis) = if let Some(deps) = controlled {
+            (Arc::clone(&deps.exchange), Arc::clone(&deps.unix_millis))
         } else {
-            Some(Arc::new(
-                AppAccessTokens::initialize(ctx).map_err(|err| Error::string(&err.to_string()))?,
-            ))
-        };
-        let deps = match ctx.shared_store.get::<Dependencies>() {
-            Some(deps) => deps,
-            None => Dependencies {
-                secrets: Arc::new(EnvSecretReader),
-                exchange: Arc::new(
-                    WechatClient::new(Duration::from_millis(settings.wechat_timeout_ms))
-                        .map_err(|err| Error::string(&err.to_string()))?,
-                ),
-                unix_millis: Arc::new(|| {
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis() as u64
-                }),
-            },
+            let exchange: Arc<dyn CodeSessionExchange> =
+                Arc::new(WechatClient::new(budget).map_err(|err| Error::string(&err.to_string()))?);
+            let clock: Clock = Arc::new(|| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64
+            });
+            (exchange, clock)
         };
         let mut apps = HashMap::new();
-        for (entry, binding) in settings.apps.into_iter().zip(&bindings) {
-            if entry.enabled {
-                let secret = deps
-                    .secrets
-                    .read(&entry.secret_env)
-                    .ok()
-                    .filter(|value| !value.trim().is_empty())
-                    .ok_or_else(|| Error::string("已启用小程序缺少可用的微信秘密"))?;
-                let credentials = WechatCredentials::new(entry.wechat_app_id, secret);
-                let app_tokens = stable_tokens
-                    .as_ref()
-                    .filter(|_| stable_keys.contains(entry.key.as_str()))
-                    .cloned();
-                if let Some(tokens) = &app_tokens {
-                    tokens
-                        .set_binding(binding.id(), BOOT_GENERATION, Some(credentials.clone()))
-                        .map_err(|err| Error::string(&err.to_string()))?;
+        let mut token_bindings = HashMap::new();
+        for entry in settings {
+            let binding = &entry.binding;
+            let secret = entry
+                .wechat
+                .secret_env
+                .read(secrets, "已启用小程序缺少可用的微信秘密")?;
+            let credentials = WechatCredentials::new(binding.wechat_app_id().to_owned(), secret);
+            if entry.wechat.stable_token {
+                token_bindings.insert(binding.id(), credentials.clone());
+            }
+            apps.insert(
+                binding.key().to_owned(),
+                EnabledApp {
+                    id: binding.id(),
+                    credentials,
+                    quota: Mutex::default(),
+                    stable_tokens: None,
+                },
+            );
+        }
+        if !token_bindings.is_empty() {
+            let tokens = Arc::new(
+                AppAccessTokens::prepare(
+                    token_bindings,
+                    #[cfg(test)]
+                    token_addr,
+                )
+                .map_err(|_| Error::string("无法初始化微信稳定凭证客户端"))?,
+            );
+            for entry in settings.iter().filter(|entry| entry.wechat.stable_token) {
+                if let Some(app) = apps.get_mut(entry.binding.key()) {
+                    app.stable_tokens = Some(Arc::clone(&tokens));
                 }
-                apps.insert(
-                    entry.key,
-                    EnabledApp {
-                        id: binding.id(),
-                        credentials,
-                        quota: Mutex::default(),
-                        stable_tokens: app_tokens,
-                    },
-                );
             }
         }
-        ensure_bindings(&ctx.db, &bindings).await?;
-        if let Some(tokens) = stable_tokens {
-            ctx.shared_store.insert(tokens);
-        }
-        ctx.shared_store.insert(Arc::new(Self {
+        Ok(Self {
             apps,
             in_flight: Semaphore::new(MAX_IN_FLIGHT),
-            exchange: deps.exchange,
-            unix_millis: deps.unix_millis,
-        }));
-        Ok(())
+            exchange,
+            unix_millis,
+        })
     }
 
     pub fn get(ctx: &AppContext) -> Option<Arc<Self>> {
-        ctx.shared_store.get::<Arc<Self>>()
+        PlatformRuntime::get(ctx)?.sessions.clone()
     }
 
     pub fn resolve(&self, key: &str) -> Option<&EnabledApp> {
@@ -358,11 +260,6 @@ impl Authenticated {
 }
 
 impl EnabledApp {
-    pub(crate) fn wechat_app_id(&self) -> &str {
-        self.credentials.app_id()
-    }
-
-    /// 仅给当前可信操作临用；应用归属与会话存活须在查询身份的同一快照中验证。
     pub async fn open_id_for_actor(
         &self,
         db: &impl ConnectionTrait,
@@ -390,7 +287,7 @@ impl EnabledApp {
         self.stable_tokens
             .as_ref()
             .ok_or(TokenError::Disabled)?
-            .get(self.id, BOOT_GENERATION, deadline)
+            .get(self.id, deadline)
             .await
     }
 
@@ -508,14 +405,6 @@ fn database_outcome<T, E>(result: &Result<T, E>) -> &'static str {
     } else {
         "database_error"
     }
-}
-
-fn valid_env_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
-        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
 }
 
 fn digest(token: &str) -> [u8; 32] {

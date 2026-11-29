@@ -10,6 +10,7 @@ use loco_rs::{
     boot::{self, StartMode},
     environment::Environment,
 };
+use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -64,29 +65,22 @@ pub async fn context(s: &Isolation, programs: &[&str], bind_program: bool) -> Ap
     let mut config = App::load_config(&env).await.unwrap();
     config.database.enable_logging = false;
     let entry = |id: u8| {
-        json!({"id": app(id).as_uuid(), "key": format!("customer-k1-{id}"),
-        "wechat_app_id": format!("wxSynthK1{id}"), "secret_env": "SYNTH_SESSION", "enabled": id != 3})
+        let key = format!("customer-k1-{id}");
+        let mut app = json!({"id": app(id).as_uuid(), "key": key,
+            "wechat": {"app_id": format!("wxSynthK1{id}"), "secret_env": "SYNTH_SESSION"}, "enabled": id != 3});
+        if id == 2 || (id == 1 && bind_program) {
+            let suffix = if id == 1 { 'A' } else { 'B' };
+            app["wechat"]["callback"] = json!({"token_env":format!("SYNTH_TOKEN_{suffix}"), "encoding_aes_key_env":format!("SYNTH_AES_{suffix}")});
+        }
+        if programs.contains(&key.as_str()) {
+            app["capabilities"]["customer_service_inbox"] = json!(true);
+        }
+        app
     };
-    let mut callbacks = vec![
-        json!({"key":"customer-k1-2", "token_env":"SYNTH_TOKEN_B", "encoding_aes_key_env":"SYNTH_AES_B"}),
-    ];
-    if bind_program {
-        callbacks.push(json!({"key":"customer-k1-1", "token_env":"SYNTH_TOKEN_A", "encoding_aes_key_env":"SYNTH_AES_A"}));
-    }
-    let mut settings = json!({"miniapp_sessions":{"apps":[entry(1), entry(2), entry(3)]},
-        "wechat_callbacks":{"apps": callbacks}});
-    if !programs.is_empty() {
-        settings["wechat_customer_service"] = json!({"program_apps": programs});
-    }
-    config.settings = Some(settings);
+    config.settings = Some(json!({"platform":{"apps":[entry(1), entry(2), entry(3)]}}));
     let ctx = crate::common::db::context::<App>(config, s.db.clone())
         .await
         .unwrap_or_else(|_| panic!("无法构造 K1 测试上下文"));
-    ctx.shared_store.insert(Dependencies {
-        secrets: Arc::new(FakeWechat),
-        exchange: Arc::new(FakeWechat),
-        unix_millis: Arc::new(|| 0),
-    });
     let mut handlers = CallbackHandlers::default();
     handlers
         .register(
@@ -106,7 +100,14 @@ pub async fn context(s: &Isolation, programs: &[&str], bind_program: bool) -> Ap
             )
             .unwrap();
     }
-    ctx.shared_store.insert(handlers);
+    ControlledDependencies::new(Dependencies {
+        secrets: Arc::new(FakeWechat),
+        exchange: Arc::new(FakeWechat),
+        unix_millis: Arc::new(|| 0),
+    })
+    .with_callbacks(handlers)
+    .stage(&ctx)
+    .unwrap();
     ctx
 }
 

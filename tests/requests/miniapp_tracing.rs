@@ -13,6 +13,7 @@ use loco_rs::{
     environment::Environment,
     logger::LogLevel,
 };
+use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -246,8 +247,8 @@ async fn exports_correlated_root_and_real_dependencies_and_survives_collector_sh
     config.database.enable_logging = true;
     config.settings = Some(json!({
         "telemetry": {"otlp_traces_endpoint": collector.endpoint()},
-        "miniapp_sessions": {"apps": [
-            {"key":"trace-app", "id":APP_ID, "wechat_app_id":WX_APP, "secret_env":"TRACE_WX_SECRET", "enabled":true},
+        "platform": {"apps": [
+            {"key":"trace-app", "id":APP_ID, "wechat":{"app_id":WX_APP, "secret_env":"TRACE_WX_SECRET"}, "enabled":true},
         ]}
     }));
     let logs = LogBuffer::default();
@@ -260,11 +261,11 @@ async fn exports_correlated_root_and_real_dependencies_and_survives_collector_sh
             .await
             .unwrap();
         ctx.shared_store.insert(tracked_provider);
-        ctx.shared_store.insert(Dependencies {
+        ControlledDependencies::new(Dependencies {
             secrets: Arc::new(FakeSecrets),
             exchange: Arc::new(FakeExchange),
             unix_millis: Arc::new(|| 1),
-        });
+        }).stage(&ctx).unwrap();
         let boot = boot::run_app::<App>(&StartMode::ServerOnly, ctx)
             .await
             .unwrap();

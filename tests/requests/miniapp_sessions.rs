@@ -11,6 +11,7 @@ use loco_rs::{
     boot::{self, StartMode},
     environment::Environment,
 };
+use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -90,10 +91,10 @@ impl CodeSessionExchange for Fake {
 }
 
 fn settings() -> Value {
-    json!({"miniapp_sessions": {"apps": [
-        {"key":"a", "id":"00000000-0000-0000-0000-000000000001", "wechat_app_id":"wxA", "secret_env":"WX_A", "enabled":true},
-        {"key":"b", "id":"00000000-0000-0000-0000-000000000002", "wechat_app_id":"wxB", "secret_env":"WX_B", "enabled":true},
-        {"key":"off", "id":"00000000-0000-0000-0000-000000000003", "wechat_app_id":"wxOff", "secret_env":"MISSING", "enabled":false}
+    json!({"platform": {"apps": [
+        {"key":"a", "id":"00000000-0000-0000-0000-000000000001", "wechat":{"app_id":"wxA","secret_env":"WX_A"}, "enabled":true},
+        {"key":"b", "id":"00000000-0000-0000-0000-000000000002", "wechat":{"app_id":"wxB","secret_env":"WX_B"}, "enabled":true},
+        {"key":"off", "id":"00000000-0000-0000-0000-000000000003", "wechat":{"app_id":"wxOff","secret_env":"MISSING"}, "enabled":false}
     ]}})
 }
 
@@ -106,11 +107,12 @@ async fn start(
     config.settings = Some(settings);
     let ctx = crate::common::db::context::<App>(config, scope.db().clone()).await?;
     let clock = fake.clock.clone();
-    ctx.shared_store.insert(Dependencies {
+    ControlledDependencies::new(Dependencies {
         secrets: Arc::new(Secrets),
         exchange: fake,
         unix_millis: Arc::new(move || clock.load(Ordering::Relaxed)),
-    });
+    })
+    .stage(&ctx)?;
     boot::run_app::<App>(&StartMode::ServerOnly, ctx).await
 }
 
@@ -212,7 +214,11 @@ async fn startup_validation_and_disabled_restart_use_real_loco_lifecycle() {
         let fake = Fake::new();
         let valid = settings();
         let mut production_boot = App::load_config(&Environment::Test).await.unwrap();
-        production_boot.settings = Some(json!({"miniapp_sessions": {"wechat_timeout_ms": 0}}));
+        production_boot.settings = Some({
+            let mut enabled = settings();
+            enabled["platform"]["code_exchange_timeout_ms"] = json!(0);
+            enabled
+        });
         let ctx = crate::common::db::context::<App>(production_boot, scope.db().clone())
             .await
             .unwrap();
@@ -225,15 +231,19 @@ async fn startup_validation_and_disabled_restart_use_real_loco_lifecycle() {
             ("key", json!("b")),
             ("key", json!("B")),
             ("id", json!("00000000-0000-0000-0000-000000000000")),
-            ("id", valid["miniapp_sessions"]["apps"][1]["id"].clone()),
-            ("wechat_app_id", json!("wxB")),
-            ("secret_env", json!("BLANK")),
-            ("secret_env", json!("MISSING")),
-            ("secret_env", json!("WX=A")),
-            ("secret", json!("must-not-leak")),
+            ("id", valid["platform"]["apps"][1]["id"].clone()),
+            ("/wechat/app_id", json!("wxB")),
+            ("/wechat/secret_env", json!("BLANK")),
+            ("/wechat/secret_env", json!("MISSING")),
+            ("/wechat/secret_env", json!("WX=A")),
+            ("/wechat/secret", json!("must-not-leak")),
         ] {
             let mut bad = settings();
-            bad["miniapp_sessions"]["apps"][0][field] = value;
+            if let Some(field) = field.strip_prefix("/wechat/") {
+                bad["platform"]["apps"][0]["wechat"][field] = value;
+            } else {
+                bad["platform"]["apps"][0][field] = value;
+            }
             let err = start(scope, bad, fake.clone())
                 .await
                 .err()
@@ -242,17 +252,17 @@ async fn startup_validation_and_disabled_restart_use_real_loco_lifecycle() {
         }
         for timeout in [0, 5000, 5001] {
             let mut bad = settings();
-            bad["miniapp_sessions"]["wechat_timeout_ms"] = json!(timeout);
+            bad["platform"]["code_exchange_timeout_ms"] = json!(timeout);
             assert!(start(scope, bad, fake.clone()).await.is_err());
         }
         let (enabled, _) = server(start(scope, settings(), fake.clone()).await.unwrap());
         let token = login(&enabled, "a", "new").await;
         let mut conflict = settings();
-        conflict["miniapp_sessions"]["apps"][0]["wechat_app_id"] = json!("wxChanged");
+        conflict["platform"]["apps"][0]["wechat"]["app_id"] = json!("wxChanged");
         assert!(start(scope, conflict, fake.clone()).await.is_err());
         let mut disabled = settings();
-        disabled["miniapp_sessions"]["apps"][0]["enabled"] = json!(false);
-        disabled["miniapp_sessions"]["apps"][0]["secret_env"] = json!("MISSING");
+        disabled["platform"]["apps"][0]["enabled"] = json!(false);
+        disabled["platform"]["apps"][0]["wechat"]["secret_env"] = json!("MISSING");
         let (disabled, _) = server(start(scope, disabled, fake.clone()).await.unwrap());
         api_error!(
             disabled
@@ -661,7 +671,7 @@ async fn framework_rejections_and_database_failure_keep_cache_and_request_header
     let fake = Fake::new();
     let mut config = App::load_config(&Environment::Test).await.unwrap();
     config.settings = Some(settings());
-    config.settings.as_mut().unwrap()["miniapp_sessions"]["wechat_timeout_ms"] = json!(10);
+    config.settings.as_mut().unwrap()["platform"]["code_exchange_timeout_ms"] = json!(10);
     config
         .server
         .middlewares
@@ -680,16 +690,14 @@ async fn framework_rejections_and_database_failure_keep_cache_and_request_header
         .unwrap()
         .body_limit =
         loco_rs::controller::middleware::limit_payload::DefaultBodyLimitKind::Limit(512);
-    ctx.shared_store.insert(Dependencies {
+    ControlledDependencies::new(Dependencies {
         secrets: Arc::new(Secrets),
         exchange: fake.clone(),
         unix_millis: Arc::new(|| 0),
-    });
-    let (limited_server, ctx) = server(
-        boot::run_app::<App>(&StartMode::ServerOnly, ctx)
-            .await
-            .unwrap(),
-    );
+     }).stage(&ctx).unwrap();
+    let boot = boot::run_app::<App>(&StartMode::ServerOnly, ctx).await.unwrap();
+    let router = boot.router.as_ref().unwrap().clone();
+    let (limited_server, _) = server(boot);
     let too_large = api_error!(
         limited_server
             .post(&login_path("a"))
@@ -700,11 +708,6 @@ async fn framework_rejections_and_database_failure_keep_cache_and_request_header
         "payload_too_large"
     );
     assert_eq!(too_large.header("x-request-id"), "body-limit-test");
-    let router = boot::run_app::<App>(&StartMode::ServerOnly, ctx.clone())
-        .await
-        .unwrap()
-        .router
-        .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let serve = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

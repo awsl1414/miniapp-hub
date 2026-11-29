@@ -10,6 +10,7 @@ use tokio::time::{Instant, timeout};
 pub mod access_token;
 pub mod callback;
 pub mod customer_service_events;
+mod http;
 pub mod text_safety;
 
 pub const DEFAULT_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -152,16 +153,7 @@ impl WechatClient {
 
     fn build(endpoint: &str, budget: Duration, https_only: bool) -> Result<Self, ClientBuildError> {
         let endpoint = Url::parse(endpoint).map_err(|_| ClientBuildError)?;
-        let client = Client::builder()
-            .tls_backend_rustls()
-            .https_only(https_only)
-            // 不使用 HTTP/2 等协议的重发机制；池只复用尚可发送请求的连接。
-            .http1_only()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()
-            .map_err(|_| ClientBuildError)?;
+        let client = http::client(https_only)?;
         Ok(Self {
             client,
             endpoint,
@@ -174,7 +166,7 @@ impl WechatClient {
         credentials: &WechatCredentials,
         code: &str,
     ) -> Result<CodeSession, ExchangeError> {
-        let mut response = self
+        let response = self
             .client
             .get(self.endpoint.clone())
             .query(&[
@@ -198,23 +190,12 @@ impl WechatClient {
             return Err(ExchangeError::UnexpectedUpstream);
         }
 
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
-        {
-            return Err(ExchangeError::Malformed);
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
+        let body = http::read_bounded(response, MAX_RESPONSE_BYTES)
             .await
-            .map_err(|_| ExchangeError::Transport)?
-        {
-            if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
-                return Err(ExchangeError::Malformed);
-            }
-            body.extend_from_slice(&chunk);
-        }
+            .map_err(|err| match err {
+                http::BodyError::Limit => ExchangeError::Malformed,
+                http::BodyError::Read(_) => ExchangeError::Transport,
+            })?;
         decode_response(&body)
     }
 }

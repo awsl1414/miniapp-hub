@@ -1,0 +1,262 @@
+use std::{fmt, marker::PhantomData, time::Duration};
+
+use loco_rs::{Error, Result, config::Config};
+use sea_orm::prelude::Uuid;
+use serde::{Deserialize, Deserializer, de};
+
+use super::{
+    applications::{AppId, Binding, validate_bindings},
+    users::privacy::PrivacySettings,
+};
+use crate::integrations::wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader};
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    #[serde(deserialize_with = "object")]
+    platform: PlatformSettings,
+    #[serde(rename = "telemetry")]
+    _telemetry: Option<de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct PlatformSettings {
+    apps: Vec<Object<AppSettings>>,
+    #[serde(deserialize_with = "object")]
+    private_files: FileSettings,
+    code_exchange_timeout_ms: u64,
+}
+
+impl Default for PlatformSettings {
+    fn default() -> Self {
+        Self {
+            apps: Vec::new(),
+            private_files: FileSettings::default(),
+            code_exchange_timeout_ms: DEFAULT_EXCHANGE_TIMEOUT.as_millis() as u64,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct FileSettings {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppSettings {
+    key: String,
+    id: Uuid,
+    enabled: bool,
+    wechat: Object<WechatDeclaration>,
+    #[serde(default, deserialize_with = "object")]
+    capabilities: Capabilities,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WechatDeclaration {
+    app_id: String,
+    pub secret_env: SecretRef,
+    #[serde(default)]
+    pub stable_token: bool,
+    #[serde(default, deserialize_with = "present_object")]
+    pub callback: Option<CallbackSettings>,
+}
+
+pub(crate) struct WechatSettings {
+    pub secret_env: SecretRef,
+    pub stable_token: bool,
+    pub callback: Option<CallbackSettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CallbackSettings {
+    pub token_env: SecretRef,
+    pub encoding_aes_key_env: SecretRef,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Capabilities {
+    pub text_safety: bool,
+    pub customer_service_inbox: bool,
+    #[serde(deserialize_with = "present_object")]
+    pub profile_privacy: Option<PrivacySettings>,
+}
+
+pub(crate) struct ValidatedPlatform {
+    pub bindings: Vec<Binding>,
+    pub enabled: Vec<EnabledSettings>,
+    pub private_files: bool,
+    code_exchange_timeout_ms: u64,
+}
+
+pub(crate) struct EnabledSettings {
+    pub binding: Binding,
+    pub wechat: WechatSettings,
+    pub capabilities: Capabilities,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
+pub(crate) struct SecretRef(String);
+
+impl TryFrom<String> for SecretRef {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> std::result::Result<Self, Self::Error> {
+        let mut bytes = name.bytes();
+        if !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
+            || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err("秘密引用格式无效");
+        }
+        Ok(Self(name))
+    }
+}
+
+impl SecretRef {
+    fn is_uppercase(&self) -> bool {
+        !self.0.bytes().any(|byte| byte.is_ascii_lowercase())
+    }
+
+    pub fn read(&self, reader: &dyn SecretReader, error: &'static str) -> Result<String> {
+        reader
+            .read(&self.0)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| Error::string(error))
+    }
+}
+
+impl PlatformSettings {
+    pub fn parse(config: &Config) -> Result<ValidatedPlatform> {
+        let Settings { platform, .. } = match config.settings.as_ref() {
+            None => Settings::default(),
+            Some(raw) => object(raw).map_err(|_| Error::string("平台设置格式无效"))?,
+        };
+        let mut bindings = Vec::with_capacity(platform.apps.len());
+        let mut enabled = Vec::new();
+        for Object(app) in platform.apps {
+            let Object(WechatDeclaration {
+                app_id,
+                secret_env,
+                stable_token,
+                callback,
+            }) = app.wechat;
+            let binding = AppId::new(app.id)
+                .and_then(|id| Binding::new(id, app.key, app_id))
+                .map_err(|err| Error::string(&err.to_string()))?;
+            let wechat = WechatSettings {
+                secret_env,
+                stable_token,
+                callback,
+            };
+            let capabilities = app.capabilities;
+            let callback = wechat.callback.as_ref();
+            if !app.enabled
+                && (wechat.stable_token
+                    || callback.is_some()
+                    || capabilities.text_safety
+                    || capabilities.customer_service_inbox
+                    || capabilities.profile_privacy.is_some())
+            {
+                return Err(Error::string("停用的小程序不得声明启用能力"));
+            }
+            if capabilities.text_safety && !wechat.stable_token {
+                return Err(Error::string("微信文本审核需要启用稳定凭证"));
+            }
+            if capabilities.customer_service_inbox && callback.is_none() {
+                return Err(Error::string("程序客服需要安全回调绑定"));
+            }
+            if let Some(callback) = callback
+                && (!callback.token_env.is_uppercase()
+                    || !callback.encoding_aes_key_env.is_uppercase()
+                    || callback.token_env == callback.encoding_aes_key_env
+                    || callback.token_env == wechat.secret_env
+                    || callback.encoding_aes_key_env == wechat.secret_env)
+            {
+                return Err(Error::string("微信回调需要独立的大写秘密引用"));
+            }
+            if capabilities
+                .profile_privacy
+                .as_ref()
+                .is_some_and(|notice| !notice.is_valid())
+            {
+                return Err(Error::string("小程序资料隐私声明无效"));
+            }
+            bindings.push(binding.clone());
+            if app.enabled {
+                enabled.push(EnabledSettings {
+                    binding,
+                    wechat,
+                    capabilities,
+                });
+            }
+        }
+        validate_bindings(&bindings).map_err(|err| Error::string(&err.to_string()))?;
+        Ok(ValidatedPlatform {
+            bindings,
+            enabled,
+            private_files: platform.private_files.enabled,
+            code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
+        })
+    }
+}
+
+impl ValidatedPlatform {
+    pub fn exchange_budget(&self, config: &Config) -> Result<Option<Duration>> {
+        if self.enabled.is_empty() {
+            return Ok(None);
+        }
+        let budget = self.code_exchange_timeout_ms;
+        if budget == 0
+            || config
+                .server
+                .middlewares
+                .timeout_request
+                .as_ref()
+                .is_none_or(|timeout| !timeout.enable || budget >= timeout.timeout)
+        {
+            return Err(Error::string(
+                "微信兑换预算必须大于零且小于启用的请求总预算",
+            ));
+        }
+        Ok(Some(Duration::from_millis(budget)))
+    }
+}
+
+pub(crate) struct Object<T>(pub T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        object(deserializer).map(Self)
+    }
+}
+
+// Serde 的结构体也可接受位置数组；平台设置只允许键值映射。
+fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> std::result::Result<T, D::Error> {
+    struct Map<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Map<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("键值映射")
+        }
+        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> std::result::Result<T, A::Error> {
+            T::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    deserializer.deserialize_map(Map(PhantomData))
+}
+
+fn present_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    object(deserializer).map(Some)
+}

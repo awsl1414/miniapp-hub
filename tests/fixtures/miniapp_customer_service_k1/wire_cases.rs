@@ -8,7 +8,6 @@ async fn program_requires_enabled_app_and_a2_binding() {
         for (programs, bind) in [
             (vec!["customer-k1-1"], false),
             (vec!["customer-k1-3"], true),
-            (vec!["customer-k1-1", "customer-k1-1"], true),
         ] {
             let ctx = wire::context(&s, &programs, bind).await;
             assert!(

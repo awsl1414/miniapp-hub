@@ -41,7 +41,7 @@ use crate::{
     app::App,
     integrations::wechat::{
         CodeSession, CodeSessionExchange, ExchangeError, SecretReadError, SecretReader,
-        WechatCredentials, access_token::LoopbackFixture as StableTokenFixture,
+        WechatCredentials,
     },
     platform::{
         auth::{Dependencies, Sessions},
@@ -207,25 +207,29 @@ fn success(suggest: &str) -> Value {
 }
 
 fn settings(stable_apps: &[&str]) -> Value {
-    json!({
-        "miniapp_sessions":{"apps":[
-            {"key":"t1-a","id":id(101).as_uuid(),"wechat_app_id":"t1-fixture-a","secret_env":"T1_SYNTHETIC_A","enabled":true},
-            {"key":"t1-b","id":id(102).as_uuid(),"wechat_app_id":"t1-fixture-b","secret_env":"T1_SYNTHETIC_B","enabled":true},
-            {"key":"t1-off","id":id(103).as_uuid(),"wechat_app_id":"t1-fixture-off","secret_env":"T1_SYNTHETIC_OFF","enabled":false}
-        ]},
-        "wechat":{"stable_token_apps":stable_apps}
-    })
+    let mut config = json!({
+        "platform":{"apps":[
+            {"key":"t1-a","id":id(101).as_uuid(),"wechat":{"app_id":"t1-fixture-a","secret_env":"T1_SYNTHETIC_A"},"enabled":true},
+            {"key":"t1-b","id":id(102).as_uuid(),"wechat":{"app_id":"t1-fixture-b","secret_env":"T1_SYNTHETIC_B"},"enabled":true},
+            {"key":"t1-off","id":id(103).as_uuid(),"wechat":{"app_id":"t1-fixture-off","secret_env":"T1_SYNTHETIC_OFF"},"enabled":false}
+        ]}
+    });
+    for app in config["platform"]["apps"].as_array_mut().unwrap() {
+        app["wechat"]["stable_token"] = json!(stable_apps.contains(&app["key"].as_str().unwrap()));
+    }
+    config
 }
 
 async fn context(config: Config, db: &DatabaseConnection, addr: SocketAddr) -> AppContext {
     let ctx = db_guard::context::<App>(config, db.clone()).await.unwrap();
-    ctx.shared_store.insert(Dependencies {
+    let mut deps = crate::platform::runtime::ControlledDependencies::new(Dependencies {
         secrets: Arc::new(SyntheticWechat),
         exchange: Arc::new(SyntheticWechat),
         unix_millis: Arc::new(|| 0),
     });
-    ctx.shared_store.insert(StableTokenFixture(addr));
-    ctx.shared_store.insert(LoopbackFixture(addr));
+    deps.stable_token_addr = Some(addr);
+    deps.text_review_addr = Some(addr);
+    deps.stage(&ctx).unwrap();
     ctx
 }
 
@@ -254,30 +258,35 @@ async fn verify_foundation(mut config: Config, db: DatabaseConnection) {
         App::before_run(&default_ctx).await.unwrap();
         assert!(TextReviewers::get(&default_ctx).is_none());
 
-        for apps in [
-            json!(["t1-a", "t1-a"]),
-            json!(["t1-unknown"]),
-            json!(["t1-off"]),
-            json!(["t1-b"]),
-            json!({"apps": ["t1-a"]}),
+        for (index, declaration) in [
+            (1, json!({"text_safety":true})),
+            (2, json!({"text_safety":true})),
+            (0, json!({"text_saftey":true})),
+            (0, json!({"text_safety":["t1-a"]})),
         ] {
             let mut invalid = config.clone();
             let mut values = settings(&["t1-a"]);
-            values["wechat_text_safety"] = apps;
+            values["platform"]["apps"][index]["capabilities"] = declaration;
             invalid.settings = Some(values);
             let ctx = context(invalid, &db, server.addr).await;
             assert!(App::before_run(&ctx).await.is_err());
-            assert!(Sessions::get(&ctx).is_some());
+            assert!(Sessions::get(&ctx).is_none());
             assert!(TextReviewers::get(&ctx).is_none());
         }
 
         let mut partial = config.clone();
-        partial.settings.as_mut().unwrap()["wechat_text_safety"] = json!(["t1-a"]);
+        partial.settings.as_mut().unwrap()["platform"]["apps"][0]["capabilities"]["text_safety"] =
+            json!(true);
         let partial_ctx = context(partial, &db, server.addr).await;
         App::before_run(&partial_ctx).await.unwrap();
         let disabled = TextReviewers::get(&partial_ctx).unwrap();
 
-        config.settings.as_mut().unwrap()["wechat_text_safety"] = json!(["t1-a", "t1-b"]);
+        for app in &mut config.settings.as_mut().unwrap()["platform"]["apps"]
+            .as_array_mut()
+            .unwrap()[..2]
+        {
+            app["capabilities"]["text_safety"] = json!(true);
+        }
         let ctx = context(config, &db, server.addr).await;
         App::before_run(&ctx).await.unwrap();
         let reviewer = TextReviewers::get(&ctx).unwrap();

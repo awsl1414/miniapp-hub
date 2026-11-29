@@ -8,6 +8,7 @@ use loco_rs::{
     boot::{self, StartMode},
     environment::Environment,
 };
+use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -78,26 +79,17 @@ impl Isolation {
             .await
             .map_err(|_| Error::string("无法加载回调测试配置"))?;
         config.database.enable_logging = false;
-        let mut settings = json!({"miniapp_sessions": {"apps": [
-            app_setting(1, MAIN, OFFICIAL_APP, true),
-            app_setting(2, OTHER, "wxA2FixtureOther", true),
-            app_setting(3, DISABLED, "wxA2FixtureDisabled", false),
-        ]}});
-        if let Some(callbacks) = callbacks {
-            settings["wechat_callbacks"] = callbacks;
-        }
-        config.settings = Some(settings);
+        config.settings = Some(callbacks.unwrap_or_else(default_settings));
         let ctx = crate::common::db::context::<App>(config, self.db.clone())
             .await
             .map_err(|_| Error::string("无法初始化回调测试上下文"))?;
-        ctx.shared_store.insert(Dependencies {
+        ControlledDependencies::new(Dependencies {
             secrets: Arc::new(Wechat),
             exchange: Arc::new(Wechat),
             unix_millis: Arc::new(|| 0),
-        });
-        if let Some(handlers) = handlers {
-            ctx.shared_store.insert(handlers);
-        }
+        })
+        .with_callbacks(handlers.unwrap_or_default())
+        .stage(&ctx)?;
         boot::run_app::<App>(&StartMode::ServerOnly, ctx)
             .await?
             .router
@@ -120,15 +112,26 @@ pub fn app_id() -> AppId {
     AppId::new(Uuid::from_u128(1)).unwrap()
 }
 
+fn default_settings() -> Value {
+    json!({"platform": {"apps": [
+        app_setting(1, MAIN, OFFICIAL_APP, true),
+        app_setting(2, OTHER, "wxA2FixtureOther", true),
+        app_setting(3, DISABLED, "wxA2FixtureDisabled", false),
+    ]}})
+}
+
 pub fn settings() -> Value {
-    json!({"apps":[
-        {"key":MAIN,"token_env":"A2_TOKEN_MAIN","encoding_aes_key_env":"A2_KEY_MAIN"},
-        {"key":OTHER,"token_env":"A2_TOKEN_OTHER","encoding_aes_key_env":"A2_KEY_OTHER"}
-    ]})
+    let mut settings = default_settings();
+    settings["platform"]["apps"][0]["wechat"]["callback"] =
+        json!({"token_env":"A2_TOKEN_MAIN","encoding_aes_key_env":"A2_KEY_MAIN"});
+    settings["platform"]["apps"][1]["wechat"]["callback"] =
+        json!({"token_env":"A2_TOKEN_OTHER","encoding_aes_key_env":"A2_KEY_OTHER"});
+    settings
 }
 
 fn app_setting(id: u128, key: &str, app_id: &str, enabled: bool) -> Value {
-    json!({"key":key, "id":Uuid::from_u128(id).to_string(), "enabled":enabled, "secret_env":"A2_SESSION_SECRET", "wechat_app_id":app_id})
+    json!({"key":key, "id":Uuid::from_u128(id).to_string(), "enabled":enabled,
+        "wechat":{"secret_env":"A2_SESSION_SECRET", "app_id":app_id}})
 }
 
 #[derive(serde::Deserialize)]

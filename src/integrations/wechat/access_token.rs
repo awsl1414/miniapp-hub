@@ -31,7 +31,6 @@ type TokenFingerprint = [u8; 32];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenError {
     Disabled,
-    StaleBinding,
     UnusableLease,
     RejectedToken,
     QuarantineFull,
@@ -79,7 +78,6 @@ impl fmt::Display for TokenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Disabled => "应用未启用微信凭证",
-            Self::StaleBinding => "微信应用凭据世代已变更",
             Self::UnusableLease => "微信凭证已不可用",
             Self::RejectedToken => "微信仍返回已被拒绝的凭证",
             Self::QuarantineFull => "已拒绝的微信凭证过多，需核对应用配置",
@@ -126,7 +124,7 @@ struct Lease {
 }
 
 pub struct AppAccessTokens {
-    slots: Mutex<HashMap<AppId, Arc<Slot>>>,
+    slots: HashMap<AppId, Arc<Slot>>,
     refresh: Arc<Refresh>,
 }
 
@@ -138,20 +136,15 @@ struct Refresh {
 }
 
 struct Slot {
+    epoch: Arc<()>,
+    credentials: WechatCredentials,
     state: Mutex<State>,
     changed: watch::Sender<()>,
 }
 
 #[derive(Default)]
 struct State {
-    binding: Option<Binding>,
     in_flight: bool,
-}
-
-struct Binding {
-    generation: u64,
-    epoch: Arc<()>,
-    credentials: Option<WechatCredentials>,
     current: Option<AccessTokenLease>,
     rejected: HashSet<TokenFingerprint>,
     quarantine_full: bool,
@@ -160,30 +153,32 @@ struct Binding {
     consecutive_failures: u32,
 }
 
-#[cfg(test)]
-#[derive(Clone)]
-pub(crate) struct LoopbackFixture(pub(crate) std::net::SocketAddr);
-
 impl AppAccessTokens {
-    pub(crate) fn initialize(
-        ctx: &loco_rs::app::AppContext,
+    pub(crate) fn prepare(
+        bindings: HashMap<AppId, WechatCredentials>,
+        #[cfg(test)] addr: Option<std::net::SocketAddr>,
     ) -> Result<Self, super::ClientBuildError> {
-        #[cfg(not(test))]
-        let _ = ctx;
         #[cfg(test)]
-        if let Some(fixture) = ctx.shared_store.get::<LoopbackFixture>() {
-            return Ok(Self::with_transport(StableTokenClient::loopback(fixture.0)));
+        if let Some(addr) = addr {
+            return Ok(Self::with_transport(
+                StableTokenClient::loopback(addr),
+                bindings,
+            ));
         }
-        Self::new()
+        Self::new(bindings)
     }
 
-    fn new() -> Result<Self, super::ClientBuildError> {
-        Ok(Self::with_transport(StableTokenClient::new()?))
+    fn new(bindings: HashMap<AppId, WechatCredentials>) -> Result<Self, super::ClientBuildError> {
+        Ok(Self::with_transport(StableTokenClient::new()?, bindings))
     }
 
-    fn with_transport(client: StableTokenClient) -> Self {
+    fn with_transport(
+        client: StableTokenClient,
+        bindings: HashMap<AppId, WechatCredentials>,
+    ) -> Self {
         Self::with_client(
             client,
+            bindings,
             REFRESH_BUDGET,
             MAX_CONCURRENT_REFRESHES,
             Instant::now,
@@ -192,12 +187,16 @@ impl AppAccessTokens {
 
     fn with_client(
         client: StableTokenClient,
+        bindings: HashMap<AppId, WechatCredentials>,
         budget: Duration,
         concurrency: usize,
         now: impl Fn() -> Instant + Send + Sync + 'static,
     ) -> Self {
         Self {
-            slots: Mutex::default(),
+            slots: bindings
+                .into_iter()
+                .map(|(app, credentials)| (app, Arc::new(Slot::new(credentials))))
+                .collect(),
             refresh: Arc::new(Refresh {
                 client,
                 permits: Arc::new(Semaphore::new(concurrency)),
@@ -207,37 +206,9 @@ impl AppAccessTokens {
         }
     }
 
-    /// 从可靠的应用登记安装配置；停用传 `None` 并保留世代，迟到的配置不得重新启用旧凭据。
-    pub(crate) fn set_binding(
-        &self,
-        app: AppId,
-        generation: u64,
-        credentials: Option<WechatCredentials>,
-    ) -> Result<(), TokenError> {
-        let slot = Arc::clone(
-            self.slots
-                .lock()
-                .expect("微信应用索引锁中毒")
-                .entry(app)
-                .or_insert_with(|| Arc::new(Slot::new())),
-        );
-        let mut state = slot.state.lock().expect("微信凭证状态锁中毒");
-        if state
-            .binding
-            .as_ref()
-            .is_some_and(|b| generation <= b.generation)
-        {
-            return Err(TokenError::StaleBinding);
-        }
-        state.binding = Some(Binding::new(generation, credentials));
-        slot.signal();
-        Ok(())
-    }
-
     pub(crate) async fn get(
         &self,
         app: AppId,
-        generation: u64,
         deadline: Instant,
     ) -> Result<AccessTokenLease, TokenError> {
         let slot = self.slot(app)?;
@@ -247,28 +218,27 @@ impl AppAccessTokens {
                 return Err(TokenError::Timeout);
             }
             {
-                let mut state = slot.state.lock().expect("微信凭证状态锁中毒");
-                let State { binding, in_flight } = &mut *state;
-                let b = binding.as_mut().ok_or(TokenError::Disabled)?;
-                if b.generation != generation {
-                    return Err(TokenError::StaleBinding);
-                }
-                let credentials = b.credentials.as_ref().ok_or(TokenError::Disabled)?;
-                if b.quarantine_full {
+                let mut b = slot.state.lock().expect("微信凭证状态锁中毒");
+                let State {
+                    current,
+                    in_flight,
+                    quarantine_full,
+                    next_attempt,
+                    failure,
+                    ..
+                } = &mut *b;
+                if *quarantine_full {
                     return Err(TokenError::QuarantineFull);
                 }
                 let now = (self.refresh.now)();
                 if Instant::now() >= deadline {
                     return Err(TokenError::Timeout);
                 }
-                let usable = b
-                    .current
-                    .as_ref()
-                    .filter(|lease| now < lease.0.usable_until);
-                if b.next_attempt.is_some_and(|next| now < next) {
+                let usable = current.as_ref().filter(|lease| now < lease.0.usable_until);
+                if next_attempt.is_some_and(|next| now < next) {
                     return usable
                         .cloned()
-                        .ok_or_else(|| b.failure.unwrap_or(TokenError::ShortLifetime));
+                        .ok_or_else(|| failure.unwrap_or(TokenError::ShortLifetime));
                 }
                 if !*in_flight
                     && usable.is_none_or(|lease| lease.0.usable_until - now <= EARLY_REFRESH)
@@ -283,12 +253,10 @@ impl AppAccessTokens {
                         }
                     };
                     let slot = Arc::clone(&slot);
-                    let epoch = Arc::clone(&b.epoch);
-                    let credentials = credentials.clone();
                     *in_flight = true;
                     // 刷新独立于发起者，任一等待者取消都不能撤销其他人的刷新。
                     tokio::spawn(async move {
-                        refresh.run(&slot, app, &epoch, &credentials, permit).await;
+                        refresh.run(&slot, app, permit).await;
                     });
                 }
                 if let Some(lease) = usable {
@@ -309,10 +277,11 @@ impl AppAccessTokens {
     ) -> Result<&'a str, TokenError> {
         let slot = self.slot(app)?;
         let state = slot.state.lock().expect("微信凭证状态锁中毒");
-        let current = state.binding.as_ref().and_then(|b| b.current.as_ref());
+        let current = state.current.as_ref();
         let now = (self.refresh.now)();
         if current.is_some_and(|current| {
-            Arc::ptr_eq(&current.0.epoch, &lease.0.epoch)
+            app == lease.0.app
+                && Arc::ptr_eq(&slot.epoch, &lease.0.epoch)
                 && current.0.fingerprint == lease.0.fingerprint
                 && now < current.0.usable_until.min(lease.0.usable_until)
         }) {
@@ -322,7 +291,7 @@ impl AppAccessTokens {
         }
     }
 
-    /// 仅在端点明确拒绝所用票据时反馈；同世代同值的普通刷新并不会产生新票据。
+    /// 仅在端点明确拒绝所用票据时反馈；同一绑定下刷新返回同值不代表新票据。
     pub(crate) fn reject(&self, app: AppId, lease: &AccessTokenLease) {
         if app != lease.0.app {
             return;
@@ -330,18 +299,14 @@ impl AppAccessTokens {
         let Ok(slot) = self.slot(app) else {
             return;
         };
-        let mut state = slot.state.lock().expect("微信凭证状态锁中毒");
-        let Some(b) = state
-            .binding
-            .as_mut()
-            .filter(|b| Arc::ptr_eq(&b.epoch, &lease.0.epoch))
-        else {
+        if !Arc::ptr_eq(&slot.epoch, &lease.0.epoch) {
             return;
-        };
+        }
+        let mut b = slot.state.lock().expect("微信凭证状态锁中毒");
         if b.rejected.contains(&lease.0.fingerprint) || b.quarantine_full {
             return;
         }
-        // 不淘汰仍可能被普通模式返还的拒绝记录；达到上限时关闭此世代。
+        // 不淘汰仍可能被普通模式返还的拒绝记录；达到上限时关闭此绑定。
         if b.rejected.len() == MAX_REJECTED_VALUES {
             b.quarantine_full = true;
             b.current = None;
@@ -361,18 +326,15 @@ impl AppAccessTokens {
     }
 
     fn slot(&self, app: AppId) -> Result<Arc<Slot>, TokenError> {
-        self.slots
-            .lock()
-            .expect("微信应用索引锁中毒")
-            .get(&app)
-            .cloned()
-            .ok_or(TokenError::Disabled)
+        self.slots.get(&app).cloned().ok_or(TokenError::Disabled)
     }
 }
 
 impl Slot {
-    fn new() -> Self {
+    fn new(credentials: WechatCredentials) -> Self {
         Self {
+            epoch: Arc::new(()),
+            credentials,
             state: Mutex::default(),
             changed: watch::channel(()).0,
         }
@@ -383,21 +345,7 @@ impl Slot {
     }
 }
 
-impl Binding {
-    fn new(generation: u64, credentials: Option<WechatCredentials>) -> Self {
-        Self {
-            generation,
-            epoch: Arc::new(()),
-            credentials,
-            current: None,
-            rejected: HashSet::new(),
-            quarantine_full: false,
-            next_attempt: None,
-            failure: None,
-            consecutive_failures: 0,
-        }
-    }
-
+impl State {
     fn record_failure(&mut self, now: Instant, error: TokenError) {
         if !error.allows_fallback() {
             self.current = None;
@@ -409,38 +357,16 @@ impl Binding {
 }
 
 impl Refresh {
-    async fn run(
-        &self,
-        slot: &Slot,
-        app: AppId,
-        epoch: &Arc<()>,
-        credentials: &WechatCredentials,
-        permit: tokio::sync::OwnedSemaphorePermit,
-    ) {
-        let is_current = slot
-            .state
-            .lock()
-            .expect("微信凭证状态锁中毒")
-            .binding
-            .as_ref()
-            .is_some_and(|b| Arc::ptr_eq(&b.epoch, epoch));
+    async fn run(&self, slot: &Slot, app: AppId, permit: tokio::sync::OwnedSemaphorePermit) {
         let started = (self.now)();
-        let result = if is_current {
-            self.client
-                .fetch(credentials, Instant::now() + self.budget)
-                .await
-        } else {
-            Err(TokenError::StaleBinding)
-        };
+        let result = self
+            .client
+            .fetch(&slot.credentials, Instant::now() + self.budget)
+            .await;
         drop(permit);
-        let mut state = slot.state.lock().expect("微信凭证状态锁中毒");
-        state.in_flight = false;
-        if let Some(b) = state
-            .binding
-            .as_mut()
-            .filter(|b| Arc::ptr_eq(&b.epoch, epoch))
-            && !b.quarantine_full
-        {
+        let mut b = slot.state.lock().expect("微信凭证状态锁中毒");
+        b.in_flight = false;
+        if !b.quarantine_full {
             let now = (self.now)();
             match result.and_then(|received| {
                 let fingerprint = Sha256::digest(received.token.as_bytes()).into();
@@ -456,7 +382,7 @@ impl Refresh {
                     .ok_or(TokenError::ShortLifetime)?;
                 Ok(AccessTokenLease(Arc::new(Lease {
                     app,
-                    epoch: Arc::clone(epoch),
+                    epoch: Arc::clone(&slot.epoch),
                     token: received.token,
                     fingerprint,
                     usable_until,

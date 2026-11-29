@@ -15,6 +15,7 @@ use loco_rs::{
     boot::{self, StartMode},
     environment::Environment,
 };
+use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -82,20 +83,21 @@ async fn run(listener: bruno::Server, db: DatabaseConnection) -> Result<()> {
         .map_err(|_| Error::string("无法加载测试配置"))?;
     config.database.enable_logging = false;
     config.settings = Some(
-        json!({"miniapp_sessions": {"apps": APPS.iter().enumerate().map(|(i, (key, appid, env, enabled))| json!({
+        json!({"platform": {"apps": APPS.iter().enumerate().map(|(i, (key, appid, env, enabled))| json!({
         "key": key, "id": sea_orm::prelude::Uuid::from_u128(i as u128 + 1).to_string(),
-        "wechat_app_id": appid, "secret_env": env, "enabled": enabled,
+        "wechat": {"app_id": appid, "secret_env": env}, "enabled": enabled,
     })).collect::<Vec<_>>()}}),
     );
     let ctx = common::db::context::<App>(config, db)
         .await
         .map_err(|_| Error::string("无法初始化 Bruno 应用上下文"))?;
     let fixture = Arc::new(Fixture::default());
-    ctx.shared_store.insert(Dependencies {
+    ControlledDependencies::new(Dependencies {
         secrets: fixture.clone(),
         exchange: fixture,
         unix_millis: Arc::new(|| 0),
-    });
+    })
+    .stage(&ctx)?;
     let router = boot::run_app::<App>(&StartMode::ServerOnly, ctx)
         .await?
         .router

@@ -1,0 +1,224 @@
+use std::{sync::Arc, time::Duration};
+
+use loco_rs::{Error, Result, app::AppContext};
+use sea_orm::{DatabaseConnection, TransactionTrait};
+use tokio::sync::Mutex;
+
+use super::{
+    applications::Binding,
+    auth::{Dependencies, Sessions},
+    content_safety::text::{TextReviewers, TextSafety},
+    customer_service::ProgramApps,
+    settings::PlatformSettings,
+    storage::PrivateFiles,
+    users::privacy::{Privacy, Publication},
+};
+use crate::{
+    integrations::wechat::{
+        EnvSecretReader,
+        callback::{CallbackHandlers, Callbacks},
+    },
+    models::miniapp_applications::ensure_bindings_in,
+};
+
+#[derive(Default)]
+pub(crate) struct StartupGate(Mutex<bool>);
+
+pub(crate) struct PlatformRuntime {
+    pub sessions: Option<Arc<Sessions>>,
+    pub callbacks: Arc<Callbacks>,
+    pub programs: ProgramApps,
+    pub text_review: Option<Arc<dyn TextSafety>>,
+    pub privacy: Arc<Privacy>,
+    pub private_files: Option<Arc<PrivateFiles>>,
+}
+
+/// 受控夹具显式提供依赖；标准启动不从配置选择替身。
+pub struct ControlledDependencies {
+    auth: Dependencies,
+    callbacks: CallbackHandlers,
+    text_review: Option<Arc<dyn TextSafety>>,
+    #[cfg(test)]
+    pub(crate) stable_token_addr: Option<std::net::SocketAddr>,
+    #[cfg(test)]
+    pub(crate) text_review_addr: Option<std::net::SocketAddr>,
+}
+
+struct StagedDependencies(ControlledDependencies);
+
+impl ControlledDependencies {
+    pub fn new(auth: Dependencies) -> Self {
+        Self {
+            auth,
+            callbacks: CallbackHandlers::default(),
+            text_review: None,
+            #[cfg(test)]
+            stable_token_addr: None,
+            #[cfg(test)]
+            text_review_addr: None,
+        }
+    }
+
+    pub fn with_callbacks(mut self, callbacks: CallbackHandlers) -> Self {
+        self.callbacks = callbacks;
+        self
+    }
+
+    pub fn with_text_review(mut self, review: Arc<dyn TextSafety>) -> Self {
+        self.text_review = Some(review);
+        self
+    }
+
+    /// 依赖在启动时一次性消费，不是运行态的替换入口。
+    pub fn stage(self, ctx: &AppContext) -> Result<()> {
+        let gate = ctx
+            .shared_store
+            .get::<Arc<StartupGate>>()
+            .ok_or_else(missing_gate)?;
+        let attempted = gate.0.try_lock().map_err(|_| already_started())?;
+        if *attempted || ctx.shared_store.contains::<StagedDependencies>() {
+            return Err(already_started());
+        }
+        ctx.shared_store.insert(StagedDependencies(self));
+        Ok(())
+    }
+}
+
+impl PlatformRuntime {
+    pub fn get(ctx: &AppContext) -> Option<Arc<Self>> {
+        ctx.shared_store.get::<Arc<Self>>()
+    }
+
+    pub async fn assemble(ctx: &AppContext) -> Result<()> {
+        Self::assemble_with(ctx, persist).await
+    }
+
+    async fn assemble_with(
+        ctx: &AppContext,
+        persist_candidate: impl AsyncFnOnce(
+            &DatabaseConnection,
+            &[Binding],
+            &[Publication],
+        ) -> Result<()>
+        + Send,
+    ) -> Result<()> {
+        let gate = ctx
+            .shared_store
+            .get::<Arc<StartupGate>>()
+            .ok_or_else(missing_gate)?;
+        let mut attempted = gate.0.try_lock().map_err(|_| already_started())?;
+        if *attempted {
+            return Err(already_started());
+        }
+        *attempted = true;
+        let controlled = ctx
+            .shared_store
+            .remove::<StagedDependencies>()
+            .map(|deps| deps.0);
+        let settings = PlatformSettings::parse(&ctx.config)?;
+        let budget = settings.exchange_budget(&ctx.config)?;
+        let private_files = PrivateFiles::prepare(ctx, settings.private_files)?;
+        let env = EnvSecretReader;
+        let secrets = controlled.as_ref().map_or(
+            &env as &dyn crate::integrations::wechat::SecretReader,
+            |deps| deps.auth.secrets.as_ref(),
+        );
+        let sessions = budget
+            .map(|budget: Duration| {
+                Sessions::prepare(
+                    &settings.enabled,
+                    budget,
+                    controlled.as_ref().map(|deps| &deps.auth),
+                    secrets,
+                    #[cfg(test)]
+                    controlled.as_ref().and_then(|deps| deps.stable_token_addr),
+                )
+            })
+            .transpose()?
+            .map(Arc::new);
+        let mut handlers = controlled
+            .as_ref()
+            .map(|deps| deps.callbacks.clone())
+            .unwrap_or_default();
+        let programs = ProgramApps::prepare(&ctx.db, &settings.enabled, &mut handlers)?;
+        let callbacks = Arc::new(Callbacks::prepare(&settings.enabled, handlers, secrets)?);
+        let text_review = TextReviewers::prepare(
+            &settings.enabled,
+            controlled
+                .as_ref()
+                .and_then(|deps| deps.text_review.clone()),
+            #[cfg(test)]
+            controlled.as_ref().and_then(|deps| deps.text_review_addr),
+        )?;
+        let mut publications: Vec<_> = settings
+            .enabled
+            .into_iter()
+            .filter_map(|app| {
+                app.capabilities
+                    .profile_privacy
+                    .map(|notice| notice.into_publication(app.binding.id()))
+            })
+            .collect();
+        publications.sort_by_key(|p| p.app);
+        let candidate = Arc::new(Self {
+            sessions,
+            callbacks,
+            programs,
+            text_review,
+            privacy: Arc::new(Privacy::prepare(&publications)),
+            private_files,
+        });
+        persist_candidate(&ctx.db, &settings.bindings, &publications).await?;
+        ctx.shared_store.insert(candidate);
+        Ok(())
+    }
+}
+
+async fn persist(
+    db: &DatabaseConnection,
+    bindings: &[Binding],
+    publications: &[Publication],
+) -> Result<()> {
+    if bindings.is_empty() {
+        return Ok(());
+    }
+    let txn = db
+        .begin()
+        .await
+        .map_err(|_| Error::string("无法开启平台登记事务"))?;
+    let outcome = async {
+        ensure_bindings_in(&txn, bindings)
+            .await
+            .map_err(|err| Error::string(&err.to_string()))?;
+        for notice in publications {
+            notice
+                .publish(&txn)
+                .await
+                .map_err(|_| Error::string("无法核对平台隐私声明"))?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = outcome {
+        txn.rollback()
+            .await
+            .map_err(|_| Error::string("无法确认平台登记事务已回滚"))?;
+        return Err(error);
+    }
+    txn.commit().await.map_err(|_| commit_unconfirmed())
+}
+
+fn commit_unconfirmed() -> Error {
+    Error::string("平台登记提交未确认；发布前须从新连接核对持久状态")
+}
+
+#[cfg(test)]
+#[path = "runtime/tests.rs"]
+mod tests;
+
+fn missing_gate() -> Error {
+    Error::string("缺少平台启动上下文")
+}
+fn already_started() -> Error {
+    Error::string("平台已装配或正在装配，禁止热重绑")
+}

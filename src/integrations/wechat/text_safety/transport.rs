@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use super::{ClientBuildError, Failure};
-use crate::platform::content_safety::text::TextScene;
+use crate::{integrations::wechat::http, platform::content_safety::text::TextScene};
 
 const ENDPOINT: &str = "https://api.weixin.qq.com/wxa/msg_sec_check";
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -32,15 +32,7 @@ impl TextClient {
     }
 
     fn build(endpoint: &str, https_only: bool) -> Result<Self, ClientBuildError> {
-        let client = Client::builder()
-            .tls_backend_rustls()
-            .https_only(https_only)
-            .http1_only()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()
-            .map_err(|_| ClientBuildError)?;
+        let client = http::client(https_only)?;
         Ok(Self {
             client,
             endpoint: Url::parse(endpoint).map_err(|_| ClientBuildError)?,
@@ -70,7 +62,7 @@ impl TextClient {
         if remaining.is_zero() {
             return Err(Failure::Timeout);
         }
-        let mut response = self
+        let response = self
             .client
             .post(self.endpoint.clone())
             .query(&[("access_token", token)])
@@ -84,19 +76,12 @@ impl TextClient {
         if response.status() != StatusCode::OK {
             return Err(Failure::Upstream);
         }
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
-        {
-            return Err(Failure::Protocol);
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(transport_failure)? {
-            if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
-                return Err(Failure::Protocol);
-            }
-            body.extend_from_slice(&chunk);
-        }
+        let body = http::read_bounded(response, MAX_RESPONSE_BYTES)
+            .await
+            .map_err(|err| match err {
+                http::BodyError::Limit => Failure::Protocol,
+                http::BodyError::Read(err) => transport_failure(err),
+            })?;
         let result = decode(&body);
         if Instant::now() >= deadline {
             return Err(Failure::Timeout);

@@ -18,10 +18,12 @@ use crate::{
     app::App,
     integrations::wechat::{
         CodeSession, CodeSessionExchange, ExchangeError, SecretReadError, SecretReader,
-        WechatCredentials,
-        access_token::{AppAccessTokens, LoopbackFixture, TokenError},
+        WechatCredentials, access_token::TokenError,
     },
-    platform::auth::{AuthError, Dependencies, Sessions, bearer},
+    platform::{
+        auth::{AuthError, Dependencies, Sessions, bearer},
+        runtime::ControlledDependencies,
+    },
 };
 use tokio::time::Instant;
 
@@ -54,14 +56,17 @@ impl CodeSessionExchange for SyntheticWechat {
 }
 
 fn settings(stable_apps: &[&str]) -> Value {
-    json!({
-        "miniapp_sessions": {"apps": [
-            {"key":"a1-a", "id":id(A).as_uuid(), "wechat_app_id":"a1-fixture-a", "secret_env":"A1_SYNTHETIC_SECRET_A", "enabled":true},
-            {"key":"a1-b", "id":id(B).as_uuid(), "wechat_app_id":"a1-fixture-b", "secret_env":"A1_SYNTHETIC_SECRET_B", "enabled":true},
-            {"key":"a1-off", "id":id(3).as_uuid(), "wechat_app_id":"a1-fixture-c", "secret_env":"A1_SYNTHETIC_NOT_SET", "enabled":false}
-        ]},
-        "wechat": {"stable_token_apps": stable_apps}
-    })
+    let mut config = json!({
+        "platform": {"apps": [
+            {"key":"a1-a", "id":id(A).as_uuid(), "wechat":{"app_id":"a1-fixture-a","secret_env":"A1_SYNTHETIC_SECRET_A"}, "enabled":true},
+            {"key":"a1-b", "id":id(B).as_uuid(), "wechat":{"app_id":"a1-fixture-b","secret_env":"A1_SYNTHETIC_SECRET_B"}, "enabled":true},
+            {"key":"a1-off", "id":id(3).as_uuid(), "wechat":{"app_id":"a1-fixture-c","secret_env":"A1_SYNTHETIC_NOT_SET"}, "enabled":false}
+        ]}
+    });
+    for app in config["platform"]["apps"].as_array_mut().unwrap() {
+        app["wechat"]["stable_token"] = json!(stable_apps.contains(&app["key"].as_str().unwrap()));
+    }
+    config
 }
 
 fn header_token(token: &str) -> HeaderMap {
@@ -87,35 +92,28 @@ async fn wechat_foundation_a1_assembles_shared_tokens_and_revalidates_same_app_a
 async fn verify_foundation(mut config: Config, db: DatabaseConnection) {
     let mut server = Server::start().await;
 
-    for apps in [&["a1-off"][..], &["a1-unknown"], &["a1-a", "a1-a"]] {
-        config.settings = Some(settings(apps));
-        let ctx = db_guard::context::<App>(config.clone(), db.clone())
-            .await
-            .unwrap();
-        assert!(App::before_run(&ctx).await.is_err());
-        assert!(ctx.shared_store.get::<Arc<AppAccessTokens>>().is_none());
-    }
+    let mut invalid = settings(&["a1-off"]);
+    invalid["platform"]["code_exchange_timeout_ms"] = json!(0);
+    config.settings = Some(invalid);
+    let ctx = db_guard::context::<App>(config.clone(), db.clone())
+        .await
+        .unwrap();
+    assert!(App::before_run(&ctx).await.is_err());
+    assert!(Sessions::get(&ctx).is_none());
 
     for stable_apps in [&["a1-a", "a1-b"][..], &["a1-a"], &[]] {
-        let mut candidate = settings(stable_apps);
-        if stable_apps.is_empty() {
-            candidate.as_object_mut().unwrap().remove("wechat");
-        }
-        config.settings = Some(candidate);
+        config.settings = Some(settings(stable_apps));
         let ctx = db_guard::context::<App>(config.clone(), db.clone())
             .await
             .unwrap();
-        ctx.shared_store.insert(Dependencies {
+        let mut deps = ControlledDependencies::new(Dependencies {
             secrets: Arc::new(SyntheticWechat),
             exchange: Arc::new(SyntheticWechat),
             unix_millis: Arc::new(|| 0),
         });
-        ctx.shared_store.insert(LoopbackFixture(server.addr));
+        deps.stable_token_addr = Some(server.addr);
+        deps.stage(&ctx).unwrap();
         App::before_run(&ctx).await.unwrap();
-        assert_eq!(
-            ctx.shared_store.get::<Arc<AppAccessTokens>>().is_some(),
-            !stable_apps.is_empty()
-        );
         let sessions = Sessions::get(&ctx).unwrap();
         let (a, b) = (
             sessions.resolve("a1-a").unwrap(),

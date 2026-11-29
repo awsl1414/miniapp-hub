@@ -6,14 +6,10 @@ use std::{
 
 use async_trait::async_trait;
 use loco_rs::{Error, Result, app::AppContext};
-use serde::Deserialize;
 
 use crate::{
-    integrations::wechat::{EnvSecretReader, SecretReader},
-    platform::{
-        applications::AppId,
-        auth::{Dependencies, Sessions},
-    },
+    integrations::wechat::SecretReader,
+    platform::{applications::AppId, runtime::PlatformRuntime, settings::EnabledSettings},
 };
 
 use super::{CallbackVerifier, MAX_KIND_BYTES, VerifiedCallback, check_identifier};
@@ -91,26 +87,6 @@ impl CallbackHandlers {
     }
 }
 
-#[derive(Default, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    wechat_callbacks: CallbackSettings,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct CallbackSettings {
-    apps: Vec<AppSettings>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AppSettings {
-    key: String,
-    token_env: String,
-    encoding_aes_key_env: String,
-}
-
 pub struct Callbacks(HashMap<AppId, AppCallbacks>);
 
 pub(crate) struct AppCallbacks {
@@ -119,85 +95,49 @@ pub(crate) struct AppCallbacks {
 }
 
 impl Callbacks {
-    pub(crate) fn configured_app_keys(ctx: &AppContext) -> Result<HashSet<String>> {
-        Ok(ctx
-            .config
-            .settings::<Settings>()
-            .map_err(|_| Error::string("微信回调设置格式无效"))?
-            .wechat_callbacks
-            .apps
-            .into_iter()
-            .map(|app| app.key)
-            .collect())
-    }
-
-    pub(crate) fn initialize(ctx: &AppContext) -> Result<()> {
-        let settings = ctx
-            .config
-            .settings::<Settings>()
-            .map_err(|_| Error::string("微信回调设置格式无效"))?;
-        let mut registry = ctx
-            .shared_store
-            .get::<CallbackHandlers>()
-            .unwrap_or_default();
+    pub(crate) fn prepare(
+        apps: &[EnabledSettings],
+        mut registry: CallbackHandlers,
+        secrets: &dyn SecretReader,
+    ) -> Result<Self> {
         if registry.invalid {
             return Err(Error::string("微信回调处理器登记无效或冲突"));
         }
         let mut callbacks = HashMap::new();
-        if !settings.wechat_callbacks.apps.is_empty() {
-            let sessions =
-                Sessions::get(ctx).ok_or_else(|| Error::string("微信回调缺少已启用应用登记"))?;
-            let dependencies = ctx.shared_store.get::<Dependencies>();
-            let secrets = dependencies
-                .as_ref()
-                .map_or(&EnvSecretReader as &dyn SecretReader, |deps| {
-                    deps.secrets.as_ref()
-                });
-            let mut tokens = HashSet::new();
-            let mut keys = HashSet::new();
-            for settings in settings.wechat_callbacks.apps {
-                let app = sessions
-                    .resolve(&settings.key)
-                    .ok_or_else(|| Error::string("微信回调须引用已启用的小程序登记"))?;
-                if callbacks.contains_key(&app.id()) {
-                    return Err(Error::string("微信回调应用重复登记"));
-                }
-                let handlers = registry
-                    .apps
-                    .remove(&settings.key)
-                    .filter(|handlers| {
-                        handlers
-                            .values()
-                            .any(|handler| matches!(handler, Handler::Consume(_)))
-                    })
-                    .ok_or_else(|| Error::string("已启用的微信回调应用缺少消费者"))?;
-                if !valid_environment_name(&settings.token_env)
-                    || !valid_environment_name(&settings.encoding_aes_key_env)
-                {
-                    return Err(Error::string("微信回调秘密环境变量名无效"));
-                }
-                let token = secrets
-                    .read(&settings.token_env)
-                    .map_err(|_| Error::string("缺少微信回调 Token"))?;
-                let key = secrets
-                    .read(&settings.encoding_aes_key_env)
-                    .map_err(|_| Error::string("缺少微信回调 EncodingAESKey"))?;
-                let verifier = CallbackVerifier::new(app.id(), app.wechat_app_id(), &token, &key)
+        let mut tokens = HashSet::new();
+        let mut keys = HashSet::new();
+        for app in apps {
+            let Some(settings) = &app.wechat.callback else {
+                continue;
+            };
+            let handlers = registry
+                .apps
+                .remove(app.binding.key())
+                .filter(|handlers| {
+                    handlers
+                        .values()
+                        .any(|handler| matches!(handler, Handler::Consume(_)))
+                })
+                .ok_or_else(|| Error::string("已启用的微信回调应用缺少消费者"))?;
+            let token = settings.token_env.read(secrets, "缺少微信回调 Token")?;
+            let key = settings
+                .encoding_aes_key_env
+                .read(secrets, "缺少微信回调 EncodingAESKey")?;
+            let verifier =
+                CallbackVerifier::new(app.binding.id(), app.binding.wechat_app_id(), &token, &key)
                     .map_err(|error| Error::string(&error.to_string()))?;
-                if !tokens.insert(token) || !keys.insert(key) {
-                    return Err(Error::string(
-                        "微信回调应用不得共用 Token 或 EncodingAESKey",
-                    ));
-                }
-                callbacks.insert(app.id(), AppCallbacks { verifier, handlers });
+            if !tokens.insert(token) || !keys.insert(key) {
+                return Err(Error::string(
+                    "微信回调应用不得共用 Token 或 EncodingAESKey",
+                ));
             }
+            callbacks.insert(app.binding.id(), AppCallbacks { verifier, handlers });
         }
-        ctx.shared_store.insert(Arc::new(Self(callbacks)));
-        Ok(())
+        Ok(Self(callbacks))
     }
 
     pub(crate) fn get(ctx: &AppContext) -> Option<Arc<Self>> {
-        ctx.shared_store.get::<Arc<Self>>()
+        PlatformRuntime::get(ctx).map(|runtime| Arc::clone(&runtime.callbacks))
     }
 
     pub(crate) fn resolve(&self, id: AppId) -> Option<&AppCallbacks> {
@@ -219,10 +159,4 @@ impl AppCallbacks {
 
 pub(crate) fn now_seconds() -> Result<u64, std::time::SystemTimeError> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
-}
-
-fn valid_environment_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    matches!(bytes.next(), Some(b'A'..=b'Z' | b'_'))
-        && bytes.all(|byte| matches!(byte, b'A'..=b'Z' | b'0'..=b'9' | b'_'))
 }

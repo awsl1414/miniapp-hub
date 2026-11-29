@@ -39,6 +39,6 @@ database:
 settings:
   telemetry:
     otlp_traces_endpoint: ''
-  miniapp_sessions:
+  platform:
     apps: []
-    wechat_timeout_ms: 2000
+    code_exchange_timeout_ms: 2000

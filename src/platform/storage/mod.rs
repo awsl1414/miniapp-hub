@@ -12,7 +12,6 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use loco_rs::{Error, Result, app::AppContext};
 use sea_orm::prelude::Uuid;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
@@ -21,6 +20,7 @@ use crate::{
     platform::{
         applications::AppId,
         auth::{AuthError, Authenticated, Sessions},
+        runtime::PlatformRuntime,
     },
 };
 use objects::ObjectKind;
@@ -32,19 +32,6 @@ mod sealing;
 
 pub use objects::ObjectError;
 pub use sealing::{FileError, PrivateFiles, Purpose, Slot};
-
-#[derive(Default, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    private_files: StorageSettings,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StorageSettings {
-    #[serde(default)]
-    enabled: bool,
-}
 
 pub struct UploadForm {
     pub upload_url: String,
@@ -59,25 +46,21 @@ pub(crate) struct FormAdmission<'a> {
 }
 
 impl PrivateFiles {
-    pub(crate) fn initialize(ctx: &AppContext) -> Result<()> {
-        if !ctx
-            .config
-            .settings::<Settings>()
-            .map_err(|_| Error::string("私有文件设置格式无效"))?
-            .private_files
-            .enabled
-        {
-            return Ok(());
+    pub(crate) fn prepare(ctx: &AppContext, enabled: bool) -> Result<Option<Arc<Self>>> {
+        if !enabled {
+            return Ok(None);
         }
         let io = PrivateLocalObjects::from_context(ctx)
             .map_err(|_| Error::string("私有文件需要独占绝对 Local 根目录"))?;
-        ctx.shared_store
-            .insert(Arc::new(Self::new(ctx.db.clone(), io, Arc::new(unix_ms))));
-        Ok(())
+        Ok(Some(Arc::new(Self::new(
+            ctx.db.clone(),
+            io,
+            Arc::new(unix_ms),
+        ))))
     }
 
     pub fn get(ctx: &AppContext) -> Option<Arc<Self>> {
-        ctx.shared_store.get::<Arc<Self>>()
+        PlatformRuntime::get(ctx)?.private_files.clone()
     }
 
     /// 域先验证用途与同意；此入口只签发该用途的写入能力。
