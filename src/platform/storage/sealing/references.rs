@@ -39,6 +39,22 @@ impl SealedFile {
 }
 
 impl PrivateFiles {
+    pub(crate) async fn cancel_unbound_in(
+        txn: &DatabaseTransaction,
+        slot: Slot,
+    ) -> Result<(), FileError> {
+        let Some(found) = row(txn, &format!("UPDATE miniapp_private_files SET released=true, grant_digest=NULL, pending=NULL, staged=NULL, sealed=NULL, lease=NULL, lease_until=NULL WHERE {SLOT_WHERE} RETURNING id"), slot.args()).await? else {
+            return Ok(());
+        };
+        let id: Uuid = get(&found, "id")?;
+        // 写入意图的租约仍须保留；有确定字节的代次可立即交给回收器。
+        let now = clock(txn, None).await?.ok_or(DB)?;
+        change(txn, "UPDATE miniapp_private_file_generations SET reap_at=LEAST(reap_at,$2),
+            unbound_until=CASE WHEN unbound_until IS NOT NULL THEN LEAST(unbound_until,$2) END
+            WHERE slot_id=$1 AND reference_id IS NULL AND object_a IS NOT NULL AND NOT legacy_unknown AND NOT reap_started AND deleted_at IS NULL", vec![id.into(),now.into()]).await
+            .map_err(Into::into)
+    }
+
     pub(crate) async fn full_evidence_in(
         txn: &DatabaseTransaction,
         file: SealedFile,
@@ -90,7 +106,9 @@ impl PrivateFiles {
     ) -> Result<(), FileError> {
         let file = reference.file;
         let slot = lock_slot(txn, file.slot).await?;
-        if get::<Option<Uuid>>(&slot, "sealed")? != Some(file.generation) {
+        if get::<bool>(&slot, "released")?
+            || get::<Option<Uuid>>(&slot, "sealed")? != Some(file.generation)
+        {
             return Err(FileError::Missing);
         }
         lock_generations(txn, file.slot, file.generation, None).await?;
@@ -111,10 +129,28 @@ impl PrivateFiles {
         txn: &DatabaseTransaction,
         reference: FileReference,
     ) -> Result<(), FileError> {
+        Self::release_reference(txn, reference, Some(self)).await
+    }
+
+    pub(crate) async fn release_reference_in(
+        txn: &DatabaseTransaction,
+        reference: FileReference,
+    ) -> Result<(), FileError> {
+        Self::release_reference(txn, reference, None).await
+    }
+
+    async fn release_reference(
+        txn: &DatabaseTransaction,
+        reference: FileReference,
+        files: Option<&Self>,
+    ) -> Result<(), FileError> {
         let file = reference.file;
         lock_slot(txn, file.slot).await?;
         lock_generations(txn, file.slot, file.generation, None).await?;
-        let now = self.time(txn, None).await?;
+        let now = match files {
+            Some(files) => files.time(txn, None).await?,
+            None => clock(txn, None).await?.ok_or(DB)?,
+        };
         let mut args = file.args();
         args.extend([reference.id.into(), now.into()]);
         row(

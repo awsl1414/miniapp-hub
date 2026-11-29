@@ -1,0 +1,30 @@
+meta {
+  name: post-avatar-consent
+  type: http
+  seq: 49
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/avatar/me/privacy-consents
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
+}
+
+body:json {
+  {"purpose":"avatar","noticeVersion":"p1-v2"}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.equal("");
+  });
+}

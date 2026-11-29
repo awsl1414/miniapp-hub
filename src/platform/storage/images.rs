@@ -48,6 +48,27 @@ impl fmt::Display for SanitizeError {
 
 impl Error for SanitizeError {}
 
+#[derive(Clone, Copy, serde::Deserialize, utoipa::ToSchema)]
+#[repr(i16)]
+pub(crate) enum InputFormat {
+    #[serde(rename = "image/jpeg")]
+    Jpeg = 1,
+    #[serde(rename = "image/png")]
+    Png = 2,
+    #[serde(rename = "image/webp")]
+    Webp = 3,
+}
+
+impl InputFormat {
+    pub fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Jpeg => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+            Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Webp => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DerivativeFormat {
     Jpeg,

@@ -19,7 +19,8 @@ const REVIEW_WINDOW: Duration = Duration::from_secs(2);
 
 pub(crate) async fn read(ctx: &AppContext, actor: &Authenticated) -> Result<Profile> {
     let subject = Subject::for_read(&ctx.db, actor).await?;
-    let profile = Profile::read(&subject).await?;
+    let mut profile = Profile::read(&subject).await?;
+    super::avatar::project(ctx, actor.app_id(), &subject, &mut profile, false).await?;
     subject.commit().await?;
     Ok(profile)
 }
@@ -36,7 +37,8 @@ pub(crate) async fn patch(
     let Some(canonical) = canonical else {
         let subject = Subject::for_write(&ctx.db, actor).await?;
         Profile::check(&subject, expected, None).await?;
-        let profile = Profile::write(&subject, expected, None).await?;
+        let mut profile = Profile::write(&subject, expected, None).await?;
+        super::avatar::project(ctx, actor.app_id(), &subject, &mut profile, false).await?;
         subject.commit().await?;
         return Ok(profile);
     };
@@ -85,7 +87,8 @@ pub(crate) async fn patch(
     if Instant::now() >= deadline {
         return Err(PrivacyError::Conflict);
     }
-    let profile = Profile::write(&subject, expected, Some(canonical)).await?;
+    let mut profile = Profile::write(&subject, expected, Some(canonical)).await?;
+    super::avatar::project(ctx, actor.app_id(), &subject, &mut profile, false).await?;
     subject.commit().await?;
     Ok(profile)
 }

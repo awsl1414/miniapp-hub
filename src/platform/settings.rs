@@ -156,6 +156,7 @@ pub(crate) struct Capabilities {
     pub profile_privacy: Option<PrivacySettings>,
     #[serde(deserialize_with = "present_object")]
     pub phone_verification: Option<PhoneSettings>,
+    pub profile_avatar: bool,
 }
 
 #[derive(Deserialize)]
@@ -258,7 +259,8 @@ impl PlatformSettings {
                     || capabilities.text_safety
                     || capabilities.customer_service_inbox
                     || capabilities.profile_privacy.is_some()
-                    || capabilities.phone_verification.is_some())
+                    || capabilities.phone_verification.is_some()
+                    || capabilities.profile_avatar)
             {
                 return Err(Error::string("停用的小程序不得声明启用能力"));
             }
@@ -287,11 +289,17 @@ impl PlatformSettings {
             {
                 return Err(Error::string("微信回调需要独立的大写秘密引用"));
             }
-            if capabilities
-                .profile_privacy
-                .as_ref()
-                .is_some_and(|notice| !notice.is_valid(capabilities.phone_verification.is_some()))
+            if capabilities.profile_avatar
+                && (capabilities.media_review.is_none() || capabilities.profile_privacy.is_none())
             {
+                return Err(Error::string("头像需要同应用图片审核和隐私声明"));
+            }
+            if capabilities.profile_privacy.as_ref().is_some_and(|notice| {
+                !notice.is_valid(
+                    capabilities.phone_verification.is_some(),
+                    capabilities.profile_avatar,
+                )
+            }) {
                 return Err(Error::string("小程序资料隐私声明无效"));
             }
             if let Some(phone) = &capabilities.phone_verification

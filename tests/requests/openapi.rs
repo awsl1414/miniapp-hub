@@ -265,10 +265,28 @@ fn documents_profile_privacy_scope_and_erasure() {
         schemas["PersonalData"]["required"],
         json!(["profile", "consents"])
     );
+    let fields = schemas["Profile"]["properties"].as_object().unwrap();
+    assert_eq!(fields.len(), 3);
+    assert_eq!(fields["avatar"]["$ref"], "#/components/schemas/Avatar");
     assert_eq!(
-        schemas["Profile"]["properties"].as_object().unwrap().len(),
-        2
+        schemas["Profile"]["required"],
+        json!(["revision", "nickname"])
     );
+    let avatar = &paths[path("me/profile/avatar")];
+    let read = &avatar["get"];
+    assert_eq!(read["security"], json!([{"sessionBearer": []}]));
+    assert!(
+        read["responses"]["200"]["content"]
+            .get("image/jpeg")
+            .is_some()
+    );
+    assert!(
+        read["responses"]["200"]["content"]
+            .get("image/png")
+            .is_some()
+    );
+    assert!(read["responses"].get("416").is_some());
+    assert!(avatar["head"]["responses"]["405"].get("content").is_none());
     assert_eq!(schemas["VerifyPhone"]["additionalProperties"], false);
     assert_eq!(schemas["VerifyPhone"]["required"], json!(["code"]));
     assert_eq!(

@@ -118,6 +118,10 @@ struct SealWork {
 }
 
 const SLOT_WHERE: &str = "id=$1 AND app_id=$2 AND user_id=$3 AND purpose=$4";
+// 显式列避免迁移新增列后旧连接的 PostgreSQL 预备语句改变结果类型。
+const SLOT_FIELDS: &str =
+    "released, session_id, expires_at, max_bytes, lease, lease_until, staged, pending, sealed,
+    COALESCE((to_jsonb(f)->>'profile_avatar_managed')::boolean,false) AS profile_avatar_managed";
 
 impl PrivateFiles {
     pub(crate) fn new(db: DatabaseConnection, io: PrivateLocalObjects) -> Self {
@@ -136,29 +140,43 @@ impl PrivateFiles {
         upload: Upload,
         max_bytes: i32,
         grant_digest: [u8; 32],
-    ) -> Result<(), FileError> {
+    ) -> Result<i64, FileError> {
+        let txn = self.db.begin().await?;
+        lock_live_session(&txn, upload).await?;
+        let expires = self
+            .reserve_in(&txn, upload, max_bytes, grant_digest)
+            .await?;
+        txn.commit().await?;
+        Ok(expires)
+    }
+
+    pub(crate) async fn reserve_in(
+        &self,
+        txn: &DatabaseTransaction,
+        upload: Upload,
+        max_bytes: i32,
+        grant_digest: [u8; 32],
+    ) -> Result<i64, FileError> {
         if !(1..=images::MAX_INPUT_BYTES as i32).contains(&max_bytes) || upload.session_id <= 0 {
             return Err(FileError::InvalidLimit);
         }
-        let txn = self.db.begin().await?;
-        lock_live_session(&txn, upload).await?;
         row(
-            &txn,
+            txn,
             "SELECT id FROM miniapp_identities WHERE app_id=$1 AND id=$2 FOR KEY SHARE",
             vec![upload.slot.app.as_uuid().into(), upload.slot.subject.into()],
         )
         .await?
         .ok_or(FileError::Missing)?;
-        let now = self.time(&txn, Some(upload)).await?;
+        let expires = self.time(txn, Some(upload)).await?.saturating_add(SLOT_MS);
         let mut args = upload.slot.args();
         args.extend([
             upload.session_id.into(),
             max_bytes.into(),
-            now.saturating_add(SLOT_MS).into(),
+            expires.into(),
             grant_digest.to_vec().into(),
         ]);
-        change(&txn, "INSERT INTO miniapp_private_files(id,app_id,user_id,purpose,session_id,max_bytes,expires_at,grant_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", args).await?;
-        Ok(txn.commit().await?)
+        change(txn, "INSERT INTO miniapp_private_files(id,app_id,user_id,purpose,session_id,max_bytes,expires_at,grant_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", args).await?;
+        Ok(expires)
     }
 
     pub(super) async fn authorize_form(
@@ -187,7 +205,8 @@ impl PrivateFiles {
         };
         lock_live_session(&txn, upload).await?;
         // 候选查询不锁槽位；取得会话锁后必须重新校验凭据和槽位归属。
-        let found = row(&txn, "SELECT * FROM miniapp_private_files WHERE id=$1 AND app_id=$2 AND grant_digest=$3 AND user_id=$4 AND purpose=$5 FOR SHARE", args.into_iter().chain([upload.slot.subject.into(), (purpose as i16).into()]).collect()).await?.ok_or(FileError::Missing)?;
+        let found = row(&txn, &format!("SELECT {SLOT_FIELDS} FROM miniapp_private_files f WHERE id=$1 AND app_id=$2 AND grant_digest=$3 AND user_id=$4 AND purpose=$5 FOR SHARE"), args.into_iter().chain([upload.slot.subject.into(), (purpose as i16).into()]).collect()).await?.ok_or(FileError::Missing)?;
+        validate_managed(&txn, &found, upload.slot).await?;
         validate_upload(&found, upload, self.time(&txn, Some(upload)).await?)?;
         let limit = limit(&found)?;
         txn.commit().await?;
@@ -219,6 +238,7 @@ impl PrivateFiles {
         let txn = self.db.begin().await?;
         lock_live_session(&txn, upload).await?;
         let slot = lock_slot(&txn, upload.slot).await?;
+        validate_managed(&txn, &slot, upload.slot).await?;
         let now = self.time(&txn, Some(upload)).await?;
         validate_upload(&slot, upload, now)?;
         if get::<Option<i64>>(&slot, "lease_until")?.is_some_and(|until| until > now) {
@@ -269,6 +289,7 @@ impl PrivateFiles {
         let id = record.key().generation();
         let prior = get::<Option<Uuid>>(&slot, "staged")?;
         lock_generations(&txn, upload.slot, id, prior).await?;
+        validate_managed(&txn, &slot, upload.slot).await?;
         let now = self.time(&txn, Some(upload)).await?;
         validate_upload(&slot, upload, now)?;
         if record.key() != ObjectKey::from_record(upload.slot.scope(), id, ObjectKind::Staging)
@@ -298,7 +319,17 @@ impl PrivateFiles {
         Ok(id)
     }
 
+    #[cfg(test)]
     pub(crate) async fn seal(&self, upload: Upload, staged: Uuid) -> Result<Uuid, FileError> {
+        self.seal_as(upload, staged, None).await
+    }
+
+    pub(super) async fn seal_as(
+        &self,
+        upload: Upload,
+        staged: Uuid,
+        expected: Option<images::InputFormat>,
+    ) -> Result<Uuid, FileError> {
         let permit = Arc::clone(&self.decodes)
             .try_acquire_owned()
             .map_err(|_| DB)?;
@@ -312,6 +343,9 @@ impl PrivateFiles {
             tokio::task::spawn_blocking(move || {
                 // 等待超时不能取消阻塞解码，实际执行结束前不得返还并发额度。
                 let _permit = permit;
+                if expected.is_some_and(|format| !format.matches(&snapshot)) {
+                    return Err(SanitizeError::UnsupportedFormat);
+                }
                 images::sanitize(&snapshot)
             }),
         )
@@ -345,6 +379,7 @@ impl PrivateFiles {
         lock_live_session(&txn, upload).await?;
         let slot = lock_slot(&txn, upload.slot).await?;
         lock_generations(&txn, upload.slot, staged, None).await?;
+        validate_managed(&txn, &slot, upload.slot).await?;
         let now = self.time(&txn, Some(upload)).await?;
         validate_upload(&slot, upload, now)?;
         if get::<Option<Uuid>>(&slot, "staged")? != Some(staged) {
@@ -391,6 +426,7 @@ impl PrivateFiles {
         let slot = lock_slot(&txn, upload.slot).await?;
         let id = full.record.key().generation();
         lock_generations(&txn, upload.slot, id, Some(staged)).await?;
+        validate_managed(&txn, &slot, upload.slot).await?;
         let now = self.time(&txn, Some(upload)).await?;
         validate_upload(&slot, upload, now)?;
         if get::<Option<Uuid>>(&slot, "lease")? != Some(id)
@@ -421,7 +457,12 @@ impl PrivateFiles {
         let txn = self.db.begin().await?;
         lock_live_session(&txn, upload).await?;
         let slot = lock_slot(&txn, upload.slot).await?;
+        validate_managed(&txn, &slot, upload.slot).await?;
         let now = self.time(&txn, Some(upload)).await?;
+        if get::<bool>(&slot, "released")? || get::<i64>(&slot, "session_id")? != upload.session_id
+        {
+            return Err(FileError::Missing);
+        }
         let completion = if let Some(id) = get::<Option<Uuid>>(&slot, "sealed")? {
             row(&txn, "SELECT id FROM miniapp_private_file_generations WHERE id=$1
                 AND unbound_until IS NOT NULL AND NOT reap_started
@@ -484,11 +525,23 @@ async fn lock_slot(
 ) -> Result<QueryResult, FileError> {
     row(
         db,
-        &format!("SELECT * FROM miniapp_private_files WHERE {SLOT_WHERE} FOR UPDATE"),
+        &format!("SELECT {SLOT_FIELDS} FROM miniapp_private_files f WHERE {SLOT_WHERE} FOR UPDATE"),
         slot.args(),
     )
     .await?
     .ok_or(FileError::Missing)
+}
+
+async fn validate_managed(
+    txn: &DatabaseTransaction,
+    found: &QueryResult,
+    slot: Slot,
+) -> Result<(), FileError> {
+    if get::<bool>(found, "profile_avatar_managed")? {
+        row(txn,"SELECT 1 FROM miniapp_profile_avatar_live_uploads WHERE id=$1 AND app_id=$2 AND user_id=$3",
+            vec![slot.id.into(),slot.app.as_uuid().into(),slot.subject.into()]).await?.ok_or(FileError::Missing)?;
+    }
+    Ok(())
 }
 fn validate_upload(row: &QueryResult, upload: Upload, now: i64) -> Result<(), FileError> {
     if get::<bool>(row, "released")?

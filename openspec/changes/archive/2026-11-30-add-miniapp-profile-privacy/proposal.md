@@ -2,11 +2,11 @@
 
 ## Why
 
-在 [P1 本人资料与行权](../../specs/miniapp-profile-privacy/spec.md) 上按需增加经审核头像和单用途手机号，不扩展为账户注销、公开资料或社区昵称。
+在 [P1 本人资料与行权](../../../specs/miniapp-profile-privacy/spec.md) 上按需增加经审核头像和单用途手机号，不扩展为账户注销、公开资料或社区昵称。
 
 ## What Changes
 
-- R9b 与 P3 已同步至[本人资料与隐私](../../specs/miniapp-profile-privacy/spec.md)及[本人手机号](../../specs/miniapp-phone-verification/spec.md)，本变更保留 P2 计划。
+- R9b、P3 和 P2 的已交付契约见[本人资料与隐私](../../../specs/miniapp-profile-privacy/spec.md)及[本人手机号](../../../specs/miniapp-phone-verification/spec.md)。
 - P2 后补实际头像及候选状态，复用私有文件和媒体审核。
 
 ## Capabilities

@@ -16,3 +16,5 @@ pub mod notifications_smoke;
 pub mod sweep_media_reviews;
 
 pub mod precision_speed_health;
+
+pub mod reconcile_profile_avatars;

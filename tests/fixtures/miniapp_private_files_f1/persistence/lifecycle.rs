@@ -137,7 +137,7 @@ async fn postgres_clock_rechecks_session_after_slot_wait() {
         lock_slot(&blocker, f.upload.slot).await.unwrap();
         let claim = files.claim_stage(f.upload, JPEG.len(), None);
         let order = async {
-            lock_order::wait_for_blocker(&control, &blocker, "SELECT * FROM miniapp_private_files").await;
+            lock_order::wait_for_blocker(&control, &blocker, "SELECT released, session_id, expires_at").await;
             blocker.execute_unprepared("SELECT pg_sleep(GREATEST(0,extract(epoch FROM (max(expires_at)-clock_timestamp())))) FROM miniapp_sessions").await.unwrap();
             blocker.rollback().await.unwrap();
         };

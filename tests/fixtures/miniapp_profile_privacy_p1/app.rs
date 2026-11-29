@@ -28,6 +28,8 @@ impl SecretReader for Wechat {
     fn read(&self, name: &str) -> std::result::Result<String, SecretReadError> {
         match name {
             "PROFILE_FIXTURE" => Ok("synthetic".into()),
+            "P2_BRUNO_CALLBACK" => Ok("SyntheticBrunoP2Callback".into()),
+            "P2_BRUNO_AES" => Ok(base64::engine::general_purpose::STANDARD_NO_PAD.encode([83; 32])),
             "P3_BRUNO_CLAIM" => Ok(URL_SAFE_NO_PAD.encode([81; 32])),
             "P3_BRUNO_ENCRYPTION" => Ok(URL_SAFE_NO_PAD.encode([82; 32])),
             _ => Err(SecretReadError),
@@ -46,6 +48,7 @@ impl CodeSessionExchange for Wechat {
             ("fixture-a", "alpha") | ("fixture-b", "gamma") | ("fixture-phone", "phone-login") => {
                 "shared-synthetic-openid"
             }
+            ("fixture-avatar", "avatar-login") => "shared-synthetic-openid",
             ("fixture-a", "beta") => "other-synthetic-openid",
             ("fixture-off", "unconfigured") => "unconfigured-synthetic-openid",
             _ => return Err(ExchangeError::InvalidCode),
@@ -81,6 +84,18 @@ impl Isolation {
         reviewer: Option<Arc<dyn TextSafety>>,
         phone: Option<std::net::SocketAddr>,
     ) -> Result<BootResult> {
+        self.start_with_storage(version, description, reviewer, phone, None)
+            .await
+    }
+
+    pub async fn start_with_storage(
+        &self,
+        version: &str,
+        description: &str,
+        reviewer: Option<Arc<dyn TextSafety>>,
+        phone: Option<std::net::SocketAddr>,
+        avatar_root: Option<&std::path::Path>,
+    ) -> Result<BootResult> {
         let environment = Environment::Test;
         let mut config = App::load_config(&environment).await?;
         config.database.enable_logging = false;
@@ -100,7 +115,7 @@ impl Isolation {
             app
         }).collect::<Vec<Value>>();
         if phone.is_some() {
-            let mut phone_notice = notice;
+            let mut phone_notice = notice.clone();
             phone_notice["purposes"]
                 .as_array_mut()
                 .unwrap()
@@ -113,7 +128,29 @@ impl Isolation {
                 }}
             }));
         }
-        config.settings = Some(json!({"platform": {"apps": apps}}));
+        if let Some(root) = avatar_root {
+            config.storage =
+                loco_rs::config::StorageConfig::Local(loco_rs::config::LocalStorageConfig {
+                    path: Some(
+                        root.to_str()
+                            .ok_or_else(|| Error::string("无效头像夹具目录"))?
+                            .into(),
+                    ),
+                });
+            let mut notice = notice;
+            notice["purposes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"avatar","description":"合成头像","dataTypes":["avatar"]}));
+            apps.push(json!({"key":"avatar","id":sea_orm::prelude::Uuid::from_u128(5),"enabled":true,
+                "wechat":{"app_id":"fixture-avatar","secret_env":"PROFILE_FIXTURE","stable_token":true,
+                    "callback":{"token_env":"P2_BRUNO_CALLBACK","encoding_aes_key_env":"P2_BRUNO_AES"}},
+                "capabilities":{"profile_privacy":notice,"profile_avatar":true,"media_review":{"origin":"https://avatar.example.invalid"}}
+            }));
+        }
+        config.settings = Some(
+            json!({"platform": {"apps": apps, "private_files": {"enabled": avatar_root.is_some()}}}),
+        );
         let ctx = crate::common::db::context::<App>(config, self.db.clone())
             .await
             .map_err(|_| Error::string("无法初始化 P1 上下文"))?;

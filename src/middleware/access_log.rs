@@ -28,6 +28,7 @@ use crate::{
         profile_privacy::{
             CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PHONE_PATH, PROFILE_PATH, PURPOSE_PATH,
             VERIFY_PHONE_PATH,
+            avatar_http::{AVATAR_PATH, COMPLETE_PATH, RESERVE_PATH},
         },
     },
     controllers::webhooks::wechat_media_read::{PATH as MEDIA_PATH, is_media_path},
@@ -73,7 +74,12 @@ impl MiddlewareLayer for CandidateRequestId {
                     .is_some_and(|path| {
                         matches!(
                             path.as_str(),
-                            CANDIDATES_PATH | VERIFY_PHONE_PATH | PHONE_PATH
+                            CANDIDATES_PATH
+                                | VERIFY_PHONE_PATH
+                                | PHONE_PATH
+                                | AVATAR_PATH
+                                | COMPLETE_PATH
+                                | RESERVE_PATH
                         )
                     })
                     || is_media_path(request.uri().path())
@@ -101,8 +107,11 @@ async fn log_request(request: Request, next: Next) -> Response {
     let candidates = route == CANDIDATES_PATH;
     let phone = matches!(route, PHONE_PATH | VERIFY_PHONE_PATH);
     let normalize_error = candidates || ((path == "/api" || path.starts_with("/api/")) && !head);
+    let avatar = matches!(route, AVATAR_PATH | COMPLETE_PATH | RESERVE_PATH);
+    let avatar_image = route == AVATAR_PATH;
     let no_store = candidates
         || phone
+        || avatar
         || super::private_file_limits::is_upload(&request)
         || matches!(
             (request.method(), route),
@@ -149,7 +158,7 @@ async fn log_request(request: Request, next: Next) -> Response {
                 }
                 *response.body_mut() = Body::empty();
             }
-        } else if no_store {
+        } else if no_store && !(avatar_image && response.status() == StatusCode::OK) {
             response.headers_mut().insert(
                 axum::http::header::CACHE_CONTROL,
                 axum::http::HeaderValue::from_static("no-store"),

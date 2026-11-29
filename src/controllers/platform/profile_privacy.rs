@@ -41,6 +41,7 @@ pub(crate) const VERIFY_PHONE_PATH: &str = "/api/v1/apps/{app}/me/phone-verifica
 pub(crate) const PHONE_PATH: &str = "/api/v1/apps/{app}/me/phone";
 const MAX_PHONE_BODY: usize = 4096;
 
+pub(crate) mod avatar_http;
 #[cfg(test)]
 mod phone_http_tests;
 
@@ -53,6 +54,20 @@ pub fn routes() -> Routes {
         .add(DATA_PATH, get(copy).delete(erase))
         .add(VERIFY_PHONE_PATH, axum::routing::post(verify_phone))
         .add(PHONE_PATH, delete(unlink_phone))
+        .add(
+            avatar_http::RESERVE_PATH,
+            axum::routing::post(avatar_http::reserve),
+        )
+        .add(
+            avatar_http::COMPLETE_PATH,
+            axum::routing::post(avatar_http::complete),
+        )
+        .add(
+            avatar_http::AVATAR_PATH,
+            axum::routing::on(axum::routing::MethodFilter::GET, avatar_http::read)
+                .head(avatar_http::head)
+                .delete(avatar_http::delete),
+        )
 }
 
 fn resolve(ctx: &AppContext, key: &str) -> Result<(Arc<Sessions>, Arc<Privacy>)> {
@@ -72,7 +87,7 @@ async fn authenticate(
     Ok(app.authenticate(&ctx.db, token).await?)
 }
 
-struct HttpError(StatusCode, Option<(&'static str, &'static str)>);
+pub(crate) struct HttpError(StatusCode, Option<(&'static str, &'static str)>);
 
 type Http<T> = std::result::Result<T, HttpError>;
 
@@ -228,7 +243,7 @@ async fn grant(
 }
 
 #[utoipa::path(delete, path = "/api/v1/apps/{app}/me/privacy-consents/{purpose}", tag = "platform",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("purpose" = String, Path, description = "已配置用途 nickname 或 phone")),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("purpose" = String, Path, description = "已配置用途 nickname、phone 或 avatar")),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "对应处理用途未获授权")))]
 async fn withdraw(

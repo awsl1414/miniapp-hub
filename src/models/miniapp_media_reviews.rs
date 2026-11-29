@@ -35,6 +35,12 @@ const SCOPE: &str = "app_id = $1 AND attempt_id = $2 AND subject_id = $3
 const EVIDENCE_JOIN: &str = "JOIN miniapp_private_files f ON f.id = a.slot_id
     JOIN miniapp_private_file_generations g ON g.slot_id = f.id AND g.id = a.image_generation
       AND (g.app_id,g.user_id,g.purpose) = (a.app_id,a.subject_id,a.purpose)";
+const AVATAR_ACCESS: &str = "(NOT f.profile_avatar_managed OR EXISTS (
+    SELECT 1 FROM miniapp_profile_avatar_live_uploads av
+    WHERE (av.id,av.app_id,av.user_id,av.session_id) = (f.id,f.app_id,f.user_id,f.session_id)
+    AND EXISTS (SELECT 1 FROM miniapp_sessions s WHERE (s.id,s.app_id,s.user_id)=(av.session_id,av.app_id,av.user_id)
+      AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp())
+))";
 const EVIDENCE_MATCH: &str = "g.object_a = a.image_digest AND g.length_a = a.image_bytes
     AND g.format_a = CASE a.image_format WHEN 'jpeg' THEN 1 WHEN 'png' THEN 2 END";
 
@@ -96,7 +102,7 @@ pub(crate) async fn claim(
              phase = CASE WHEN EXISTS (
                 SELECT 1 FROM miniapp_media_review_attempts a {EVIDENCE_JOIN}
                 JOIN miniapp_sessions s ON (s.id,s.app_id,s.user_id) = (a.session_id,a.app_id,a.subject_id)
-                WHERE a.app_id = $1 AND a.attempt_id = $2 AND {UNBOUND_FULL} AND {EVIDENCE_MATCH}
+                WHERE a.app_id = $1 AND a.attempt_id = $2 AND {UNBOUND_FULL} AND {EVIDENCE_MATCH} AND {AVATAR_ACCESS}
                 AND g.unbound_until > {CLOCK_MS} + 2000
                 AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
              ) THEN 'sending' ELSE 'not_sent' END,
@@ -120,7 +126,7 @@ pub(crate) async fn find_fetch(
 ) -> Result<Option<ReviewImage>, StateError> {
     let row = db.query_one_raw(sql(&format!(
         "SELECT a.* FROM miniapp_media_review_attempts a {EVIDENCE_JOIN}
-         WHERE a.ticket_digest = $1 AND {UNBOUND_FULL} AND {EVIDENCE_MATCH}
+         WHERE a.ticket_digest = $1 AND {UNBOUND_FULL} AND {EVIDENCE_MATCH} AND {AVATAR_ACCESS}
          AND g.unbound_until > {CLOCK_MS}
          AND a.phase IN ('sending','accepted','unknown') AND a.revoked_at IS NULL AND a.conflict_at IS NULL
          AND a.verdict IS NULL AND LEAST(a.ticket_until,a.deadline_at) > clock_timestamp()"),
@@ -202,7 +208,7 @@ pub(crate) async fn open_id(
          JOIN miniapp_identities i ON (i.app_id,i.id)=(a.app_id,a.subject_id)
          WHERE a.app_id=$1 AND a.attempt_id=$2 AND a.phase='sending' AND a.revoked_at IS NULL
          AND a.deadline_at > clock_timestamp() AND a.ticket_until > clock_timestamp()
-         AND {UNBOUND_FULL} AND {EVIDENCE_MATCH} AND g.unbound_until > {CLOCK_MS}
+         AND {UNBOUND_FULL} AND {EVIDENCE_MATCH} AND {AVATAR_ACCESS} AND g.unbound_until > {CLOCK_MS}
          AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()"
             ),
             [b.app.as_uuid().into(), b.attempt.into()],
@@ -224,6 +230,50 @@ pub(crate) async fn revoke(txn: &DatabaseTransaction, b: ImageBinding) -> Result
         scope(b),
     )
     .await
+}
+
+pub(crate) enum AvatarDecision {
+    Pass,
+    Pending,
+    Unknown,
+    Rejected,
+    Unavailable,
+}
+
+pub(crate) async fn avatar_decision(
+    txn: &DatabaseTransaction,
+    b: ImageBinding,
+) -> Result<AvatarDecision, StateError> {
+    let row = txn.query_one_raw(sql(&format!("SELECT phase, verdict, revoked_at IS NOT NULL OR conflict_at IS NOT NULL AS invalid,
+        COALESCE(deadline_at <= clock_timestamp(),false) AS expired
+        FROM miniapp_media_review_attempts WHERE {SCOPE} FOR UPDATE"), scope(b))).await.map_err(|_| StateError::Storage)?;
+    let Some(row) = row else {
+        return Ok(AvatarDecision::Unavailable);
+    };
+    let phase: String = row.try_get("", "phase").map_err(|_| StateError::Storage)?;
+    let verdict: Option<String> = row
+        .try_get("", "verdict")
+        .map_err(|_| StateError::Storage)?;
+    let invalid: bool = row
+        .try_get("", "invalid")
+        .map_err(|_| StateError::Storage)?;
+    let expired: bool = row
+        .try_get("", "expired")
+        .map_err(|_| StateError::Storage)?;
+    Ok(
+        match (invalid, expired, phase.as_str(), verdict.as_deref()) {
+            (true, _, _, _) => AvatarDecision::Unavailable,
+            (_, _, "rejected", _) | (_, _, "accepted", Some("risky" | "review")) => {
+                AvatarDecision::Rejected
+            }
+            (_, _, "unknown", _) | (_, true, "sending", _) => AvatarDecision::Unknown,
+            (_, true, _, _) | (_, _, "not_sent", _) | (_, _, "accepted", Some("unclear")) => {
+                AvatarDecision::Unavailable
+            }
+            (_, _, "accepted", Some("pass")) => AvatarDecision::Pass,
+            _ => AvatarDecision::Pending,
+        },
+    )
 }
 
 pub(crate) async fn confirm_publish(

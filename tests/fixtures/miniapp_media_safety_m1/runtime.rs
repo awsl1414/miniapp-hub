@@ -41,6 +41,9 @@ use crate::{
 #[path = "../../common/db.rs"]
 mod db_guard;
 
+#[path = "avatar.rs"]
+mod avatar_cases;
+
 const HOST: &str = "media-fixture.example.invalid";
 const JPEG: &[u8] = include_bytes!("../miniapp_private_files_f1/images/progressive.jpg");
 const RAW_TOKEN: &str = "fixture-media-session-not-a-ticket";
@@ -57,6 +60,12 @@ impl SecretReader for Wechat {
             "M1_KEY_A" => Ok(STANDARD.encode([1; 32]).trim_end_matches('=').into()),
             "M1_TOKEN_B" => Ok("SyntheticM1SigningToken2".into()),
             "M1_KEY_B" => Ok(STANDARD.encode([2; 32]).trim_end_matches('=').into()),
+            "P2_PHONE_CLAIM" => {
+                Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([51; 32]))
+            }
+            "P2_PHONE_KEYS" => {
+                Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([52; 32]))
+            }
             _ => Err(SecretReadError),
         }
     }
@@ -79,6 +88,7 @@ async fn boot(
     stable: SocketAddr,
     upstream: SocketAddr,
     origin: Option<&str>,
+    avatar_notice: Option<&str>,
 ) -> BootResult {
     let mut cfg = App::load_config(&Environment::Test).await.unwrap();
     cfg.storage = StorageConfig::Local(LocalStorageConfig {
@@ -97,6 +107,20 @@ async fn boot(
             value["wechat"]["callback"] = json!({"token_env":format!("M1_TOKEN_{suffix}"),"encoding_aes_key_env":format!("M1_KEY_{suffix}")});
             value["capabilities"] = json!({"media_review":{"origin":origin}});
         }
+        if let Some(version) = avatar_notice {
+            value["capabilities"]["profile_avatar"] = json!(true);
+            value["capabilities"]["profile_privacy"] = json!({"version":version,"purposes":[
+                {"id":"nickname","description":"合成昵称","dataTypes":["nickname"]},
+                {"id":"avatar","description":"合成头像","dataTypes":["avatar"]}
+            ]});
+            if n == 1 {
+                value["capabilities"]["profile_privacy"]["purposes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"id":"phone","description":"合成手机号","dataTypes":["phone"]}));
+                value["capabilities"]["phone_verification"] = json!({"claim_key_env":"P2_PHONE_CLAIM", "current_key_version":1,"encryption_keys":[{"version":1,"key_env":"P2_PHONE_KEYS"}]});
+            }
+        }
         value
     };
     cfg.settings = Some(
@@ -109,6 +133,9 @@ async fn boot(
         exchange: Arc::new(Wechat),
         unix_millis: Arc::new(|| 0),
     });
+    if avatar_notice.is_some() {
+        deps = deps.with_loopback_phone(upstream).unwrap();
+    }
     deps.stable_token_addr = Some(stable);
     deps.media_review_addr = Some(upstream);
     deps.stage(&ctx).unwrap();
@@ -362,7 +389,7 @@ async fn synthetic_wechat_fetches_real_f1_and_callback_is_durable() {
         let base = format!("http://{}",listener.local_addr()?);
         let tls = tempfile::tempdir()?;
         let mut gateway = Gateway::start(tls.path(), listener.local_addr()?.port());
-        let booted = boot(scope.db(),root.path(),stable.addr(),upstream.addr(),Some(&gateway.origin)).await;
+        let booted = boot(scope.db(),root.path(),stable.addr(),upstream.addr(),Some(&gateway.origin),None).await;
         let media = MediaReviews::get(&booted.app_context).unwrap();
         let router = booted.router.unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -441,6 +468,7 @@ async fn final_read_window_rechecks_revocation_without_holding_database_locks() 
             stable.addr(),
             upstream.addr(),
             Some("https://media-fixture.example.invalid"),
+            None,
         )
         .await;
         let media = MediaReviews::get(&booted.app_context).unwrap();
@@ -519,6 +547,7 @@ async fn final_read_window_rechecks_revocation_without_holding_database_locks() 
             root.path(),
             stable.addr(),
             upstream.addr(),
+            None,
             None,
         )
         .await;

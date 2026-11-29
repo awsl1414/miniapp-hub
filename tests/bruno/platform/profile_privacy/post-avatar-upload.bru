@@ -1,0 +1,27 @@
+meta {
+  name: post-avatar-upload
+  type: http
+  seq: 53
+}
+
+post {
+  url: {{baseUrl}}{{avatarUploadPath}}
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  uploadGrant: {{avatarUploadGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.equal("");
+  });
+}

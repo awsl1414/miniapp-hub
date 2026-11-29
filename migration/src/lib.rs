@@ -27,6 +27,7 @@ mod m20261129_170706_miniapp_media_reviews;
 mod m20261129_174538_precision_speed_probe_budgets;
 mod m20261129_180001_miniapp_phone_claims;
 mod m20261129_180002_miniapp_phone_bindings;
+mod m20261129_184009_miniapp_profile_avatars;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -55,6 +56,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261129_174538_precision_speed_probe_budgets::Migration),
             Box::new(m20261129_180001_miniapp_phone_claims::Migration),
             Box::new(m20261129_180002_miniapp_phone_bindings::Migration),
+            Box::new(m20261129_184009_miniapp_profile_avatars::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

@@ -6,7 +6,9 @@ use serde::Deserialize;
 use crate::{
     dtos::profile_privacy::{Consent, Consents, PersonalData},
     models::{
-        miniapp_privacy::{NICKNAME, PHONE, PrivacyError, PrivacyNotice, Purpose, Result, Subject},
+        miniapp_privacy::{
+            AVATAR, NICKNAME, PHONE, PrivacyError, PrivacyNotice, Purpose, Result, Subject,
+        },
         miniapp_profile::Profile,
     },
     platform::{
@@ -22,12 +24,12 @@ pub(crate) struct PrivacySettings {
 }
 
 impl PrivacySettings {
-    pub fn is_valid(&self, phone: bool) -> bool {
+    pub fn is_valid(&self, phone: bool, avatar: bool) -> bool {
         let bounded = |text: &str, max: usize| {
             !text.trim().is_empty() && text.len() <= max && !text.contains('\0')
         };
         valid_version(&self.version)
-            && self.purposes.len() == 1 + usize::from(phone)
+            && self.purposes.len() == 1 + usize::from(phone) + usize::from(avatar)
             && self
                 .purposes
                 .iter()
@@ -40,6 +42,12 @@ impl PrivacySettings {
                 .filter(|Object(p)| p.id == PHONE)
                 .count()
                 == usize::from(phone)
+            && self
+                .purposes
+                .iter()
+                .filter(|Object(p)| p.id == AVATAR)
+                .count()
+                == usize::from(avatar)
             && self.purposes.iter().all(|Object(p)| {
                 bounded(&p.description, 1024)
                     && (1..=8).contains(&p.data_types.len())
@@ -47,10 +55,11 @@ impl PrivacySettings {
             })
     }
 
-    pub fn into_publication(self, app: AppId) -> Publication {
+    pub fn into_publication(self, app: AppId, avatar: bool) -> Publication {
         Publication {
             app,
             version: self.version,
+            avatar,
             purposes: self
                 .purposes
                 .into_iter()
@@ -62,6 +71,7 @@ impl PrivacySettings {
 
 pub(crate) struct Publication {
     pub app: AppId,
+    pub avatar: bool,
     version: String,
     purposes: Vec<Purpose>,
 }
@@ -72,14 +82,14 @@ impl Publication {
     }
 }
 
-pub(crate) struct Privacy(HashMap<AppId, String>);
+pub(crate) struct Privacy(HashMap<AppId, (String, bool)>);
 
 impl Privacy {
     pub fn prepare(publications: &[Publication]) -> Self {
         Self(
             publications
                 .iter()
-                .map(|p| (p.app, p.version.clone()))
+                .map(|p| (p.app, (p.version.clone(), p.avatar)))
                 .collect(),
         )
     }
@@ -91,6 +101,10 @@ impl Privacy {
             .ok_or(PrivacyError::NotFound)
     }
 
+    pub fn permits_avatar(&self, app: AppId) -> bool {
+        self.0.get(&app).is_some_and(|(_, avatar)| *avatar)
+    }
+
     pub async fn notice(
         &self,
         db: &impl sea_orm::ConnectionTrait,
@@ -98,7 +112,11 @@ impl Privacy {
     ) -> Result<PrivacyNotice> {
         PrivacyNotice::current(db, app)
             .await?
-            .filter(|notice| self.0.get(&app) == Some(&notice.version))
+            .filter(|notice| {
+                self.0
+                    .get(&app)
+                    .is_some_and(|(version, _)| *version == notice.version)
+            })
             .ok_or(PrivacyError::NotFound)
     }
 
@@ -128,22 +146,31 @@ impl Privacy {
             return Err(PrivacyError::NotFound);
         }
         if version.is_some_and(|version| {
-            version != notice.version || self.0.get(&actor.app_id()) != Some(&notice.version)
+            version != notice.version
+                || !self
+                    .0
+                    .get(&actor.app_id())
+                    .is_some_and(|(version, _)| *version == notice.version)
         }) {
             return Err(PrivacyError::Conflict);
         }
         subject
             .set_consent(&notice.version, purpose, version.is_some())
             .await?;
-        if purpose == PHONE && version.is_none() {
-            super::phone::invalidate_in_transaction(&subject).await?;
+        if version.is_none() {
+            match purpose {
+                PHONE => super::phone::invalidate_in_transaction(&subject).await?,
+                AVATAR => super::avatar::clear_in(&subject).await?,
+                _ => (),
+            }
         }
         subject.commit().await
     }
 
     pub async fn copy(&self, ctx: &AppContext, actor: &Authenticated) -> Result<PersonalData> {
         let subject = Subject::for_read(&ctx.db, actor).await?;
-        let profile = Profile::read(&subject).await?;
+        let mut profile = Profile::read(&subject).await?;
+        super::avatar::project(ctx, actor.app_id(), &subject, &mut profile, true).await?;
         let notice = PrivacyNotice::current(&subject.db, actor.app_id())
             .await?
             .ok_or(PrivacyError::NotFound)?;
@@ -164,6 +191,7 @@ impl Privacy {
     pub async fn erase(ctx: &AppContext, actor: &Authenticated) -> Result<()> {
         let subject = Subject::for_write(&ctx.db, actor).await?;
         super::phone::invalidate_in_transaction(&subject).await?;
+        super::avatar::clear_in(&subject).await?;
         subject.erase().await?;
         subject.commit().await
     }

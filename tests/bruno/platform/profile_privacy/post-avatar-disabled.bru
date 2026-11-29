@@ -1,0 +1,30 @@
+meta {
+  name: post-avatar-disabled
+  type: http
+  seq: 47
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/phone/me/profile/avatar-uploads
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+body:json {
+  {"sizeBytes":738,"mime":"image/jpeg","expectedRevision":0}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody().code).to.equal("not_found");
+  });
+}

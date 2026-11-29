@@ -3,3 +3,5 @@
 pub mod purge_miniapp_sessions;
 
 pub mod precision_speed_health;
+
+pub mod reconcile_profile_avatars;

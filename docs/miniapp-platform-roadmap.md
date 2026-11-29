@@ -25,8 +25,8 @@
 
 | 活动变更 | 未接线与签收门 |
 | --- | --- |
-| [图片审核](../openspec/changes/archive/2026-11-30-add-miniapp-private-content/proposal.md) | M1 运行态及合成验收已完成；P2/社区仍须接业务授权、当版撤销和发布，真实微信、网关及 R8 签收前保持关闭。 |
-| [资料与隐私](../openspec/changes/add-miniapp-profile-privacy/proposal.md) | R9b 随 P3，在 R2/R6 后组合去占位和合法绑定后本人副本，普通资料不回完整号，不等 F1 持久盘；P2 等 P3/R3/M1 及资料锁，真实图像启用另等 R8。 |
+| [图片审核](../openspec/changes/archive/2026-11-30-add-miniapp-private-content/proposal.md) | M1 运行态及合成验收已完成；P2 已接业务授权、当版撤销和发布，社区尚未接入，真实微信、网关及 R8 签收前保持关闭。 |
+| [资料与隐私](../openspec/specs/miniapp-profile-privacy/spec.md) | P3/R9b 已去占位并提供合法本人手机号副本，普通资料不回完整号；P2 已接通 F1、M1、本人读图及回收，真实图像启用另等 R8。 |
 | [反馈与客服](../openspec/changes/add-miniapp-support/proposal.md) | K2/W1 等 R1/R4 的可信作业与出站；W2 等 W1 与 R3 净化端口，不依赖私有持久盘。K2 不因收到文本自动获得回复资格，W1/W2 不新增用户 HTTP。 |
 | [一次性订阅](../openspec/changes/add-miniapp-subscriptions/proposal.md) | S1 等 R1/R4/R6 及可信已提交事实生产者；S2 复用 R5，在 S1 受理快照上凭精确同应用 ID 关联。微信资格、模板、落地页、额度及可靠 ID 另签。 |
 | [社区](../openspec/changes/add-precision-speed-community/proposal.md) | R7 等 R1/R2/R4/R6，再接 B2；B3 等 R3/M1/R5，R8 是真启用门；B4 真实附件等权威口径。C0/C1、V0 及真机 V1、库存/身份 V2 分开，R10 只取授权脱敏证据，未签不切流。 |

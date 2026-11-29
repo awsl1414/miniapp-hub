@@ -8,6 +8,7 @@ pub(crate) mod miniapp_phone_claims;
 pub(crate) mod miniapp_privacy;
 pub(crate) mod miniapp_private_files;
 pub(crate) mod miniapp_profile;
+pub(crate) mod miniapp_profile_avatars;
 pub mod miniapp_sessions;
 mod precision_speed_admissions;
 mod precision_speed_catalogs;

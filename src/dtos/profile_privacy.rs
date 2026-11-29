@@ -1,7 +1,10 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 
-use crate::models::miniapp_profile::Profile;
+use crate::{
+    models::miniapp_profile::Profile,
+    platform::storage::{UploadForm, images::InputFormat},
+};
 
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -73,4 +76,50 @@ impl From<crate::platform::users::phone::OwnPhoneCopy> for PhoneCopy {
 pub(crate) struct VerifyPhone {
     #[schema(min_length = 1, max_length = 256, pattern = "^[!-~]{1,256}$")]
     pub code: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReserveAvatar {
+    #[schema(minimum = 1, maximum = 5242880)]
+    pub size_bytes: i32,
+    pub mime: InputFormat,
+    #[schema(minimum = 0, maximum = 9007199254740991_i64)]
+    pub expected_revision: i64,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+pub(crate) struct AvatarCompletion {
+    #[schema(minimum = 0, maximum = 9007199254740991_i64)]
+    pub revision: i64,
+    pub avatar: crate::models::miniapp_profile_avatars::Avatar,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AvatarUpload {
+    #[schema(format = "uuid")]
+    pub id: String,
+    pub upload_url: String,
+    pub form_fields: AvatarFormFields,
+    pub expires_at_ms: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AvatarFormFields {
+    pub upload_grant: String,
+}
+
+impl From<UploadForm> for AvatarUpload {
+    fn from(form: UploadForm) -> Self {
+        Self {
+            id: form.slot.id.to_string(),
+            upload_url: form.upload_url,
+            expires_at_ms: form.expires_at_ms,
+            form_fields: AvatarFormFields {
+                upload_grant: form.upload_grant,
+            },
+        }
+    }
 }

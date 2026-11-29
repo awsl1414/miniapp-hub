@@ -145,6 +145,12 @@ impl Sessions {
         self.apps.get(key)
     }
 
+    pub(crate) fn key_for_id(&self, id: AppId) -> Option<&str> {
+        self.apps
+            .iter()
+            .find_map(|(key, app)| (app.id == id).then_some(key.as_str()))
+    }
+
     pub fn resolve_id(&self, id: AppId) -> Option<&EnabledApp> {
         self.apps.values().find(|app| app.id == id)
     }

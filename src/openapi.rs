@@ -25,6 +25,7 @@ use crate::{
         profile_privacy::notice, profile_privacy::read_profile, profile_privacy::patch_profile,
         profile_privacy::consents, profile_privacy::grant, profile_privacy::withdraw,
         profile_privacy::copy, profile_privacy::erase, profile_privacy::verify_phone, profile_privacy::unlink_phone,
+        profile_privacy::avatar_http::reserve, profile_privacy::avatar_http::complete, profile_privacy::avatar_http::read, profile_privacy::avatar_http::head, profile_privacy::avatar_http::delete,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
@@ -109,6 +110,7 @@ impl Modify for ProfilePrivacyContract {
         use profile_privacy::{
             CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PHONE_PATH, PROFILE_PATH, PURPOSE_PATH,
             VERIFY_PHONE_PATH,
+            avatar_http::{AVATAR_PATH, COMPLETE_PATH, RESERVE_PATH},
         };
         for (path, item) in &mut api.paths.paths {
             if !matches!(
@@ -120,6 +122,9 @@ impl Modify for ProfilePrivacyContract {
                     | DATA_PATH
                     | PHONE_PATH
                     | VERIFY_PHONE_PATH
+                    | AVATAR_PATH
+                    | COMPLETE_PATH
+                    | RESERVE_PATH
             ) {
                 continue;
             }
@@ -149,6 +154,20 @@ impl Modify for ProfilePrivacyContract {
                     ]);
                 }
                 match (path.as_str(), method) {
+                    (RESERVE_PATH | COMPLETE_PATH, "post") => {
+                        errors.extend([("422", "invalid_input"), ("503", "service_unavailable")])
+                    }
+                    (AVATAR_PATH, "get") => errors.extend([
+                        ("416", "range_not_satisfiable"),
+                        ("422", "invalid_input"),
+                        ("503", "service_unavailable"),
+                    ]),
+                    (AVATAR_PATH | PURPOSE_PATH, "delete") => {
+                        errors.push(("503", "service_unavailable"))
+                    }
+                    (DATA_PATH, "delete") => {
+                        errors.extend([("422", "invalid_input"), ("503", "service_unavailable")])
+                    }
                     (VERIFY_PHONE_PATH, "post") => errors.extend([
                         ("422", "invalid_input / invalid_phone_code"),
                         ("503", "service_unavailable；结果可能未知，不重发专用码"),
@@ -160,9 +179,7 @@ impl Modify for ProfilePrivacyContract {
                         ("422", "invalid_input / content_rejected"),
                         ("503", "service_unavailable"),
                     ]),
-                    (CONSENTS_PATH, "post") | (DATA_PATH, "delete") => {
-                        errors.push(("422", "invalid_input"))
-                    }
+                    (CONSENTS_PATH, "post") => errors.push(("422", "invalid_input")),
                     _ => (),
                 }
                 for (status, code) in errors {
@@ -182,6 +199,37 @@ impl Modify for ProfilePrivacyContract {
                         .insert(status.into(), response.build().into());
                 }
                 response_headers(op);
+                if path == AVATAR_PATH
+                    && method == "get"
+                    && let Some(utoipa::openapi::RefOr::T(response)) =
+                        op.responses.responses.get_mut("200")
+                {
+                    response.headers.insert(
+                        "Cache-Control".into(),
+                        header("不缓存本人图片", Some("private, no-store")).into(),
+                    );
+                    response.headers.insert(
+                        "X-Content-Type-Options".into(),
+                        header("按可信媒体类型解码", Some("nosniff")).into(),
+                    );
+                    for item in response
+                        .content
+                        .values_mut()
+                        .filter_map(|value| match value {
+                            utoipa::openapi::RefOr::T(item) => Some(item),
+                            utoipa::openapi::RefOr::Ref(_) => None,
+                        })
+                    {
+                        item.schema = Some(
+                            ObjectBuilder::new()
+                                .schema_type(Type::String)
+                                .format(Some(utoipa::openapi::schema::SchemaFormat::KnownFormat(
+                                    utoipa::openapi::schema::KnownFormat::Binary,
+                                )))
+                                .into(),
+                        );
+                    }
+                }
             }
         }
     }

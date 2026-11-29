@@ -14,6 +14,9 @@ pub(crate) struct Profile {
     pub revision: i64,
     #[schema(required = true)]
     pub nickname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = super::miniapp_profile_avatars::Avatar)]
+    pub avatar: Option<super::miniapp_profile_avatars::Avatar>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -42,7 +45,11 @@ impl Profile {
             Some(row) => (row.try_get("", "revision")?, row.try_get("", "nickname")?),
             None => (0, None),
         };
-        Ok(Self { revision, nickname })
+        Ok(Self {
+            revision,
+            nickname,
+            avatar: None,
+        })
     }
 
     pub async fn check(
@@ -82,6 +89,10 @@ impl Profile {
              ON CONFLICT (app_id, user_id) DO UPDATE SET revision = EXCLUDED.revision, nickname = EXCLUDED.nickname",
             [revision.into(), nickname.clone().into()],
         )).await?;
-        Ok(Self { revision, nickname })
+        Ok(Self {
+            revision,
+            nickname,
+            avatar: None,
+        })
     }
 }

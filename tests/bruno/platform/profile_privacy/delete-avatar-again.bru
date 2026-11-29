@@ -1,0 +1,26 @@
+meta {
+  name: delete-avatar-again
+  type: http
+  seq: 59
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/avatar/me/profile/avatar
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.equal("");
+  });
+}

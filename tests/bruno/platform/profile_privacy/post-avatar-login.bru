@@ -1,0 +1,26 @@
+meta {
+  name: post-avatar-login
+  type: http
+  seq: 46
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/avatar/sessions
+  body: json
+  auth: none
+}
+
+body:json {
+  {"code":"avatar-login"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    bru.setVar("avatarToken", res.getBody().token);
+  });
+}

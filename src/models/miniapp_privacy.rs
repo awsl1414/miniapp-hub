@@ -11,6 +11,7 @@ use crate::platform::{
 
 pub(crate) const NICKNAME: &str = "nickname";
 pub(crate) const PHONE: &str = "phone";
+pub(crate) const AVATAR: &str = "avatar";
 
 #[derive(Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -153,18 +154,26 @@ impl Subject {
         actor: &Authenticated,
         phone: bool,
     ) -> Result<Self> {
+        Self::lock_ids(db, actor.app_id(), actor.user_id(), phone).await
+    }
+
+    pub(super) async fn lock_ids(
+        db: &DatabaseConnection,
+        app: AppId,
+        user: Uuid,
+        bounded: bool,
+    ) -> Result<Self> {
         let db = db
             .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
             .await?;
-        if phone {
+        if bounded {
             // 请求取消时，数据库仍须有自己的锁等待与语句上限。
             db.execute_unprepared(
                 "SET LOCAL lock_timeout = '750ms'; SET LOCAL statement_timeout = '1500ms'",
             )
             .await?;
         }
-        let app = actor.app_id().as_uuid();
-        let user = actor.user_id();
+        let app = app.as_uuid();
         // 发布声明与主体事务统一先锁应用；主体锁无需持久化空资料，也不挡身份外键的键共享锁。
         db.query_one_raw(sql(
             "SELECT id FROM miniapp_applications WHERE id = $1 FOR SHARE",

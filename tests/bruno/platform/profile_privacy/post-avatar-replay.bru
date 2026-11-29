@@ -1,0 +1,26 @@
+meta {
+  name: post-avatar-replay
+  type: http
+  seq: 55
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/avatar/me/profile/avatar-uploads/{{avatarId}}/completion
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
+}
+
+assert {
+  res.status: eq 202
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.deep.equal(bru.getVar("avatarReceipt"));
+  });
+}

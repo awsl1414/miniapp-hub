@@ -220,9 +220,9 @@ impl PlatformRuntime {
             .enabled
             .into_iter()
             .filter_map(|app| {
-                app.capabilities
-                    .profile_privacy
-                    .map(|notice| notice.into_publication(app.binding.id()))
+                app.capabilities.profile_privacy.map(|notice| {
+                    notice.into_publication(app.binding.id(), app.capabilities.profile_avatar)
+                })
             })
             .collect();
         publications.sort_by_key(|p| p.app);
@@ -271,6 +271,10 @@ async fn persist(
         let mut apps: Vec<_> = bindings.iter().map(Binding::id).collect();
         apps.sort_unstable();
         for app in apps {
+            let avatar = publications.iter().any(|p| p.app == app && p.avatar);
+            crate::models::miniapp_profile_avatars::enable_in(&txn, app, avatar)
+                .await
+                .map_err(|_| Error::string("无法核对头像能力"))?;
             phones
                 .publish(&txn, app)
                 .await

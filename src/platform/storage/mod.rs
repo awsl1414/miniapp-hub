@@ -39,6 +39,7 @@ pub struct UploadForm {
     pub upload_url: String,
     pub upload_grant: String,
     pub slot: Slot,
+    pub expires_at_ms: i64,
 }
 
 pub(crate) struct FormAdmission<'a> {
@@ -84,23 +85,59 @@ impl PrivateFiles {
             id: Uuid::new_v4(),
             purpose,
         };
-        let mut secret = [0; 32];
-        getrandom::fill(&mut secret).map_err(|_| FileError::Unavailable)?;
-        let upload_grant = URL_SAFE_NO_PAD.encode(secret);
-        self.reserve(
-            Upload {
-                slot,
-                session_id: session.row_id(),
-            },
-            max_bytes,
-            digest(upload_grant.as_bytes()),
+        let grant = Self::new_grant()?;
+        let expires = self
+            .reserve(
+                Upload {
+                    slot,
+                    session_id: session.row_id(),
+                },
+                max_bytes,
+                digest(grant.as_bytes()),
+            )
+            .await?;
+        Ok(Self::form(app_key, slot, grant, expires))
+    }
+
+    pub(crate) async fn issue_in(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        app_key: &str,
+        slot: Slot,
+        session_id: i64,
+        max_bytes: i32,
+    ) -> Result<UploadForm, FileError> {
+        let grant = Self::new_grant()?;
+        let expires = self
+            .reserve_in(
+                txn,
+                Upload { slot, session_id },
+                max_bytes,
+                digest(grant.as_bytes()),
+            )
+            .await?;
+        crate::models::miniapp_private_files::change(
+            txn,
+            "UPDATE miniapp_private_files SET profile_avatar_managed=true WHERE id=$1",
+            vec![slot.id.into()],
         )
         .await?;
-        Ok(UploadForm {
+        Ok(Self::form(app_key, slot, grant, expires))
+    }
+
+    fn new_grant() -> Result<String, FileError> {
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret).map_err(|_| FileError::Unavailable)?;
+        Ok(URL_SAFE_NO_PAD.encode(secret))
+    }
+
+    fn form(app_key: &str, slot: Slot, upload_grant: String, expires_at_ms: i64) -> UploadForm {
+        UploadForm {
             upload_url: format!("/api/v1/apps/{app_key}/private-file-uploads/{}", slot.id),
             upload_grant,
             slot,
-        })
+            expires_at_ms,
+        }
     }
 
     /// 完成入口须先执行领域权限校验；上传表单凭据不能调用封存。
@@ -109,6 +146,16 @@ impl PrivateFiles {
         ctx: &AppContext,
         actor: &Authenticated,
         slot: Slot,
+    ) -> Result<Uuid, FileError> {
+        self.complete_as(ctx, actor, slot, None).await
+    }
+
+    pub(crate) async fn complete_as(
+        &self,
+        ctx: &AppContext,
+        actor: &Authenticated,
+        slot: Slot,
+        expected: Option<images::InputFormat>,
     ) -> Result<Uuid, FileError> {
         if actor.app_id() != slot.app || actor.user_id() != slot.subject {
             return Err(FileError::Missing);
@@ -122,7 +169,7 @@ impl PrivateFiles {
             Completion::Staged(id) => id,
             Completion::Sealed(id) => return Ok(id),
         };
-        self.seal(upload, staged)
+        self.seal_as(upload, staged, expected)
             .await
             .map_err(|error| match error {
                 FileError::Object(_) => FileError::Unavailable,

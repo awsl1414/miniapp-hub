@@ -57,12 +57,14 @@ async fn main() -> Result<()> {
 
 async fn serve(listener: bruno::Server, isolation: &fixture::Isolation) -> Result<()> {
     let upstream = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let private_root = tempfile::tempdir()?;
     let app = isolation
-        .start_with_phone(
+        .start_with_storage(
             "p1-v2",
             "显示昵称",
             Some(Arc::new(Reviewer)),
             Some(upstream.local_addr()?),
+            Some(private_root.path()),
         )
         .await?;
     let task = tokio::spawn(async move { axum::serve(upstream, wechat_phone()).await });

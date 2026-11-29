@@ -1,0 +1,30 @@
+meta {
+  name: post-avatar-large
+  type: http
+  seq: 50
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/avatar/me/profile/avatar-uploads
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
+}
+
+body:json {
+  {"sizeBytes":5242881,"mime":"image/png","expectedRevision":0}
+}
+
+assert {
+  res.status: eq 413
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody().code).to.equal("payload_too_large");
+  });
+}
