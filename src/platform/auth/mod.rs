@@ -339,6 +339,10 @@ impl Authenticated {
 }
 
 impl EnabledApp {
+    pub(crate) fn wechat_app_id(&self) -> &str {
+        self.credentials.app_id()
+    }
+
     /// 仅给当前可信操作临用；应用归属与会话存活须在查询身份的同一快照中验证。
     pub async fn open_id_for_actor(
         &self,

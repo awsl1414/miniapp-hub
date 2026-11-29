@@ -28,6 +28,25 @@ settings:
 
 多应用逐项列出；未知、停用或重复的键会使启动失败。仍由会话应用登记提供内部 ID、微信 AppID 与 `secret_env`；稳定凭证不接收第二份 AppID 或秘密。启动校对登记后发布同一份进程内缓存，首次有业务需求才向微信取票据。移除键或轮换密钥后重启进程；旧进程退出前仍使用旧配置，停用或泄漏处置时须同时停止旧副本。不承诺跨进程热轮换或同步失效。
 
+## 回调配置与处理器登记
+
+回调默认关闭；路由始终存在，未登记、停用或未配置回调的应用返回 `404`。每项仅引用同一份已启用的小程序登记，不另填微信 AppID，也不读取稳定凭证或验证用户会话：
+
+```yaml
+settings:
+  wechat_callbacks:
+    apps:
+      - key: example-app
+        token_env: EXAMPLE_WECHAT_CALLBACK_TOKEN
+        encoding_aes_key_env: EXAMPLE_WECHAT_CALLBACK_AES_KEY
+```
+
+回调 Token、EncodingAESKey 与 AppSecret、微信访问凭证及用户 Bearer 相互独立。配置仅保存秘密引用，部署时为每个应用生成独立的高熵 Token 与 AES Key；启动拒绝缺失、重复或无效的秘密、无效应用引用及启用后没有实际消费者的应用。`settings.wechat` 的稳定凭证配置和未知字段校验不变。修改配置或轮换凭据须重新装配并重启。
+
+业务装配在 `Callbacks::initialize` 前合并一份 `CallbackHandlers` 并放入 `AppContext.shared_store`；按应用键和 `(MsgType, Event)` 登记，重复登记返回错误且须中止启动。M1 登记 `event/wxa_media_check`；K1 和 S2 按各自有明确消费合同的客服消息与订阅事件登记。`CallbackConsumer::receive` 只接收 `VerifiedCallback<AppId>`，按受信应用读取端点 DTO 并持久化；只在事务提交或确认已有持久回执后返回 `Committed` 或 `Duplicate`。业务报文无效可返回 `Malformed`；无法确认持久化返回 `Unavailable`。未明确登记的事件返回 `503`，不能以普通确认代替客服转发；只有明确不需域消费、不影响既有转发的具体类型才登记为忽略。
+
+HTTP 拒绝非 JSON、非 identity 的内容编码，正文按 `Content-Length` 与实际流式字节双重限体。查询拒绝重复与未知参数，解码后回显最多 1024 字节，nonce 与辅助 openid 最多 128 字节；签名为 40 位十六进制。协议允许历史重送，只拒绝超过服务器时间 300 秒的未来时间戳。JSON 根对象计一层；对象与数组各最多 1024 项，键最多 128 字节，内层字符串最多 8192 字节，账号、AppID、消息类型和事件类型最多 128 字节。内部原始账号 `ToUserName` 不替代可信 AppID；媒体审核的内层 `appid` 必须与该 AppID 一致，客服卡片的 `AppId` 属于业务字段。
+
 ## Risks / Trade-offs
 
 - 多实例各自刷新、滚动或扩容会放大用量 → 首版独立进程预算，不承诺全局失效同步；先核算所有消费者和副本，严格共享另立项。

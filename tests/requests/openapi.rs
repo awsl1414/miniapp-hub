@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use loco_rs::{app::Hooks, testing::prelude::boot_test};
 use miniapp_hub::{
-    app::App, miniapps::precision_speed::community::Community, openapi::ApiDoc,
+    app::App, controllers::webhooks::wechat_callback,
+    miniapps::precision_speed::community::Community, openapi::ApiDoc,
     platform::applications::AppId,
 };
 use sea_orm::prelude::Uuid;
@@ -16,7 +17,7 @@ use utoipa::OpenApi;
 
 #[tokio::test]
 #[serial]
-async fn openapi_matches_registered_api_routes() {
+async fn openapi_matches_registered_api_and_callback_routes() {
     let boot = boot_test::<App>().await.unwrap();
     assert!(
         App::routes(&boot.app_context)
@@ -37,7 +38,11 @@ async fn openapi_matches_registered_api_routes() {
     let registered: BTreeSet<_> = App::routes(&boot.app_context)
         .collect()
         .into_iter()
-        .filter(|route| route.uri == "/api" || route.uri.starts_with("/api/"))
+        .filter(|route| {
+            route.uri == "/api"
+                || route.uri.starts_with("/api/")
+                || route.uri == wechat_callback::PATH
+        })
         .flat_map(|route| {
             route
                 .actions
@@ -74,6 +79,30 @@ async fn openapi_matches_registered_api_routes() {
         missing.is_empty() && stale.is_empty(),
         "OpenAPI 缺少的路由：{missing:?}，已失效的文档路由：{stale:?}"
     );
+}
+
+#[test]
+fn documents_wechat_callback_wire_contract() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let callback = &doc["paths"][wechat_callback::PATH];
+    for method in ["get", "post"] {
+        let op = &callback[method];
+        assert_eq!(op["security"], json!([{}]));
+        let responses = &op["responses"];
+        assert_eq!(
+            responses["200"]["content"]["text/plain"]["schema"]["type"],
+            "string"
+        );
+        for status in ["400", "403", "404", "408", "413", "503"] {
+            assert!(responses[status].is_object());
+            assert!(responses[status].get("content").is_none());
+        }
+    }
+    assert_eq!(
+        callback["post"]["responses"]["200"]["content"]["text/plain"]["example"],
+        "success"
+    );
+    assert!(callback["post"]["requestBody"]["content"]["application/json"].is_object());
 }
 
 #[test]

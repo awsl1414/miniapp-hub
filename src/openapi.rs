@@ -8,7 +8,10 @@ use utoipa::openapi::{
 use utoipa::{Modify, OpenApi};
 
 use crate::{
-    controllers::{miniapps::precision_speed_community as community, platform::miniapp_sessions},
+    controllers::{
+        miniapps::precision_speed_community as community, platform::miniapp_sessions,
+        webhooks::wechat_callback,
+    },
     dtos::common::ApiError,
 };
 
@@ -22,17 +25,36 @@ use crate::{
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
         community::moderation::report, community::moderation::reports,
-        community::moderation::report_detail, community::moderation::resolve_report
+        community::moderation::report_detail, community::moderation::resolve_report,
+        wechat_callback::challenge, wechat_callback::receive
     ),
     components(schemas(ApiError), responses(ApiError)),
-    modifiers(&SessionContract, &CommunityContract),
+    modifiers(&SessionContract, &CommunityContract, &CallbackContract),
     tags(
         (name = "platform", description = "平台公共接口"),
+        (name = "wechat-callback", description = "微信服务端安全模式消息推送，不用于小程序用户请求"),
         (name = "precision-speed", description = "Precision Speed 接口"),
         (name = "precision-speed-community", description = "Precision Speed 社区文字、举报及维护能力；仅受控环境启用")
     )
 )]
 pub struct ApiDoc;
+
+struct CallbackContract;
+
+impl Modify for CallbackContract {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        if let Some(item) = api.paths.paths.get_mut(wechat_callback::PATH) {
+            for operation in item.get.iter_mut().chain(item.post.iter_mut()) {
+                response_headers(operation);
+                if let Some(utoipa::openapi::RefOr::T(response)) =
+                    operation.responses.responses.get_mut("408")
+                {
+                    response.headers.remove("Cache-Control");
+                }
+            }
+        }
+    }
+}
 
 struct SessionContract;
 

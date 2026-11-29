@@ -8,6 +8,7 @@ use serde::Deserialize;
 use tokio::time::{Instant, timeout};
 
 pub mod access_token;
+pub mod callback;
 
 pub const DEFAULT_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
 const CODE_SESSION_ENDPOINT: &str = "https://api.weixin.qq.com/sns/jscode2session";

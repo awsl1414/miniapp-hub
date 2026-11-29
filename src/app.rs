@@ -15,7 +15,10 @@ use loco_rs::{
 use migration::Migrator;
 use std::path::Path;
 
-use crate::{controllers, platform::auth::Sessions, tasks, telemetry};
+use crate::{
+    controllers, integrations::wechat::callback::Callbacks, platform::auth::Sessions, tasks,
+    telemetry,
+};
 #[allow(unused_imports)]
 use loco_rs::bgworker::BackgroundWorker;
 
@@ -56,7 +59,8 @@ impl Hooks for App {
     }
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
-        Sessions::initialize(ctx).await
+        Sessions::initialize(ctx).await?;
+        Callbacks::initialize(ctx)
     }
 
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
@@ -67,7 +71,8 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         let routes = AppRoutes::with_default_routes()
-            .add_route(controllers::platform::miniapp_sessions::routes());
+            .add_route(controllers::platform::miniapp_sessions::routes())
+            .add_route(controllers::webhooks::wechat_callback::routes());
         if crate::miniapps::precision_speed::community::Community::get(ctx).is_some() {
             routes.add_route(controllers::miniapps::precision_speed_community::routes())
         } else {
