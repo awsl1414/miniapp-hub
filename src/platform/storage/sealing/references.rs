@@ -24,6 +24,10 @@ pub(in crate::platform::storage) enum ReadAccess {
     Bound(Uuid),
 }
 
+pub(crate) const UNBOUND_FULL: &str = "f.sealed = g.id AND NOT f.released AND g.is_pair
+    AND g.reference_id IS NULL AND g.reference_released_at IS NULL
+    AND NOT g.reap_started AND g.deleted_at IS NULL";
+
 const EXACT: &str = "g.slot_id=$1 AND g.app_id=$2 AND g.user_id=$3 AND g.purpose=$4 AND g.id=$5";
 
 impl SealedFile {
@@ -35,6 +39,49 @@ impl SealedFile {
 }
 
 impl PrivateFiles {
+    pub(crate) async fn full_evidence_in(
+        txn: &DatabaseTransaction,
+        file: SealedFile,
+    ) -> Result<(ObjectRecord, DerivativeFormat), FileError> {
+        let data = row(
+            txn,
+            &format!(
+                "SELECT g.object_a,g.length_a,g.format_a
+            FROM miniapp_private_file_generations g JOIN miniapp_private_files f ON f.id=g.slot_id
+            WHERE {EXACT} AND {UNBOUND_FULL} AND g.unbound_until > {CLOCK_MS}"
+            ),
+            file.args(),
+        )
+        .await?
+        .ok_or(FileError::Missing)?;
+        let format = match get::<i16>(&data, "format_a")? {
+            1 => DerivativeFormat::Jpeg,
+            2 => DerivativeFormat::Png,
+            _ => return Err(DB),
+        };
+        Ok((
+            object(&data, file.slot, file.generation, ObjectKind::Full)?,
+            format,
+        ))
+    }
+
+    pub(crate) async fn read_review_full(
+        &self,
+        file: SealedFile,
+        bytes: usize,
+        digest: [u8; 32],
+    ) -> Result<Vec<u8>, FileError> {
+        let key = ObjectKey::from_record(file.slot.scope(), file.generation, ObjectKind::Full);
+        bounded_io(
+            IO_TIMEOUT,
+            self.io.read_exact(
+                ObjectRecord::from_record(key, bytes, digest),
+                images::MAX_FULL_BYTES,
+            ),
+        )
+        .await
+    }
+
     /// 域须先锁定并重验业务权限；引用 ID 必须在业务重试间保持稳定。
     pub async fn bind_in(
         &self,

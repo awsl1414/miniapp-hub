@@ -27,6 +27,7 @@ use crate::{
         miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH},
         profile_privacy::{CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PROFILE_PATH, PURPOSE_PATH},
     },
+    controllers::webhooks::wechat_media_read::{PATH as MEDIA_PATH, is_media_path},
     telemetry::SPAN_TARGET,
 };
 
@@ -67,6 +68,7 @@ impl MiddlewareLayer for CandidateRequestId {
                     .extensions()
                     .get::<MatchedPath>()
                     .is_some_and(|path| path.as_str() == CANDIDATES_PATH)
+                    || is_media_path(request.uri().path())
                 {
                     request.headers_mut().remove("x-request-id");
                     if !framework_enabled {
@@ -86,6 +88,8 @@ async fn log_request(request: Request, next: Next) -> Response {
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
+    let media = is_media_path(path);
+    let route = if media { MEDIA_PATH } else { route };
     let candidates = route == CANDIDATES_PATH;
     let normalize_error = candidates || ((path == "/api" || path.starts_with("/api/")) && !head);
     let no_store = candidates
@@ -108,7 +112,7 @@ async fn log_request(request: Request, next: Next) -> Response {
     let span = tracing::info_span!(
         target: SPAN_TARGET, parent: None, "http_request",
         otel.kind = "server", otel.status_code = field::Empty,
-        method = %request.method(), route, request_id,
+        method = %if media && request.method() != Method::GET { "other" } else { request.method().as_str() }, route, request_id,
         http.response.status_code = field::Empty,
     );
 
@@ -121,7 +125,21 @@ async fn log_request(request: Request, next: Next) -> Response {
         if normalize_error {
             response = api_errors::normalize(response);
         }
-        if no_store {
+        if media {
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("private, no-store"),
+            );
+            if !response.status().is_success() {
+                let previous = std::mem::take(response.headers_mut());
+                for name in ["allow", "x-request-id", "cache-control"] {
+                    if let Some(value) = previous.get(name) {
+                        response.headers_mut().insert(name, value.clone());
+                    }
+                }
+                *response.body_mut() = Body::empty();
+            }
+        } else if no_store {
             response.headers_mut().insert(
                 axum::http::header::CACHE_CONTROL,
                 axum::http::HeaderValue::from_static("no-store"),

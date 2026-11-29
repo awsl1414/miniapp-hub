@@ -4,7 +4,7 @@
 
 ## 微信稳定凭证
 
-后端启用[文本审核](content.md#文本内容安全)等已接入操作时使用。没有客户端领票 API，也不需要手工复制微信 access token。修改对应环境（本机 `config/development.local.yaml`）的启用应用，在现有 `wechat` 下加 `stable_token: true`，保留 `app_id` 和 `secret_env`；由服务进程读取该应用的 AppSecret。重启后通过使用该凭证的实际业务（例如已同意用途的昵称写入）验证：通过审核的昵称才会成功保存。仅打开开关并通过健康探针不证明能向微信领票。
+后端启用[文本审核](content.md#文本内容安全)或[图片异步审核](content.md#图片异步审核)时使用。没有客户端领票 API，也不需要手工复制微信 access token。修改对应环境（本机 `config/development.local.yaml`）的启用应用，在现有 `wechat` 下加 `stable_token: true`，保留 `app_id` 和 `secret_env`；由服务进程读取该应用的 AppSecret。重启后通过使用该凭证的实际业务（例如已同意用途的昵称写入）验证：通过审核的昵称才会成功保存。仅打开开关并通过健康探针不证明能向微信领票。
 
 失败先核对同应用的 AppID、AppSecret、审核资格、额度和网络；不要改用别的应用凭证。换密钥后重启，停用前先关闭需要稳定凭证的能力。没有真实微信授权时，可走[昵称合成演练](privacy.md#本人资料与隐私)检查使用路径；该演练不验证真实领票。[微信开放接口规格](../../openspec/specs/wechat-openapi-foundation/spec.md)
 
@@ -23,7 +23,7 @@ capabilities:
   customer_service_inbox: true
 ```
 
-位于 `config/development.local.yaml` 的应用条目内，部署则用对应配置。注入独立的回调 Token 和微信后台对应的 EncodingAESKey（43 字符的密钥，不含末尾填充），每个应用分别设置；只把变量名写入 YAML。重启后，在获准的微信小程序后台选安全 JSON 模式，将服务器地址设为自己的 HTTPS 域名加完整路径，例如 `https://hub.example.invalid/webhooks/wechat/apps/example`，用同一套 Token / EncodingAESKey。保存时微信发 GET；有效签名应返回 `200` 和挑战原文，不产生收件。随后从获准的小程序发送一条客服文本；微信 POST 获 `200` 正文 `success` 才是协议确认。检查接收范围仍需获准的维护渠道；不要记录原始报文。
+位于 `config/development.local.yaml` 的应用条目内，部署则用对应配置。图片审核也使用此入口，按[图片审核配置](content.md#图片异步审核)启用独立事件消费者；图片回执 `success` 只证明持久收件。注入独立的回调 Token 和微信后台对应的 EncodingAESKey（43 字符的密钥，不含末尾填充），每个应用分别设置；只把变量名写入 YAML。重启后，在获准的微信小程序后台选安全 JSON 模式，将服务器地址设为自己的 HTTPS 域名加完整路径，例如 `https://hub.example.invalid/webhooks/wechat/apps/example`，用同一套 Token / EncodingAESKey。保存时微信发 GET；有效签名应返回 `200` 和挑战原文，不产生收件。随后从获准的小程序发送一条客服文本；微信 POST 获 `200` 正文 `success` 才是协议确认。检查接收范围仍需获准的维护渠道；不要记录原始报文。
 
 没有微信账号时，准备[隔离专库](local.md#postgresql-与隔离验证)并执行 `python3 tests/bruno/run.py callback`。运行器带合成签名，发送[完整 GET](../../tests/bruno/platform/wechat_callback/echo-challenge.bru)（`signature`、`echostr`、`timestamp`、`nonce`）、[完整 POST](../../tests/bruno/platform/wechat_callback/ack-receipt.bru)及重复请求，检查 `200`、挑战回显或 `success`，并验证错误签名被拒。请不要把过期的合成签名复制到自己的服务。此演练验证协议，不是实际微信后台或真机验收。
 

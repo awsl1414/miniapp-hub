@@ -11,6 +11,7 @@ pub mod access_token;
 pub mod callback;
 pub mod customer_service_events;
 mod http;
+pub mod media_safety;
 pub mod text_safety;
 
 pub const DEFAULT_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);

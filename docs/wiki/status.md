@@ -18,7 +18,7 @@
 
 ## 手机号、头像与图片审核
 
-目前不能用 Hub 绑定、解绑或验证手机号，也不能设置头像；响应里的占位不表示已经交付。私有文件能暂存图片；文本审核只审文字，标准启动尚无图片审核消费方。参见[资料与隐私进展](../../openspec/changes/add-miniapp-profile-privacy/proposal.md)和[内容安全进展](../../openspec/changes/add-miniapp-private-content/proposal.md)。
+目前不能用 Hub 绑定、解绑或验证手机号，也不能设置头像；响应里的占位不表示已经交付。[图片异步审核](content.md#图片异步审核)已接通内部任务、专用取图和唯一微信回调，按应用默认关闭。头像和社区未接入；生产的微信、网关和私有盘恢复未签收。参见[资料与隐私进展](../../openspec/changes/add-miniapp-profile-privacy/proposal.md)。
 
 ## 客服回复、反馈与订阅消息
 

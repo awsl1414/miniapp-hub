@@ -1,4 +1,4 @@
-# 私有文件与文本审核
+# 私有文件与内容审核
 
 [返回使用指南](README.md)
 
@@ -51,4 +51,18 @@ printf '%s' "$GRANT" | curl -sSi "$API/private-file-uploads/$UPLOAD" \
 
 给需要保存昵称的应用。默认关闭；没有通用审核 HTTP。在本机 `config/development.local.yaml`（部署用对应配置）里，给目标应用条目的 `wechat` 添加 `stable_token: true`，给同一条目的 `capabilities` 添加 `text_safety: true`，并保留原微信秘密和[隐私声明](privacy.md#本人资料与隐私)。重启后按隐私页取得同意并提交 `PATCH /api/v1/apps/{app}/me/profile`，通过时 `200`；拒绝时 `422`，暂时不可用时 `503`，不保存待审核昵称。生产还需核微信接口资格、近期访问、额度；离线用 `python3 tests/bruno/run.py privacy` 查看通过、拒绝和不可用三种结果，受控社区另用合成判定。
 
-不让客户端传 OpenID 或审核场景。拒绝让用户修改；不可用先恢复微信依赖，再由用户重新发起。停用时去掉 `text_safety` 或设为 `false` 并重启，保留声明可继续读取、撤回和擦除，但不能再写非空昵称。[文本审核规格](../../openspec/specs/miniapp-content-safety/spec.md) · [图片审核状态](status.md#手机号头像与图片审核)
+不让客户端传 OpenID 或审核场景。拒绝让用户修改；不可用先恢复微信依赖，再由用户重新发起。停用时去掉 `text_safety` 或设为 `false` 并重启，保留声明可继续读取、撤回和擦除，但不能再写非空昵称。[文本审核规格](../../openspec/specs/miniapp-content-safety/spec.md)
+
+## 图片异步审核
+
+M1 默认关闭，供已获准的业务后端使用。头像和社区还没有接入；没有客户端送审或下载操作。生产须先确认本应用的微信审核许可和额度、业务用途和撤销流程、[私有盘与备份恢复](../private-file-lifecycle-verification.md#升级与签收)，并验收微信能从批准的 HTTPS 主机拉图。
+
+1. 启用上方 F1 私有文件和同应用的 [稳定凭证与安全回调](wechat.md)。在该应用的 `capabilities` 配置中加 `media_review.origin`，例如 `https://media.example.invalid`；该值是部署批准的 HTTPS 源，不含路径、凭据、查询或片段。保留该应用的其他配置。
+2. 网关仅在获准主机转发原始精确取图路径，禁止从备用主机或客户端直达原站；不改写、不重定向、不缓存。在访问日志、WAF、限流错误页和追踪里隐藏原始 URL 与票据，不信任外部请求 ID。受控验证不等于生产已允许访问。
+3. 域按当版资格登记精确净化图后，使用与 HTTP 服务相同的数据库、私有根和应用设置运行 `cargo loco --environment development task sweep_media_reviews app:<应用键>`。默认无调度。输出的 `claimed` 是本批已认领的尝试，`expired_receipts_removed` 是到期收件清理数；两者都不表示审核已通过。业务后端仍须在自己的事务中确认当版判定才能发布。
+
+没有生产许可时保持关闭。使用 [R0 专库](local.md#postgresql-与隔离验证)，备好支持 `-addext` 和 `-noenc` 的 OpenSSL 及 Python 3，运行 `cargo test --locked --lib platform::content_safety::media` 验证真实回环取图和持久收件，全程不用微信账号或公网隧道。
+
+取图 `404` 先核目标应用开关、票据和 F1 证据期限、撤销及代次；`503` 查数据库、私有盘完整性和并发预算。受理未确认先核对原尝试，不换尝试补发。停用先暂停该应用的任务并由域撤销相关尝试，再移除 `media_review`、重启并关闭网关入口；若该应用不再有任何回调消费者，也移除其回调声明。恢复前先核对原台账和私有盘。
+
+[图片审核规格](../../openspec/specs/miniapp-content-safety/spec.md#requirement-专用审核取图)

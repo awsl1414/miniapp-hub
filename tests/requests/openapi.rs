@@ -37,8 +37,16 @@ async fn openapi_matches_registered_api_and_callback_routes() {
             Arc::new(review::Reviewer::default()),
             Duration::from_millis(100),
         )));
-    let registered: BTreeSet<_> = App::routes(&boot.app_context)
-        .collect()
+    use miniapp_hub::controllers::webhooks::wechat_media_read;
+    let routes = App::routes(&boot.app_context).collect();
+    assert_eq!(
+        routes
+            .iter()
+            .filter(|r| r.uri == wechat_media_read::PATH)
+            .count(),
+        1
+    );
+    let registered: BTreeSet<_> = routes
         .into_iter()
         .filter(|route| {
             route.uri == "/api"
@@ -54,6 +62,13 @@ async fn openapi_matches_registered_api_and_callback_routes() {
         .collect();
 
     let document = ApiDoc::openapi();
+    assert!(
+        !document
+            .paths
+            .paths
+            .keys()
+            .any(|path| path.starts_with("/internal/"))
+    );
     let documented: BTreeSet<_> = document
         .paths
         .paths

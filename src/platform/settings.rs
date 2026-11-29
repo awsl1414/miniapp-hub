@@ -12,7 +12,7 @@ use super::{
 use crate::{
     integrations::{
         redis::RedisFailure,
-        wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader},
+        wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader, media_safety::ReviewOrigin},
     },
     miniapps::precision_speed::candidates::CandidateSettings,
 };
@@ -145,10 +145,18 @@ pub(crate) struct CallbackSettings {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Capabilities {
     pub text_safety: bool,
+    #[serde(deserialize_with = "present_object")]
+    pub media_review: Option<MediaReviewSettings>,
     pub speed_test_candidates: bool,
     pub customer_service_inbox: bool,
     #[serde(deserialize_with = "present_object")]
     pub profile_privacy: Option<PrivacySettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaReviewSettings {
+    pub origin: String,
 }
 
 pub(crate) struct ValidatedPlatform {
@@ -238,11 +246,22 @@ impl PlatformSettings {
                 && (wechat.stable_token
                     || callback.is_some()
                     || capabilities.speed_test_candidates
+                    || capabilities.media_review.is_some()
                     || capabilities.text_safety
                     || capabilities.customer_service_inbox
                     || capabilities.profile_privacy.is_some())
             {
                 return Err(Error::string("停用的小程序不得声明启用能力"));
+            }
+            if let Some(media) = &capabilities.media_review
+                && (!platform.private_files.enabled
+                    || !wechat.stable_token
+                    || callback.is_none()
+                    || ReviewOrigin::from_system_config(&media.origin).is_err())
+            {
+                return Err(Error::string(
+                    "微信图片审核需要私有文件、稳定凭证、安全回调和专用 HTTPS 源",
+                ));
             }
             if capabilities.text_safety && !wechat.stable_token {
                 return Err(Error::string("微信文本审核需要启用稳定凭证"));

@@ -30,6 +30,7 @@ pub(crate) mod objects;
 mod sealing;
 
 pub use objects::ObjectError;
+pub(crate) use sealing::references::UNBOUND_FULL;
 pub use sealing::{
     FileError, FileReference, PrivateFiles, Purpose, ReferenceState, SealedFile, Slot,
 };

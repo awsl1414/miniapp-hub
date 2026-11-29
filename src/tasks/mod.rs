@@ -11,3 +11,5 @@ pub mod precision_speed_sync;
 
 pub mod notifications_check;
 pub mod notifications_smoke;
+
+pub mod sweep_media_reviews;

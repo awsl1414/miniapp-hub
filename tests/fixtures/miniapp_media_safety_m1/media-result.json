@@ -1,0 +1,15 @@
+{
+  "ToUserName": "gh_fixture_account",
+  "FromUserName": "fixture-push-user",
+  "CreateTime": 1750000000,
+  "MsgType": "event",
+  "Event": "wxa_media_check",
+  "appid": "wxFixtureM1App1",
+  "trace_id": "Case-Sensitive-fixture-Trace-7_9",
+  "version": 2,
+  "errcode": 0,
+  "errmsg": "fixture-upstream-diagnostic",
+  "result": {"suggest": "pass", "label": 100},
+  "detail": [{"strategy": "content_model", "errcode": 0, "suggest": "pass", "label": 100, "prob": 90}],
+  "media_url": "https://fixture-open-url.example.invalid/image.png"
+}

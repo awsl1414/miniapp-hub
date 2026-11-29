@@ -55,6 +55,11 @@ impl MiddlewareLayer for PrivateFileTimeout {
                                 Err(_) => Ok(StatusCode::SERVICE_UNAVAILABLE.into_response()),
                             };
                         }
+                        if crate::controllers::webhooks::wechat_media_read::is_media_path(
+                            req.uri().path(),
+                        ) {
+                            return inner.oneshot(req).await;
+                        }
                         if global.enable {
                             TimeoutLayer::with_status_code(
                                 StatusCode::REQUEST_TIMEOUT,

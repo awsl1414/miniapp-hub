@@ -122,8 +122,12 @@ async fn revoked_session_fences_outstanding_stage_and_seal() {
 async fn forward_migration_and_composite_scope_constraints() {
     db_guard::Scope::run(async |scope| {
         let f = Fixture::new(scope).await;
-        assert!(migration::Migrator::down(&f.db, Some(1)).await.is_err());
-        migration::Migrator::up(&f.db, Some(1)).await.unwrap();
+        let reference = migration::Migrator::migrations()
+            .into_iter()
+            .find(|m| m.name() == "m20261129_154444_private_file_references")
+            .unwrap();
+        let manager = migration::SchemaManager::new(&f.db);
+        assert!(reference.down(&manager).await.is_err());
         let files = f.files(f.db.clone());
         f.reserve(&files).await;
         let mut foreign = f.upload;

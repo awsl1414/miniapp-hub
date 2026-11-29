@@ -111,6 +111,7 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         let routes = AppRoutes::with_default_routes()
+            .add_route(controllers::webhooks::wechat_media_read::routes())
             .add_route(controllers::miniapps::precision_speed::routes())
             .add_route(controllers::platform::miniapp_sessions::routes())
             .add_route(controllers::platform::profile_privacy::routes())
@@ -138,6 +139,7 @@ impl Hooks for App {
         tasks.register(tasks::precision_speed_rollback::PrecisionSpeedRollback);
         tasks.register(tasks::notifications_check::NotificationsCheck);
         tasks.register(tasks::notifications_smoke::NotificationsSmoke);
+        tasks.register(tasks::sweep_media_reviews::SweepMediaReviews);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

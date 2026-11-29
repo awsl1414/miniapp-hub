@@ -1,0 +1,497 @@
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult,
+    IsolationLevel, QueryResult, Statement, TransactionTrait, Value,
+};
+
+use crate::models::miniapp_private_files::CLOCK_MS;
+use crate::platform::{
+    applications::AppId,
+    content_safety::media::{
+        ImageBinding, ReceiptOutcome, RecordedSubmission, ReviewImage, StateError,
+    },
+    storage::{Purpose, UNBOUND_FULL},
+};
+
+fn sql(text: &str, args: impl IntoIterator<Item = Value>) -> Statement {
+    Statement::from_sql_and_values(DbBackend::Postgres, text, args)
+}
+
+fn scope(b: ImageBinding) -> [Value; 8] {
+    [
+        b.app.as_uuid().into(),
+        b.attempt.into(),
+        b.subject.into(),
+        b.version.into(),
+        b.generation.into(),
+        b.digest.to_vec().into(),
+        b.slot.into(),
+        (b.purpose as i16).into(),
+    ]
+}
+
+const SCOPE: &str = "app_id = $1 AND attempt_id = $2 AND subject_id = $3
+    AND business_version = $4 AND image_generation = $5 AND image_digest = $6
+    AND slot_id = $7 AND purpose = $8";
+const EVIDENCE_JOIN: &str = "JOIN miniapp_private_files f ON f.id = a.slot_id
+    JOIN miniapp_private_file_generations g ON g.slot_id = f.id AND g.id = a.image_generation
+      AND (g.app_id,g.user_id,g.purpose) = (a.app_id,a.subject_id,a.purpose)";
+const EVIDENCE_MATCH: &str = "g.object_a = a.image_digest AND g.length_a = a.image_bytes
+    AND g.format_a = CASE a.image_format WHEN 'jpeg' THEN 1 WHEN 'png' THEN 2 END";
+
+async fn begin(db: &DatabaseConnection) -> Result<DatabaseTransaction, StateError> {
+    db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+        .await
+        .map_err(|_| StateError::Storage)
+}
+
+async fn commit(txn: DatabaseTransaction) -> Result<(), StateError> {
+    txn.commit().await.map_err(|_| StateError::Storage)
+}
+
+pub(crate) async fn stage(
+    txn: &DatabaseTransaction,
+    b: ImageBinding,
+    format: &str,
+    bytes: i32,
+    scene: i16,
+    session: i64,
+) -> Result<bool, StateError> {
+    let result = txn
+        .execute_raw(sql(
+            "INSERT INTO miniapp_media_review_attempts
+            (app_id, attempt_id, subject_id, business_version, image_generation, image_digest,
+             slot_id, purpose, image_format, image_bytes, scene, session_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING",
+            scope(b)
+                .into_iter()
+                .chain([format.into(), bytes.into(), scene.into(), session.into()]),
+        ))
+        .await
+        .map_err(|_| StateError::Storage)?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub(crate) async fn claim(
+    db: &DatabaseConnection,
+    b: ImageBinding,
+    digest: [u8; 32],
+) -> Result<Option<i16>, StateError> {
+    let txn = begin(db).await?;
+    let locked = txn
+        .query_one_raw(sql(
+            &format!(
+                "SELECT 1 FROM miniapp_media_review_attempts WHERE {SCOPE}
+         AND phase = 'staged' AND revoked_at IS NULL FOR UPDATE SKIP LOCKED"
+            ),
+            scope(b),
+        ))
+        .await
+        .map_err(|_| StateError::Storage)?;
+    if locked.is_none() {
+        txn.rollback().await.map_err(|_| StateError::Storage)?;
+        return Ok(None);
+    }
+    let row = txn.query_one_raw(sql(&format!(
+        "UPDATE miniapp_media_review_attempts SET
+             phase = CASE WHEN EXISTS (
+                SELECT 1 FROM miniapp_media_review_attempts a {EVIDENCE_JOIN}
+                JOIN miniapp_sessions s ON (s.id,s.app_id,s.user_id) = (a.session_id,a.app_id,a.subject_id)
+                WHERE a.app_id = $1 AND a.attempt_id = $2 AND {UNBOUND_FULL} AND {EVIDENCE_MATCH}
+                AND g.unbound_until > {CLOCK_MS} + 2000
+                AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
+             ) THEN 'sending' ELSE 'not_sent' END,
+             intent_at = statement_timestamp(), deadline_at = statement_timestamp() + interval '35 minutes',
+             ticket_until = statement_timestamp() + interval '40 minutes', ticket_digest = $9
+         WHERE {SCOPE} RETURNING CASE WHEN phase = 'sending' THEN scene END AS scene"),
+        scope(b).into_iter().chain([digest.to_vec().into()]),
+    )).await.map_err(|_| StateError::Storage)?;
+    let scene = row
+        .map(|r| r.try_get("", "scene"))
+        .transpose()
+        .map_err(|_| StateError::Storage)?
+        .flatten();
+    commit(txn).await?;
+    Ok(scene)
+}
+
+pub(crate) async fn find_fetch(
+    db: &DatabaseConnection,
+    digest: [u8; 32],
+) -> Result<Option<ReviewImage>, StateError> {
+    let row = db.query_one_raw(sql(&format!(
+        "SELECT a.* FROM miniapp_media_review_attempts a {EVIDENCE_JOIN}
+         WHERE a.ticket_digest = $1 AND {UNBOUND_FULL} AND {EVIDENCE_MATCH}
+         AND g.unbound_until > {CLOCK_MS}
+         AND a.phase IN ('sending','accepted','unknown') AND a.revoked_at IS NULL AND a.conflict_at IS NULL
+         AND a.verdict IS NULL AND LEAST(a.ticket_until,a.deadline_at) > clock_timestamp()"),
+        [digest.to_vec().into()],
+    )).await.map_err(|_| StateError::Storage)?;
+    row.as_ref().map(image).transpose()
+}
+
+fn image(r: &QueryResult) -> Result<ReviewImage, StateError> {
+    let app = AppId::new(r.try_get("", "app_id").map_err(|_| StateError::Storage)?)
+        .map_err(|_| StateError::Storage)?;
+    let image_digest: Vec<u8> = r
+        .try_get("", "image_digest")
+        .map_err(|_| StateError::Storage)?;
+    let format: String = r
+        .try_get("", "image_format")
+        .map_err(|_| StateError::Storage)?;
+    Ok(ReviewImage {
+        binding: ImageBinding {
+            app,
+            subject: r
+                .try_get("", "subject_id")
+                .map_err(|_| StateError::Storage)?,
+            attempt: r
+                .try_get("", "attempt_id")
+                .map_err(|_| StateError::Storage)?,
+            version: r
+                .try_get("", "business_version")
+                .map_err(|_| StateError::Storage)?,
+            slot: r.try_get("", "slot_id").map_err(|_| StateError::Storage)?,
+            purpose: match r
+                .try_get::<i16>("", "purpose")
+                .map_err(|_| StateError::Storage)?
+            {
+                1 => Purpose::Community,
+                2 => Purpose::Avatar,
+                _ => return Err(StateError::Storage),
+            },
+            generation: r
+                .try_get("", "image_generation")
+                .map_err(|_| StateError::Storage)?,
+            digest: image_digest.try_into().map_err(|_| StateError::Storage)?,
+        },
+        format: match format.as_str() {
+            "jpeg" => crate::platform::content_safety::media::ImageFormat::Jpeg,
+            "png" => crate::platform::content_safety::media::ImageFormat::Png,
+            _ => return Err(StateError::Storage),
+        },
+        bytes: r
+            .try_get("", "image_bytes")
+            .map_err(|_| StateError::Storage)?,
+    })
+}
+
+pub(crate) async fn pending(
+    db: &DatabaseConnection,
+    app: AppId,
+) -> Result<Vec<ImageBinding>, StateError> {
+    let rows = db
+        .query_all_raw(sql(
+            "SELECT * FROM miniapp_media_review_attempts WHERE app_id=$1 AND phase='staged'
+         AND revoked_at IS NULL ORDER BY staged_at,attempt_id LIMIT 4",
+            [app.as_uuid().into()],
+        ))
+        .await
+        .map_err(|_| StateError::Storage)?;
+    rows.iter().map(|r| image(r).map(|i| i.binding)).collect()
+}
+
+pub(crate) async fn open_id(
+    db: &DatabaseConnection,
+    b: ImageBinding,
+) -> Result<Option<String>, StateError> {
+    let row = db
+        .query_one_raw(sql(
+            &format!(
+                "SELECT i.open_id FROM miniapp_media_review_attempts a {EVIDENCE_JOIN}
+         JOIN miniapp_sessions s ON (s.id,s.app_id,s.user_id)=(a.session_id,a.app_id,a.subject_id)
+         JOIN miniapp_identities i ON (i.app_id,i.id)=(a.app_id,a.subject_id)
+         WHERE a.app_id=$1 AND a.attempt_id=$2 AND a.phase='sending' AND a.revoked_at IS NULL
+         AND a.deadline_at > clock_timestamp() AND a.ticket_until > clock_timestamp()
+         AND {UNBOUND_FULL} AND {EVIDENCE_MATCH} AND g.unbound_until > {CLOCK_MS}
+         AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()"
+            ),
+            [b.app.as_uuid().into(), b.attempt.into()],
+        ))
+        .await
+        .map_err(|_| StateError::Storage)?;
+    row.map(|r| r.try_get("", "open_id"))
+        .transpose()
+        .map_err(|_| StateError::Storage)
+}
+
+pub(crate) async fn revoke(txn: &DatabaseTransaction, b: ImageBinding) -> Result<bool, StateError> {
+    updated(
+        txn,
+        &format!(
+            "UPDATE miniapp_media_review_attempts SET revoked_at = clock_timestamp()
+         WHERE {SCOPE} AND revoked_at IS NULL"
+        ),
+        scope(b),
+    )
+    .await
+}
+
+pub(crate) async fn confirm_publish(
+    txn: &DatabaseTransaction,
+    b: ImageBinding,
+) -> Result<bool, StateError> {
+    // 在拿到行锁后才判断截止时间，避免锁等待把过期判定带进发布事务。
+    let locked = txn
+        .query_one_raw(sql(
+            &format!("SELECT 1 FROM miniapp_media_review_attempts WHERE {SCOPE} FOR UPDATE"),
+            scope(b),
+        ))
+        .await
+        .map_err(|_| StateError::Storage)?;
+    if locked.is_none() {
+        return Ok(false);
+    }
+    updated(
+        txn,
+        &format!(
+            "UPDATE miniapp_media_review_attempts SET published_at = clock_timestamp()
+         WHERE {SCOPE} AND phase = 'accepted' AND verdict = 'pass' AND revoked_at IS NULL
+         AND conflict_at IS NULL AND published_at IS NULL AND deadline_at > clock_timestamp()"
+        ),
+        scope(b),
+    )
+    .await
+}
+
+async fn updated(
+    db: &impl ConnectionTrait,
+    text: &str,
+    args: impl IntoIterator<Item = Value>,
+) -> Result<bool, StateError> {
+    db.execute_raw(sql(text, args))
+        .await
+        .map(|r| r.rows_affected() == 1)
+        .map_err(|_| StateError::Storage)
+}
+
+pub(crate) async fn close(
+    db: &DatabaseConnection,
+    b: ImageBinding,
+    phase: &str,
+) -> Result<RecordedSubmission, StateError> {
+    let txn = begin(db).await?;
+    let changed = close_in(&txn, b, phase).await?;
+    commit(txn).await?;
+    Ok(if !changed {
+        RecordedSubmission::Stale
+    } else if phase == "unknown" {
+        RecordedSubmission::Unknown
+    } else {
+        RecordedSubmission::Closed
+    })
+}
+
+async fn close_in(
+    txn: &DatabaseTransaction,
+    b: ImageBinding,
+    phase: &str,
+) -> Result<bool, StateError> {
+    updated(
+        txn,
+        &format!(
+            "UPDATE miniapp_media_review_attempts SET phase = $9
+         WHERE {SCOPE} AND phase = 'sending'"
+        ),
+        scope(b).into_iter().chain([phase.into()]),
+    )
+    .await
+}
+
+// 先锁 app/trace 再查关联；未绑定 trace 时也要串行化收件和受理写回。
+// 哈希碰撞只会额外等待，匹配始终由原字段和 C 排序规则决定。
+async fn lock_trace(txn: &DatabaseTransaction, app: AppId, trace: &str) -> Result<(), StateError> {
+    txn.query_one_raw(sql(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':' || $2::text, 191204))",
+        [app.as_uuid().into(), trace.into()],
+    ))
+    .await
+    .map_err(|_| StateError::Storage)?;
+    Ok(())
+}
+
+pub(crate) async fn accept(
+    db: &DatabaseConnection,
+    b: ImageBinding,
+    trace: &str,
+) -> Result<RecordedSubmission, StateError> {
+    let txn = begin(db).await?;
+    lock_trace(&txn, b.app, trace).await?;
+    txn.query_one_raw(sql(
+        &format!("SELECT 1 FROM miniapp_media_review_attempts WHERE {SCOPE} FOR UPDATE"),
+        scope(b),
+    ))
+    .await
+    .map_err(|_| StateError::Storage)?;
+    let owner = txn
+        .query_one_raw(sql(
+            "SELECT 1 FROM miniapp_media_review_attempts WHERE app_id = $1 AND trace_id = $2",
+            [b.app.as_uuid().into(), trace.into()],
+        ))
+        .await
+        .map_err(|_| StateError::Storage)?;
+    let outcome = if owner.is_some() {
+        // 同应用 trace 重用使两次尝试都不再可作为发布依据。
+        let changed = updated(
+            &txn,
+            &format!(
+                "UPDATE miniapp_media_review_attempts
+            SET phase='unknown', conflict_at=clock_timestamp() WHERE {SCOPE} AND phase='sending'"
+            ),
+            scope(b),
+        )
+        .await?;
+        if changed {
+            txn.execute_raw(sql(
+                "UPDATE miniapp_media_review_attempts SET conflict_at = COALESCE(conflict_at, clock_timestamp())
+                 WHERE app_id = $1 AND trace_id = $2",
+                [b.app.as_uuid().into(), trace.into()],
+            )).await.map_err(|_| StateError::Storage)?;
+            RecordedSubmission::Unknown
+        } else {
+            RecordedSubmission::Stale
+        }
+    } else {
+        let bound = updated(&txn, &format!(
+            "UPDATE miniapp_media_review_attempts SET phase = 'accepted', trace_id = $9
+             WHERE {SCOPE} AND phase = 'sending' AND revoked_at IS NULL AND deadline_at > clock_timestamp()"),
+            scope(b).into_iter().chain([trace.into()]),
+        ).await?;
+        if bound {
+            txn.execute_raw(sql(
+                "UPDATE miniapp_media_review_attempts a
+                 SET verdict = r.verdict, conflict_at = r.conflict_at
+                 FROM miniapp_media_review_receipts r
+                 WHERE a.app_id = $1 AND a.trace_id = $2 AND r.app_id = a.app_id AND r.trace_id = a.trace_id
+                 AND r.signed_seconds >= floor(extract(epoch FROM a.intent_at))
+                 AND r.received_at >= a.intent_at AND r.received_at < a.deadline_at
+                 AND r.expires_at > clock_timestamp()",
+                [b.app.as_uuid().into(), trace.into()],
+            )).await.map_err(|_| StateError::Storage)?;
+            RecordedSubmission::Accepted
+        } else if close_in(&txn, b, "unknown").await? {
+            RecordedSubmission::Unknown
+        } else {
+            RecordedSubmission::Stale
+        }
+    };
+    commit(txn).await?;
+    Ok(outcome)
+}
+
+#[derive(FromQueryResult)]
+struct ReceiptRow {
+    equivalent: bool,
+    expired: bool,
+    conflicted: bool,
+}
+
+pub(crate) async fn receive(
+    db: &DatabaseConnection,
+    app: AppId,
+    trace: &str,
+    verdict: &str,
+    signed: i64,
+) -> Result<ReceiptOutcome, StateError> {
+    let txn = begin(db).await?;
+    lock_trace(&txn, app, trace).await?;
+    let key = [Value::from(app.as_uuid()), trace.into()];
+    let inserted = updated(
+        &txn,
+        "INSERT INTO miniapp_media_review_receipts
+             (app_id, trace_id, verdict, signed_seconds, received_at, expires_at)
+         SELECT $1, $2, $3, $4, transaction_timestamp(), transaction_timestamp() + interval '48 hours'
+         WHERE $4::bigint > extract(epoch FROM statement_timestamp() - interval '48 hours')
+         ON CONFLICT DO NOTHING",
+        key.clone()
+            .into_iter()
+            .chain([verdict.into(), signed.into()]),
+    )
+    .await?;
+    let seen = txn
+        .query_one_raw(sql(
+            "SELECT verdict = $3 AS equivalent, conflict_at IS NOT NULL AS conflicted,
+            expires_at <= clock_timestamp() OR
+                $4::bigint <= extract(epoch FROM clock_timestamp() - interval '48 hours') AS expired
+         FROM miniapp_media_review_receipts WHERE app_id = $1 AND trace_id = $2 FOR UPDATE",
+            key.clone()
+                .into_iter()
+                .chain([verdict.into(), signed.into()]),
+        ))
+        .await
+        .map_err(|_| StateError::Storage)?;
+    let Some(seen) = seen else {
+        return Ok(ReceiptOutcome::Expired);
+    };
+    let seen = ReceiptRow::from_query_result(&seen, "").map_err(|_| StateError::Storage)?;
+    if seen.expired {
+        return Ok(ReceiptOutcome::Expired);
+    }
+    // 与发布串行，拿到行锁后才判断是否还能填判定。旧判定只追加冲突信号。
+    let previous = txn
+        .query_one_raw(sql(
+            "SELECT verdict, published_at IS NOT NULL AND conflict_at IS NULL AS needs_alert
+         FROM miniapp_media_review_attempts WHERE app_id = $1 AND trace_id = $2 FOR UPDATE",
+            key.clone(),
+        ))
+        .await
+        .map_err(|_| StateError::Storage)?;
+    let needs_alert = previous
+        .as_ref()
+        .map(|row| row.try_get::<bool>("", "needs_alert"))
+        .transpose()
+        .map_err(|_| StateError::Storage)?
+        .unwrap_or(false);
+    let previous: Option<String> = previous
+        .map(|row| row.try_get("", "verdict"))
+        .transpose()
+        .map_err(|_| StateError::Storage)?
+        .flatten();
+    let conflict = !seen.equivalent || seen.conflicted || previous.is_some_and(|v| v != verdict);
+    if conflict {
+        txn.execute_raw(sql(
+            "UPDATE miniapp_media_review_receipts SET conflict_at = COALESCE(conflict_at, clock_timestamp())
+             WHERE app_id = $1 AND trace_id = $2", key.clone(),
+        )).await.map_err(|_| StateError::Storage)?;
+    }
+    let changed = txn.execute_raw(sql(
+        "UPDATE miniapp_media_review_attempts a
+         SET verdict = CASE WHEN a.verdict IS NULL AND a.revoked_at IS NULL
+                                  AND a.deadline_at > clock_timestamp() AND NOT $4::bool
+                                  AND r.signed_seconds >= floor(extract(epoch FROM a.intent_at))
+                                  AND r.received_at >= a.intent_at
+                            THEN r.verdict ELSE a.verdict END,
+             conflict_at = CASE WHEN $4::bool
+                                    AND (a.deadline_at > clock_timestamp() OR a.verdict IS NOT NULL)
+                                THEN COALESCE(a.conflict_at, clock_timestamp()) ELSE a.conflict_at END
+         FROM miniapp_media_review_receipts r
+         WHERE a.app_id = $1 AND a.trace_id = $2 AND r.app_id = a.app_id AND r.trace_id = a.trace_id
+             AND $3::bigint >= floor(extract(epoch FROM a.intent_at))",
+        key.into_iter().chain([signed.into(), conflict.into()]),
+    )).await.map_err(|_| StateError::Storage)?;
+    commit(txn).await?;
+    if conflict && needs_alert && changed.rows_affected() != 0 {
+        tracing::warn!("已公开图片的审核回执发生冲突，请按审核台账核对");
+    }
+    Ok(if conflict {
+        ReceiptOutcome::Conflict
+    } else if inserted {
+        ReceiptOutcome::New
+    } else {
+        ReceiptOutcome::Equivalent
+    })
+}
+
+pub(crate) async fn reap(db: &DatabaseConnection, limit: u32) -> Result<u64, StateError> {
+    db.execute_raw(sql(
+        "WITH batch AS (
+             SELECT app_id, trace_id FROM miniapp_media_review_receipts
+             WHERE expires_at <= statement_timestamp() ORDER BY expires_at, app_id, trace_id
+             LIMIT $1 FOR UPDATE SKIP LOCKED
+         ) DELETE FROM miniapp_media_review_receipts r USING batch b
+         WHERE r.app_id = b.app_id AND r.trace_id = b.trace_id",
+        [i64::from(limit).into()],
+    ))
+    .await
+    .map(|r| r.rows_affected())
+    .map_err(|_| StateError::Storage)
+}

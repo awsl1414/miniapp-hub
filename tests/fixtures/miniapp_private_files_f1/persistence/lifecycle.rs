@@ -5,9 +5,10 @@ struct BeforeReferences;
 #[loco_rs::prelude::async_trait]
 impl MigratorTrait for BeforeReferences {
     fn migrations() -> Vec<Box<dyn migration::MigrationTrait>> {
-        let mut migrations = migration::Migrator::migrations();
-        migrations.pop();
-        migrations
+        migration::Migrator::migrations()
+            .into_iter()
+            .take_while(|m| m.name() != "m20261129_154444_private_file_references")
+            .collect()
     }
 }
 

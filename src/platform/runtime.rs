@@ -7,7 +7,10 @@ use tokio::sync::Mutex;
 use super::{
     applications::Binding,
     auth::{Dependencies, Sessions},
-    content_safety::text::{TextReviewers, TextSafety},
+    content_safety::{
+        media::MediaReviews,
+        text::{TextReviewers, TextSafety},
+    },
     customer_service::ProgramApps,
     settings::{PlatformSettings, ValidatedRedis},
     storage::PrivateFiles,
@@ -33,6 +36,7 @@ pub(crate) struct PlatformRuntime {
     pub callbacks: Arc<Callbacks>,
     pub programs: ProgramApps,
     pub text_review: Option<Arc<dyn TextSafety>>,
+    pub media_reviews: Option<Arc<MediaReviews>>,
     pub privacy: Arc<Privacy>,
     pub private_files: Option<Arc<PrivateFiles>>,
     pub speed_test_candidates: CandidateRuntime,
@@ -48,6 +52,8 @@ pub struct ControlledDependencies {
     pub(crate) stable_token_addr: Option<std::net::SocketAddr>,
     #[cfg(test)]
     pub(crate) text_review_addr: Option<std::net::SocketAddr>,
+    #[cfg(test)]
+    pub(crate) media_review_addr: Option<std::net::SocketAddr>,
 }
 
 struct StagedDependencies(ControlledDependencies);
@@ -62,6 +68,8 @@ impl ControlledDependencies {
             stable_token_addr: None,
             #[cfg(test)]
             text_review_addr: None,
+            #[cfg(test)]
+            media_review_addr: None,
         }
     }
 
@@ -146,6 +154,15 @@ impl PlatformRuntime {
             .map(|deps| deps.callbacks.clone())
             .unwrap_or_default();
         let programs = ProgramApps::prepare(&ctx.db, &settings.enabled, &mut handlers)?;
+        let media_reviews = MediaReviews::prepare(
+            &ctx.db,
+            &settings.enabled,
+            private_files.clone(),
+            sessions.clone(),
+            &mut handlers,
+            #[cfg(test)]
+            controlled.as_ref().and_then(|deps| deps.media_review_addr),
+        )?;
         let callbacks = Arc::new(Callbacks::prepare(&settings.enabled, handlers, secrets)?);
         let text_review = TextReviewers::prepare(
             &settings.enabled,
@@ -193,6 +210,7 @@ impl PlatformRuntime {
             callbacks,
             programs,
             text_review,
+            media_reviews,
             privacy: Arc::new(Privacy::prepare(&publications)),
             private_files,
             speed_test_candidates,

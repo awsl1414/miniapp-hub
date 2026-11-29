@@ -17,7 +17,8 @@ pub async fn boot(db: sea_orm::DatabaseConnection) -> loco_rs::Result<loco_rs::b
 pub async fn truncate_platform_fixtures(scope: &db::Scope) {
     use sea_orm::ConnectionTrait;
     scope.db().execute_unprepared(
-        "TRUNCATE miniapp_private_files, miniapp_private_file_generations, precision_speed_community_text_replies, precision_speed_community_text_posts,
+        "TRUNCATE miniapp_media_review_attempts, miniapp_media_review_receipts,
+         miniapp_private_files, miniapp_private_file_generations, precision_speed_community_text_replies, precision_speed_community_text_posts,
          precision_speed_community_text_profiles, precision_speed_community_text_receipts,
          precision_speed_community_moderation_actions, precision_speed_community_moderation_reports,
          precision_speed_community_moderation_cases, precision_speed_community_moderation_maintainers,
