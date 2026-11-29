@@ -29,6 +29,7 @@ Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问�
 
 - Orca 创建工作树时，按主工作树的 `.worktreeinclude` 复制可选的本机 Cargo 配置 `.cargo/config.local.toml`、rulesync 生成的 `.agents/skills` 和 `.claude/skills`，以及下载的上游技能缓存 `.rulesync/skills/.curated`。各工作树可以独立修改本机 Cargo 配置和运行 `rulesync generate`。
 - Cargo 的 `target/` 保持工作树独立。启用 Kache 时，APFS 上的相同编译产物通过写时复制共享磁盘块。禁止把整个 `target/` 加入 `.worktreeinclude` 或设置跨工作树共用的 `CARGO_TARGET_DIR`，以免 Cargo 复用其他分支的二进制。
+- 每个阶段验收后，协调者确认提交和验收证据已保留，释放已完成的 Orca worker，再移除已无运行会话、下游依赖或未保存改动的工作树。保留仍需交接的工位，记录待清理原因，避免强制删除。
 
 ## 阅读 Loco 技能
 
