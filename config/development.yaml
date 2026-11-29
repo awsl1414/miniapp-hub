@@ -1,0 +1,38 @@
+logger:
+  enable: true
+  pretty_backtrace: true
+  level: '<%= get_env(name="LOG_LEVEL", default="info") %>'
+  format: compact
+
+server:
+  port: <%= get_env(name="PORT", default="5150") %>
+  binding: '<%= get_env(name="BINDING", default="127.0.0.1") %>'
+  host: '<%= get_env(name="HOST", default="http://127.0.0.1:5150") %>'
+  middlewares:
+    logger:
+      enable: false
+    request_id:
+      enable: true
+    catch_panic:
+      enable: true
+    timeout_request:
+      enable: true
+      timeout: <%= get_env(name="REQUEST_TIMEOUT_MS", default="5000") %>
+    limit_payload:
+      body_limit: '<%= get_env(name="REQUEST_BODY_LIMIT", default="2mb") %>'
+    fallback:
+      enable: false
+
+workers:
+  mode: BackgroundAsync
+
+database:
+  uri: '<%= get_env(name="DATABASE_URL", default="postgres://loco:loco@127.0.0.1:5432/miniapp_hub_development") %>'
+  enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
+  connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="3000") %>
+  idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
+  min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
+  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="5") %>
+  auto_migrate: true
+  dangerously_truncate: false
+  dangerously_recreate: false

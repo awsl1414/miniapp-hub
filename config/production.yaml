@@ -1,0 +1,41 @@
+logger:
+  enable: true
+  pretty_backtrace: false
+  level: '<%= get_env(name="LOG_LEVEL", default="info") %>'
+  format: json
+
+server:
+  port: <%= get_env(name="PORT", default="5150") %>
+  binding: '<%= get_env(name="BINDING", default="0.0.0.0") %>'
+  host: '<%= get_env(name="HOST") %>'
+  middlewares:
+    logger:
+      enable: false
+    request_id:
+      enable: true
+    catch_panic:
+      enable: true
+    timeout_request:
+      enable: true
+      timeout: <%= get_env(name="REQUEST_TIMEOUT_MS", default="5000") %>
+    limit_payload:
+      body_limit: '<%= get_env(name="REQUEST_BODY_LIMIT", default="2mb") %>'
+    secure_headers:
+      enable: true
+      preset: owasp
+    fallback:
+      enable: false
+
+workers:
+  mode: BackgroundAsync
+
+database:
+  uri: '<%= get_env(name="DATABASE_URL") %>'
+  enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
+  connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="5000") %>
+  idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
+  min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
+  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
+  auto_migrate: <%= get_env(name="DB_AUTO_MIGRATE", default="true") %>
+  dangerously_truncate: false
+  dangerously_recreate: false

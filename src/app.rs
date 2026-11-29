@@ -1,0 +1,77 @@
+use async_trait::async_trait;
+use loco_rs::{
+    Result,
+    app::{AppContext, Hooks},
+    bgworker::Queue,
+    boot::{BootResult, StartMode, create_app},
+    config::Config,
+    controller::{
+        AppRoutes,
+        middleware::{MiddlewareLayer, MiddlewareStackExt, default_middleware_stack},
+    },
+    environment::Environment,
+    task::Tasks,
+};
+use migration::Migrator;
+use std::path::Path;
+
+#[allow(unused_imports)]
+use crate::{controllers, tasks};
+#[allow(unused_imports)]
+use loco_rs::bgworker::BackgroundWorker;
+
+use crate::middleware::access_log::AccessLog;
+
+pub struct App;
+#[async_trait]
+impl Hooks for App {
+    fn app_name() -> &'static str {
+        env!("CARGO_CRATE_NAME")
+    }
+
+    fn app_version() -> String {
+        format!(
+            "{} ({})",
+            env!("CARGO_PKG_VERSION"),
+            option_env!("BUILD_SHA")
+                .or(option_env!("GITHUB_SHA"))
+                .unwrap_or("dev")
+        )
+    }
+
+    async fn boot(
+        mode: StartMode,
+        environment: &Environment,
+        config: Config,
+    ) -> Result<BootResult> {
+        create_app::<Self, Migrator>(mode, environment, config).await
+    }
+
+    fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
+        let mut stack = default_middleware_stack(ctx);
+        stack.insert_before("request_id", Box::new(AccessLog));
+        stack
+    }
+
+    fn routes(_ctx: &AppContext) -> AppRoutes {
+        AppRoutes::with_default_routes()
+    }
+
+    #[allow(unused_variables)]
+    async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
+        Ok(())
+    }
+
+    #[allow(unused_variables)]
+    fn register_tasks(tasks: &mut Tasks) {
+        // tasks-inject：Loco 生成器在此注册任务。
+    }
+
+    async fn truncate(_ctx: &AppContext) -> Result<()> {
+        Ok(())
+    }
+
+    async fn seed(_ctx: &AppContext, _base: &Path) -> Result<()> {
+        Ok(())
+    }
+}

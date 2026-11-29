@@ -1,0 +1,6 @@
+[mcp_servers.context7]
+url = "https://mcp.context7.com/mcp/oauth"
+
+[mcp_servers.postgres]
+command = "uvx"
+args = [ "--python", "3.13", "--env-file", ".rulesync/postgres.local.env", "--from", "git+https://github.com/crystaldba/postgres-mcp.git@507bbf1e5245616f04e4578000388b904b9f63b6", "postgres-mcp", "--access-mode=restricted" ]

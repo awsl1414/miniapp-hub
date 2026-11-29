@@ -1,0 +1,37 @@
+logger:
+  enable: false
+  level: info
+  format: json
+
+server:
+  port: 5150
+  binding: '127.0.0.1'
+  host: 'http://127.0.0.1:5150'
+  middlewares:
+    logger:
+      enable: false
+    request_id:
+      enable: true
+    catch_panic:
+      enable: true
+    timeout_request:
+      enable: true
+      timeout: 5000
+    limit_payload:
+      body_limit: '2mb'
+    fallback:
+      enable: false
+
+workers:
+  mode: ForegroundBlocking
+
+database:
+  uri: '<%= get_env(name="TEST_DATABASE_URL", default="postgres://loco:loco@127.0.0.1:5432/miniapp_hub_test") %>'
+  enable_logging: false
+  connect_timeout: 3000
+  idle_timeout: 60000
+  min_connections: 1
+  max_connections: 5
+  auto_migrate: true
+  dangerously_truncate: false
+  dangerously_recreate: false

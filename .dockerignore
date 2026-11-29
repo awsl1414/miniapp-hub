@@ -1,0 +1,10 @@
+*
+!Cargo.toml
+!Cargo.lock
+!migration/
+!migration/**
+!src/
+!src/**
+!config/
+!config/production.yaml
+!config/scheduler.yaml

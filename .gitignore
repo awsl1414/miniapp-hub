@@ -1,0 +1,28 @@
+# 本机配置与环境变量
+/.env
+/.env.*
+!/.env.example
+/.cargo/config.local.toml
+**/config/local.yaml
+**/config/*.local.yaml
+
+# Rust 构建产物
+/debug/
+target/
+!/Cargo.lock
+*.rs.bk
+*.pdb
+
+# 本地数据库与系统文件
+*.sqlite
+*.sqlite-*
+.DS_Store
+
+# 本机代理配置、生成的技能和上游技能缓存
+/AGENTS.local.md
+/rulesync.local.jsonc
+/.claude/settings.local.json
+/.claude/skills/
+/.agents/skills/
+/.rulesync/skills/.curated/
+/.rulesync/*.local.env

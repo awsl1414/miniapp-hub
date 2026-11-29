@@ -1,0 +1,64 @@
+---
+root: true
+targets: ["codexcli"]
+description: "Miniapp Hub 工程与协作规则"
+globs: ["**/*"]
+---
+
+# Miniapp Hub 工程指引
+
+<!-- 由 rulesync 根据 .rulesync/rules/overview.md 生成。 -->
+
+Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问题时，遵循 Loco 沿用的 Rails 约定。[Loco](https://loco.rs)
+
+## 项目协作
+
+- 新建或修改项目文档（如 README、工程规则和开发文档）及代码注释（含文档注释）时，使用简体中文。使用上游写作技能时，以本项目的语言约定为准。
+- 编写、修改或审查代码注释时，使用 `writing-code-comments` 等相关技能。从后续维护者的角度记录业务约束、设计原因、边界条件和已验证的踩坑。省略能从代码直接读出的内容、实施过程和对话背景。
+- 禁止使用已弃用的代码、API、依赖、工具、配置项、编程范式及其他已弃用内容。发现弃用项时，查阅官方文档并采用仍受支持的替代方案。
+- 开发工具和 CLI 优先使用上游的 `latest`。因兼容性需要固定版本时，记录固定版本的原因。
+- 工程规则维护在 `.rulesync/rules/`，项目自编技能维护在 `.rulesync/skills/`。用 `rulesync install --frozen` 恢复上游技能，修改源文件后运行 `rulesync generate`。用 `rulesync doctor --strict` 和 `rulesync generate --check` 验证配置和生成结果。
+- 项目级 MCP 配置统一维护在 `.rulesync/mcp.jsonc`，通过 `rulesync generate` 同步到各客户端。
+- 更新依赖时，采用与项目兼容的最新稳定版本，同步更新依赖声明和 `Cargo.lock`。共享框架类型使用兼容的依赖版本。Loco 技能标签与 `Cargo.lock` 解析的 `loco-rs` 版本保持一致。
+- 工作区各 crate 统一使用最新稳定的 Rust edition。升级时先运行 `cargo fix --edition`，再同步更新各 crate 的 Cargo 清单，并验证整个工作区。
+- 新增或修改 API 客户端可观察的行为前，在 `openspec/changes/<name>/` 建立 OpenSpec 变更，记录提案、设计、规格增量、验收场景和任务。实施并验证后归档，将已交付的行为同步到 `openspec/specs/`。
+- 设计或审查小程序 REST 契约时，使用 `api-design-principles` 技能，将客户端可观察的行为和验收场景记入 OpenSpec。修改 `/api` 及其子路径的接口后，运行 `cargo api-docs`，将更新后的 `docs/api/openapi.json` 随接口提交。
+- OpenSpec 文档使用简体中文，保留英文结构标题和规范关键词，以 `openspec/config.yaml` 为准。
+
+## 工作树
+
+- Orca 创建工作树时，按主工作树的 `.worktreeinclude` 复制可选的本机 Cargo 配置 `.cargo/config.local.toml`、rulesync 生成的 `.agents/skills` 和 `.claude/skills`，以及下载的上游技能缓存 `.rulesync/skills/.curated`。各工作树可以独立修改本机 Cargo 配置和运行 `rulesync generate`。
+- Cargo 的 `target/` 保持工作树独立。启用 Kache 时，APFS 上的相同编译产物通过写时复制共享磁盘块。禁止把整个 `target/` 加入 `.worktreeinclude` 或设置跨工作树共用的 `CARGO_TARGET_DIR`，以免 Cargo 复用其他分支的二进制。
+
+## 阅读 Loco 技能
+
+`rulesync.jsonc` 将上游 Loco 技能固定到 `Cargo.lock` 解析的 `loco-rs` 版本。运行 `rulesync install --frozen` 和 `rulesync generate` 后，Codex 从 `.agents/skills/loco/` 读取技能，Claude Code 从 `.claude/skills/loco/` 读取。下表路径相对于技能目录。
+
+| 文件 | 用途 |
+|---|---|
+| `SKILL.md` | 了解路由、`AppContext`、目录结构和 CLI。 |
+| `doctrine.md` | 编写 Loco 代码前阅读框架约定。 |
+| `api-index.md` | 查阅由 rustdoc 生成的 `loco_rs` 公开 API 索引。 |
+| `recipes/` | 查阅模型、接口、后台任务、管理命令、邮件、中间件、认证和测试的用法。 |
+
+Rust 语言问题参考已选的 Rust 技能。数据库设计和诊断参考 Supabase PostgreSQL 技能。应用结构、队列和错误处理遵循 Loco 约定。涉及 CloudBase 集成或托管时使用对应技能。
+
+## Loco 开发约定
+
+1. 新增模型、控制器等框架组件时，先用 `cargo loco generate <thing>` 生成文件和注册代码，再按业务需求编辑。
+2. 优先使用 Loco 提供的 ORM、队列、调度器、任务运行器、存储、缓存和测试组件。按实际业务接入邮件等可选能力。
+3. 控制器负责解析请求、调用模型方法和返回响应。将数据相关的业务逻辑放在模型中。
+
+## 提交前验证
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo api-docs --check
+cargo test --workspace --locked
+```
+
+## 参考资料
+
+- [Loco 文档](https://loco.rs/docs/)
+- [Loco 框架工程指引](https://loco.rs/AGENTS.md)

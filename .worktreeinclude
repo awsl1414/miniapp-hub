@@ -1,0 +1,4 @@
+.cargo/config.local.toml
+.agents/skills
+.claude/skills
+.rulesync/skills/.curated

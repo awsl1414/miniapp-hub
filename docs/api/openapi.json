@@ -1,0 +1,85 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Miniapp Hub API",
+    "description": "多微信小程序后端的 HTTP 接口契约。",
+    "license": {
+      "name": ""
+    },
+    "version": "0.1.0"
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "details": {},
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "responses": {
+      "ApiError": {
+        "description": "API 请求失败",
+        "headers": {
+          "x-request-id": {
+            "schema": {
+              "type": "string"
+            },
+            "description": "用于关联请求日志的标识"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "details": {},
+                "message": {
+                  "type": "string"
+                }
+              }
+            },
+            "examples": {
+              "not_found": {
+                "summary": "HTTP 404",
+                "value": {
+                  "code": "not_found",
+                  "details": null,
+                  "message": "接口或资源不存在"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "platform",
+      "description": "平台公共接口"
+    },
+    {
+      "name": "precision-speed",
+      "description": "Precision Speed 接口"
+    }
+  ]
+}

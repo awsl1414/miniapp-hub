@@ -1,0 +1,169 @@
+{
+  "lockfileVersion": 1,
+  "sources": {
+    "fission-ai/openspec": {
+      "requestedRef": "v2.2.0",
+      "resolvedRef": "f1cd852f4edce22b8df9548a4df889172ca8ff25",
+      "resolvedAt": "2026-11-29T00:52:14.519Z",
+      "skills": {
+        "openspec": {
+          "integrity": "sha256-99cd5782eeec84487cbdfe0bbaa2bc79af2bff8f3d815ab0ea44d9188882c8af"
+        },
+        "openspec-apply-change": {
+          "integrity": "sha256-c8d136d433dc95cb4554b8203626362d021939ecb52a7c6585065a087db1a2ed"
+        },
+        "openspec-archive-change": {
+          "integrity": "sha256-d38f1f1ab8f4a174b2b83cf4c3ab7dc78519c2cfc817870d0873b0a213a72aee"
+        },
+        "openspec-explore": {
+          "integrity": "sha256-1f695f83b99da42b7ce9a37e77cd8b54b4f43b8851b11e5a577b7462ed996f01"
+        },
+        "openspec-propose": {
+          "integrity": "sha256-cca16e4ffba0118017287836a8f5da9bbc33bb8d85913cd0f3ead136ddaca0fe"
+        },
+        "openspec-sync-specs": {
+          "integrity": "sha256-4095e57c6eeb06d946107aab2a362d9bbf67fd1fd4fb2c3ae1fe13ef0b726c1f"
+        },
+        "openspec-update-change": {
+          "integrity": "sha256-1635c25d84aea224b0ee7d2137edea352feec81e92642106eab478ce829032a2"
+        }
+      },
+      "skillSelection": [
+        "openspec",
+        "openspec-apply-change",
+        "openspec-archive-change",
+        "openspec-explore",
+        "openspec-propose",
+        "openspec-sync-specs",
+        "openspec-update-change"
+      ],
+      "skillsPath": "skills"
+    },
+    "loco-rs/loco": {
+      "requestedRef": "v1.3.1",
+      "resolvedRef": "3ddc279740ebf0516403ca8f7028ce481d616a02",
+      "resolvedAt": "2026-11-29T00:57:03.829Z",
+      "skills": {
+        "loco": {
+          "integrity": "sha256-13ea0ee441e4a00f62bddaee1c262d73dc6d21cc07fde9587ccc84ab69355a2e"
+        }
+      },
+      "skillSelection": [
+        "loco"
+      ],
+      "skillsPath": "skills"
+    },
+    "actionbook/rust-skills": {
+      "requestedRef": "v2.0.9",
+      "resolvedRef": "ac5853d230662cc26ace57af995efc52fe7b4309",
+      "resolvedAt": "2026-11-29T01:02:10.864Z",
+      "skills": {
+        "m01-ownership": {
+          "integrity": "sha256-6dab60381b5a59945582435f2c586ce9f6aa934dd16a8ff84d5d6dc98e622901"
+        },
+        "m05-type-driven": {
+          "integrity": "sha256-42b217383cf55bb50eb727a05e07a1dbd668d6ecdfcfad86e682cec9c98f6ac1"
+        },
+        "m06-error-handling": {
+          "integrity": "sha256-9f6a759fb2d301c9cc64bc49b5ced583508c06840ed2d0ddff41f7ac2badd950"
+        },
+        "m07-concurrency": {
+          "integrity": "sha256-d81da17bf4b5a42d43c9e56d018ffedaf9a18b3b4aff86a092b163f1c999e8a2"
+        }
+      },
+      "skillSelection": [
+        "m01-ownership",
+        "m05-type-driven",
+        "m06-error-handling",
+        "m07-concurrency"
+      ],
+      "skillsPath": "skills"
+    },
+    "supabase/agent-skills": {
+      "requestedRef": "v0.1.9",
+      "resolvedRef": "544bfc56c89afe2b87b20017a59b2c6e9502a1fb",
+      "resolvedAt": "2026-11-29T01:02:15.598Z",
+      "skills": {
+        "supabase-postgres-best-practices": {
+          "integrity": "sha256-382ac24032a5e7a18215bef0aef6d65fe88054ad467474bae329956422dcf80f"
+        }
+      },
+      "skillSelection": [
+        "supabase-postgres-best-practices"
+      ],
+      "skillsPath": "skills"
+    },
+    "tencentcloudbase/skills": {
+      "requestedRef": "main",
+      "resolvedRef": "60bdeab305d5ce3e2310672546b91ead94919087",
+      "resolvedAt": "2026-11-29T01:02:39.083Z",
+      "skills": {
+        "auth-wechat-miniprogram": {
+          "integrity": "sha256-393e2126d38a1873b0fcacb0d77c7aaafae5fb261b11968e18cc1f533a574b6f"
+        },
+        "cloud-functions": {
+          "integrity": "sha256-1315cf9f5113efb80abbe1b9f335e179a965a6a1fa5113a142c978167f6d4228"
+        },
+        "cloudbase-platform": {
+          "integrity": "sha256-ff69151a51f99ddfb948c5ccbcc17d1253323b654c7761fc4b6f9cd4661443ac"
+        },
+        "cloudrun-development": {
+          "integrity": "sha256-cc2a37b9346061f2d064ed14b06468f12518d916220de2ad26bb0b523db637a8"
+        },
+        "miniprogram-development": {
+          "integrity": "sha256-8ce809a83b5fb76931d188b54a9343a34a3d517693c479c5bc963b20f4caaf21"
+        }
+      },
+      "skillSelection": [
+        "auth-wechat-miniprogram",
+        "cloud-functions",
+        "cloudbase-platform",
+        "cloudrun-development",
+        "miniprogram-development"
+      ],
+      "skillsPath": "skills"
+    },
+    "wshobson/agents": {
+      "requestedRef": "main",
+      "resolvedRef": "c96b5f6552dba32e4492307493ee613581430715",
+      "resolvedAt": "2026-11-29T01:03:10.931Z",
+      "skills": {
+        "api-design-principles": {
+          "integrity": "sha256-dbc1424a2c466264d9545b6001df39ac8087df2925a684c393112855447a4128"
+        }
+      },
+      "skillSelection": [
+        "api-design-principles"
+      ],
+      "skillsPath": "plugins/backend-development/skills"
+    },
+    "posthog/posthog": {
+      "requestedRef": "master",
+      "resolvedRef": "da1deab8500b019ecc9cdf1f67bb37c61763f505",
+      "resolvedAt": "2026-11-29T01:09:14.145Z",
+      "skills": {
+        "writing-code-comments": {
+          "integrity": "sha256-e38c6fd6cbcb01a56b143c099d4dedf20099b8e05cb61885cf9ec3b200186d0c"
+        }
+      },
+      "skillSelection": [
+        "writing-code-comments"
+      ],
+      "skillsPath": ".agents/skills"
+    },
+    "blader/humanizer": {
+      "requestedRef": "main",
+      "resolvedRef": "a32f24407364c74c812b43c15926d638bee1e072",
+      "resolvedAt": "2026-11-29T01:09:18.688Z",
+      "skills": {
+        "humanizer": {
+          "integrity": "sha256-6d1e6a73e27ae5841567561d98ac80b30389c8d661dc7585da7d98483a70d32f"
+        }
+      },
+      "skillSelection": [
+        "humanizer"
+      ],
+      "skillsPath": "."
+    }
+  }
+}
