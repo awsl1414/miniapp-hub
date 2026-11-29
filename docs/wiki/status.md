@@ -12,7 +12,7 @@
 | [微信凭证、回调与客服](wechat.md) | 内部稳定凭证、标准回调和文本收件；查询及清理仅供受信维护，不对外。 |
 | [私有文件](content.md#私有文件) | 标准暂存，需业务签发；封存与授权读取不提供通用 HTTP。 |
 | [Redis](local.md#可选-redis) | 可选启动连接，无业务读写。 |
-| [Precision Speed](precision-speed.md) | 标准候选需显式启用和获准健康节点；目录维护是内部任务；文字社区及维护仅受控。 |
+| [Precision Speed](precision-speed.md) | 标准候选需显式启用和获准健康节点；目录维护和[节点健康检查](precision-speed.md#节点健康检查)是内部任务；健康默认关闭，生产调度与 V1 未验；文字社区及维护仅受控。 |
 | [三渠道告警](notifications.md) | 受管任务，默认关闭；生产真实送达与调度尚未签收。 |
 | [API 与 Bruno](local.md#api-契约与-bruno) | 查请求契约和运行离线演练。 |
 

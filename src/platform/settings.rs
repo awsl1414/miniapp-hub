@@ -60,6 +60,9 @@ impl Default for PlatformSettings {
 #[serde(default, deny_unknown_fields)]
 struct PrecisionSpeedCatalogSettings {
     sync_enabled: bool,
+    health_enabled: bool,
+    health_slot: Option<std::path::PathBuf>,
+    health_endpoints: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -167,6 +170,9 @@ pub(crate) struct ValidatedPlatform {
     pub redis: ValidatedRedis,
     pub speed_test_candidates: CandidateSettings,
     pub precision_speed_catalog_sync_enabled: bool,
+    pub precision_speed_catalog_health_enabled: bool,
+    pub precision_speed_catalog_health_slot: Option<std::path::PathBuf>,
+    pub precision_speed_catalog_health_endpoints: Vec<String>,
     code_exchange_timeout_ms: u64,
 }
 
@@ -303,6 +309,9 @@ impl PlatformSettings {
             notifications: platform.notifications,
             speed_test_candidates: platform.speed_test_candidates,
             precision_speed_catalog_sync_enabled: precision_speed_catalog.sync_enabled,
+            precision_speed_catalog_health_enabled: precision_speed_catalog.health_enabled,
+            precision_speed_catalog_health_slot: precision_speed_catalog.health_slot,
+            precision_speed_catalog_health_endpoints: precision_speed_catalog.health_endpoints,
             code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
         })
     }

@@ -1,5 +1,5 @@
 use sea_orm::entity::prelude::*;
-use sea_orm::{AccessMode, IsolationLevel, QuerySelect, Set, TransactionTrait};
+use sea_orm::{AccessMode, IsolationLevel, QueryOrder, QuerySelect, Set, TransactionTrait};
 
 use crate::miniapps::precision_speed::catalog::{
     ApprovalEvidence, CandidateSnapshot, Catalog, CatalogError, CatalogHead, CatalogNode,
@@ -196,6 +196,135 @@ impl Catalog {
             }
         }
         Ok(targets)
+    }
+
+    pub(crate) async fn reserve_health_probe(
+        db: &DatabaseConnection,
+        apps: &[AppId],
+        endpoint: &reqwest::Url,
+        revision: Revision,
+    ) -> Result<Vec<ProbeTarget>, CatalogError> {
+        use crate::miniapps::precision_speed::catalog::health_budget;
+
+        let txn = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await?;
+        txn.execute_unprepared(
+            "SET LOCAL lock_timeout = '500ms'; SET LOCAL statement_timeout = '1s'",
+        )
+        .await?;
+        let Some((now, targets)) = Self::health_approvals(&txn, endpoint, revision, true).await?
+        else {
+            txn.rollback().await?;
+            return Ok(Vec::new());
+        };
+        let limit = targets
+            .iter()
+            .map(ProbeTarget::max_probes_per_hour)
+            .min()
+            .unwrap_or(0);
+        if !targets.iter().any(|target| apps.contains(&target.app))
+            || !health_budget::reserve(&txn, endpoint, now, limit).await?
+        {
+            txn.rollback().await?;
+            return Ok(Vec::new());
+        }
+        txn.commit().await?;
+        Ok(targets)
+    }
+
+    pub(crate) async fn health_approvals_current(
+        db: &DatabaseConnection,
+        endpoint: &reqwest::Url,
+        revision: Revision,
+        reserved: &[ProbeTarget],
+    ) -> Result<bool, CatalogError> {
+        let txn = db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?;
+        let current = Self::health_approvals(&txn, endpoint, revision, false).await?;
+        txn.commit().await?;
+        Ok(current.is_some_and(|(_, current)| current == reserved))
+    }
+
+    async fn health_approvals(
+        txn: &sea_orm::DatabaseTransaction,
+        endpoint: &reqwest::Url,
+        revision: Revision,
+        lock: bool,
+    ) -> Result<Option<(DateTimeWithTimeZone, Vec<ProbeTarget>)>, CatalogError> {
+        use crate::miniapps::precision_speed::catalog::health;
+        use sea_orm::{DbBackend, Statement};
+
+        // 批准需要来源行共享锁；领取时取独占锁，防止漏掉并发加入的更严限额。
+        let head = Model::get(txn, lock).await?;
+        if head.head().revision != revision {
+            return Ok(None);
+        }
+        let Some(snapshot) = head.snapshot(txn).await? else {
+            return Ok(None);
+        };
+        let node_ids: Vec<_> = snapshot
+            .nodes
+            .iter()
+            .filter(|(_, node)| {
+                node.supports_admission() && health::endpoint(&node.urls).as_ref() == Some(endpoint)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let query = admissions::Entity::find()
+            .filter(admissions::Column::Source.eq(SOURCE))
+            .filter(admissions::Column::NodeId.is_in(node_ids))
+            .filter(admissions::Column::Status.eq("approved"))
+            .order_by_asc(admissions::Column::AppId)
+            .order_by_asc(admissions::Column::NodeId);
+        let rows = if lock { query.lock_shared() } else { query }
+            .all(txn)
+            .await?;
+        let clock = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT clock_timestamp() AS now",
+            ))
+            .await?
+            .ok_or_else(|| DbErr::RecordNotFound("缺少健康作业时钟".to_owned()))?;
+        let now: DateTimeWithTimeZone = clock.try_get("", "now")?;
+        if (DateTimeUtc::from(std::time::SystemTime::now()).fixed_offset() - now)
+            .num_milliseconds()
+            .unsigned_abs()
+            > 500
+        {
+            return Ok(None);
+        }
+        let mut targets = Vec::new();
+        for row in rows {
+            let Some(node) = matching_node(&snapshot, &row) else {
+                continue;
+            };
+            if row.valid_until <= now {
+                continue;
+            }
+            let evidence = row.evidence()?;
+            if row.valid_until.timestamp_micros() != evidence.valid_until.timestamp_micros()
+                || !evidence.valid_at(now + std::time::Duration::from_secs(3))
+                || row.last_observed_at.is_some_and(|last| last > now)
+            {
+                return Ok(None);
+            }
+            targets.push(ProbeTarget {
+                app: AppId::new(row.app_id).map_err(|_| CatalogError::InvalidEvidence)?,
+                revision,
+                approval_revision: row.approval_revision,
+                node_id: row.node_id,
+                urls: node.urls.clone(),
+                max_probes_per_hour: evidence.max_probes_per_hour,
+                last_observed_at: row.last_observed_at,
+            });
+        }
+        Ok(Some((now, targets)))
     }
 
     async fn read_approved(

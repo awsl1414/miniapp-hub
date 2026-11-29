@@ -18,6 +18,10 @@
 
 ## H2c：批准、停用和健康
 
+`precision_speed_health` 无参数，`settings.precision_speed_catalog.health_enabled` 缺省和生产均为 `false`。任务只使用统一设置中已启用且声明候选能力的应用，不读取微信或 Redis 凭据。单独的 Loco scheduler 按 UTC 每 10 分钟触发，不补跑，不随服务副本启动。部署须指定单一主机上的专用实例和 `health_slot` 绝对路径：锁文件预先创建且不可在运行中替换；未配置、不能锁或已被占用时不得启动探测。确认旧进程完全退出后才切换主机。
+
+每轮按规范 HTTPS `/hello` 去重。短事务依据当前快照和批准中最严的入口小时额度保留一次预算，跨应用、重启共享，失败或中止均不退还已保留额度。每个 UTC 十分钟槽至多保留一次，滚动 3603 秒内至多保留六次或当前同入口的更低批准次数；额外三秒用于覆盖请求预算及时间容差。作业不会补齐跳过的保留。仅接受本次 DNS 返回的公网地址，选一个地址固定连接并保留域名证书校验。请求不跳转、不用代理、不自动重试；两秒内完成且只接受 `200` 和 `hello\n`。结果仍由 `record_probe` 裁决。只探测 `health_endpoints` 中具有独立免费额度的入口；共享额度不能按域名拆分。运行、停止和恢复见[节点健康检查使用指南](../../wiki/precision-speed.md#节点健康检查)。真实启用前单独验收运营者额度、境内 DNS/出口、时钟、单实例槽位、子进程退出和真机 V1。
+
 - 在已核验资料后，调用 `Catalog::approve(db, app: AppId, node_id: &str, urls: &EndpointUrls, evidence: ApprovalEvidence, now) -> Result<(), CatalogError>`。证据引用分别对应大陆出口、运营者免费授权与使用范围、微信登记、真机签收；`max_probes_per_hour` 必须大于零，还须给出 `valid_until`。证据引用应指向实际记录，不传凭据。仅允许当前目录中完全相同且符合协议的端点。URL 必须是域名形式的同源 HTTPS，路径精确为 `/hello`、`/download`、`/upload`，无用户信息、查询或片段。此处只查本地结构和证据完整性，不证明域名备案、DNS 公网可达或许可真实性。没有真实证据不能批准。
 - `Catalog::suspend(db, app, node_id, urls, Suspension::{Disabled, Revoked}) -> Result<bool, CatalogError>` 对应指纹的记录存在时返回 `true`，即使它已不在当前目录。停用和撤销立即生效。批准改变或重新批准时清空该指纹的健康状态；对同一现行批准重复提交相同证据不清空。
 - `Catalog::probe_targets(db, app, now) -> Result<Vec<ProbeTarget>, CatalogError>` 对本应用给出当前批准且未到期的目标，包含尚未通过首次检查、已失效但可恢复的节点。使用 `node_id()`、`urls()`、`max_probes_per_hour()` 和 `last_observed_at()`；任务须落实实际网络安全、频率、并发、超时与载荷约束，必要时还要避免多副本重复发起探测。端口不生成或执行网络请求。

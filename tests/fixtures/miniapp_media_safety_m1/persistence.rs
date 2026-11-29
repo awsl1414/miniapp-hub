@@ -173,7 +173,15 @@ async fn publish_in_rollback(db: &DatabaseConnection, b: ImageBinding) -> bool {
 #[tokio::test]
 async fn migration_round_trip_and_rolled_back_domain_version_leave_no_claim() {
     isolated(|db| async move {
-        Migrator::down(&db, Some(1)).await.unwrap();
+        let steps = Migrator::migrations()
+            .iter()
+            .rev()
+            .position(|migration| migration.name().ends_with("_miniapp_media_reviews"))
+            .unwrap()
+            + 1;
+        Migrator::down(&db, Some(steps.try_into().unwrap()))
+            .await
+            .unwrap();
         assert_eq!(
             read_text(
                 &db,

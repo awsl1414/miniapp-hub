@@ -140,6 +140,7 @@ impl Hooks for App {
         tasks.register(tasks::notifications_check::NotificationsCheck);
         tasks.register(tasks::notifications_smoke::NotificationsSmoke);
         tasks.register(tasks::sweep_media_reviews::SweepMediaReviews);
+        tasks.register(tasks::precision_speed_health::PrecisionSpeedHealth);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

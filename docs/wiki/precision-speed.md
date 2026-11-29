@@ -43,7 +43,37 @@ cargo loco --environment development task precision_speed_sync
 cargo loco --environment development task precision_speed_rollback version:"$SNAPSHOT_VERSION"
 ```
 
-补导会发布目录版本；回退成功打印「回退版本：…」并切换当前指针，不还原批准或健康状态。要回退先禁用同步并等在途同步结束；遇到版本冲突先读当前状态再决定，不重放旧发布。保留历史版本不会恢复已撤销、停用或已过期的节点。没有普通 CLI 可直接批准节点或配置真实健康驱动；演练用[候选合成路径](#匿名选站)，不写真实准入。[固定源、准入和任务参考](../miniapps/precision-speed/catalog.md#任务和恢复)
+补导会发布目录版本；回退成功打印「回退版本：…」并切换当前指针，不还原批准或健康状态。要回退先禁用同步并等在途同步结束；遇到版本冲突先读当前状态再决定，不重放旧发布。保留历史版本不会恢复已撤销、停用或已过期的节点。没有普通 CLI 可直接批准节点；演练用[候选合成路径](#匿名选站)，不写真实准入。[固定源、准入和任务参考](../miniapps/precision-speed/catalog.md#任务和恢复)
+
+## 节点健康检查
+
+健康任务默认关闭，不随 HTTP 服务启动；无参数，不需要微信或 Redis 凭据。先在已迁移的作业环境核对注册和默认门（在隔离环境执行；以下以部署镜像中的二进制为例，从配置目录的上级执行）：
+
+```sh
+miniapp-hub --environment production scheduler --config config/scheduler.yaml --list
+miniapp-hub --environment production task precision_speed_health
+```
+
+列表应含 `precision_speed_health`、`0 */10 * * * *`（UTC 每 10 分钟）和 `run_on_start` 值 `false`；关闭时任务打印「未启用」并退出，不向节点发起 DNS 或 HTTP。只执行列表不会启动调度；要本机离线查看候选成功与失败响应，走[匿名选站](#匿名选站)。
+
+**获准后才启用。** 先完成 V1 节点许可、真机验收、境内出口与 DNS、应用和 PostgreSQL 的时间同步验证；确认库已迁移到健康预算版本。节点必须已在当前目录得到[准入](../miniapps/precision-speed/catalog.md#h2c批准停用和健康)，且所属应用已启用 `capabilities.speed_test_candidates`。只列出运营者书面确认免费、额度按此 HTTPS 入口独立计算的 `/hello`。主机名大小写和默认端口写法不同的同一 URL共用预算，按最严有效批准计；不同域名或端口即便解析到同一个 IP，也不能自动共享批准。运营者按多个域名、地址或服务共同计费/限额、收费或口径不明时，相关入口全部不启用，直到能表达运营方的额度。失败也消耗已保留额度，回退和重启不退回。
+
+在专用健康作业主机，预建作业账号可读写的普通文件，目录仅由管理员管理。以下路径和域名是占位值，替换为受保护的实际路径和已核准的入口；把这些键合入选定环境的 `config/<环境>.yaml`，保留已有 `sync_enabled` 和平台配置：
+
+```yaml
+settings:
+  precision_speed_catalog:
+    health_enabled: true
+    health_slot: /var/lib/miniapp-hub/health/slot.lock
+    health_endpoints:
+      - https://approved.example.invalid/hello
+```
+
+一次受控检查使用上面的 `task` 命令。任务占锁失败会报「槽位不可用」，已运行会打印「已有作业运行」并跳过。日志 `precision_speed_health_completed` 只报计数：`recorded` 是落库观察次数（含失败观察），`failed` 是失败入口数，`skipped` 包括预算或批准不再满足，`stale` 是结果已失效。没有有效目标可全部为零；确认候选时用同应用的[匿名选站请求](#匿名选站)。超过 30 分钟未成功或连续三败即退出候选；失败摘除后连续两胜恢复。不要用手工重跑绕过额度。
+
+**部署与停止。** 不启动仓库的生产调度。获准部署时，每套 Hub 只用一个受管调度实例、一个主机和同一个锁文件（不删除或替换）。原生 Loco 调度不强制终止卡住的子进程；只有运行环境能独立限制每个子任务的整个进程寿命时才启动它。Linux 若没有这类监管，用 systemd timer 每 10 分钟触发同一个 task（`OnCalendar=*-*-* *:00/10:00 UTC`、`Persistent=false`，不要同时启动 Loco scheduler），对应 oneshot 设置 `ExecStart=/usr/local/bin/miniapp-hub --environment production task precision_speed_health`、`TimeoutStartSec=550s`、`TimeoutStopSec=5s`、`KillMode=control-group`，不给任务配置失败重试。使用同一作业目录、账号与所选环境。任务自身预算 540 秒，但系统 DNS 不一定随超时退出；部署须验证子进程实际在外层界限内停止和下一轮无重叠。
+
+停止时先停定时触发，再把 `health_enabled` 改回 `false`，结束在途作业并确认无子进程后才移动锁文件、切主机或回退迁移。systemd 示例用 `systemctl stop miniapp-precision-health.timer miniapp-precision-health.service`（名称按部署替换）。撤销单节点请同时撤销当前准入；已开始的探测可以结束，迟到结果不能复活该节点。恢复前复核许可、当前批准、入口、时钟与独占槽位，保留预算历史，等下一个调度点，不补跑。真实调度、出口、Linux 进程监管和真机仍须独立验收。
 
 ## 离线 IP 归属
 

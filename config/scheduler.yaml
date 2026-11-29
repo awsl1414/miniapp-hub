@@ -1,2 +1,6 @@
 output: stdout
-jobs: {}
+jobs:
+  precision_speed_health:
+    run: precision_speed_health
+    schedule: '0 */10 * * * *'
+    run_on_start: false

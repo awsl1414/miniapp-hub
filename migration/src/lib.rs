@@ -24,6 +24,7 @@ mod m20261129_065351_miniapp_customer_service_inboxes;
 mod m20261129_065352_miniapp_private_files;
 mod m20261129_154444_private_file_references;
 mod m20261129_170706_miniapp_media_reviews;
+mod m20261129_174538_precision_speed_probe_budgets;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -49,6 +50,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261129_065352_miniapp_private_files::Migration),
             Box::new(m20261129_154444_private_file_references::Migration),
             Box::new(m20261129_170706_miniapp_media_reviews::Migration),
+            Box::new(m20261129_174538_precision_speed_probe_budgets::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

@@ -43,6 +43,8 @@ database:
 settings:
   precision_speed_catalog:
     sync_enabled: false
+    health_enabled: false
+    health_endpoints: []
   telemetry:
     otlp_traces_endpoint: >-
       <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>
