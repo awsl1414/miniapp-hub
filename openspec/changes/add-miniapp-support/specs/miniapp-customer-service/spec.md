@@ -1,19 +1,6 @@
 # Spec Delta
 
-## Purpose
-
-客服 SHALL 保留签收的原生入口；程序模式只持久收件已验文本并按同 app 与精确 MsgId 去重。 本能力按以下场景验收隔离与失败语义。
-
 ## ADDED Requirements
-
-### Requirement: 原生入口和程序文本收件
-
-客服 SHALL 保留签收的原生入口；程序模式只持久收件已验文本并按同 app 与精确 MsgId 去重。
-
-#### Scenario: 进入会话和提交失败
-
-- **WHEN** 进入事件、卡片或图片，文本重复或提交未确认
-- **THEN** 非文本不获回复权，重复不覆盖冲突；提交未确认不 ACK，不创建 Hub 用户，普通 ACK 不能代替现网网页转发。
 
 ### Requirement: 受控一次回复
 

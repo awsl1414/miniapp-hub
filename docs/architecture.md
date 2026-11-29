@@ -2,7 +2,7 @@
 
 Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一的小程序是 Precision Speed。Rust 模块名为 `precision_speed`，接口文档和业务事件使用 `precision-speed`。
 
-应用注册 Loco 的 `/_ping`、`/_health`、`/_readiness`，以及平台的小程序登录、当前身份查询和会话撤销接口。Precision Speed 的专用业务接口不属于平台会话接口。
+标准启动注册 Loco 探针、应用会话、P1 本人资料和隐私、F1 私有上传及唯一 A2 微信回调。默认应用清单为空，各能力需显式启用或绑定。Precision Speed 社区只在受控装配中注册，标准 Hooks 不接；测试替身不等于 T1 已接通。详见[接口清单](api/README.md#接口范围)与[交付与验证覆盖](miniapp-platform-roadmap.md#交付与验证覆盖)。
 
 ## 代码归属
 
@@ -10,8 +10,8 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 | --- | --- |
 | `src/app.rs` | 注册 Loco 路由、中间件、任务和 worker。 |
 | `src/controllers/` | 按平台、小程序、管理端和回调组织接口。控制器解析请求、调用业务方法并返回 DTO。 |
-| `src/platform/` | 小程序识别以及各应用共用的登录、用户、支付、存储、通知和反馈能力。 |
-| `src/miniapps/` | 各小程序特有的业务。Precision Speed 的测速、历史和排行放在 `precision_speed/` 下。 |
+| `src/platform/` | 小程序识别及共享会话、本人资料和隐私、内容审核、程序客服收件与私有文件；目录占位不表示支付、反馈或订阅已接通。 |
+| `src/miniapps/` | 各小程序特有的业务。Precision Speed 有离线 IP 归属、节点目录及受控社区；客户端测速消费、历史和排行未据此交付。 |
 | `src/models/` 与 `migration/` | Loco 模型和数据库迁移。数据库实体由 SeaORM 生成到 `src/models/_entities/`。 |
 | `src/integrations/` | 将微信等外部服务的协议和数据适配为项目内部类型。 |
 | `src/dtos/` 与 `src/openapi.rs` | 共享 API DTO 和 OpenAPI 注册入口。分页字段与 Loco 保持一致。 |
@@ -41,10 +41,14 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 
 - `/api` 及其子路径的失败响应使用 `code`、`message` 和 `details`。`HEAD` 响应保留无响应体的 HTTP 语义。框架错误按 HTTP 状态映射为稳定错误码，响应保留 `x-request-id`。预期的业务错误使用 `ApiError::respond`，只传入可公开的详情。服务端失败对客户端返回通用信息。
 - 默认请求超时为 5 秒，JSON 等请求体提取器的大小上限为 2 MB。开发和生产分别可用 `REQUEST_TIMEOUT_MS` 和 `REQUEST_BODY_LIMIT` 配置。Loco 负责 panic 捕获，生产环境启用安全响应头。
-- `/_health` 与 `/_readiness` 保留独立的探针响应。指标可从请求日志聚合，日志采集、留存和告警由部署环境配置。
+- `/_health` 与 `/_readiness` 保留独立的探针响应。唯一 `GET/POST /webhooks/wechat/apps/{app}` 使用独立的文本确认和空错误体，不复用 Bearer 或 JSON 错误信封。F1 只对精确上传 POST 应用 multipart 独立限体及 60 秒预算。
 
 ## 运行与配置
 
 `config/development.yaml`、`config/production.yaml` 和 `config/test.yaml` 分别定义运行环境。生产环境通过 `DATABASE_URL` 连接 PostgreSQL，通过 `HOST` 设置对外地址。开发和生产用 `PORT` 设置进程监听端口，默认均为 `5150`。Compose 用 `APP_PORT` 设置宿主机的映射端口。测试从 `TEST_DATABASE_URL` 连接独立数据库。
 
-调度器配置在 `config/scheduler.yaml`。添加实际任务后，用 `cargo loco scheduler --config config/scheduler.yaml --list` 检查任务。部署定时任务时显式指定该配置。
+冻结版本分别从 `settings.miniapp_sessions.apps`、`settings.wechat.stable_token_apps`（A1）、`settings.wechat_callbacks.apps`（A2）、`settings.wechat_text_safety`（T1）、`settings.miniapp_profile_privacy`（P1）、`settings.wechat_customer_service.program_apps`（K1）和 `settings.private_files.enabled`（F1）装配。开关、微信权限和主体授权各自校验；R1 单一装配是后续变更，不是当前配置入口。
+
+`start` 执行运行态 Hooks；`routes` 和 `task` 列出入口不代表 `before_run` 已执行或已绑定应用。F1 普通 CLI 回收经 `after_context`，需要显式启用与绝对独占私有根。K1 `read`/`clean` 需要受信单次作业绑定，普通 CLI 拒绝。P1 任务清理擦除栅栏，不是跨域或物理对象擦除。
+
+`config/scheduler.yaml` 没有自动调度。原生启动不能证明 Linux 镜像、私有持久根重建、回收、网关体限/超时、备份恢复或断电一致性。F1 尚需 R3/R8 对账；微信、CloudBase 和真机接入由授权责任人单独签收。

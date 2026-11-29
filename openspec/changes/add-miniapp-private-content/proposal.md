@@ -2,25 +2,19 @@
 
 ## Why
 
-资料与社区都需要受限文件和内容审核，二者不应分别处理原对象、微信协议或异步回执。
+需要用已净化的私有图像接微信异步审核，并将确定的版本化结果交业务域。
 
 ## What Changes
 
-- 交付私有有界传输、不可变净化派生、受限读取及回收。
-- 交付文本 V2 和图片 V2 的窄端口；域负责业务引用、可见性及发布事务。
-- 无外部存储也能用本机私有盘与回环替身验收；不建立任意文件公开 API 或第二套回调。
+- M1 实现审核尝试、短时审核读取、持久收件与关联，不在回调中发布。
+- 复用已交付的 [F1 私有文件](../../specs/miniapp-private-files/spec.md) 与 [T1 文本审核](../../specs/miniapp-content-safety/spec.md)，不增加并行存储或第二个微信回调。
 
 ## Capabilities
 
-### New Capabilities
-
-- `miniapp-private-files`: 有界上传、净化、按授权读取和回收。
-- `miniapp-content-safety`: 文本判定和图片尝试、收件及结果。
-
 ### Modified Capabilities
 
-无。
+- `miniapp-content-safety`：新增媒体审核尝试及收件，保留同步文本端口。
 
 ## Impact
 
-依赖微信底座；平台存储、审核、迁移及回调消费者。社区 B3 与资料在独立提交接入。
+P2 与社区 B3 分别接线；M1 依赖 R1/R2/R3/R5/R6，实际启用另等 R8。

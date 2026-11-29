@@ -1,3 +1,9 @@
+# Spec Delta
+
+## Purpose
+
+平台运行时提供 Loco 探针、请求关联、应用业务埋点和 API 错误处理，以便独立测试环境及部署系统检查服务可用性。
+
 ## ADDED Requirements
 
 ### Requirement: 平台健康和就绪检查
@@ -35,7 +41,7 @@
 
 ### Requirement: API 错误保持稳定且可追踪
 
-平台 MUST 用 `code`、`message` 和 `details` 返回 `/api/` 的错误，保留 HTTP 状态及请求 ID。平台 MUST 隐藏服务端错误的内部详情。
+平台 MUST 用 `code`、`message` 和 `details` 返回 `/api` 及其子路径的错误（HEAD 不附响应体），保留 HTTP 状态及请求 ID。平台 MUST 隐藏服务端错误的内部详情。
 
 #### Scenario: 预期业务错误
 
@@ -44,6 +50,6 @@
 
 #### Scenario: 服务不可用
 
-- **WHEN** API 处理失败并返回 HTTP 503
+- **WHEN** API 的框架错误被映射为 HTTP 503
 - **THEN** 客户端收到 `service_unavailable` 错误码和通用提示
 - **AND** 响应保留 `Retry-After` 等协议头并省略内部诊断信息

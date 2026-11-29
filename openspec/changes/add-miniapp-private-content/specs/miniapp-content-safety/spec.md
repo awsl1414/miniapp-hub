@@ -1,19 +1,6 @@
 # Spec Delta
 
-## Purpose
-
-平台 SHALL 对实际保存的规范文字用可信服务端场景及同应用近期访问 OpenID 调微信 V2，只明确 pass 通过。 本能力按以下场景验收隔离与失败语义。
-
 ## ADDED Requirements
-
-### Requirement: 同步文本判定
-
-平台 SHALL 对实际保存的规范文字用可信服务端场景及同应用近期访问 OpenID 调微信 V2，只明确 pass 通过。
-
-#### Scenario: 审查失败
-
-- **WHEN** 文字审核不明确或客户端伪造身份和场景
-- **THEN** 不推进昵称或社区内容，域取得拒绝或不可用。
 
 ### Requirement: 媒体尝试与回执
 

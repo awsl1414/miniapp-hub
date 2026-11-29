@@ -1,6 +1,6 @@
 # Precision Speed 社区实施派发计划
 
-本文件是未来派发的建议边界，不是实施、访问云、修改客户端或启用生产的授权。M0 基线 Hub `dev@68ab7ae`；客户端证据 `28f9f49`，取证只读。M0 撰写期间 `dev` 又合入 H1 `9e8dacc`；该提交只涉及离线归属、Cargo、本应用注册和测速文档/夹具，不改变本计划的接口证据。实施以含 H1 的已合入最新基线开始，不为 M0 重写基线或直接触碰 `dev`。每批接单须以协调者给出的已合入提交为起点，按本 change 的 `design.md` HTTP 表、delta 场景和 `tasks.md` 验收。交付计数：**M0 一条纯规划提交；后续 5 条 Hub 实现提交（B1a/B1b/B2/B3/B4）和 2 条客户端提交（C0/C1）；V0/V1/V2 各零提交，仅报告**。归档、部署/生产迁移、真实准入口径均不计入，不直接合入 `dev` 或 push。
+B1a/B1b 已交受控切片，证据见[主规格](../../specs/precision-speed-community/spec.md)与[对账覆盖表](../../../docs/miniapp-platform-roadmap.md#交付与验证覆盖)，不重新派发。下列 B1 白名单仅为历史定位。R7 在 R1/R2/R4/R6 交锁后接标准启动与 T1，直切 mode、文字 DTO、状态和留存；先清点旧动作与库存，再交 B2。未签真实数据、服务和客户端前保持默认关闭。
 
 ## 顺序、并行和共享锁
 
@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | B1a 文字及作者 | M0 签收即可派；专属模块、替身与测试先行；写共享文件前取锁 | M0 + 共用注册锁交接；行为、OpenAPI、Bruno 通过；受控模式，默认关闭 |
 | B1b 举报及维护 | B1a 合入及移除事务端口可用后派 | B1a 后；角色实时复核、案件原子性回归，登记扩展不改会话合同 |
-| B2 话题 | B1a 的发布/移除端口固定后可与 B1b 并行做规范化、读、测试和自有模型；不得提前写组合入口 | B1b 合入后领取共享/组合锁，对删除及下架补同事务接线再验收 |
-| B3 图片/审核/读图 | B2 合入后派；净化/储存和验签/审核可在本批专有目录内独立验证 | B2 后；包含受控替身、角色/证据联动和完整审核/字节验收 |
+| B2 话题 | R7 已接共用 T1；专属模型、规范化和测试可提前准备 | 验同一发布/移除事务；不新增审核端口 |
+| B3 图片/审核/读图 | R3/R5、M1、已接线的 B2；真实启用另等 R8 | 复用 F1/M1 和唯一 A2，域保有引用、授权和发布事务 |
 | B4 附件 | B1a 附件接缝确定后可在专属文件用合成登记开发；不等真实节点、不占测速目录 | B3 合入后接组合事务、验证带图和话题；B4 的唯一提交再与 B3 后基线对照 |
 | C0 客户端变更 | M0 签收即可另仓派，只写 OpenSpec、无需 Hub 代码 | M0 + 两端 HTTP 样例签收；客户端仓一条规划提交 |
 | C1 客户端适配 | C0 合入后可基于固定夹具做映射；若共用宿主文件/构建开关与测速客户端工作冲突先取锁 | B4 + C0，且 V0 对其候选提交通过；CloudBase 仍为默认 |
@@ -43,8 +43,8 @@
 
 ## B3 — 图片、审核及读图、一条 Hub 提交
 
-- 允许 `src/miniapps/precision_speed/community/{mod.rs,media/**,moderation/{mod.rs,text.rs,review/**,evidence.rs},workflow.rs,posts/{submission.rs,projection.rs,removal.rs}}`；`src/controllers/miniapps/precision_speed_community{.rs,/{media,callback}.rs}`,`src/dtos/precision_speed_community{.rs,/media.rs}`,`src/models/{precision_speed_community_media_*.rs,_entities/precision_speed_community_media_*.rs}`,`migration/src/*_precision_speed_community_media*.rs`,`src/tasks/precision_speed_community_media.rs`,`src/integrations/precision_speed_community_review/**`；如 B1a 暴露了稳定会话查验，直接复用；确需时仅 `src/platform/auth/mod.rs`,`src/models/miniapp_sessions.rs`,`src/models/miniapp_identities.rs` 加窄只读会话引用/按应用取受信审核身份，先独占、不改既有会话/身份表或 HTTP 合同；`tests/precision_speed_community_media.rs`,`tests/fixtures/precision_speed/community/media/**`,`examples/bruno_precision_speed_community.rs`,`tests/bruno/miniapps/precision-speed/community/media/**` 及 S。不改生产微信回调设置/角色、CDN、H 文件或通用认证框架。
-- 四媒体 RPC、字节、微信回调及图帖生命周期；私有对象/时钟/工作器用受控替身，接入能独立测试的配置驱动微信协议适配，不需实际凭据。用官方向量验证回调（含应答前持久化），并跑当版、乱序、重复、过期、冲突、净化、封存、撤销、证据和事务场景。内存/故障脚本对象实现及两种审核实现复用同一接口测试，切换只改适配/装配、无领域分支；角色、可见性和证据均调用 B1 端口。不启用真实任务调度。执行 `media` 套件、Bruno（用合成图验证安全响应头、证据和短期失效），跑 B1 会话回归。回滚保留数据库和对象，停新写/推进而不变更旧状态读取。
+- 白名单限社区 media、业务审核结果/证据和发布事务、媒体 HTTP/DTO、社区媒体模型/迁移及对应 Rust/Bruno；共用注册另申请。复用平台 F1/M1 和唯一 `GET/POST /webhooks/wechat/apps/{app}`，禁止添加社区 callback 控制器、微信协议适配或第二套存储。
+- 交付媒体预留/完成/授权和字节读取，验证精确代次、错版、撤销、私有候选、证据及事务；消费 M1 规范结果，只在社区发布事务提升。用合成图验证安全响应头与短期失效，回归文字/维护和会话，不启用真实调度。
 
 ## B4 — 测速附件、一条 Hub 提交
 

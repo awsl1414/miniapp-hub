@@ -2,11 +2,11 @@
 
 ## Why
 
-Precision Speed 已在小程序和 CloudBase 实现社区业务，并有本地契约回归。Miniapp Hub 已提供应用内会话，但没有社区 HTTP 接口；先在受控环境验证 Hub 能承接现有流程，再决定是否切换真实身份、数据和流量。
+Precision Speed 已在小程序和 CloudBase 实现社区业务，并有本地契约回归。Miniapp Hub 的 [B1 文字与维护](../../specs/precision-speed-community/spec.md) 已在受控夹具验收，但标准启动不装配社区。后续先完成正式接线及独立场景，再决定是否切换真实身份、数据和流量。
 
 ## What Changes
 
-- 在 `/api/v1/apps/{app}/community` 提供文字帖子、回复、作者视图、举报及维护下架，复用 Hub 应用身份和会话。
+- R7 将 B1 接入标准初始化及共用 T1，并直接更新重提、真实 DTO、下架后作者删除及留存合同；不保留旧 DTO 或接口。
 - 承接有序话题、私有图片上传及异步审核、短期读图、可选测速附件，并保留公开、作者和案件三个独立可见范围。
 - 为现有小程序增加可选 Hub 适配路径，默认保留 CloudBase；验证两端契约、异常恢复和版本回退。不变更既有 CloudBase RPC 或 Hub 会话契约。
 - 不新增点赞、排行、测速调度；不部署、不迁移真实数据或身份、不启用生产流量，不承诺不停机切换。
@@ -15,11 +15,11 @@ Precision Speed 已在小程序和 CloudBase 实现社区业务，并有本地�
 
 ### New Capabilities
 
-- `precision-speed-community`: 应用内社区发布与阅读、作者状态、话题、媒体、内容审核与举报维护，以及受控接入和兼容边界。
+无。
 
 ### Modified Capabilities
 
-无。沿用 `miniapp-sessions`，不增加或改写其响应字段。
+- `precision-speed-community`：R7 受控接线与契约切换，随后追加话题、媒体、附件及客户端联验。沿用 `miniapp-sessions`，不增加其字段。
 
 ## Impact
 

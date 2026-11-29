@@ -2,25 +2,23 @@
 
 ## Why
 
-需要允许本人维护资料、控制用途授权和行使本域数据权利，而不改变登录或将私有资料变成公开作者目录。
+在 [P1 本人资料与行权](../../specs/miniapp-profile-privacy/spec.md) 上按需增加经审核头像和单用途手机号，不扩展为账户注销、公开资料或社区昵称。
 
 ## What Changes
 
-- 交付本人昵称、异步审核头像、版本化声明、同意和撤回、本域数据副本和擦除。
-- 增加按应用及用途显式配置、默认关闭的手机号兑换与解绑。
-- 不做账户注销、身份归并、全域法律保留裁决或公开资料。
+- R9b 与 P3 同批去除 P1 占位，增加默认关闭的专用码绑定、解绑及按需的本人副本；普通资料不回完整号码。
+- P2 后补实际头像及候选状态，复用私有文件和媒体审核。
 
 ## Capabilities
 
 ### New Capabilities
 
-- `miniapp-profile-privacy`: 本人资料、用途同意、当前本域副本和擦除。
-- `miniapp-phone-verification`: 同应用、同主体、特定用途的手机号兑换。
+- `miniapp-phone-verification`：同应用、同主体、特定用途的手机号兑换。
 
 ### Modified Capabilities
 
-无。
+- `miniapp-profile-privacy`：扩展本人授权、资料副本和擦除。
 
 ## Impact
 
-依赖可信会话、平台私有文件和文媒审核；增加本人 HTTP、OpenAPI 与 Bruno，不改变会话现有字段。
+R2/R6 后独占资料组合文件，P3 不等私有盘；P2 等 P3、R3 和 M1，真启用另等 R8。变更同批更新 OpenAPI、Rust 和 Bruno，不添加旧 DTO 或兼容路径。

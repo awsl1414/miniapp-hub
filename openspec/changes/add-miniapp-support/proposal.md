@@ -7,7 +7,7 @@
 ## What Changes
 
 - 反馈有界幂等同步、按应用授权查询、按需图片读取和定期清理。
-- 客服保持原生入口兼容，程序模式只处理文本收件和受控单次回复。
+- K2 在[已验 K1 程序收件](../../specs/miniapp-customer-service/spec.md)上规划受控单次回复；不会改原生模式或网页转发。
 - 不引入公开运营 HTTP、客服网页转发、任意客服消息、跨渠道系统或真实用户发送。
 
 ## Capabilities
@@ -15,11 +15,10 @@
 ### New Capabilities
 
 - `miniapp-feedback`: 原生反馈同步、查询、附件与清理。
-- `miniapp-customer-service`: 原生入口兼容、程序文本收件和单次回复。
 
 ### Modified Capabilities
 
-无。
+- `miniapp-customer-service`: 新增受控单次回复。
 
 ## Impact
 
