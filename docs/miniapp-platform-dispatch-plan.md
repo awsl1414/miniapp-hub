@@ -1,5 +1,7 @@
 # 第二批通用能力派发方案
 
+微信稳定凭证和安全消息回调已验收并合入，后续批次沿用本方案的依赖和验收条件。[微信底座主规格](../openspec/specs/wechat-openapi-foundation/spec.md)
+
 规划基线为含测速目录持久化 `fd7cfd0` 的 `dev`；三份已签收报告基于 `7a83489`，会话和微信接缝仍适用，迁移与模型注册只按派发时的最新合入树。本文不派工、不宣称已经生产签收。每张卡一个可验收提交，依赖以**已合入 SHA 及通过证据**为准；代码不能从规划提交前的树接线。
 
 取证输入是已签收的 `wechat-core-report.md`、`profile-files-report.md`、`messaging-report.md`（派发材料 `/tmp/miniapp-hub-capabilities.B0f0D8pC/`）。各设计保留采用的官方来源、现场不确定项和取舍；独立实施无需本机临时报告才能执行。

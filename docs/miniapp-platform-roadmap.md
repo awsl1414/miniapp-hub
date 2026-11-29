@@ -38,9 +38,9 @@ Precision Speed 若采用个人历史切片，单独定义记录来源、单位�
 
 ## 第二批通用能力
 
-从[总体派发方案](../openspec/changes/add-wechat-openapi-foundation/dispatch-plan.md)进入实施。规划合入后，A1 先准备微信普通稳定凭证；共享认证与启动装配等现任 B1a 交接。A1 合入后可准备 A2 统一回调、私有文件、文本审核、反馈列表和订阅发送；媒体等回调和文件，资料按需组合审核与存储，反馈附件复用净化，订阅回执和程序客服接唯一回调。每批从最新已合入基线串行接线，先用隔离 PostgreSQL 和回环替身验收，真实启用另按应用签收。现行社区规划的交接条件也在该方案中记录。
+微信普通稳定凭证和统一安全回调已合入。媒体审核依赖私有文件与回调，资料按需组合审核与存储，反馈附件复用净化，订阅回执和程序客服使用统一回调。每批从最新已合入基线接线，先用隔离 PostgreSQL 和回环替身验收，真实启用另按应用签收。社区接入条件与各批实施范围见[总体派发方案](miniapp-platform-dispatch-plan.md)。
 
-- [微信底座](../openspec/changes/add-wechat-openapi-foundation/proposal.md) · [私有文件与内容安全](../openspec/changes/add-miniapp-private-content/proposal.md) · [资料与隐私](../openspec/changes/add-miniapp-profile-privacy/proposal.md) · [一次性订阅](../openspec/changes/add-miniapp-subscriptions/proposal.md) · [反馈与客服](../openspec/changes/add-miniapp-support/proposal.md)
+- [微信底座主规格](../openspec/specs/wechat-openapi-foundation/spec.md) · [私有文件与内容安全](../openspec/changes/add-miniapp-private-content/proposal.md) · [资料与隐私](../openspec/changes/add-miniapp-profile-privacy/proposal.md) · [一次性订阅](../openspec/changes/add-miniapp-subscriptions/proposal.md) · [反馈与客服](../openspec/changes/add-miniapp-support/proposal.md)
 
 | 触发场景 | 可复用的交付范围 | 接入条件与验收 |
 | --- | --- | --- |

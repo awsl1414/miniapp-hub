@@ -14,4 +14,4 @@
 
 ## Workflow follow-up
 
-- 按[共用派发方案与强制验收](../add-wechat-openapi-foundation/dispatch-plan.md)移交基线、共享注册和测试证据；真微信启用另签。不勾选未实现事项；验证后再同步主规格与归档。
+- 按[共用派发方案与强制验收](../../../docs/miniapp-platform-dispatch-plan.md)移交基线、共享注册和测试证据；真微信启用另签。不勾选未实现事项；验证后再同步主规格与归档。
