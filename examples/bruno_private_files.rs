@@ -1,0 +1,111 @@
+#[path = "../tests/fixtures/miniapp_private_files_f1/wire.rs"]
+mod wire;
+
+use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt, path::Path};
+
+use axum::{body::Body, extract::Request, http::StatusCode};
+use loco_rs::{Error, Result};
+use miniapp_hub::{
+    models::miniapp_sessions::Model,
+    platform::{
+        auth::Sessions,
+        storage::{PrivateFiles, Purpose},
+    },
+};
+use sea_orm::ConnectionTrait;
+use sha2::{Digest, Sha256};
+use tokio::net::TcpListener;
+use tower::ServiceExt;
+
+const JPEG: &[u8] =
+    include_bytes!("../tests/fixtures/miniapp_private_files_f1/images/progressive.jpg");
+const TOKEN: &str = "abcdefghijklmnopqrstuvwxyz1234567890abcdefg";
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let path = std::env::var_os("F1_BRUNO_ENV")
+        .ok_or_else(|| Error::string("请指定用于写入的全新 F1_BRUNO_ENV 文件"))?;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let fixture = wire::Fixture::new().await?;
+    let result = serve(&fixture, listener, Path::new(&path)).await;
+    fixture.close().await?;
+    result
+}
+
+async fn serve(fixture: &wire::Fixture, listener: TcpListener, env: &Path) -> Result<()> {
+    let boot = fixture.start(true, 5000).await?;
+    let ctx = boot.app_context;
+    let router = boot
+        .router
+        .ok_or_else(|| Error::string("F1 路由未初始化"))?;
+    let files = PrivateFiles::get(&ctx).ok_or_else(|| Error::string("F1 未启用"))?;
+    let sessions = Sessions::get(&ctx).ok_or_else(|| Error::string("会话未初始化"))?;
+    let alpha = sessions
+        .resolve("alpha")
+        .ok_or_else(|| Error::string("合成应用未初始化"))?;
+    let failed = || Error::string("无法准备合成 F1 数据");
+    Model::issue(
+        &ctx.db,
+        alpha.id(),
+        "synthetic-bruno",
+        Sha256::digest(TOKEN.as_bytes()).into(),
+    )
+    .await
+    .map_err(|_| failed())?;
+    let actor = alpha
+        .authenticate(&ctx.db, TOKEN)
+        .await
+        .map_err(|_| failed())?;
+    let valid = files
+        .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
+        .await
+        .map_err(|_| failed())?;
+    let sealed = files
+        .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
+        .await
+        .map_err(|_| failed())?;
+    let unavailable = files
+        .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
+        .await
+        .map_err(|_| failed())?;
+    let mut bytes = format!("--f1\r\nContent-Disposition: form-data; name=\"uploadGrant\"\r\n\r\n{}\r\n--f1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n\r\n",sealed.upload_grant).into_bytes();
+    bytes.extend_from_slice(JPEG);
+    bytes.extend_from_slice(b"\r\n--f1--\r\n");
+    let req = Request::post(&sealed.upload_url)
+        .header("content-type", "multipart/form-data; boundary=f1")
+        .body(Body::from(bytes))
+        .map_err(|_| failed())?;
+    if router.clone().oneshot(req).await.unwrap().status() != StatusCode::NO_CONTENT {
+        return Err(failed());
+    }
+    files
+        .complete(&ctx, &actor, sealed.slot)
+        .await
+        .map_err(|_| failed())?;
+    ctx.db.execute_unprepared(&format!("CREATE FUNCTION f1_fixture_unavailable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.slot_id = '{}'::uuid THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER f1_fixture_unavailable BEFORE INSERT ON miniapp_private_file_generations FOR EACH ROW EXECUTE FUNCTION f1_fixture_unavailable()",unavailable.slot.id)).await.map_err(|_|failed())?;
+    let data = serde_json::json!({
+        "baseUrl":format!("http://{}", listener.local_addr()?),
+        "validUrl":valid.upload_url,"validGrant":valid.upload_grant,
+        "wrongUrl":valid.upload_url.replace("/alpha/","/beta/"),
+        "sealedUrl":sealed.upload_url,"sealedGrant":sealed.upload_grant,
+        "unavailableUrl":unavailable.upload_url,"unavailableGrant":unavailable.upload_grant
+    });
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(env)?;
+    let variables = data.as_object().unwrap().iter().map(|(name,value)| {
+        serde_json::json!({"name":name,"value":value,"type":"text","enabled":true})
+    }).collect::<Vec<_>>();
+    writeln!(out, "{}", serde_json::json!({"variables":variables}))?;
+    drop(out);
+    println!("F1 合成回环服务就绪");
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            tokio::select! { _ = tokio::signal::ctrl_c() => (), _ = terminate.recv() => () }
+        })
+        .await?;
+    Ok(())
+}

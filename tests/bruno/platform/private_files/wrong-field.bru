@@ -1,0 +1,22 @@
+meta {
+  name: wrong-field
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}{{validUrl}}
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  uploadGrant: {{validGrant}}
+  subject: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 422
+  res.headers["cache-control"]: eq no-store
+  res.body.code: eq invalid_input
+}

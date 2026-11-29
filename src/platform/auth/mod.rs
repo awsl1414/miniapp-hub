@@ -323,7 +323,26 @@ pub struct Authenticated {
     digest: [u8; 32],
 }
 
+pub(crate) struct SessionReference(i64);
+
+impl SessionReference {
+    pub(crate) fn row_id(&self) -> i64 {
+        self.0
+    }
+}
+
 impl Authenticated {
+    pub(crate) async fn session_reference(
+        &self,
+        db: &impl ConnectionTrait,
+    ) -> Result<SessionReference, AuthError> {
+        Session::active_reference(db, self.app, self.user, self.digest)
+            .await
+            .map_err(|_| AuthError::Internal)?
+            .map(SessionReference)
+            .ok_or(AuthError::Unauthorized)
+    }
+
     pub const fn app_id(&self) -> AppId {
         self.app
     }

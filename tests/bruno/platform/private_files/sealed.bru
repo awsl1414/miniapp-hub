@@ -1,0 +1,22 @@
+meta {
+  name: sealed
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}{{sealedUrl}}
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  uploadGrant: {{sealedGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 409
+  res.headers["cache-control"]: eq no-store
+  res.body.code: eq conflict
+}

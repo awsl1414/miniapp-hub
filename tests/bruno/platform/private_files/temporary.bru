@@ -1,0 +1,22 @@
+meta {
+  name: temporary
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}{{unavailableUrl}}
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  uploadGrant: {{unavailableGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 503
+  res.headers["cache-control"]: eq no-store
+  res.body.code: eq service_unavailable
+}

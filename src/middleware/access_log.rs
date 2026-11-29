@@ -49,15 +49,17 @@ async fn log_request(request: Request, next: Next) -> Response {
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
-    let no_store = matches!(
-        (request.method(), route),
-        (&Method::POST, LOGIN_PATH)
-            | (&Method::GET | &Method::HEAD, ME_PATH)
-            | (&Method::DELETE, REVOKE_PATH)
-    ) || matches!(
-        route,
-        CONSENTS_PATH | DATA_PATH | NOTICE_PATH | PROFILE_PATH | PURPOSE_PATH
-    );
+    let no_store = super::private_file_limits::is_upload(&request)
+        || matches!(
+            (request.method(), route),
+            (&Method::POST, LOGIN_PATH)
+                | (&Method::GET | &Method::HEAD, ME_PATH)
+                | (&Method::DELETE, REVOKE_PATH)
+        )
+        || matches!(
+            route,
+            CONSENTS_PATH | DATA_PATH | NOTICE_PATH | PROFILE_PATH | PURPOSE_PATH
+        );
     let request_id = request
         .extensions()
         .get::<LocoRequestId>()

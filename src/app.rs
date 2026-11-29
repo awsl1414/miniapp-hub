@@ -68,12 +68,32 @@ impl Hooks for App {
         ProgramApps::initialize(ctx)?;
         Callbacks::initialize(ctx)?;
         TextReviewers::initialize(ctx)?;
-        Privacy::initialize(ctx).await
+        Privacy::initialize(ctx).await?;
+        Ok(())
+    }
+
+    async fn after_context(ctx: AppContext) -> Result<AppContext> {
+        crate::platform::storage::PrivateFiles::initialize(&ctx)?;
+        Ok(ctx)
     }
 
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
         let mut stack = default_middleware_stack(ctx);
         stack.insert_before("request_id", Box::new(AccessLog));
+        stack.replace(
+            "timeout_request",
+            Box::new(crate::middleware::private_file_limits::PrivateFileTimeout(
+                ctx.config
+                    .server
+                    .middlewares
+                    .timeout_request
+                    .clone()
+                    .unwrap_or(loco_rs::controller::middleware::timeout::TimeOut {
+                        enable: false,
+                        timeout: 5000,
+                    }),
+            )),
+        );
         stack
     }
 
@@ -81,6 +101,7 @@ impl Hooks for App {
         let routes = AppRoutes::with_default_routes()
             .add_route(controllers::platform::miniapp_sessions::routes())
             .add_route(controllers::platform::profile_privacy::routes())
+            .add_route(controllers::platform::private_files::routes())
             .add_route(controllers::webhooks::wechat_callback::routes());
         if crate::miniapps::precision_speed::community::Community::get(ctx).is_some() {
             routes.add_route(controllers::miniapps::precision_speed_community::routes())
@@ -98,6 +119,7 @@ impl Hooks for App {
         tasks.register(tasks::purge_miniapp_sessions::PurgeMiniappSessions);
         tasks.register(tasks::miniapp_privacy_purge::MiniappPrivacyPurge);
         tasks.register(tasks::miniapp_customer_service_inbox::MiniappCustomerServiceInbox);
+        tasks.register(tasks::miniapp_private_file_reap::MiniappPrivateFileReap);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

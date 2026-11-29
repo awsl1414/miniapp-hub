@@ -82,6 +82,28 @@ async fn openapi_matches_registered_api_and_callback_routes() {
 }
 
 #[test]
+fn documents_upload_as_write_only_multipart() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let path = miniapp_hub::controllers::platform::private_files::UPLOAD_PATH;
+    let item = &doc["paths"][path];
+    assert!(item.get("get").is_none());
+    let op = &item["post"];
+    assert!(op.get("security").is_none());
+    assert_eq!(
+        op["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"],
+        "#/components/schemas/UploadMultipart"
+    );
+    let schema = &doc["components"]["schemas"]["UploadMultipart"];
+    assert_eq!(schema["required"], json!(["uploadGrant", "file"]));
+    assert_eq!(schema["properties"]["file"]["format"], "binary");
+    assert_eq!(schema["properties"]["uploadGrant"]["maxLength"], 6144);
+    assert!(op["responses"]["204"].get("content").is_none());
+    for code in ["404", "409", "413", "422", "503"] {
+        assert!(op["responses"][code]["content"]["application/json"].is_object());
+    }
+}
+
+#[test]
 fn documents_wechat_callback_wire_contract() {
     let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
     let callback = &doc["paths"][wechat_callback::PATH];

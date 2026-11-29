@@ -1,0 +1,22 @@
+meta {
+  name: oversize
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}{{validUrl}}
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  uploadGrant: {{validGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/oversize.jpg)
+}
+
+assert {
+  res.status: eq 413
+  res.headers["cache-control"]: eq no-store
+  res.body.code: eq payload_too_large
+}

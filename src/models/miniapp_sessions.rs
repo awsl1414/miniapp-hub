@@ -1,6 +1,6 @@
 use loco_rs::model::{ModelError, ModelResult};
 use sea_orm::entity::prelude::*;
-use sea_orm::{DbBackend, IsolationLevel, Statement, TransactionTrait};
+use sea_orm::{DatabaseTransaction, DbBackend, IsolationLevel, Statement, TransactionTrait};
 
 pub use super::_entities::miniapp_sessions::{ActiveModel, Entity, Model};
 use super::miniapp_identities;
@@ -68,6 +68,45 @@ impl Model {
             .map_err(storage_error)?
             .map(|row| row.try_get("", "user_id").map_err(storage_error))
             .transpose()
+    }
+
+    pub(crate) async fn active_reference(
+        db: &impl ConnectionTrait,
+        app: AppId,
+        user: UserId,
+        digest: [u8; 32],
+    ) -> ModelResult<Option<i64>> {
+        let statement = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id FROM miniapp_sessions WHERE app_id=$1 AND user_id=$2 AND digest=$3
+             AND revoked_at IS NULL AND expires_at>clock_timestamp()",
+            [app.as_uuid().into(), user.into(), digest.to_vec().into()],
+        );
+        db.query_one_raw(statement)
+            .await
+            .map_err(storage_error)?
+            .map(|row| row.try_get("", "id"))
+            .transpose()
+            .map_err(storage_error)
+    }
+
+    pub(crate) async fn lock_active_reference(
+        txn: &DatabaseTransaction,
+        app: AppId,
+        user: UserId,
+        id: i64,
+    ) -> ModelResult<bool> {
+        let statement = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id FROM miniapp_sessions WHERE app_id=$1 AND user_id=$2 AND id=$3
+             AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE",
+            [app.as_uuid().into(), user.into(), id.into()],
+        );
+        Ok(txn
+            .query_one_raw(statement)
+            .await
+            .map_err(storage_error)?
+            .is_some())
     }
 
     pub async fn revoke_active(

@@ -11,6 +11,9 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    env:
+      TURBOJPEG_SOURCE: vendor
+      TURBOJPEG_STATIC: "1"
     services:
       postgres:
         image: postgres:18-trixie
@@ -30,10 +33,38 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show
+      - run: cmake --version
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: f1-turbojpeg-vendor-static-v1
+          env-vars: TURBOJPEG_ ImageOS
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo api-docs --check
+      - name: 验证 JPEG 净化及静态链接
+        shell: bash
+        run: |
+          cargo test --locked --lib platform::storage::images::tests 2>&1 \
+            | tee /tmp/f1-native-test.log
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' \
+            /tmp/f1-native-test.log
+          binary=$(awk '/Running unittests src\/lib.rs/{print $NF;exit}' \
+            /tmp/f1-native-test.log | tr -d '()')
+          test -x "$binary"
+          nm "$binary" > /tmp/f1-native-symbols.log
+          grep -Eq '[[:space:]][Tt][[:space:]]tj3Decompress8$' \
+            /tmp/f1-native-symbols.log
+          deps=$(ldd "$binary")
+          ! printf '%s\n' "$deps" | grep -Ei 'libturbojpeg|not found'
+      - name: 验证最终容器和 CLI
+        run: |
+          docker build -t miniapp-hub:f1-native .
+          docker run --rm --entrypoint /bin/sh miniapp-hub:f1-native -ec '
+            deps=$(ldd /usr/local/bin/miniapp-hub)
+            ! printf "%s\n" "$deps" | grep -Ei "libturbojpeg|not found"
+          '
+          docker run --rm miniapp-hub:f1-native --help
       - run: cargo test --workspace --locked
         env:
-          TEST_DATABASE_URL: postgres://loco:loco@127.0.0.1:5432/miniapp_hub_test
+          TEST_DATABASE_URL: >-
+            postgres://loco:loco@127.0.0.1:5432/miniapp_hub_test

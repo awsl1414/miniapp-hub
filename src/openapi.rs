@@ -10,7 +10,7 @@ use utoipa::{Modify, OpenApi};
 use crate::{
     controllers::{
         miniapps::precision_speed_community as community,
-        platform::{miniapp_sessions, profile_privacy},
+        platform::{miniapp_sessions, private_files, profile_privacy},
         webhooks::wechat_callback,
     },
     dtos::common::ApiError,
@@ -21,7 +21,7 @@ use crate::{
     version = "3.1.0",
     info(title = "Miniapp Hub API", description = "多微信小程序后端的 HTTP 接口契约。"),
     paths(
-        miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
+        private_files::upload, miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
         profile_privacy::notice, profile_privacy::read_profile, profile_privacy::patch_profile,
         profile_privacy::consents, profile_privacy::grant, profile_privacy::withdraw,
         profile_privacy::copy, profile_privacy::erase,
@@ -33,7 +33,7 @@ use crate::{
         wechat_callback::challenge, wechat_callback::receive
     ),
     components(schemas(ApiError), responses(ApiError)),
-    modifiers(&SessionContract, &ProfilePrivacyContract, &CommunityContract, &CallbackContract),
+    modifiers(&PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CommunityContract, &CallbackContract),
     tags(
         (name = "platform", description = "平台公共接口"),
         (name = "wechat-callback", description = "微信服务端安全模式消息推送，不用于小程序用户请求"),
@@ -42,6 +42,29 @@ use crate::{
     )
 )]
 pub struct ApiDoc;
+
+struct PrivateFilesContract;
+
+impl Modify for PrivateFilesContract {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        let op = api
+            .paths
+            .paths
+            .get_mut(private_files::UPLOAD_PATH)
+            .and_then(|item| item.post.as_mut())
+            .expect("私有上传已登记");
+        for code in ["404", "409", "413", "422", "503"] {
+            if let Some(utoipa::openapi::RefOr::T(response)) = op.responses.responses.get_mut(code)
+            {
+                response.content.insert(
+                    "application/json".into(),
+                    Content::new(Some(Ref::from_schema_name("ApiError"))).into(),
+                );
+            }
+        }
+        response_headers(op);
+    }
+}
 
 struct ProfilePrivacyContract;
 

@@ -3,6 +3,7 @@ pub mod miniapp_applications;
 pub(crate) mod miniapp_customer_service_inboxes;
 pub mod miniapp_identities;
 pub(crate) mod miniapp_privacy;
+pub(crate) mod miniapp_private_files;
 pub(crate) mod miniapp_profile;
 pub mod miniapp_sessions;
 mod precision_speed_admissions;

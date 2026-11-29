@@ -1,0 +1,74 @@
+use std::time::Duration;
+
+use axum::{
+    Router,
+    extract::{MatchedPath, Request},
+    http::{Method, StatusCode},
+    response::IntoResponse,
+};
+use loco_rs::{
+    Result,
+    app::AppContext,
+    controller::middleware::{MiddlewareLayer, timeout::TimeOut},
+};
+use tower::{Layer, ServiceExt};
+use tower_http::timeout::TimeoutLayer;
+
+use crate::controllers::platform::private_files::UPLOAD_PATH;
+
+pub(crate) fn is_upload(request: &Request) -> bool {
+    request.method() == Method::POST
+        && request
+            .extensions()
+            .get::<MatchedPath>()
+            .is_some_and(|path| path.as_str() == UPLOAD_PATH)
+}
+
+pub(crate) struct PrivateFileTimeout(pub TimeOut);
+
+impl MiddlewareLayer for PrivateFileTimeout {
+    fn name(&self) -> &'static str {
+        "timeout_request"
+    }
+
+    fn config(&self) -> serde_json::Result<serde_json::Value> {
+        self.0.config()
+    }
+
+    fn apply(&self, app: Router<AppContext>) -> Result<Router<AppContext>> {
+        let global = self.0.clone();
+        Ok(app.layer(tower::layer::layer_fn(
+            move |inner: axum::routing::Route| {
+                let global = global.clone();
+                tower::service_fn(move |req: Request| {
+                    let inner = inner.clone();
+                    let global = global.clone();
+                    async move {
+                        if is_upload(&req) {
+                            return match tokio::time::timeout(
+                                Duration::from_secs(60),
+                                inner.oneshot(req),
+                            )
+                            .await
+                            {
+                                Ok(result) => result,
+                                Err(_) => Ok(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+                            };
+                        }
+                        if global.enable {
+                            TimeoutLayer::with_status_code(
+                                StatusCode::REQUEST_TIMEOUT,
+                                Duration::from_millis(global.timeout),
+                            )
+                            .layer(inner)
+                            .oneshot(req)
+                            .await
+                        } else {
+                            inner.oneshot(req).await
+                        }
+                    }
+                })
+            },
+        )))
+    }
+}
