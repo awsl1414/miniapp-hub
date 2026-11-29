@@ -1,0 +1,26 @@
+# Design
+
+## Context
+
+已签收资料与文件报告（`profile-files-report.md`，7a83489）和底座报告分别确认 Loco Storage 行为及微信 V2，迁移从含 fd7cfd0 的最新合入树向前追加。消费者为资料、社区；对社区保持公开、本人、案件策略及业务事务。
+
+## Goals / Non-Goals
+
+一套平台持久存储与审核状态；域保留业务附件关联、凭证语义和可见性。不引入通用供应商框架。
+
+## Decisions
+
+- 本地使用 Loco `ctx.storage` Local 私有根与专库，不在静态目录，不接受用户 key 或 URL；无外部对象配置仍可重复验收。预留/封存/读取/回收通过最窄端口，检查应用、主体、用途、对象代次和显式域授权。短时写授权仅用于上传，社区既有图像凭证是社区授权，不是通用下载令牌。净化物读取经过域路由每次复核后代理；没有公开对象读取、路径或重定向。不把签名有效视作权限有效。
+- 共用上传 `POST /api/v1/apps/{app}/private-file-uploads/{upload}`。域给出 `uploadUrl/formFields`；6 KiB 内的单个 `uploadGrant` 文本字段先于唯一 `file` 字段，签发绑定已认证的应用/主体/会话、用途、槽位、字节上限和 5 分钟 TTL；上传无需额外 Bearer，提交时复验会话/当版。只对该路由开流式体限（文件上限外加最多 64 KiB 封装，预算 60 秒），不改全站默认。并行暂存各写独占随机键，CAS 唯一胜出并封存不可变版本；超时旧工作不能重写。上传回复只表示暂存成功；完成入口验证净化和封存而非审核通过。像素上限 20 MP、每边 8192，拒绝动画、错误格式或超解码预算；方向校正、重编码清元数据，大图不超过 5 MiB，仅静态 JPEG/PNG，用受控缩略图。社区允许 20,000,000 字节及 WebP 输入，不等于微信送审格式或大小。
+- 文本端口用可信调用方选场景（资料 1、回复 2、帖子/话题 3）；送最终规范输入、同应用近期访问 OpenID；非明确 pass 返回拒绝或不可用，不推进。媒体 `stage_in(tx)` 记录不可变摘要、场景、主体和版本，`result_in(tx)` 只交规范结果；用 `version=2,media_type=2`，JPEG/PNG ≤10,000,000 字节。只传系统从已净化图构造的固定 HTTPS 审核专用 `GET /internal/wechat-media-review/{ticket}`。`ticket` 至少 128 位随机熵、只存摘要，短期、可撤销、绑定 app/attempt/版本；允许上游重复拉取，过期/撤销/不存在统一 404，依赖暂不可用 503。无重定向或缓存，不在客户端 DTO、代理日志或指标记录该 URL，不能作为用户下载端点。回环假微信拉图，不用公网隧道。
+- PostgreSQL 持久工作 + Loco Task 有界领取；可用事务租约/CAS，外部 IO 和解码不持 DB 锁。尝试期限 35 分钟，审核 URL 最长 40 分钟且提前终止可 revoke；未知/孤立和冲突收件有界，默认 48 小时。平台回调从唯一入口按应用与 trace 记规范结果；提前事件先持久后关联，重复同义结果幂等，冲突挂起。未知受理/trace 写失败不自动再送；审结仅当版、同摘要且当次结果仍有效。公开前冲突阻止推进；已公开后告警/审计，不私自改域状态。发布事务由业务域重验，ACK 只证明收件。
+- 使用复合作用域 FK 与查询/回收索引；回收只接受显式释放/保留，过期即时拒读、批处理物理删除，失败保留回收意图并退避。对账 staging 残余、不可变代次、引用和证据；不得因库行删掉就报告对象擦除。固定 Loco 版本由 Cargo.lock 校验。来源：[Loco 存储](https://loco.rs/docs/how-to/configure-storage/)、[1.3.1 Storage](https://docs.rs/loco-rs/1.3.1/loco_rs/storage/struct.Storage.html)、[文本 V2](https://developers.weixin.qq.com/miniprogram/dev/server/API/sec-center/sec-check/api_msgseccheck.html)、[媒体 V2](https://developers.weixin.qq.com/miniprogram/dev/server/API/sec-center/sec-check/api_mediacheckasync.html)。
+
+## Risks / Trade-offs
+
+- 私有盘非多实例共享 → 本地单进程；真实启用先确认私有持久化、权限/容量/对账、HTTPS 审核可达、近期访问、配额与每应用回调。审核故障不降低为无图或公开未审内容。
+- 传输占用较长 → 每应用及主体有界并发/积压，限体、超时与短期写凭据；读仅限派生物，拒绝 Range（416）避免首版代理分段复杂度。
+
+## Migration Plan
+
+F1、T1 分别验收，M1 依赖文件与唯一回调；追加迁移测试空库、已有库和异常恢复。默认关，关闭能力停止新处理但保留待查数据库与对象，不能误清域证据。社区接线由其作者持有，[交接门](../add-wechat-openapi-foundation/dispatch-plan.md) 未解除前不合重复存储或微信审核。

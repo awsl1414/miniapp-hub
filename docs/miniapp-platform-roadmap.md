@@ -38,6 +38,10 @@ Precision Speed 若采用个人历史切片，单独定义记录来源、单位�
 
 ## 第二批通用能力
 
+从[总体派发方案](../openspec/changes/add-wechat-openapi-foundation/dispatch-plan.md)进入实施。规划合入后，A1 先准备微信普通稳定凭证；共享认证与启动装配等现任 B1a 交接。A1 合入后可准备 A2 统一回调、私有文件、文本审核、反馈列表和订阅发送；媒体等回调和文件，资料按需组合审核与存储，反馈附件复用净化，订阅回执和程序客服接唯一回调。每批从最新已合入基线串行接线，先用隔离 PostgreSQL 和回环替身验收，真实启用另按应用签收。现行社区规划的交接条件也在该方案中记录。
+
+- [微信底座](../openspec/changes/add-wechat-openapi-foundation/proposal.md) · [私有文件与内容安全](../openspec/changes/add-miniapp-private-content/proposal.md) · [资料与隐私](../openspec/changes/add-miniapp-profile-privacy/proposal.md) · [一次性订阅](../openspec/changes/add-miniapp-subscriptions/proposal.md) · [反馈与客服](../openspec/changes/add-miniapp-support/proposal.md)
+
 | 触发场景 | 可复用的交付范围 | 接入条件与验收 |
 | --- | --- | --- |
 | 开放接口首次需要应用级凭证 | 稳定 `access_token` 获取、按应用缓存、刷新和失效恢复 | 验证不同应用的凭证隔离、并发获取及错误处理。按调用语义处理超时、失效和重试。[稳定版调用凭据](https://developers.weixin.qq.com/miniprogram/dev/server/API/mp-access-token/api_getstableaccesstoken.html) |
@@ -50,6 +54,7 @@ Precision Speed 若采用个人历史切片，单独定义记录来源、单位�
 
 | 触发场景 | 可复用的交付范围 | 接入条件与验收 |
 | --- | --- | --- |
+| 需要跨域账户注销、全量副本或法定保留 | 应用内账户生命周期、各业务域数据处置及备份/恢复 | 产品及合规责任人确定账户与会话终止、重注册、逐域清单、案件/财务保全和处理期限，再验防并发复活。第二批的本人资料擦除只覆盖资料隐私域，不是账户注销。 |
 | 线下物料、邀请或站外渠道 | 小程序码生成、`scene` 解析和按场景启用 URL Link | 核对主体和发布版本。验证跳入目标应用与页面，落地资源继续按用户权限读取。[小程序码](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/qr-code/api_getunlimitedqrcode.html) · [URL Link](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/url-link/api_generateurllink.html) |
 | 开始收费 | 商品定性后选择普通小程序支付或虚拟支付，共用各自的交易、退款、核验和对账流程 | 核对商户、AppID、商品及主体资格。验证重复通知和主动查单只触发一次履约，退款和账务可复核。普通支付通知、虚拟支付事件各按对应协议实现。[普通支付](https://pay.wechatpay.cn/doc/v3/merchant/4012791911) · [虚拟支付](https://developers.weixin.qq.com/miniprogram/dev/server/API/VirtualPayment/) |
 | 外部商家授权代运营或代收款 | 开放平台第三方授权及代登录；有代收款需求时独立规划微信支付服务商能力 | 按授权应用和权限集隔离微信令牌，支付按服务商及特约商户隔离。验收授权、撤销和无权限拒绝。[开放平台授权](https://developers.weixin.qq.com/doc/oplatform/Third-party_Platforms/2.0/getting_started/how_to_read.html) · [支付服务商开发指引](https://pay.wechatpay.cn/doc/v3/partner/4012069859) |
