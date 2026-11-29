@@ -17,7 +17,7 @@ use miniapp_hub::{
         storage::{PrivateFiles, Purpose},
     },
 };
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
@@ -69,6 +69,13 @@ async fn serve(fixture: &wire::Fixture, listener: bruno::Server, env: &Path) -> 
         .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
         .await
         .map_err(|_| failed())?;
+    let expired = files
+        .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
+        .await
+        .map_err(|_| failed())?;
+    ctx.db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+        "UPDATE miniapp_private_files SET expires_at=floor(extract(epoch FROM clock_timestamp())*1000)::bigint WHERE id=$1",
+        [expired.slot.id.into()])).await.map_err(|_| failed())?;
     let unavailable = files
         .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
         .await
@@ -93,6 +100,7 @@ async fn serve(fixture: &wire::Fixture, listener: bruno::Server, env: &Path) -> 
         "validUrl":valid.upload_url,"validGrant":valid.upload_grant,
         "wrongUrl":valid.upload_url.replace("/alpha/","/beta/"),
         "sealedUrl":sealed.upload_url,"sealedGrant":sealed.upload_grant,
+        "expiredUrl":expired.upload_url,"expiredGrant":expired.upload_grant,
         "unavailableUrl":unavailable.upload_url,"unavailableGrant":unavailable.upload_grant
     });
     let mut out = OpenOptions::new()

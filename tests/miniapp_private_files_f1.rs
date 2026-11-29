@@ -89,10 +89,10 @@ use miniapp_hub::{
     models::miniapp_sessions::Model,
     platform::{
         auth::Sessions,
-        storage::{FileError, PrivateFiles, Purpose, UploadForm},
+        storage::{FileError, FileReference, PrivateFiles, Purpose, SealedFile, UploadForm},
     },
 };
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
@@ -328,8 +328,64 @@ async fn exercise(f: &wire::Fixture) {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(files.current_sealed(form.slot).await, Ok(None));
     let generation = files.complete(&ctx, &actor, form.slot).await.unwrap();
+    assert_eq!(
+        files.complete(&ctx, &actor, form.slot).await,
+        Ok(generation)
+    );
+    let reference = FileReference {
+        file: SealedFile {
+            slot: form.slot,
+            generation,
+        },
+        id: sea_orm::prelude::Uuid::new_v4(),
+    };
+    let evidence = files
+        .authorized_evidence(reference.file, true, &Default::default(), |_| async {
+            Ok(i64::MAX)
+        })
+        .await
+        .unwrap();
+    assert_eq!(evidence.status(), StatusCode::OK);
+    let boundary: i64 = ctx
+        .db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS ms",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "ms")
+        .unwrap();
+    assert_eq!(
+        files
+            .authorized_evidence(reference.file, true, &Default::default(), |_| async {
+                Ok(boundary)
+            })
+            .await
+            .unwrap_err(),
+        FileError::Missing
+    );
+    assert_eq!(
+        files
+            .authorized_image(reference, true, &Default::default(), |_| async { Ok(()) })
+            .await
+            .unwrap_err(),
+        FileError::Missing
+    );
+    let txn = ctx.db.begin().await.unwrap();
+    files.bind_in(&txn, reference).await.unwrap();
+    txn.commit().await.unwrap();
+    assert_eq!(
+        files
+            .authorized_evidence(reference.file, true, &Default::default(), |_| async {
+                Ok(i64::MAX)
+            })
+            .await
+            .unwrap_err(),
+        FileError::Missing
+    );
     send(
         &router,
         &form.upload_url,
@@ -340,22 +396,20 @@ async fn exercise(f: &wire::Fixture) {
     )
     .await;
     let image = files
-        .authorized_image(
-            form.slot,
-            generation,
-            false,
-            &Default::default(),
-            |slot, version| async move {
-                if slot.app == actor.app_id()
-                    && slot.subject == actor.user_id()
-                    && version == generation
-                {
-                    Ok(())
-                } else {
-                    Err(FileError::Missing)
-                }
-            },
-        )
+        .authorized_image(reference, false, &Default::default(), |exact| async move {
+            let SealedFile {
+                slot,
+                generation: version,
+            } = exact.file;
+            if slot.app == actor.app_id()
+                && slot.subject == actor.user_id()
+                && version == generation
+            {
+                Ok(())
+            } else {
+                Err(FileError::Missing)
+            }
+        })
         .await
         .unwrap();
     assert_eq!(image.status(), StatusCode::OK);
@@ -366,21 +420,23 @@ async fn exercise(f: &wire::Fixture) {
     range.insert(header::RANGE, "bytes=0-1".parse().unwrap());
     assert_eq!(
         files
-            .authorized_image(form.slot, generation, true, &range, |_, _| async { Ok(()) })
+            .authorized_image(reference, true, &range, |_| async { Ok(()) })
             .await
             .unwrap_err(),
         FileError::Range
     );
     assert_eq!(
         files
-            .authorized_image(form.slot, generation, true, &range, |_, _| async {
+            .authorized_image(reference, true, &range, |_| async {
                 Err(FileError::Missing)
             })
             .await
             .unwrap_err(),
         FileError::Missing
     );
-    files.release(form.slot).await.unwrap();
+    let txn = ctx.db.begin().await.unwrap();
+    files.release_in(&txn, reference).await.unwrap();
+    txn.commit().await.unwrap();
     loco_rs::boot::run_task::<miniapp_hub::app::App>(
         &ctx,
         Some(&"miniapp_private_file_reap".into()),
@@ -391,13 +447,7 @@ async fn exercise(f: &wire::Fixture) {
     assert_eq!(file_count(f.root.path()), 0);
     assert_eq!(
         files
-            .authorized_image(
-                form.slot,
-                generation,
-                false,
-                &Default::default(),
-                |_, _| async { Ok(()) }
-            )
+            .authorized_image(reference, false, &Default::default(), |_| async { Ok(()) })
             .await
             .unwrap_err(),
         FileError::Missing

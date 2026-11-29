@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -24,14 +23,16 @@ use crate::{
     },
 };
 use objects::ObjectKind;
-use sealing::Upload;
+use sealing::{Completion, Upload, references::ReadAccess};
 
 pub mod images;
 pub(crate) mod objects;
 mod sealing;
 
 pub use objects::ObjectError;
-pub use sealing::{FileError, PrivateFiles, Purpose, Slot};
+pub use sealing::{
+    FileError, FileReference, PrivateFiles, Purpose, ReferenceState, SealedFile, Slot,
+};
 
 pub struct UploadForm {
     pub upload_url: String,
@@ -52,11 +53,7 @@ impl PrivateFiles {
         }
         let io = PrivateLocalObjects::from_context(ctx)
             .map_err(|_| Error::string("私有文件需要独占绝对 Local 根目录"))?;
-        Ok(Some(Arc::new(Self::new(
-            ctx.db.clone(),
-            io,
-            Arc::new(unix_ms),
-        ))))
+        Ok(Some(Arc::new(Self::new(ctx.db.clone(), io))))
     }
 
     pub fn get(ctx: &AppContext) -> Option<Arc<Self>> {
@@ -95,7 +92,6 @@ impl PrivateFiles {
                 session_id: session.row_id(),
             },
             max_bytes,
-            unix_ms().saturating_add(sealing::SLOT_MS),
             digest(upload_grant.as_bytes()),
         )
         .await?;
@@ -121,7 +117,11 @@ impl PrivateFiles {
             slot,
             session_id: session.row_id(),
         };
-        self.seal(upload, self.current_staged(upload).await?)
+        let staged = match self.completion(upload).await? {
+            Completion::Staged(id) => id,
+            Completion::Sealed(id) => return Ok(id),
+        };
+        self.seal(upload, staged)
             .await
             .map_err(|error| match error {
                 FileError::Object(_) => FileError::Unavailable,
@@ -178,30 +178,66 @@ impl PrivateFiles {
             .map_err(storage_error)
     }
 
-    /// 每次调用提供域复验回调；域查业务引用并匹配本次访问者、用途及精确代次。
+    /// 域按本次访问者及当前业务记录授权；调用方不得信任客户端提供的引用。
     pub async fn authorized_image<F>(
         &self,
-        slot: Slot,
-        generation: Uuid,
+        reference: FileReference,
         thumbnail: bool,
         headers: &HeaderMap,
-        verify: impl FnOnce(Slot, Uuid) -> F,
+        verify: impl FnOnce(FileReference) -> F,
     ) -> Result<Response, FileError>
     where
         F: Future<Output = Result<(), FileError>>,
     {
-        verify(slot, generation).await?;
+        verify(reference).await?;
+        self.image_response(
+            reference.file,
+            ReadAccess::Bound(reference.id),
+            thumbnail,
+            headers,
+        )
+        .await
+    }
+
+    /// 截止时间来自域重新验证的待审尝试，而非查询参数或上传授权。
+    pub async fn authorized_evidence<F>(
+        &self,
+        file: SealedFile,
+        thumbnail: bool,
+        headers: &HeaderMap,
+        verify: impl FnOnce(SealedFile) -> F,
+    ) -> Result<Response, FileError>
+    where
+        F: Future<Output = Result<i64, FileError>>,
+    {
+        let expires_at_ms = verify(file).await?;
+        self.image_response(
+            file,
+            ReadAccess::Evidence { expires_at_ms },
+            thumbnail,
+            headers,
+        )
+        .await
+    }
+
+    async fn image_response(
+        &self,
+        file: SealedFile,
+        access: ReadAccess,
+        thumbnail: bool,
+        headers: &HeaderMap,
+    ) -> Result<Response, FileError> {
         let kind = if thumbnail {
             ObjectKind::Thumbnail
         } else {
             ObjectKind::Full
         };
         if headers.contains_key(header::RANGE) {
-            self.variant_record(slot, generation, kind).await?;
+            self.variant_record(file, access, kind).await?;
             return Err(FileError::Range);
         }
         let (data, format) = self
-            .read_variant(slot, generation, kind)
+            .read_variant(file, access, kind)
             .await
             .map_err(|error| match error {
                 FileError::Object(_) => FileError::Unavailable,
@@ -247,15 +283,6 @@ impl FileError {
             _ => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
-}
-
-fn unix_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .try_into()
-        .unwrap_or(i64::MAX)
 }
 
 fn digest(bytes: &[u8]) -> [u8; 32] {

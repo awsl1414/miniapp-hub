@@ -1,0 +1,170 @@
+use super::*;
+use crate::models::miniapp_private_files::CLOCK_MS;
+
+#[derive(Clone, Copy)]
+pub struct SealedFile {
+    pub slot: Slot,
+    pub generation: Uuid,
+}
+
+#[derive(Clone, Copy)]
+pub struct FileReference {
+    pub file: SealedFile,
+    pub id: Uuid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReferenceState {
+    Bound,
+    Released,
+}
+
+pub(in crate::platform::storage) enum ReadAccess {
+    Evidence { expires_at_ms: i64 },
+    Bound(Uuid),
+}
+
+const EXACT: &str = "g.slot_id=$1 AND g.app_id=$2 AND g.user_id=$3 AND g.purpose=$4 AND g.id=$5";
+
+impl SealedFile {
+    fn args(self) -> Vec<Value> {
+        let mut args = self.slot.args();
+        args.push(self.generation.into());
+        args
+    }
+}
+
+impl PrivateFiles {
+    /// 域须先锁定并重验业务权限；引用 ID 必须在业务重试间保持稳定。
+    pub async fn bind_in(
+        &self,
+        txn: &DatabaseTransaction,
+        reference: FileReference,
+    ) -> Result<(), FileError> {
+        let file = reference.file;
+        let slot = lock_slot(txn, file.slot).await?;
+        if get::<Option<Uuid>>(&slot, "sealed")? != Some(file.generation) {
+            return Err(FileError::Missing);
+        }
+        lock_generations(txn, file.slot, file.generation, None).await?;
+        let now = self.time(txn, None).await?;
+        let mut args = file.args();
+        args.extend([reference.id.into(), now.into()]);
+        row(txn, &format!("UPDATE miniapp_private_file_generations g SET reference_id=$6,reap_at=NULL
+            WHERE {EXACT} AND g.unbound_until IS NOT NULL AND g.reference_released_at IS NULL
+              AND NOT g.reap_started AND g.deleted_at IS NULL
+              AND (g.reference_id=$6 OR (g.reference_id IS NULL AND g.unbound_until>$7)) RETURNING id"), args)
+            .await?.ok_or(FileError::Missing)?;
+        Ok(())
+    }
+
+    /// 域删除或替换业务引用与释放必须一起提交；释放回执到期后按域持久记录对账。
+    pub async fn release_in(
+        &self,
+        txn: &DatabaseTransaction,
+        reference: FileReference,
+    ) -> Result<(), FileError> {
+        let file = reference.file;
+        lock_slot(txn, file.slot).await?;
+        lock_generations(txn, file.slot, file.generation, None).await?;
+        let now = self.time(txn, None).await?;
+        let mut args = file.args();
+        args.extend([reference.id.into(), now.into()]);
+        row(
+            txn,
+            &format!(
+                "UPDATE miniapp_private_file_generations g
+            SET reference_released_at=COALESCE(reference_released_at,$7),
+                reap_at=CASE WHEN reference_released_at IS NULL THEN $7 ELSE reap_at END
+            WHERE {EXACT} AND g.reference_id=$6 RETURNING id"
+            ),
+            args,
+        )
+        .await?
+        .ok_or(FileError::Missing)?;
+        Ok(())
+    }
+
+    /// 只供已验证业务范围的调用方对账；不是下载权限或存在性探针。
+    pub async fn reference_state(
+        &self,
+        reference: FileReference,
+    ) -> Result<Option<ReferenceState>, FileError> {
+        let mut args = reference.file.args();
+        args.push(reference.id.into());
+        row(
+            &self.db,
+            &format!(
+                "SELECT reference_released_at IS NOT NULL AS released
+            FROM miniapp_private_file_generations g WHERE {EXACT} AND g.reference_id=$6"
+            ),
+            args,
+        )
+        .await?
+        .map(|r| {
+            get::<bool>(&r, "released").map(|released| {
+                if released {
+                    ReferenceState::Released
+                } else {
+                    ReferenceState::Bound
+                }
+            })
+        })
+        .transpose()
+    }
+
+    pub(in crate::platform::storage) async fn read_variant(
+        &self,
+        file: SealedFile,
+        access: ReadAccess,
+        kind: ObjectKind,
+    ) -> Result<(Vec<u8>, DerivativeFormat), FileError> {
+        let (record, format) = self.variant_record(file, access, kind).await?;
+        let bytes = bounded_io(
+            IO_TIMEOUT,
+            self.io.read_exact(record, images::MAX_FULL_BYTES),
+        )
+        .await?;
+        Ok((bytes, format))
+    }
+
+    pub(in crate::platform::storage) async fn variant_record(
+        &self,
+        file: SealedFile,
+        access: ReadAccess,
+        kind: ObjectKind,
+    ) -> Result<(ObjectRecord, DerivativeFormat), FileError> {
+        if kind == ObjectKind::Staging {
+            return Err(FileError::Missing);
+        }
+        let mut args = file.args();
+        let rule = match access {
+            ReadAccess::Evidence { expires_at_ms } => {
+                args.push(expires_at_ms.into());
+                format!("g.reference_id IS NULL AND LEAST(g.unbound_until,$6) > {CLOCK_MS}")
+            }
+            ReadAccess::Bound(id) => {
+                args.push(id.into());
+                "g.reference_id=$6".into()
+            }
+        };
+        let data = row(&self.db, &format!("SELECT g.object_a,g.length_a,g.format_a,g.object_b,g.length_b,g.format_b
+            FROM miniapp_private_files f JOIN miniapp_private_file_generations g ON (g.slot_id,g.id)=(f.id,f.sealed)
+            WHERE {EXACT} AND NOT g.reap_started AND g.deleted_at IS NULL
+              AND g.unbound_until IS NOT NULL AND g.reference_released_at IS NULL AND {rule}"), args)
+            .await?.ok_or(FileError::Missing)?;
+        let format = match get::<i16>(
+            &data,
+            if kind == ObjectKind::Full {
+                "format_a"
+            } else {
+                "format_b"
+            },
+        )? {
+            1 => DerivativeFormat::Jpeg,
+            2 => DerivativeFormat::Png,
+            _ => return Err(DB),
+        };
+        Ok((object(&data, file.slot, file.generation, kind)?, format))
+    }
+}

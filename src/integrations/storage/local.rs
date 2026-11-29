@@ -15,6 +15,7 @@ use crate::platform::storage::{
 
 pub(crate) struct PrivateLocalObjects {
     storage: Arc<Storage>,
+    root: std::path::PathBuf,
 }
 
 impl PrivateLocalObjects {
@@ -28,6 +29,7 @@ impl PrivateLocalObjects {
             {
                 Ok(Self {
                     storage: Arc::clone(&ctx.storage),
+                    root: config.path.as_ref().ok_or(ObjectError::Unavailable)?.into(),
                 })
             }
             _ => Err(ObjectError::Unavailable),
@@ -99,6 +101,20 @@ impl PrivateLocalObjects {
             return Err(ObjectError::InvalidObject);
         }
         Ok(bytes)
+    }
+
+    pub(crate) async fn prune_empty_parents(&self, key: ObjectKey) -> Result<(), ObjectError> {
+        // 只移除已登记路径上的空目录；不枚举目录，也不递归擦除未知对象。
+        let path = self.root.join(key.storage_path());
+        for dir in path.ancestors().skip(1).take(4) {
+            match tokio::fs::remove_dir(dir).await {
+                Ok(()) => (),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+                Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => break,
+                Err(_) => return Err(ObjectError::Unavailable),
+            }
+        }
+        Ok(())
     }
 
     /// 仅删除持久回收意图指定的代次；调用方必须先令该代次不可再引用。

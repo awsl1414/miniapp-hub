@@ -22,7 +22,7 @@ use miniapp_hub::{
         storage::{PrivateFiles, Purpose},
     },
 };
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::time::{sleep, timeout};
@@ -505,7 +505,9 @@ async fn real_reap_is_storage_only_and_keeps_neighbor_files() {
         multipart.extend_from_slice(b"\r\n--f1--\r\n");
         let response = boot.router.unwrap().oneshot(Request::post(&form.upload_url).header("content-type", "multipart/form-data; boundary=f1").body(Body::from(multipart)).unwrap()).await.unwrap();
         assert_eq!(response.status(), 204);
-        files.release(form.slot).await.unwrap();
+        let expired = Statement::from_sql_and_values(DbBackend::Postgres,
+            "UPDATE miniapp_private_file_generations SET reap_at=0 WHERE slot_id=$1", [form.slot.id.into()]);
+        db.execute_raw(expired).await.unwrap();
         let root = fixture.root.path();
         let prefix = format!("miniapp-private/v1/{}/{}/{}", alpha.id().as_uuid().simple(), session.user_id.simple(), form.slot.id.simple());
         let target = std::fs::read_dir(root.join(&prefix))?.next().unwrap()?.path().join("staging");

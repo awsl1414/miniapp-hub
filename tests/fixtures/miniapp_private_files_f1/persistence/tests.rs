@@ -43,7 +43,7 @@ async fn stage_claim_waits_for_session_without_locking_slot_and_rechecks_expiry(
             .execute_unprepared("SELECT id FROM miniapp_sessions FOR UPDATE")
             .await
             .unwrap();
-        let claim = files.claim_stage(f.upload, JPEG.len());
+        let claim = files.claim_stage(f.upload, JPEG.len(), None);
         let order = async {
             lock_order::wait_for_blocker(&control, &blocker, "WITH locked AS MATERIALIZED").await;
             let probe = control.begin().await.unwrap();
@@ -83,7 +83,7 @@ async fn revoked_session_fences_outstanding_stage_and_seal() {
             .stage(f.upload, Bytes::from_static(JPEG))
             .await
             .unwrap();
-        let pending = files.claim_stage(f.upload, JPEG.len()).await.unwrap();
+        let pending = stage_work(files.claim_stage(f.upload, JPEG.len(), None).await.unwrap());
         let candidate = files.claim_seal(f.upload, staged).await.unwrap();
         change(
             &f.db,
@@ -106,7 +106,10 @@ async fn revoked_session_fences_outstanding_stage_and_seal() {
             files.finish_seal(f.upload, staged, full, thumb).await,
             Err(FileError::Missing)
         );
-        assert_eq!(files.current_sealed(f.upload.slot).await, Ok(None));
+        assert!(matches!(
+            files.completion(f.upload).await,
+            Err(FileError::Missing)
+        ));
         f.advance(SLOT_MS + LEASE_MS + GRACE_MS);
         assert_eq!(files.reap(8).await.unwrap().removed, 3);
         Ok(())
@@ -116,10 +119,10 @@ async fn revoked_session_fences_outstanding_stage_and_seal() {
 }
 
 #[tokio::test]
-async fn migration_round_trip_and_composite_scope_constraints() {
+async fn forward_migration_and_composite_scope_constraints() {
     db_guard::Scope::run(async |scope| {
         let f = Fixture::new(scope).await;
-        migration::Migrator::down(&f.db, Some(1)).await.unwrap();
+        assert!(migration::Migrator::down(&f.db, Some(1)).await.is_err());
         migration::Migrator::up(&f.db, Some(1)).await.unwrap();
         let files = f.files(f.db.clone());
         f.reserve(&files).await;
@@ -127,17 +130,12 @@ async fn migration_round_trip_and_composite_scope_constraints() {
         foreign.slot.id = Uuid::new_v4();
         foreign.slot.subject = Uuid::new_v4();
         assert_eq!(
-            files
-                .reserve(foreign, 1024, (files.now)() + SLOT_MS, [42; 32])
-                .await,
+            files.reserve(foreign, 1024, [42; 32]).await,
             Err(FileError::Missing)
         );
         let mut second = f.upload;
         second.slot.id = Uuid::new_v4();
-        files
-            .reserve(second, 1024, (files.now)() + SLOT_MS, [42; 32])
-            .await
-            .unwrap();
+        files.reserve(second, 1024, [42; 32]).await.unwrap();
         let generation = files
             .stage(f.upload, Bytes::from_static(JPEG))
             .await
@@ -160,7 +158,7 @@ async fn migration_round_trip_and_composite_scope_constraints() {
                 },
                 Uuid::new_v4(),
                 false,
-                (files.now)()
+                f.now.load(Ordering::SeqCst)
             )
             .await
             .is_err()
@@ -177,7 +175,7 @@ async fn timed_out_write_intent_survives_connection_drop() {
         let f = Fixture::new(scope).await;
         let one = f.another().await;
         f.reserve(&one).await;
-        let work = one.claim_stage(f.upload, JPEG.len()).await.unwrap();
+        let work = stage_work(one.claim_stage(f.upload, JPEG.len(), None).await.unwrap());
         let key = work.write.key();
         let stalled = std::future::pending::<Result<(), ObjectError>>();
         assert_eq!(
@@ -223,12 +221,20 @@ async fn concurrent_sealers_and_reapers_cannot_steal_the_winner() {
             (Ok(id), Err(FileError::Conflict)) | (Err(FileError::Conflict), Ok(id)) => id,
             results => panic!("并发封存并非唯一胜出: {results:?}"),
         };
+        f.bind(winner).await;
         let (a, b) = tokio::join!(one.reap(8), two.reap(8));
         assert_eq!(a.unwrap().removed + b.unwrap().removed, 1);
         assert!(
-            two.read_variant(f.upload.slot, winner, ObjectKind::Full)
-                .await
-                .is_ok()
+            two.read_variant(
+                SealedFile {
+                    slot: f.upload.slot,
+                    generation: winner
+                },
+                references::ReadAccess::Bound(winner),
+                ObjectKind::Full
+            )
+            .await
+            .is_ok()
         );
         Ok(())
     })
@@ -249,12 +255,13 @@ async fn truncated_object_never_seals_and_reap_resumes_after_lost_ack() {
             one.seal(f.upload, staged).await,
             Err(ObjectError::InvalidObject.into())
         );
-        one.release(f.upload.slot).await.unwrap();
+        f.advance(SLOT_MS + GRACE_MS);
         let work = one.claim_reap().await.unwrap().unwrap();
         one.delete_generation(&work).await.unwrap();
         drop(one);
         let two = f.another().await;
-        assert_eq!(two.reap(1).await.unwrap().removed, 0);
+        assert_eq!(two.reap(2).await.unwrap().removed, 1);
+        assert!(two.claim_reap().await.unwrap().is_none());
         f.advance(LEASE_MS);
         assert_eq!(two.reap(1).await.unwrap().removed, 1);
         assert!(!two.finish_reap(work, true).await.unwrap());
@@ -319,11 +326,9 @@ impl<'a> Fixture<'a> {
             .storage(Arc::new(storage))
             .build();
         let now = self.now.clone();
-        PrivateFiles::new(
-            db,
-            PrivateLocalObjects::from_context(&ctx).unwrap(),
-            Arc::new(move || now.load(Ordering::SeqCst)),
-        )
+        let mut files = PrivateFiles::new(db, PrivateLocalObjects::from_context(&ctx).unwrap());
+        files.test_clock = Some(Arc::new(move || now.load(Ordering::SeqCst)));
+        files
     }
 
     async fn another(&self) -> PrivateFiles {
@@ -339,15 +344,41 @@ impl<'a> Fixture<'a> {
         self.now.fetch_add(ms, Ordering::SeqCst);
     }
     async fn reserve(&self, files: &PrivateFiles) {
-        files
-            .reserve(self.upload, 1024, (files.now)() + SLOT_MS, [42; 32])
+        files.reserve(self.upload, 1024, [42; 32]).await.unwrap();
+    }
+    fn reference(&self, generation: Uuid) -> FileReference {
+        FileReference {
+            file: SealedFile {
+                slot: self.upload.slot,
+                generation,
+            },
+            id: generation,
+        }
+    }
+    async fn bind(&self, generation: Uuid) {
+        let txn = self.db.begin().await.unwrap();
+        self.files(self.db.clone())
+            .bind_in(&txn, self.reference(generation))
             .await
             .unwrap();
+        txn.commit().await.unwrap();
     }
     fn path(&self, key: ObjectKey) -> PathBuf {
         self.root.path().join(key.storage_path())
     }
 }
+
+fn stage_work(claim: StageClaim) -> StageWork {
+    match claim {
+        StageClaim::Write(work) => work,
+        StageClaim::Existing(_) => panic!("需要新的写意图"),
+    }
+}
+
+#[path = "lifecycle.rs"]
+mod lifecycle;
+#[path = "races.rs"]
+mod races;
 
 async fn materialize(files: &PrivateFiles, work: SealWork) -> (Variant, Variant) {
     let bytes = files.io.read_exact(work.staged, work.limit).await.unwrap();
@@ -382,26 +413,24 @@ async fn scoped_stage_seal_release() {
             .await
             .unwrap();
         let winner = files.seal(f.upload, staged).await.unwrap();
-        assert_eq!(
-            f.another().await.current_sealed(f.upload.slot).await,
-            Ok(Some(winner))
-        );
+        f.bind(winner).await;
+        assert!(matches!(f.another().await.completion(f.upload).await, Ok(Completion::Sealed(id)) if id == winner));
         assert_eq!(files.seal(f.upload, staged).await, Err(FileError::Conflict));
         assert!(
             files
-                .read_variant(f.upload.slot, winner, ObjectKind::Full)
+                .read_variant(SealedFile {slot:f.upload.slot, generation:winner}, references::ReadAccess::Bound(winner), ObjectKind::Full)
                 .await
                 .is_ok()
         );
         assert!(
             files
-                .read_variant(f.upload.slot, winner, ObjectKind::Thumbnail)
+                .read_variant(SealedFile {slot:f.upload.slot, generation:winner}, references::ReadAccess::Bound(winner), ObjectKind::Thumbnail)
                 .await
                 .is_ok()
         );
         assert_eq!(
             files
-                .read_variant(f.upload.slot, staged, ObjectKind::Staging)
+                .read_variant(SealedFile {slot:f.upload.slot, generation:staged}, references::ReadAccess::Bound(staged), ObjectKind::Staging)
                 .await,
             Err(FileError::Missing)
         );
@@ -411,14 +440,16 @@ async fn scoped_stage_seal_release() {
         };
         assert_eq!(
             files
-                .read_variant(wrong_scope, winner, ObjectKind::Full)
+                .read_variant(SealedFile {slot:wrong_scope, generation:winner}, references::ReadAccess::Bound(winner), ObjectKind::Full)
                 .await,
             Err(FileError::Missing)
         );
-        files.release(f.upload.slot).await.unwrap();
+        let txn = f.db.begin().await.unwrap();
+        files.release_in(&txn, f.reference(winner)).await.unwrap();
+        txn.commit().await.unwrap();
         assert_eq!(
             files
-                .read_variant(f.upload.slot, winner, ObjectKind::Full)
+                .read_variant(SealedFile {slot:f.upload.slot, generation:winner}, references::ReadAccess::Bound(winner), ObjectKind::Full)
                 .await,
             Err(FileError::Missing)
         );
@@ -453,6 +484,7 @@ async fn expired_lease_is_fenced_after_reconnection_and_late_write_is_rechecked(
         ));
         f.advance(LEASE_MS);
         let winner = current.seal(f.upload, staged).await.unwrap();
+        f.bind(winner).await;
         f.advance(GRACE_MS);
         assert_eq!(current.reap(10).await.unwrap().removed, 2);
         let late = old
@@ -473,7 +505,14 @@ async fn expired_lease_is_fenced_after_reconnection_and_late_write_is_rechecked(
         assert!(!f.path(loser).exists());
         assert!(
             current
-                .read_variant(f.upload.slot, winner, ObjectKind::Full)
+                .read_variant(
+                    SealedFile {
+                        slot: f.upload.slot,
+                        generation: winner
+                    },
+                    references::ReadAccess::Bound(winner),
+                    ObjectKind::Full
+                )
                 .await
                 .is_ok()
         );
@@ -489,8 +528,8 @@ async fn staging_replacement_expiry_and_failed_delete_retry() {
         let f = Fixture::new(scope).await;
         let files = f.files(f.db.clone());
         f.reserve(&files).await;
-        let a = files.claim_stage(f.upload, JPEG.len()).await.unwrap();
-        let b = files.claim_stage(f.upload, JPEG.len()).await.unwrap();
+        let a = stage_work(files.claim_stage(f.upload, JPEG.len(), None).await.unwrap());
+        let b = stage_work(files.claim_stage(f.upload, JPEG.len(), None).await.unwrap());
         let a = files
             .io
             .write(a.write, Bytes::from_static(JPEG), a.limit)
@@ -548,7 +587,7 @@ async fn commit_failure_rolls_back_pair_and_cleanup_is_durable() {
     let other = f.another().await;
     assert_eq!(
         other
-            .read_variant(f.upload.slot, key.generation(), ObjectKind::Full)
+            .read_variant(SealedFile {slot:f.upload.slot, generation:key.generation()}, references::ReadAccess::Bound(key.generation()), ObjectKind::Full)
             .await,
         Err(FileError::Missing)
     );
@@ -557,12 +596,13 @@ async fn commit_failure_rolls_back_pair_and_cleanup_is_durable() {
         .unwrap();
     f.advance(LEASE_MS);
     let winner = other.seal(f.upload, staged).await.unwrap();
+        f.bind(winner).await;
     f.advance(GRACE_MS);
     assert_eq!(other.reap(10).await.unwrap().removed, 2);
     assert!(!f.path(key).exists());
     assert!(
         other
-            .read_variant(f.upload.slot, winner, ObjectKind::Full)
+            .read_variant(SealedFile {slot:f.upload.slot, generation:winner}, references::ReadAccess::Bound(winner), ObjectKind::Full)
             .await
             .is_ok()
     );
