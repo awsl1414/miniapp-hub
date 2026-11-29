@@ -243,7 +243,7 @@ async fn exports_correlated_root_and_real_dependencies_and_survives_collector_sh
     let boot = boot_test::<App>().await.unwrap();
     boot.app_context
         .db
-        .execute_unprepared("TRUNCATE miniapp_sessions, miniapp_identities, miniapp_applications")
+        .execute_unprepared("TRUNCATE precision_speed_admissions, miniapp_sessions, miniapp_identities, miniapp_applications")
         .await
         .unwrap();
     drop(boot);

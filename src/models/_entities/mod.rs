@@ -5,3 +5,6 @@ pub mod prelude;
 pub mod miniapp_applications;
 pub mod miniapp_identities;
 pub mod miniapp_sessions;
+pub(crate) mod precision_speed_admissions;
+pub(crate) mod precision_speed_catalogs;
+pub(crate) mod precision_speed_snapshots;

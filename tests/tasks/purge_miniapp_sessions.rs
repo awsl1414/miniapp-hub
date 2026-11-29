@@ -20,7 +20,7 @@ async fn registered_cleanup_is_bounded_and_repeatable_without_removing_active_se
     assert!(std::env::var("TEST_DATABASE_URL").is_ok_and(|url| !url.trim().is_empty()));
     let ctx = boot_test::<App>().await.unwrap().app_context;
     ctx.db
-        .execute_unprepared("TRUNCATE miniapp_sessions, miniapp_identities, miniapp_applications")
+        .execute_unprepared("TRUNCATE precision_speed_admissions, miniapp_sessions, miniapp_identities, miniapp_applications")
         .await
         .unwrap();
     let app = AppId::new(Uuid::from_u128(1)).unwrap();

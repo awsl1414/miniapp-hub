@@ -23,7 +23,7 @@ async fn database() -> DatabaseConnection {
 }
 
 async fn truncate(db: &DatabaseConnection) {
-    db.execute_unprepared("TRUNCATE miniapp_sessions, miniapp_identities, miniapp_applications")
+    db.execute_unprepared("TRUNCATE precision_speed_admissions, miniapp_sessions, miniapp_identities, miniapp_applications")
         .await
         .unwrap();
 }
