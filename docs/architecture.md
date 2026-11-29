@@ -49,6 +49,8 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 
 平台只接受 [`settings.platform`](platform-configuration.md)，默认关闭。普通 `start` 先构造全部启用依赖，再在同一事务核对登记与声明，收到提交确认后才挂载运行态。`routes` 和 `task` 仅列出入口，不代表能力已启用。
 
+[Redis](platform-configuration.md#可选-redis) 是默认关闭的独立连接能力。显式启用时，平台在登记事务前验证身份和 `PING`；没有消费者，不接入 PostgreSQL、Loco 缓存、队列、会话或 HTTP 探针。
+
 普通 F1 回收任务独立解析同一设置，只装配配置根上的 Local；它不读微信秘密，不写登记或声明。K1 `read`/`clean` 需要受信单次作业绑定，普通 CLI 拒绝。P1 任务清理擦除栅栏，不是跨域或物理对象擦除。
 
 `config/scheduler.yaml` 没有自动调度。原生启动不能证明 Linux 镜像、私有持久根重建、回收、网关体限/超时、备份恢复或断电一致性。F1 尚需 R3/R8 对账；微信、CloudBase 和真机接入由授权责任人单独签收。

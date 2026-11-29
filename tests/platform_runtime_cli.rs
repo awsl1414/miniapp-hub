@@ -28,6 +28,9 @@ use sha2::{Digest, Sha256};
 use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 
+#[path = "fixtures/redis.rs"]
+mod redis;
+
 const CLI: &str = env!("CARGO_BIN_EXE_miniapp_hub-cli");
 const SECRET: &str = "r1-synthetic-fixture-secret";
 const SESSION: &str = "abcdefghijklmnopqrstuvwxyz1234567890abcdefg";
@@ -35,6 +38,8 @@ const SESSION: &str = "abcdefghijklmnopqrstuvwxyz1234567890abcdefg";
 struct Cli {
     cwd: tempfile::TempDir,
     db_url: reqwest::Url,
+    environment: &'static str,
+    redis_uri: Option<String>,
 }
 
 impl Cli {
@@ -46,7 +51,12 @@ impl Cli {
         db_url
             .query_pairs_mut()
             .append_pair("options[search_path]", scope.schema());
-        Ok(Self { cwd, db_url })
+        Ok(Self {
+            cwd,
+            db_url,
+            environment: "r1",
+            redis_uri: None,
+        })
     }
 
     fn configure(
@@ -55,7 +65,11 @@ impl Cli {
         request_timeout: bool,
         storage: Option<&Path>,
     ) -> Result<()> {
-        let path = self.cwd.path().join("config/r1.yaml");
+        let path = self
+            .cwd
+            .path()
+            .join("config")
+            .join(format!("{}.yaml", self.environment));
         let mut config = include_str!("../config/test.yaml")
             .split_once("\nsettings:")
             .unwrap()
@@ -76,6 +90,12 @@ impl Cli {
                 json!(root)
             ));
         }
+        if self.redis_uri.is_some() {
+            config = config.replace(
+                "enable: false\n  level: info",
+                "enable: true\n  level: debug",
+            );
+        }
         config.push_str(&format!("\nsettings: {settings}\n"));
         std::fs::write(path, config)?;
         Ok(())
@@ -92,8 +112,11 @@ impl Cli {
                 "R1_SYNTH_AES",
                 base64::Engine::encode(&base64::engine::general_purpose::STANDARD_NO_PAD, [2; 32]),
             )
-            .args(["-e", "r1"])
+            .args(["-e", self.environment])
             .args(args);
+        if let Some(uri) = &self.redis_uri {
+            cmd.env("SYNTH_REDIS_URI", uri);
+        }
         cmd
     }
 
@@ -119,13 +142,27 @@ impl Cli {
             .unwrap()
             .wait_with_output()
             .expect("无法读取 CLI 结果");
+        self.assert_redacted(&output);
+        output
+    }
+
+    fn assert_redacted(&self, output: &Output) {
         for part in [&output.stdout, &output.stderr] {
             let text = String::from_utf8_lossy(part);
             assert!(!text.contains(SECRET));
             assert!(!text.contains("R1_SYNTH_SECRET"));
             assert!(!text.contains(self.db_url.password().unwrap()));
+            assert!(!text.contains("SYNTH_REDIS_URI"));
+            assert!(!text.contains("redis-fixture-"));
+            assert!(!text.contains("redis://"));
+            if let Some((_, endpoint)) = self
+                .redis_uri
+                .as_deref()
+                .and_then(|uri| uri.rsplit_once('@'))
+            {
+                assert!(!text.contains(endpoint));
+            }
         }
-        output
     }
 
     fn spawn(&self, args: &[&str]) -> CliChild {
@@ -173,6 +210,11 @@ impl Cli {
 struct CliChild(Option<Child>);
 
 impl CliChild {
+    fn stop_with_output(mut self) -> std::io::Result<Output> {
+        self.0.as_mut().unwrap().kill()?;
+        self.0.take().unwrap().wait_with_output()
+    }
+
     fn stop(mut self) -> std::io::Result<()> {
         let child = self.0.as_mut().unwrap();
         child.kill()?;
@@ -353,6 +395,86 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
 }
 
 #[tokio::test]
+#[ignore = "需要专用回环 PostgreSQL 和显式指定的独立 redis-server"]
+async fn redis_start_requires_authentication_before_registration() {
+    common::db::Scope::run(async |scope| {
+        let mut cli = Cli::new(scope)?;
+        cli.environment = "development";
+        let mut fixture = redis::Fixture::new();
+        let settings = |enabled| {
+            json!({"platform":{
+                "apps":[app(42, false)],
+                "redis":{"enabled":enabled, "uri_env":"SYNTH_REDIS_URI"}
+            }})
+            .to_string()
+        };
+        cli.redis_uri = Some(fixture.uri("probe", "redis-fixture-wrong-password"));
+        cli.configure(&settings(true), true, None)?;
+
+        let listener = TcpListener::bind(("127.0.0.1", fixture.port))?;
+        listener.set_nonblocking(true)?;
+        for args in [["routes"], ["task"]] {
+            assert!(cli.run(&args).await.status.success());
+        }
+        cli.environment = "production";
+        cli.configure(&settings(true), true, None)?;
+        let output = cli.run(&["doctor"]).await;
+        assert!(String::from_utf8_lossy(&output.stdout).contains("数据库：通过"));
+        cli.environment = "development";
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(counts(scope.db()).await, (0, 0, 0));
+
+        let timed_out = cli.run(&["start", "--no-banner"]).await;
+        assert!(!timed_out.status.success());
+        assert!(String::from_utf8_lossy(&timed_out.stderr).contains("Any(Timeout)"));
+        assert_eq!(counts(scope.db()).await, (0, 0, 0));
+        drop(listener);
+
+        fixture.start();
+        let denied = cli.run(&["start", "--no-banner"]).await;
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("Any(Authentication)"));
+        assert_eq!(counts(scope.db()).await, (0, 0, 0));
+
+        cli.redis_uri = Some(fixture.uri("probe", &fixture.password));
+        let (server, url) = cli.start().await;
+        fixture.stop();
+        assert_eq!(
+            http()
+                .get(format!("{url}/_readiness"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        let output = server.stop_with_output()?;
+        cli.assert_redacted(&output);
+        assert!(String::from_utf8_lossy(&output.stdout).contains(r#""redis_status":"ready""#));
+        assert_eq!(counts(scope.db()).await, (1, 0, 0));
+
+        let listener = TcpListener::bind(("127.0.0.1", fixture.port))?;
+        listener.set_nonblocking(true)?;
+        cli.configure(&settings(false), true, None)?;
+        let (server, _) = cli.start().await;
+        let output = server.stop_with_output()?;
+        cli.assert_redacted(&output);
+        assert!(String::from_utf8_lossy(&output.stdout).contains(r#""redis_status":"disabled""#));
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(counts(scope.db()).await, (1, 0, 0));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn real_reap_is_storage_only_and_keeps_neighbor_files() {
     common::db::Scope::run(async |scope| {
         let cli = Cli::new(scope)?;
@@ -386,7 +508,7 @@ async fn real_reap_is_storage_only_and_keeps_neighbor_files() {
         unused["wechat"]["secret_env"] = json!("R1_MISSING");
         unused["capabilities"] = notice("不应写入");
         for (enabled, path, ok) in [(false, root, false), (true, Path::new("relative"), false), (true, root, true)] {
-            let settings = json!({"platform":{"apps":[unused.clone()],"private_files":{"enabled":enabled}}});
+            let settings = json!({"platform":{"apps":[unused.clone()],"private_files":{"enabled":enabled},"redis":{"enabled":true,"uri_env":"REDIS_NOT_SET"}}});
             cli.configure(&settings.to_string(), false, Some(path))?;
             let result = cli.run(&["task", "miniapp_private_file_reap"]).await;
             assert_eq!(result.status.success(), ok);

@@ -56,6 +56,7 @@
 
 | 触发场景 | 可复用的交付范围 | 接入条件与验收 |
 | --- | --- | --- |
+| Precision Speed 排行榜 | 评估使用[可选 Redis](platform-configuration.md#可选-redis)的有序集合；当前无业务实现或接口。 | 先确定分数规则、持久事实源、重建与授权，再验证应用和部署隔离、写入幂等及恢复，不以 `PING` 作为榜单验收。 |
 | 需要跨域账户注销、全量副本或法定保留 | 应用内账户生命周期、各业务域数据处置及备份/恢复 | 产品及合规责任人确定账户与会话终止、重注册、逐域清单、案件/财务保全和处理期限，再验防并发复活。第二批的本人资料擦除只覆盖资料隐私域，不是账户注销。 |
 | 线下物料、邀请或站外渠道 | 小程序码生成、`scene` 解析和按场景启用 URL Link | 核对主体和发布版本。验证跳入目标应用与页面，落地资源继续按用户权限读取。[小程序码](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/qr-code/api_getunlimitedqrcode.html) · [URL Link](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/url-link/api_generateurllink.html) |
 | 开始收费 | 商品定性后选择普通小程序支付或虚拟支付，共用各自的交易、退款、核验和对账流程 | 核对商户、AppID、商品及主体资格。验证重复通知和主动查单只触发一次履约，退款和账务可复核。普通支付通知、虚拟支付事件各按对应协议实现。[普通支付](https://pay.wechatpay.cn/doc/v3/merchant/4012791911) · [虚拟支付](https://developers.weixin.qq.com/miniprogram/dev/server/API/VirtualPayment/) |

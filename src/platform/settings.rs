@@ -8,7 +8,10 @@ use super::{
     applications::{AppId, Binding, validate_bindings},
     users::privacy::PrivacySettings,
 };
-use crate::integrations::wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader};
+use crate::integrations::{
+    redis::RedisFailure,
+    wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader},
+};
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -25,6 +28,8 @@ pub(crate) struct PlatformSettings {
     apps: Vec<Object<AppSettings>>,
     #[serde(deserialize_with = "object")]
     private_files: FileSettings,
+    #[serde(deserialize_with = "object")]
+    redis: RedisSettings,
     code_exchange_timeout_ms: u64,
 }
 
@@ -33,6 +38,7 @@ impl Default for PlatformSettings {
         Self {
             apps: Vec::new(),
             private_files: FileSettings::default(),
+            redis: RedisSettings::default(),
             code_exchange_timeout_ms: DEFAULT_EXCHANGE_TIMEOUT.as_millis() as u64,
         }
     }
@@ -42,6 +48,44 @@ impl Default for PlatformSettings {
 #[serde(default, deny_unknown_fields)]
 struct FileSettings {
     enabled: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RedisSettings {
+    enabled: bool,
+    #[serde(deserialize_with = "present_secret_ref")]
+    uri_env: Option<SecretRef>,
+}
+
+fn present_secret_ref<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<SecretRef>, D::Error> {
+    SecretRef::deserialize(deserializer).map(Some)
+}
+
+pub(crate) enum ValidatedRedis {
+    Disabled,
+    Enabled(SecretRef),
+}
+
+impl RedisSettings {
+    fn validate(self) -> Result<ValidatedRedis> {
+        if self
+            .uri_env
+            .as_ref()
+            .is_some_and(|reference| !reference.is_uppercase())
+        {
+            return Err(Error::wrap(RedisFailure::InvalidConfig));
+        }
+        if self.enabled {
+            self.uri_env
+                .map(ValidatedRedis::Enabled)
+                .ok_or_else(|| Error::wrap(RedisFailure::InvalidConfig))
+        } else {
+            Ok(ValidatedRedis::Disabled)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -92,6 +136,7 @@ pub(crate) struct ValidatedPlatform {
     pub bindings: Vec<Binding>,
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
+    pub redis: ValidatedRedis,
     code_exchange_timeout_ms: u64,
 }
 
@@ -125,11 +170,14 @@ impl SecretRef {
     }
 
     pub fn read(&self, reader: &dyn SecretReader, error: &'static str) -> Result<String> {
+        self.read_value(reader).ok_or_else(|| Error::string(error))
+    }
+
+    pub fn read_value(&self, reader: &dyn SecretReader) -> Option<String> {
         reader
             .read(&self.0)
             .ok()
             .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| Error::string(error))
     }
 }
 
@@ -139,6 +187,7 @@ impl PlatformSettings {
             None => Settings::default(),
             Some(raw) => object(raw).map_err(|_| Error::string("平台设置格式无效"))?,
         };
+        let redis = platform.redis.validate()?;
         let mut bindings = Vec::with_capacity(platform.apps.len());
         let mut enabled = Vec::new();
         for Object(app) in platform.apps {
@@ -203,6 +252,7 @@ impl PlatformSettings {
             bindings,
             enabled,
             private_files: platform.private_files.enabled,
+            redis,
             code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
         })
     }

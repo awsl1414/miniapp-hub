@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use loco_rs::{Error, Result, app::AppContext};
+use loco_rs::{Error, Result, app::AppContext, environment::Environment};
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use tokio::sync::Mutex;
 
@@ -9,14 +9,17 @@ use super::{
     auth::{Dependencies, Sessions},
     content_safety::text::{TextReviewers, TextSafety},
     customer_service::ProgramApps,
-    settings::PlatformSettings,
+    settings::{PlatformSettings, ValidatedRedis},
     storage::PrivateFiles,
     users::privacy::{Privacy, Publication},
 };
 use crate::{
-    integrations::wechat::{
-        EnvSecretReader,
-        callback::{CallbackHandlers, Callbacks},
+    integrations::{
+        redis::{Redis, RedisFailure, RedisTransport},
+        wechat::{
+            EnvSecretReader, SecretReader,
+            callback::{CallbackHandlers, Callbacks},
+        },
     },
     models::miniapp_applications::ensure_bindings_in,
 };
@@ -31,6 +34,7 @@ pub(crate) struct PlatformRuntime {
     pub text_review: Option<Arc<dyn TextSafety>>,
     pub privacy: Arc<Privacy>,
     pub private_files: Option<Arc<PrivateFiles>>,
+    _redis: Option<Redis>,
 }
 
 /// 受控夹具显式提供依赖；标准启动不从配置选择替身。
@@ -119,10 +123,9 @@ impl PlatformRuntime {
         let budget = settings.exchange_budget(&ctx.config)?;
         let private_files = PrivateFiles::prepare(ctx, settings.private_files)?;
         let env = EnvSecretReader;
-        let secrets = controlled.as_ref().map_or(
-            &env as &dyn crate::integrations::wechat::SecretReader,
-            |deps| deps.auth.secrets.as_ref(),
-        );
+        let secrets = controlled
+            .as_ref()
+            .map_or(&env as &dyn SecretReader, |deps| deps.auth.secrets.as_ref());
         let sessions = budget
             .map(|budget: Duration| {
                 Sessions::prepare(
@@ -150,6 +153,20 @@ impl PlatformRuntime {
             #[cfg(test)]
             controlled.as_ref().and_then(|deps| deps.text_review_addr),
         )?;
+        let redis = match settings.redis {
+            ValidatedRedis::Disabled => None,
+            ValidatedRedis::Enabled(reference) => {
+                let uri = reference
+                    .read_value(secrets)
+                    .ok_or_else(|| Error::wrap(RedisFailure::InvalidConfig))?;
+                let transport = match ctx.environment {
+                    Environment::Development | Environment::Test => RedisTransport::Development,
+                    _ => RedisTransport::TlsOnly,
+                };
+                Some(Redis::connect(&uri, transport).await.map_err(Error::wrap)?)
+            }
+        };
+        let redis_status = if redis.is_some() { "ready" } else { "disabled" };
         let mut publications: Vec<_> = settings
             .enabled
             .into_iter()
@@ -167,9 +184,11 @@ impl PlatformRuntime {
             text_review,
             privacy: Arc::new(Privacy::prepare(&publications)),
             private_files,
+            _redis: redis,
         });
         persist_candidate(&ctx.db, &settings.bindings, &publications).await?;
         ctx.shared_store.insert(candidate);
+        tracing::debug!(redis_status, "平台运行态已发布");
         Ok(())
     }
 }

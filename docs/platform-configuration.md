@@ -38,6 +38,26 @@ settings:
 - T1 依赖 `stable_token`；资料声明可独立启用以提供读取、撤回及擦除。没有文本审核时，设置非空昵称仍不可用。程序客服收件依赖安全回调，安全回调必须有实际消费者；普通 CLI 不获 K1 查询或清理权限。
 - `platform.private_files.enabled` 控制 F1。必须同时配置 Loco `storage.kind: Local` 和绝对独占私有根，且不得与静态目录重叠。普通回收任务只解析设置并装配 Local；没有启用应用时也能回收已持久认领的旧代次。路径检查不能替代存储独占、备份及恢复验收。
 
+## 可选 Redis
+
+默认不连接 Redis，也不读取其秘密。有明确的开发联调需求时，才在开发配置的 `settings.platform` 内加入：
+
+```yaml
+redis:
+  enabled: true
+  uri_env: MINIAPP_REDIS_URI
+```
+
+用本机秘密注入或部署秘密管理器设置该环境变量。不要在 YAML 写入 URI 或用模板展开它。连接串只支持单节点、DB 0，需要具名 ACL 用户（不得为 `default`）及非空密码；对特殊字符做百分号编码。支持 `redis://` 和 `rediss://`，默认端口 6379，不接受查询参数、片段或免证书校验。连接用 RESP3 的 `HELLO 3 AUTH`，不回退到默认用户；实例需支持 Redis 6 的 ACL 和 RESP3，实际部署按仍在维护的版本选型。当前账号权限从 `-@all` 起仅授予 `+ping`，无键或频道访问，不需要客户端标识权限。应用不创建、修改账号，也不清库。
+
+只有 Loco 的 `development` 和 `test` 可用回环地址或 RFC1918 IPv4 字面量的明文连接。明文 AUTH 无保密性：只在受控回环或隔离开发私网使用，共享开发优先 TLS，并使用专用 ACL。生产及自定义环境只允许 `rediss://`，验证系统信任链和端点名称；部署侧安装适用的 CA，本机回环证书不代表部署验收。不支持 Cluster、Sentinel 或 mTLS 客户端证书。
+
+显式启用时，标准 `start` 在平台登记事务前完成连接、认证和 `PING`；失败则不发布运行态，但这不回滚 Loco 自己先前的数据库初始化。启动总预算 2.5 秒，单次连接尝试 1 秒、响应预算 500 毫秒，连接管理器至多额外尝试一次（带 40–100 毫秒退避）。日志在 debug 级记录发布时的 `ready` / `disabled`；失败仅报告固定类别，不记录连接串、秘密引用、地址或服务端响应。`routes`、`task`、`doctor` 不探测此 Redis，现有 HTTP 就绪探针仍不依赖它。
+
+运行中断线由同一复用连接管理器恢复，故障命令不重放。后续操作需有包含等待重连在内的 500 毫秒期限；超时不表示写入未发生。重新认证持续失败时修正秘密后重启进程，不热换配置。当前没有数据消费者，不发送读写命令或运行周期探针。将来写入时，以可信部署标识、应用绑定和固定用途构造 `miniapp-hub:<部署>:<应用>:<用途>:v<版本>:<对象>`，ACL 只授予需要的命令与精确前缀。对象不得使用用户可控字符串、个人信息或微信标识；同一账号有多个前缀时，权限不能替代服务层绑定。强隔离用独立账号和工作负载或实例，不依赖 DB 编号。
+
+本地不必常驻 Redis。需要验证时，将 `MINIAPP_TEST_REDIS_SERVER` 设为支持 TLS 的 redis-server 绝对路径，运行 `cargo test --locked --lib integrations::redis::tests -- --include-ignored`；无 TLS 试验材料时在末尾加 `--skip tls_requires_a_trusted_matching_endpoint`。TLS 用例仅在单次命令中注入 `SSL_CERT_FILE`、`MINIAPP_TEST_REDIS_CERT`、`MINIAPP_TEST_REDIS_KEY`，分别指向临时 CA、由它签发且 SAN 仅含 `IP:127.0.0.1` 的证书和对应私钥。测试只启动回环实例，不用现有 Redis 服务。清理由夹具停止进程并回收目录，临时证书材料由运行者清理。完整 CLI 验证另按[验证环境](../tests/README.md)准备隔离 PostgreSQL，再执行 `cargo test --locked --test platform_runtime_cli redis_start_requires_authentication_before_registration -- --ignored`。
+
 ## 从旧设置原地切换
 
 | 旧设置（拒绝加载） | 替换位置（均相对于 `settings.platform`） |
