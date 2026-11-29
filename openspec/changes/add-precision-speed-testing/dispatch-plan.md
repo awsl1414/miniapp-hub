@@ -13,12 +13,12 @@
 
 ## Decisions Before Integration
 
-协调者签收以下裁决后，由指定范围的 worker 同步对应 OpenSpec；本计划不改已有契约。未裁决项阻塞对应实现合入及启用，不阻塞后端存储、XDB、API 受控替身和客户端纯传输试验。
+协调者已将以下裁决用于后端设计和客户端规格实施。客户端 `52903d8` 记录 Hub 请求、原始传输、预算和真实发布门槛。客户端旧有功能的交叉引用同步后，C1 以合入的客户端规格为基线。
 
 | 分歧与证据 | 需确认的范围与建议 |
 | --- | --- |
 | `readCandidates()` 读取同步构建清单；旧客户端按本地 UAPI 归属优先（最多 4 个、分批、3 秒），可能选中较慢的匹配点。[Hub 规格](specs/precision-speed-testing/spec.md) 要求按轮取 Hub 候选、最多 3 个、手机最快胜出，Hub 顺序只打平。旧空清单场景要求零网络请求。 | 为 Hub 模式同步客户端 `add-network-speed-test` 的选点、故障和真实接入范围。建议明确未配置 Hub 或离线为零请求；Hub 已配置、在线且用户点击时发一次可取消的候选请求，失败/全淘汰回到无节点重试，不走 UAPI、旧清单或硬编码 URL。批准 `use_ip_hint` 默认关闭的告知和选择语义，不把客户端代理未知当成 `false`。确认该 Hub 专用匿名接入的配置归属，保留其他功能的 CloudBase 接线。 |
-| API 返回 URL、稳定来源 ID 与展示字段，现有清单还需要批准 origin、精确响应校验、档位与 `methodId`；客户端旧成绩终点迁移规则与 Hub 稳定来源 ID 不是同一身份。客户端旧裁决用 `wx.request` 二进制原始上传、三次正式延迟、顺序样本和 12.09375/3.09375 MiB 档；Hub 设计用 `wx.downloadFile`/`wx.uploadFile`、明确载荷与清理、默认每向 6 秒/最多并发 2、建议 24+8 MiB，显式展示探测耗时及预算/单项失败。 | 由协调者确认 API 和客户端共同版本边界。建议先保持现有 API 字段，以客户端受批准的协议/档位配置按精确 URL 三元组绑定候选（含 origin 和端口，不凭 ID 或 HTTPS 自动构造通道）；不匹配即不探测。若要改 DTO 则先单独批准 Hub 规格/OpenAPI 变更。以 Hub 设计的文件传输评估替身与实际协议；若原始上传节点不接受 multipart，不准入，除非双方同意并修订规格/设计后复验。裁决正式延迟与探测耗时显示、弱网档/预算、单项失败是否续测、短窗预算标记、结果口径和 `methodId`。不把失败、未验收口径或测试轮次写成成绩；既有历史/排行资格不得被稳定来源 ID 自动继承。 |
+| API 提供 URL 和稳定来源 ID。客户端已具备 Speedtest.cn 原始传输、字节回执和低流量档。 | 保留现有 DTO。首期复用 `wx.request` 的原始二进制上传、三次正式延迟、顺序吞吐样本和 12.09375/3.09375 MiB 档。客户端校验 Hub 下发的完整同源三元组和固定协议。节点地址由 Hub 管理并由微信合法域名配置限制。Hub 候选 ID 不授予既有成绩登记资格。 |
 | `src/platform/wechat/network.ts` 为同类 Wi-Fi 切换读取并在内存比较 BSSID，首页摘要订阅读取信号也可能触发该路径；独立详情还读取局域网 IP。Hub 规格禁止选站采集这些值。 | 区分测速专用粗粒度连接源与独立详情；首页测速期间核查间接读取，不只检查请求参数。优先不读标识，用宿主连接变化事件触发封存，实测同类切换能否观察；宿主无法无标识检测时须明确覆盖缺口并协调，不能静默保留 BSSID 依赖。不得扩大到网络详情或替换其公网自查。 |
 | 客户端既有发布裁决要求至少两个不同地区或运营商组的合格节点及获准第三方出口查询；Hub 规格允许实际合格节点只有一个且没有第三方归属服务。 | 两节点门槛是客户端发布政策分歧，不降低为接口有单条就可发版。签收前按更严节点数门槛安排授权覆盖；用境内免费 XDB 真实归属及未知回退取代测速 UAPI 前置条件，须经客户端规格/裁决同步。不修改独立网络详情的供应商前置条件。 |
 
@@ -119,7 +119,7 @@ git diff --check
 ### C1 — 既有测速会话接入（任务 4.1–4.2）
 
 - 允许客户端 `src/features/speed-test/**`、`src/platform/speed-test/**`、`src/platform/wechat/{speed-test-runtime.ts,network.ts}`（仅增加测速专用边界、不改详情行为）、`src/pages/index/index.vue` 的测速交互、`tests/{speed-test,speed-test-http,speed-test-home}/**`、`tests/network-info/wechat-network.test.ts` 的边界回归。禁止 `project.config.json`、私有配置、`weapp-vite.config.ts`、云适配、社区/广告/历史/排行实现、依赖清单/锁及 Hub。若无法在白名单内验证隐私和切换，先报告冲突；不拿社区预览资产或真实 AppID 做替身测试。
-- 沿用 `createSpeedTest` 和既有首页，配置只注入无凭据的 Hub 地址与应用键（建议变量 `VITE_PRECISION_SPEED_HUB_ORIGIN` / `VITE_PRECISION_SPEED_HUB_APP`，详见本批更新的 `src/platform/speed-test/README.md`。批准的端点协议表单独注入 `VITE_PRECISION_SPEED_HUB_PROTOCOLS`，只提供候选匹配和校验规则，不能产生候选或启用未批准协议）；缺配置失败关闭。候选请求只在非离线轮次用户开始后发一次，使用专用取消句柄，与节点传输分开；不发送用户标识、IP、Wi-Fi 标识或授权令牌。候选不跨轮缓存，不接力旧清单或测速 UAPI；HTTP 和协议无效时只显示可理解的重试状态。对 JSON、响应大小、URL、顺序和档位做本地验证，严格匹配已核准协议而非拼 URL。
+- 沿用 `createSpeedTest` 和既有首页。构建只注入无凭据的 Hub 地址与应用键 `VITE_PRECISION_SPEED_HUB_ORIGIN`、`VITE_PRECISION_SPEED_HUB_APP`，详见本批更新的 `src/platform/speed-test/README.md`。候选请求在用户开始且已配置、非离线时发一次，与节点传输分开取消。按固定协议校验 JSON、响应大小、三条同源 HTTPS URL、顺序、下载字节与实收回执。候选仅供本轮，HTTP 或协议失败提示重试。候选请求和节点探测均省略用户标识、IP、Wi-Fi 标识和授权令牌。
 - 用现有轮次封存、假时钟及微信任务替身验证：正常 ≤3 条共享 1.2 秒、弱网 ≤2 条且至多 2 秒，最快有效者胜出，同耗时用 Hub 顺序；慢首选/全失败、超时/重复点击、不授权/允许且不弹定位、失败后重试均有断言。对批准的传输口径测试同节点双向、有界时长和并发、发起前的字节预算、精确回执和实际长度、短窗口、部分失败及十进制 Mbps；取消/断网/切网/退后台清理临时文件，迟到任务既不产生读数也不保留临时文件，重试重新取候选。浏览首次进入零请求、连接确认不闪动、前台切页保留轮次；回归既有历史、单位、网络详情；不新增历史持久化/API。
 
 ```sh
@@ -127,8 +127,8 @@ node --test tests/speed-test*/*.test.ts tests/network-info/*.test.ts tests/histo
 pnpm typecheck
 pnpm spec
 pnpm exec eslint src/features/speed-test src/platform/speed-test src/platform/wechat/speed-test-runtime.ts src/platform/wechat/network.ts src/pages/index/index.vue tests/speed-test tests/speed-test-http tests/speed-test-home tests/network-info/wechat-network.test.ts
-VITE_PRECISION_SPEED_HUB_ORIGIN='' VITE_PRECISION_SPEED_HUB_APP='' VITE_PRECISION_SPEED_HUB_PROTOCOLS='' VITE_PRECISION_SPEED_TEST_MANIFEST='' VITE_PRECISION_SPEED_TEST_EGRESS='' VITE_PRECISION_SPEED_TEST_QUALIFICATION='' VITE_PRECISION_NETWORK_INFO_PUBLIC_IP='' pnpm build --outDir .tmp/precision-speed-disabled
-VITE_PRECISION_SPEED_HUB_ORIGIN='https://hub.example.invalid' VITE_PRECISION_SPEED_HUB_APP='precision-speed' VITE_PRECISION_SPEED_HUB_PROTOCOLS='[]' VITE_PRECISION_SPEED_TEST_MANIFEST='' VITE_PRECISION_SPEED_TEST_EGRESS='' VITE_PRECISION_SPEED_TEST_QUALIFICATION='' VITE_PRECISION_NETWORK_INFO_PUBLIC_IP='' pnpm build --outDir .tmp/precision-speed-fixture
+VITE_PRECISION_SPEED_HUB_ORIGIN='' VITE_PRECISION_SPEED_HUB_APP='' VITE_PRECISION_SPEED_TEST_MANIFEST='' VITE_PRECISION_SPEED_TEST_EGRESS='' VITE_PRECISION_SPEED_TEST_QUALIFICATION='' VITE_PRECISION_NETWORK_INFO_PUBLIC_IP='' pnpm build --outDir .tmp/precision-speed-disabled
+VITE_PRECISION_SPEED_HUB_ORIGIN='https://hub.example.invalid' VITE_PRECISION_SPEED_HUB_APP='precision-speed' VITE_PRECISION_SPEED_TEST_MANIFEST='' VITE_PRECISION_SPEED_TEST_EGRESS='' VITE_PRECISION_SPEED_TEST_QUALIFICATION='' VITE_PRECISION_NETWORK_INFO_PUBLIC_IP='' pnpm build --outDir .tmp/precision-speed-fixture
 git diff --check
 ```
 
@@ -153,11 +153,11 @@ git diff --check
 
 仅协调者另发授权给境内部署负责人、微信管理员及指定体验验收员。默认只读代码，写入只限另行批准的部署配置、微信后台对应类别及私有脱敏验收产物；当前规划不授权这些工具或动作。缺一项权限或证据，就保持 Hub 能力关闭或候选池为空；撤销节点后按回退流程重新计算，资料未齐不能用旧目录复活节点。
 
-1. 先有境内 Hub/可信入口和日志权限，部署 H1 核准的 XDB 数据对，核验双栈生效、离线降级、可回退。运营方书面许可明确节点所属中国大陆、探测/上线/验收上下行都免费、具体端点/协议、并发/频率/流量上限，约定证据采集。公开 CSV 不等于许可。持证人员核对节点域名 ICP、TLS/证书及端口、目标 AppID 容量与 `request`（Hub 和 ping）、`downloadFile`、`uploadFile` 类别；仅改变需用项，不开启跳过域名/TLS 校验。
+1. 在有境内 Hub、可信入口和日志权限后部署 H1 核准的 XDB 数据对，核验双栈生效、离线降级和回退。运营方书面许可明确节点所属中国大陆、免费使用范围、具体端点和协议、并发、频率及流量上限。微信管理员核对节点备案、TLS、证书和端口，配置目标 AppID 的 `request` 合法域名，覆盖 Hub 及三个测量入口。真机保持域名和 TLS 校验开启。
 2. 有权限人员用批准的试验构建和发布手册，先在真实体验版做小样本：探测正确响应、两个受限下载大小及受限上传字节回执（文件协议按批准后的格式），核对 302、字节和超时停止；协议/域名/端口/返回不符不准入。再按批准档位作真机完整一轮，客户端和节点证据要能对应：同一站点、Hub 仅接候选、有效字节、窗口、耗时、用户取消/断网/切网/进入后台、迟到数据和临时文件回收。记录两端 iOS/Android、微信及基础库、renderer、Wi-Fi/蜂窝、实际运营商、出口归属/回退及覆盖范围；测试尾量与后续零新增负载，不在记录中带真实 AppID、原始出口、凭据。单设备小样是可行性，不是发布批准。
 3. 只在境内隔离预发布、获准容量内评估 P95（Hub 处理初始目标 50 ms），用受控快照做负载，不把压力送至第三方。以独立窗口日志的请求完成事件核对 P95/样本数、降级原因、状态分布及缺失日志；真机逐轮记录点击至选中、有效候选比例和完整成功率，列分母、失败阶段、覆盖设备/运营商/档位。演练按节点停用、目录回退、GitHub 不可达/数据缺失及所有节点退出后 `503`，不让过期/撤销节点恢复。由协调者对照 V0、实际覆盖和发布政策签收，再启用，最后归档；未覆盖不得宣称可用。
 
-V1 工件校验与诊断命令（明确已批准环境；先校验目标与数据；不在本规划运行）。下面的 `XDB_DIR` 必须是 H1 手册提供的验收目录，`V1_*` 日志/文件仅为授权运行者私有的脱敏产物。构建时按 C1 手册注入签收的协议配置，验证下载/上传类别是否足够，不从 Hub 响应生成协议参数。
+V1 工件校验与诊断只在已批准环境运行。`XDB_DIR` 使用 H1 手册中的验收目录，`V1_*` 日志和文件使用授权运行者的私有脱敏产物。构建时注入签收的 Hub 地址，核对三个节点接口都属于微信 `request` 类别。
 
 ```sh
 (cd "$XDB_DIR" && shasum -a 256 -c SHA256SUMS)
@@ -166,8 +166,7 @@ openspec validate --all --strict --no-interactive
 ```
 
 ```sh
-trial_protocols=$(jq -ce . "${APPROVED_TRIAL_PROTOCOL_FILE:?}") && \
-VITE_PRECISION_SPEED_HUB_ORIGIN="${APPROVED_TRIAL_HUB_ORIGIN:?}" VITE_PRECISION_SPEED_HUB_APP='precision-speed' VITE_PRECISION_SPEED_HUB_PROTOCOLS="$trial_protocols" VITE_PRECISION_SPEED_TEST_MANIFEST='' VITE_PRECISION_SPEED_TEST_EGRESS='' VITE_PRECISION_SPEED_TEST_QUALIFICATION='' VITE_PRECISION_NETWORK_INFO_PUBLIC_IP='' pnpm build --outDir .tmp/precision-speed-trial
+VITE_PRECISION_SPEED_HUB_ORIGIN="${APPROVED_TRIAL_HUB_ORIGIN:?}" VITE_PRECISION_SPEED_HUB_APP='precision-speed' VITE_PRECISION_SPEED_TEST_MANIFEST='' VITE_PRECISION_SPEED_TEST_EGRESS='' VITE_PRECISION_SPEED_TEST_QUALIFICATION='' VITE_PRECISION_NETWORK_INFO_PUBLIC_IP='' pnpm build --outDir .tmp/precision-speed-trial
 ```
 
 ```sh
@@ -187,5 +186,5 @@ seq 100 | xargs -P 2 -I '{}' curl --silent --show-error --noproxy '*' --max-time
 ## Open Inputs
 
 - **现在可派：** H1 的合成双栈、版本/许可核对与 C0 的客户端裁决草案；后续 H2/H3 及 C1 的受控实现不等实际节点。数据库隔离及本机工具是否就绪应由实施 worker 在运行时确认；本规划没有启动或占用它们。
-- **待协调的内部裁决：** 两端选点、传输/预算、结果身份及隐私/配置边界，是否要修订 Hub 的公开契约；反代没有真实 socket 和头覆盖证据时只验通用候选，不能上线宣称可信归属。
+- **实施验收缺口：** 反代需要真实 socket 来源和覆盖入站头的证据。证据齐备前使用通用候选，不将测试替身的归属结果当作境内部署验收。
 - **实际外部输入：** 经核验许可、版本、散列及兼容性的免费 IPv4/IPv6 XDB 部署构件；境内 Hub、测试/预发布的网络入口权限及真实日志/网关证据；节点运营方免费书面许可及批准端点/额度/协议（尚无本功能已签收节点）；目标 AppID 的管理员/体验权限、各类合法域名容量及 ICP/TLS 审核；iOS/Android 真机和获准网络覆盖。源码里的 AppID、既有构建入口、候选公开快照和体验试验说明不能替代这些外部证据。
