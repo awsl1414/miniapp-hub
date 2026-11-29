@@ -136,6 +136,8 @@ impl Hooks for App {
         tasks.register(tasks::precision_speed_sync::PrecisionSpeedSync);
         tasks.register(tasks::precision_speed_import::PrecisionSpeedImport);
         tasks.register(tasks::precision_speed_rollback::PrecisionSpeedRollback);
+        tasks.register(tasks::notifications_check::NotificationsCheck);
+        tasks.register(tasks::notifications_smoke::NotificationsSmoke);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

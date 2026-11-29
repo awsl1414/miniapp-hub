@@ -55,6 +55,10 @@ rust-analyzer --version
 cargo check --workspace --all-targets --all-features --locked
 ```
 
+## 运维通知
+
+[服务端维护通知](docs/server-notifications.md)说明会话清理告警、三渠道配置、自检与回退。
+
 ## API 文档
 
 在项目根目录运行 `cargo api-docs`，将生成的 JSON 随接口变更一起提交。[OpenAPI 文件](docs/api/openapi.json) · [本地预览和接口标注](docs/api/README.md)

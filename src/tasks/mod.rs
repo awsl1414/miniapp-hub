@@ -8,3 +8,6 @@ pub mod miniapp_private_file_reap;
 pub mod precision_speed_import;
 pub mod precision_speed_rollback;
 pub mod precision_speed_sync;
+
+pub mod notifications_check;
+pub mod notifications_smoke;

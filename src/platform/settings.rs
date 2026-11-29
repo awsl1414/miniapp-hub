@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, de};
 
 use super::{
     applications::{AppId, Binding, validate_bindings},
+    notifications::settings::NotificationSettings,
     users::privacy::PrivacySettings,
 };
 use crate::{
@@ -34,6 +35,8 @@ pub(crate) struct PlatformSettings {
     #[serde(deserialize_with = "object")]
     private_files: FileSettings,
     #[serde(deserialize_with = "object")]
+    notifications: NotificationSettings,
+    #[serde(deserialize_with = "object")]
     redis: RedisSettings,
     #[serde(deserialize_with = "object")]
     speed_test_candidates: CandidateSettings,
@@ -45,6 +48,7 @@ impl Default for PlatformSettings {
         Self {
             apps: Vec::new(),
             private_files: FileSettings::default(),
+            notifications: NotificationSettings::default(),
             redis: RedisSettings::default(),
             speed_test_candidates: CandidateSettings::default(),
             code_exchange_timeout_ms: DEFAULT_EXCHANGE_TIMEOUT.as_millis() as u64,
@@ -151,6 +155,7 @@ pub(crate) struct ValidatedPlatform {
     pub bindings: Vec<Binding>,
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
+    pub notifications: NotificationSettings,
     pub redis: ValidatedRedis,
     pub speed_test_candidates: CandidateSettings,
     pub precision_speed_catalog_sync_enabled: bool,
@@ -209,6 +214,7 @@ impl PlatformSettings {
             Some(raw) => object(raw).map_err(|_| Error::string("平台设置格式无效"))?,
         };
         let redis = platform.redis.validate()?;
+        platform.notifications.validate()?;
         let mut bindings = Vec::with_capacity(platform.apps.len());
         let mut enabled = Vec::new();
         for Object(app) in platform.apps {
@@ -275,6 +281,7 @@ impl PlatformSettings {
             enabled,
             private_files: platform.private_files.enabled,
             redis,
+            notifications: platform.notifications,
             speed_test_candidates: platform.speed_test_candidates,
             precision_speed_catalog_sync_enabled: precision_speed_catalog.sync_enabled,
             code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
@@ -313,7 +320,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 }
 
 // Serde 的结构体也可接受位置数组；平台设置只允许键值映射。
-fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> std::result::Result<T, D::Error> {
     struct Map<T>(PhantomData<T>);
