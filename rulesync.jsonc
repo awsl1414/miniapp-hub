@@ -59,6 +59,13 @@
       ]
     },
     {
+      "source": "https://github.com/wechatpay-apiv3/wechatpay-skills.git",
+      "transport": "git",
+      "ref": "main",
+      "path": ".",
+      "skills": ["wechatpay-payment-integration"]
+    },
+    {
       "source": "https://github.com/wshobson/agents.git",
       "transport": "git",
       "ref": "main",

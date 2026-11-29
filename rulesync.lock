@@ -165,6 +165,20 @@
       ],
       "skillsPath": "."
     },
+    "wechatpay-apiv3/wechatpay-skills": {
+      "requestedRef": "main",
+      "resolvedRef": "1220a8404e3aa38d8f12f8310f9c1d292a28c4bd",
+      "resolvedAt": "2026-11-29T02:17:32.227Z",
+      "skills": {
+        "wechatpay-payment-integration": {
+          "integrity": "sha256-f59e3dd7459c7966b6fec11f2f0c0873580fd18262e96ff81169e225e4f4bd41"
+        }
+      },
+      "skillSelection": [
+        "wechatpay-payment-integration"
+      ],
+      "skillsPath": "."
+    },
     "naodeng/awesome-qa-skills": {
       "requestedRef": "v2.0",
       "resolvedRef": "947c1f5136d5a86f7ca4c0a18026fdc876200715",
