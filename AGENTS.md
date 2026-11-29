@@ -17,6 +17,7 @@ Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问�
 - 新增或修改 API 客户端可观察的行为前，在 `openspec/changes/<name>/` 建立 OpenSpec 变更，记录提案、设计、规格增量、验收场景和任务。实施并验证后归档，将已交付的行为同步到 `openspec/specs/`。
 - 设计或审查小程序 REST 契约时，使用 `api-design-principles` 技能，将客户端可观察的行为和验收场景记入 OpenSpec。修改 `/api` 及其子路径的接口后，运行 `cargo api-docs`，将更新后的 `docs/api/openapi.json` 随接口提交。
 - OpenSpec 文档使用简体中文，保留英文结构标题和规范关键词，以 `openspec/config.yaml` 为准。
+- 新增、改变或退役能力时，在同一交付中更新 `docs/wiki/` 的使用页和首页状态。按开发接入、日常运行和问题排查的实际需求说明前置、最小步骤、验证和恢复；区分标准入口、内部能力、受控验证与生产启用。核对配置、命令及 OpenAPI、OpenSpec、Bruno 引用，链接权威出处，不另抄接口或规格。全局计划继续由项目路线图维护，不另建 Wiki 维护系统。
 
 ## 可维护性与可扩展性
 

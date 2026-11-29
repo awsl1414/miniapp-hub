@@ -2,6 +2,8 @@
 
 基于 Rust、Loco 和 PostgreSQL 的多微信小程序后端。当前唯一的小程序是 Precision Speed，应用已提供运行探针和 API 文档生成能力。[架构文档](docs/architecture.md)
 
+[功能使用 Wiki](docs/wiki/README.md)：按开发接入、日常运行和问题排查查找使用步骤与能力状态。
+
 ## 本地启动
 
 使用 Compose 启动 API 和 PostgreSQL。
