@@ -258,13 +258,34 @@ fn documents_profile_privacy_scope_and_erasure() {
     assert_eq!(schemas["PatchProfile"]["additionalProperties"], false);
     assert_eq!(schemas["GrantConsent"]["additionalProperties"], false);
     assert_eq!(
-        schemas["PersonalData"]["properties"]["phone"]["type"],
-        "null"
+        schemas["PersonalData"]["properties"]["phone"]["$ref"],
+        "#/components/schemas/PhoneCopy"
     );
     assert_eq!(
-        schemas["Profile"]["properties"]["hasAvatar"]["enum"],
-        json!([false])
+        schemas["PersonalData"]["required"],
+        json!(["profile", "consents"])
     );
+    assert_eq!(
+        schemas["Profile"]["properties"].as_object().unwrap().len(),
+        2
+    );
+    assert_eq!(schemas["VerifyPhone"]["additionalProperties"], false);
+    assert_eq!(schemas["VerifyPhone"]["required"], json!(["code"]));
+    assert_eq!(
+        schemas["MaskedPhone"]["properties"]
+            .as_object()
+            .unwrap()
+            .len(),
+        2
+    );
+    let verify = &paths[path("me/phone-verifications")]["post"];
+    let unlink = &paths[path("me/phone")]["delete"];
+    assert!(
+        verify["responses"]["503"]["headers"]
+            .get("Retry-After")
+            .is_none()
+    );
+    assert!(unlink["responses"]["204"].get("content").is_none());
     let notice = &paths[path("privacy-notice")]["get"];
     assert!(notice.get("security").is_none());
     assert!(notice["responses"].get("401").is_none());
@@ -280,6 +301,8 @@ fn documents_profile_privacy_scope_and_erasure() {
         purpose,
         &data["get"],
         &data["delete"],
+        verify,
+        unlink,
     ] {
         assert_eq!(op["security"], json!([{"sessionBearer": []}]));
         assert_eq!(

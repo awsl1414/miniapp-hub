@@ -25,7 +25,6 @@ impl StableTokenClient {
         Self::build(ENDPOINT, true)
     }
 
-    #[cfg(test)]
     pub(super) fn loopback(addr: std::net::SocketAddr) -> Self {
         assert!(addr.ip().is_loopback());
         Self::build(&format!("http://{addr}/cgi-bin/stable_token"), false).unwrap()

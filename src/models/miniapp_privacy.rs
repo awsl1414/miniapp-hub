@@ -10,6 +10,7 @@ use crate::platform::{
 };
 
 pub(crate) const NICKNAME: &str = "nickname";
+pub(crate) const PHONE: &str = "phone";
 
 #[derive(Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -119,23 +120,49 @@ pub(crate) struct Subject {
 
 impl Subject {
     pub async fn for_read(db: &DatabaseConnection, actor: &Authenticated) -> Result<Self> {
-        let subject = Self::lock_subject(db, actor).await?;
+        let subject = Self::lock_subject(db, actor, false).await?;
         actor.revalidate(&subject.db).await?;
         Ok(subject)
     }
 
     pub async fn for_write(db: &DatabaseConnection, actor: &Authenticated) -> Result<WriteSubject> {
-        let subject = Self::lock_subject(db, actor).await?;
+        Self::write_with_budget(db, actor, false).await
+    }
+
+    pub async fn for_phone_write(
+        db: &DatabaseConnection,
+        actor: &Authenticated,
+    ) -> Result<WriteSubject> {
+        Self::write_with_budget(db, actor, true).await
+    }
+
+    async fn write_with_budget(
+        db: &DatabaseConnection,
+        actor: &Authenticated,
+        phone: bool,
+    ) -> Result<WriteSubject> {
+        let subject = Self::lock_subject(db, actor, phone).await?;
         actor
             .lock_for_write(&subject.db, actor.app_id(), subject.user)
             .await?;
         Ok(WriteSubject(subject))
     }
 
-    async fn lock_subject(db: &DatabaseConnection, actor: &Authenticated) -> Result<Self> {
+    async fn lock_subject(
+        db: &DatabaseConnection,
+        actor: &Authenticated,
+        phone: bool,
+    ) -> Result<Self> {
         let db = db
             .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
             .await?;
+        if phone {
+            // 请求取消时，数据库仍须有自己的锁等待与语句上限。
+            db.execute_unprepared(
+                "SET LOCAL lock_timeout = '750ms'; SET LOCAL statement_timeout = '1500ms'",
+            )
+            .await?;
+        }
         let app = actor.app_id().as_uuid();
         let user = actor.user_id();
         // 发布声明与主体事务统一先锁应用；主体锁无需持久化空资料，也不挡身份外键的键共享锁。
@@ -151,6 +178,10 @@ impl Subject {
         .await?
         .ok_or(PrivacyError::Unauthorized)?;
         Ok(Self { db, app, user })
+    }
+
+    pub fn binding_ids(&self) -> (Uuid, Uuid) {
+        (self.app, self.user)
     }
 
     pub fn statement(

@@ -132,6 +132,7 @@ impl Hooks for App {
     fn register_tasks(tasks: &mut Tasks) {
         tasks.register(tasks::purge_miniapp_sessions::PurgeMiniappSessions);
         tasks.register(tasks::miniapp_privacy_purge::MiniappPrivacyPurge);
+        tasks.register(tasks::miniapp_phone_purge::MiniappPhonePurge);
         tasks.register(tasks::miniapp_customer_service_inbox::MiniappCustomerServiceInbox);
         tasks.register(tasks::miniapp_private_file_reap::MiniappPrivateFileReap);
         tasks.register(tasks::precision_speed_sync::PrecisionSpeedSync);

@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, de};
 use super::{
     applications::{AppId, Binding, validate_bindings},
     notifications::settings::NotificationSettings,
-    users::privacy::PrivacySettings,
+    users::{phone::PhoneSettings, privacy::PrivacySettings},
 };
 use crate::{
     integrations::{
@@ -154,6 +154,8 @@ pub(crate) struct Capabilities {
     pub customer_service_inbox: bool,
     #[serde(deserialize_with = "present_object")]
     pub profile_privacy: Option<PrivacySettings>,
+    #[serde(deserialize_with = "present_object")]
+    pub phone_verification: Option<PhoneSettings>,
 }
 
 #[derive(Deserialize)]
@@ -201,7 +203,7 @@ impl TryFrom<String> for SecretRef {
 }
 
 impl SecretRef {
-    fn is_uppercase(&self) -> bool {
+    pub(crate) fn is_uppercase(&self) -> bool {
         !self.0.bytes().any(|byte| byte.is_ascii_lowercase())
     }
 
@@ -255,7 +257,8 @@ impl PlatformSettings {
                     || capabilities.media_review.is_some()
                     || capabilities.text_safety
                     || capabilities.customer_service_inbox
-                    || capabilities.profile_privacy.is_some())
+                    || capabilities.profile_privacy.is_some()
+                    || capabilities.phone_verification.is_some())
             {
                 return Err(Error::string("停用的小程序不得声明启用能力"));
             }
@@ -287,9 +290,18 @@ impl PlatformSettings {
             if capabilities
                 .profile_privacy
                 .as_ref()
-                .is_some_and(|notice| !notice.is_valid())
+                .is_some_and(|notice| !notice.is_valid(capabilities.phone_verification.is_some()))
             {
                 return Err(Error::string("小程序资料隐私声明无效"));
+            }
+            if let Some(phone) = &capabilities.phone_verification
+                && (!wechat.stable_token
+                    || capabilities.profile_privacy.is_none()
+                    || !phone.claim_key_env.is_uppercase())
+            {
+                return Err(Error::string(
+                    "手机号能力需要同应用稳定凭证、隐私声明和独立秘密引用",
+                ));
             }
             bindings.push(binding.clone());
             if app.enabled {

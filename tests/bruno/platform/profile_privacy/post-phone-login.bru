@@ -1,0 +1,26 @@
+meta {
+  name: post-phone-login
+  type: http
+  seq: 24
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/phone/sessions
+  body: json
+  auth: none
+}
+
+body:json {
+  {"code":"phone-login"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    bru.setVar("phoneToken", res.getBody().token);
+  });
+}

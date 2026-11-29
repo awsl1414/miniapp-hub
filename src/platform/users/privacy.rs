@@ -6,7 +6,7 @@ use serde::Deserialize;
 use crate::{
     dtos::profile_privacy::{Consent, Consents, PersonalData},
     models::{
-        miniapp_privacy::{NICKNAME, PrivacyError, PrivacyNotice, Purpose, Result, Subject},
+        miniapp_privacy::{NICKNAME, PHONE, PrivacyError, PrivacyNotice, Purpose, Result, Subject},
         miniapp_profile::Profile,
     },
     platform::{
@@ -22,18 +22,29 @@ pub(crate) struct PrivacySettings {
 }
 
 impl PrivacySettings {
-    pub fn is_valid(&self) -> bool {
-        let [Object(purpose)] = self.purposes.as_slice() else {
-            return false;
-        };
+    pub fn is_valid(&self, phone: bool) -> bool {
         let bounded = |text: &str, max: usize| {
             !text.trim().is_empty() && text.len() <= max && !text.contains('\0')
         };
         valid_version(&self.version)
-            && purpose.id == NICKNAME
-            && bounded(&purpose.description, 1024)
-            && (1..=8).contains(&purpose.data_types.len())
-            && purpose.data_types.iter().all(|text| bounded(text, 64))
+            && self.purposes.len() == 1 + usize::from(phone)
+            && self
+                .purposes
+                .iter()
+                .filter(|Object(p)| p.id == NICKNAME)
+                .count()
+                == 1
+            && self
+                .purposes
+                .iter()
+                .filter(|Object(p)| p.id == PHONE)
+                .count()
+                == usize::from(phone)
+            && self.purposes.iter().all(|Object(p)| {
+                bounded(&p.description, 1024)
+                    && (1..=8).contains(&p.data_types.len())
+                    && p.data_types.iter().all(|text| bounded(text, 64))
+            })
     }
 
     pub fn into_publication(self, app: AppId) -> Publication {
@@ -124,6 +135,9 @@ impl Privacy {
         subject
             .set_consent(&notice.version, purpose, version.is_some())
             .await?;
+        if purpose == PHONE && version.is_none() {
+            super::phone::invalidate_in_transaction(&subject).await?;
+        }
         subject.commit().await
     }
 
@@ -134,16 +148,22 @@ impl Privacy {
             .await?
             .ok_or(PrivacyError::NotFound)?;
         let consents = consent_projection(&subject, notice).await?;
+        let phone = match super::phone::Phones::get(ctx, actor.app_id()) {
+            Some(phones) => phones.own_copy(&subject, actor.app_id()).await?,
+            None => None,
+        };
+        actor.revalidate(&subject.db).await?;
         subject.commit().await?;
         Ok(PersonalData {
             profile,
             consents,
-            phone: (),
+            phone: phone.map(Into::into),
         })
     }
 
     pub async fn erase(ctx: &AppContext, actor: &Authenticated) -> Result<()> {
         let subject = Subject::for_write(&ctx.db, actor).await?;
+        super::phone::invalidate_in_transaction(&subject).await?;
         subject.erase().await?;
         subject.commit().await
     }

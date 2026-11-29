@@ -3,6 +3,10 @@ use reqwest::{Client, Response};
 use super::ClientBuildError;
 
 pub(super) fn client(https_only: bool) -> Result<Client, ClientBuildError> {
+    builder(https_only).build().map_err(|_| ClientBuildError)
+}
+
+pub(super) fn builder(https_only: bool) -> reqwest::ClientBuilder {
     Client::builder()
         .tls_backend_rustls()
         .https_only(https_only)
@@ -11,8 +15,6 @@ pub(super) fn client(https_only: bool) -> Result<Client, ClientBuildError> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
-        .build()
-        .map_err(|_| ClientBuildError)
 }
 
 pub(super) enum BodyError {

@@ -330,7 +330,7 @@ async fn erase(srv: &TestServer, token: &str, confirm: bool, status: u16) {
 }
 
 fn profile(revision: u64, nickname: Option<&str>) -> Value {
-    json!({"revision":revision,"nickname":nickname,"hasAvatar":false,"avatarStatus":"none"})
+    json!({"revision":revision,"nickname":nickname})
 }
 
 async fn scalar(db: &DatabaseConnection, query: &str) -> i64 {
@@ -486,7 +486,7 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     let expected = profile(1, Some("Café 👨‍👩‍👧"));
     assert_eq!(
         get(&srv, "a/me/personal-data", &a).await,
-        json!({"profile":expected, "consents":{"version":"v2","consents":[{"purpose":"nickname","granted":true}]}, "phone":null})
+        json!({"profile":expected, "consents":{"version":"v2","consents":[{"purpose":"nickname","granted":true}]}})
     );
     assert_eq!(get(&srv, "a/me/profile", &a_other).await, profile(0, None));
     assert_eq!(get(&srv, "b/me/profile", &b).await, profile(0, None));
@@ -567,7 +567,7 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
         erase(&srv, &a, true, 204).await;
         assert_eq!(
             get(&srv, "a/me/personal-data", &a).await,
-            json!({"profile":profile(0,None),"phone":null,"consents":{"version":"v1","consents":[{"purpose":"nickname","granted":false}]}})
+            json!({"profile":profile(0,None),"consents":{"version":"v1","consents":[{"purpose":"nickname","granted":false}]}})
         );
         erase(&srv, &a, true, 204).await;
         assert_eq!(

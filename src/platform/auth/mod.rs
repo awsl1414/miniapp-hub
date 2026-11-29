@@ -78,7 +78,7 @@ impl Sessions {
         budget: Duration,
         controlled: Option<&Dependencies>,
         secrets: &dyn SecretReader,
-        #[cfg(test)] token_addr: Option<std::net::SocketAddr>,
+        token_addr: Option<std::net::SocketAddr>,
     ) -> Result<Self> {
         let (exchange, unix_millis) = if let Some(deps) = controlled {
             (Arc::clone(&deps.exchange), Arc::clone(&deps.unix_millis))
@@ -117,12 +117,8 @@ impl Sessions {
         }
         if !token_bindings.is_empty() {
             let tokens = Arc::new(
-                AppAccessTokens::prepare(
-                    token_bindings,
-                    #[cfg(test)]
-                    token_addr,
-                )
-                .map_err(|_| Error::string("无法初始化微信稳定凭证客户端"))?,
+                AppAccessTokens::prepare(token_bindings, token_addr)
+                    .map_err(|_| Error::string("无法初始化微信稳定凭证客户端"))?,
             );
             for entry in settings.iter().filter(|entry| entry.wechat.stable_token) {
                 if let Some(app) = apps.get_mut(entry.binding.key()) {
@@ -298,7 +294,15 @@ impl Authenticated {
     }
 }
 
+#[cfg(test)]
+#[path = "../../../tests/fixtures/miniapp_phone_p3/auth.rs"]
+pub(crate) mod phone_fixture;
+
 impl EnabledApp {
+    pub(crate) fn wechat_app_id(&self) -> &str {
+        self.credentials.app_id()
+    }
+
     pub async fn open_id_for_actor(
         &self,
         db: &impl ConnectionTrait,

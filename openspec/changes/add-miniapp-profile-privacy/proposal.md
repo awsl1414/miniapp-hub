@@ -6,18 +6,14 @@
 
 ## What Changes
 
-- R9b 与 P3 同批去除 P1 占位，增加默认关闭的专用码绑定、解绑及按需的本人副本；普通资料不回完整号码。
+- R9b 与 P3 已同步至[本人资料与隐私](../../specs/miniapp-profile-privacy/spec.md)及[本人手机号](../../specs/miniapp-phone-verification/spec.md)，本变更保留 P2 计划。
 - P2 后补实际头像及候选状态，复用私有文件和媒体审核。
 
 ## Capabilities
 
-### New Capabilities
-
-- `miniapp-phone-verification`：同应用、同主体、特定用途的手机号兑换。
-
 ### Modified Capabilities
 
-- `miniapp-profile-privacy`：扩展本人授权、资料副本和擦除。
+- `miniapp-profile-privacy`：增加已审核头像及其本人授权、读取、替换和擦除。
 
 ## Impact
 

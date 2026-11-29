@@ -94,4 +94,4 @@
 #### Scenario: 已有 HTTP 协议保持稳定
 
 - **WHEN** 用受控依赖和等价启用配置启动
-- **THEN** 会话权限、A2 唯一 GET/POST 及持久确认、F1 wire 和 P1 资料占位保持既有行为
+- **THEN** 会话权限、A2 唯一 GET/POST 及持久确认、F1 wire 和本人资料已交付合同保持既有行为，参见[资料与隐私](../miniapp-profile-privacy/spec.md)

@@ -14,23 +14,6 @@ pub(crate) struct Profile {
     pub revision: i64,
     #[schema(required = true)]
     pub nickname: Option<String>,
-    #[schema(schema_with = no_avatar_schema)]
-    pub has_avatar: bool,
-    pub avatar_status: AvatarStatus,
-}
-
-fn no_avatar_schema() -> utoipa::openapi::schema::Object {
-    use utoipa::openapi::schema::{ObjectBuilder, Type};
-    ObjectBuilder::new()
-        .schema_type(Type::Boolean)
-        .enum_values(Some([false]))
-        .build()
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum AvatarStatus {
-    None,
 }
 
 #[derive(PartialEq, Eq)]
@@ -59,12 +42,7 @@ impl Profile {
             Some(row) => (row.try_get("", "revision")?, row.try_get("", "nickname")?),
             None => (0, None),
         };
-        Ok(Self {
-            revision,
-            nickname,
-            has_avatar: false,
-            avatar_status: AvatarStatus::None,
-        })
+        Ok(Self { revision, nickname })
     }
 
     pub async fn check(
@@ -104,11 +82,6 @@ impl Profile {
              ON CONFLICT (app_id, user_id) DO UPDATE SET revision = EXCLUDED.revision, nickname = EXCLUDED.nickname",
             [revision.into(), nickname.clone().into()],
         )).await?;
-        Ok(Self {
-            revision,
-            nickname,
-            has_avatar: false,
-            avatar_status: AvatarStatus::None,
-        })
+        Ok(Self { revision, nickname })
     }
 }

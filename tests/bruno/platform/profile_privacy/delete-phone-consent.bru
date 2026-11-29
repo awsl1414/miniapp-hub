@@ -1,0 +1,26 @@
+meta {
+  name: delete-phone-consent
+  type: http
+  seq: 40
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/phone/me/privacy-consents/phone
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("核对绑定与授权结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.equal("");
+  });
+}

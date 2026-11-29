@@ -25,7 +25,10 @@ use crate::{
     controllers::miniapps::precision_speed::CANDIDATES_PATH,
     controllers::platform::{
         miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH},
-        profile_privacy::{CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PROFILE_PATH, PURPOSE_PATH},
+        profile_privacy::{
+            CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PHONE_PATH, PROFILE_PATH, PURPOSE_PATH,
+            VERIFY_PHONE_PATH,
+        },
     },
     controllers::webhooks::wechat_media_read::{PATH as MEDIA_PATH, is_media_path},
     telemetry::SPAN_TARGET,
@@ -67,7 +70,12 @@ impl MiddlewareLayer for CandidateRequestId {
                 if request
                     .extensions()
                     .get::<MatchedPath>()
-                    .is_some_and(|path| path.as_str() == CANDIDATES_PATH)
+                    .is_some_and(|path| {
+                        matches!(
+                            path.as_str(),
+                            CANDIDATES_PATH | VERIFY_PHONE_PATH | PHONE_PATH
+                        )
+                    })
                     || is_media_path(request.uri().path())
                 {
                     request.headers_mut().remove("x-request-id");
@@ -91,8 +99,10 @@ async fn log_request(request: Request, next: Next) -> Response {
     let media = is_media_path(path);
     let route = if media { MEDIA_PATH } else { route };
     let candidates = route == CANDIDATES_PATH;
+    let phone = matches!(route, PHONE_PATH | VERIFY_PHONE_PATH);
     let normalize_error = candidates || ((path == "/api" || path.starts_with("/api/")) && !head);
     let no_store = candidates
+        || phone
         || super::private_file_limits::is_upload(&request)
         || matches!(
             (request.method(), route),
@@ -119,7 +129,7 @@ async fn log_request(request: Request, next: Next) -> Response {
     async move {
         let started = Instant::now();
         let mut response = next.run(request).await;
-        if candidates && response.status() == StatusCode::REQUEST_TIMEOUT {
+        if (candidates || phone) && response.status() == StatusCode::REQUEST_TIMEOUT {
             *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
         }
         if normalize_error {

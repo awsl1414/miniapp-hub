@@ -1,0 +1,27 @@
+meta {
+  name: get-withdrawn-phone-copy
+  type: http
+  seq: 41
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/phone/me/personal-data
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("核对绑定与授权结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).not.to.have.property("phone");
+    expect(res.getBody().consents.consents).to.deep.include({purpose:"phone",granted:false});
+  });
+}

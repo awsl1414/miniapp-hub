@@ -21,6 +21,8 @@ npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch
 | --- | --- |
 | `/me` | GET |
 | `/me/personal-data` | DELETE, GET |
+| `/me/phone` | DELETE |
+| `/me/phone-verifications` | POST |
 | `/me/privacy-consents` | GET, POST |
 | `/me/privacy-consents/{purpose}` | DELETE |
 | `/me/profile` | GET, PATCH |
@@ -32,11 +34,11 @@ npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch
 | `/webhooks/wechat/apps/{app}` | GET, POST |
 
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。
-- P1 要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。仅支持昵称，头像与手机号字段是占位；副本与擦除限于本域。
+- P1 要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。普通资料只返回昵称和修订。手机号验证与解绑按应用配置、默认关闭；完整手机号只在有合法绑定的本人副本中返回。
 - F1 默认关闭，启用要求独占私有 Local 根。上传使用先 grant 后 file 的 multipart，无额外 Bearer；204 仅表示暂存。没有通用签发、完成、下载或列表 HTTP。
 - `GET/POST /webhooks/wechat/apps/{app}` 是唯一绝对微信回调路径，按应用显式绑定、默认关闭；启动要求该应用至少有一个持久消费者（标准启动当前只有 K1 文本可用）。GET 原样回显挑战；POST 对已注册消费者只在提交或持久等价后回 `text/plain success`；被明确忽略的已验类型不等于业务收件，未注册且未标记忽略的类型不确认。A2 不使用 Bearer 或 JSON 错误信封。K1 复用 A2，不新增客服 HTTP；A1/T1 是内部端口。
 - `precision-speed` 仅含匿名候选 GET，且按应用显式启用。`precision-speed-community` 仍独立展示受控社区操作。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
-- `/_ping`、`/_health`、`/_readiness` 为 Loco 探针。M1 媒体、P2 头像、P3 手机号、K2、W1/W2、S1/S2 尚未正式接线。
+- `/_ping`、`/_health`、`/_readiness` 为 Loco 探针。P2 头像、K2、W1/W2、S1/S2 尚未正式接线；M1 媒体不属于小程序客户端路由。
 
 ### 仅受控注册：13 路径、16 操作
 

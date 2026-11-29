@@ -3,6 +3,7 @@
 pub mod purge_miniapp_sessions;
 
 pub mod miniapp_customer_service_inbox;
+pub mod miniapp_phone_purge;
 pub mod miniapp_privacy_purge;
 pub mod miniapp_private_file_reap;
 pub mod precision_speed_import;

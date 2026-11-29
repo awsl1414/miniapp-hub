@@ -1,0 +1,30 @@
+meta {
+  name: post-phone-invalid-shape
+  type: http
+  seq: 27
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/phone/me/phone-verifications
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+body:json {
+  {"code":"bruno-valid-code","purpose":"phone"}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody().code).to.equal("invalid_input");
+  });
+}

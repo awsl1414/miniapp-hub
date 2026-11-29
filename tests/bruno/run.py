@@ -14,7 +14,7 @@ COLLECTION = ROOT / 'tests' / 'bruno'
 SUITES = {
     'sessions': ('bruno_sessions', ['smoke', 'platform/sessions'], 24),
     'callback': ('bruno_wechat_callback', ['platform/wechat_callback'], 5),
-    'privacy': ('bruno_profile_privacy', ['platform/profile_privacy'], 23),
+    'privacy': ('bruno_profile_privacy', ['platform/profile_privacy'], 45),
     'files': ('bruno_private_files', ['platform/private_files'], 7),
     'text': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/text'], 26),
     'moderation': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/moderation'], 19),

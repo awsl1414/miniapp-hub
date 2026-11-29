@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Json,
+    body::to_bytes,
     extract::{FromRequest, Request, rejection::PathRejection},
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
@@ -13,8 +14,9 @@ use serde_json::value::RawValue;
 use crate::{
     dtos::{
         common::ApiError,
-        profile_privacy::{Consents, GrantConsent, PatchProfile, PersonalData},
+        profile_privacy::{Consents, GrantConsent, PatchProfile, PersonalData, VerifyPhone},
     },
+    integrations::wechat::phone::DedicatedPhoneCode,
     models::{
         miniapp_privacy::{PrivacyError, PrivacyNotice, Result},
         miniapp_profile::Profile,
@@ -22,6 +24,7 @@ use crate::{
     platform::{
         auth::{Authenticated, Sessions, bearer},
         users::{
+            phone::{MaskedPhone, Phones},
             privacy::{Privacy, valid_version},
             profile,
         },
@@ -34,6 +37,13 @@ pub(crate) const CONSENTS_PATH: &str = "/api/v1/apps/{app}/me/privacy-consents";
 pub(crate) const PURPOSE_PATH: &str = "/api/v1/apps/{app}/me/privacy-consents/{purpose}";
 pub(crate) const DATA_PATH: &str = "/api/v1/apps/{app}/me/personal-data";
 
+pub(crate) const VERIFY_PHONE_PATH: &str = "/api/v1/apps/{app}/me/phone-verifications";
+pub(crate) const PHONE_PATH: &str = "/api/v1/apps/{app}/me/phone";
+const MAX_PHONE_BODY: usize = 4096;
+
+#[cfg(test)]
+mod phone_http_tests;
+
 pub fn routes() -> Routes {
     Routes::new()
         .add(NOTICE_PATH, get(notice))
@@ -41,6 +51,8 @@ pub fn routes() -> Routes {
         .add(CONSENTS_PATH, get(consents).post(grant))
         .add(PURPOSE_PATH, delete(withdraw))
         .add(DATA_PATH, get(copy).delete(erase))
+        .add(VERIFY_PHONE_PATH, axum::routing::post(verify_phone))
+        .add(PHONE_PATH, delete(unlink_phone))
 }
 
 fn resolve(ctx: &AppContext, key: &str) -> Result<(Arc<Sessions>, Arc<Privacy>)> {
@@ -216,7 +228,7 @@ async fn grant(
 }
 
 #[utoipa::path(delete, path = "/api/v1/apps/{app}/me/privacy-consents/{purpose}", tag = "platform",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("purpose" = String, Path, description = "已配置用途；P1 为 nickname")),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("purpose" = String, Path, description = "已配置用途 nickname 或 phone")),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "对应处理用途未获授权")))]
 async fn withdraw(
@@ -234,7 +246,7 @@ async fn withdraw(
 #[utoipa::path(get, path = "/api/v1/apps/{app}/me/personal-data", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
-    responses((status = 200, description = "同应用本人在此域的数据副本", body = PersonalData)))]
+    responses((status = 200, description = "同应用本人在此域的数据副本；合法绑定时才附完整手机号", body = PersonalData)))]
 async fn copy(
     extracted: std::result::Result<Path<String>, PathRejection>,
     State(ctx): State<AppContext>,
@@ -267,5 +279,116 @@ async fn erase(
         return Err(PrivacyError::InvalidInput.into());
     }
     Privacy::erase(&ctx, &actor).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn phone_context(ctx: &AppContext, key: &str) -> Result<(Arc<Sessions>, Arc<Phones>)> {
+    let sessions = Sessions::get(ctx).ok_or(PrivacyError::NotFound)?;
+    let app = sessions.resolve(key).ok_or(PrivacyError::NotFound)?;
+    let phones = Phones::get(ctx, app.id()).ok_or(PrivacyError::NotFound)?;
+    Ok((sessions, phones))
+}
+
+async fn parse_phone(request: Request) -> Http<DedicatedPhoneCode> {
+    if request.uri().query().is_some_and(|query| !query.is_empty()) {
+        return Err(PrivacyError::InvalidInput.into());
+    }
+    let mut types = request.headers().get_all(header::CONTENT_TYPE).iter();
+    let media = types
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<mime::Mime>().ok());
+    if types.next().is_some()
+        || !media.is_some_and(|media| {
+            media.type_() == mime::APPLICATION
+                && media.subtype() == mime::JSON
+                && media.suffix().is_none()
+        })
+    {
+        return Err(HttpError(StatusCode::UNSUPPORTED_MEDIA_TYPE, None));
+    }
+    if request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|n| n > MAX_PHONE_BODY as u64)
+    {
+        return Err(HttpError(StatusCode::PAYLOAD_TOO_LARGE, None));
+    }
+    let body = to_bytes(request.into_body(), MAX_PHONE_BODY)
+        .await
+        .map_err(|error| {
+            let too_large = std::error::Error::source(&error)
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>());
+            HttpError(
+                if too_large {
+                    StatusCode::PAYLOAD_TOO_LARGE
+                } else {
+                    StatusCode::BAD_REQUEST
+                },
+                None,
+            )
+        })?;
+    let raw: &RawValue =
+        serde_json::from_slice(&body).map_err(|_| HttpError(StatusCode::BAD_REQUEST, None))?;
+    if !raw.get().starts_with('{') {
+        return Err(PrivacyError::InvalidInput.into());
+    }
+    let input: VerifyPhone =
+        serde_json::from_str(raw.get()).map_err(|_| PrivacyError::InvalidInput)?;
+    DedicatedPhoneCode::parse(input.code).map_err(|_| PrivacyError::InvalidInput.into())
+}
+
+#[utoipa::path(post, path = "/api/v1/apps/{app}/me/phone-verifications", tag = "platform", request_body = VerifyPhone,
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
+    security(("sessionBearer" = [])),
+    description = "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪，不接受查询参数。失败后不得重发该码。",
+    responses((status = 200, description = "已绑定，仅返回掩码及验证时点", body = MaskedPhone)))]
+async fn verify_phone(
+    extracted: std::result::Result<Path<String>, PathRejection>,
+    State(ctx): State<AppContext>,
+    request: Request,
+) -> Http<Json<MaskedPhone>> {
+    let key = path(extracted)?;
+    let (sessions, phones) = phone_context(&ctx, &key)?;
+    let actor = authenticate(&ctx, &sessions, &key, request.headers())
+        .await
+        .map_err(phone_error)?;
+    let app = sessions.resolve(&key).ok_or(PrivacyError::NotFound)?;
+    let code = parse_phone(request).await?;
+    phones
+        .verify(&ctx.db, app, &actor, code)
+        .await
+        .map(Json)
+        .map_err(phone_error)
+}
+
+fn phone_error(error: PrivacyError) -> HttpError {
+    match error {
+        PrivacyError::Rejected => HttpError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some(("invalid_phone_code", "手机号专用码无效，请重新获取")),
+        ),
+        PrivacyError::Storage => PrivacyError::Unavailable.into(),
+        error => error.into(),
+    }
+}
+
+#[utoipa::path(delete, path = "/api/v1/apps/{app}/me/phone", tag = "platform",
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
+    security(("sessionBearer" = [])),
+    responses((status = 204, description = "本人手机号已解绑，重复解绑亦成功")))]
+async fn unlink_phone(
+    extracted: std::result::Result<Path<String>, PathRejection>,
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+) -> Http<StatusCode> {
+    let key = path(extracted)?;
+    let (sessions, phones) = phone_context(&ctx, &key)?;
+    let actor = authenticate(&ctx, &sessions, &key, &headers)
+        .await
+        .map_err(phone_error)?;
+    phones.unlink(&ctx.db, &actor).await.map_err(phone_error)?;
     Ok(StatusCode::NO_CONTENT)
 }

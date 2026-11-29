@@ -24,7 +24,7 @@ use crate::{
         private_files::upload, miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
         profile_privacy::notice, profile_privacy::read_profile, profile_privacy::patch_profile,
         profile_privacy::consents, profile_privacy::grant, profile_privacy::withdraw,
-        profile_privacy::copy, profile_privacy::erase,
+        profile_privacy::copy, profile_privacy::erase, profile_privacy::verify_phone, profile_privacy::unlink_phone,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
@@ -106,11 +106,20 @@ struct ProfilePrivacyContract;
 
 impl Modify for ProfilePrivacyContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
-        use profile_privacy::{CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PROFILE_PATH, PURPOSE_PATH};
+        use profile_privacy::{
+            CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PHONE_PATH, PROFILE_PATH, PURPOSE_PATH,
+            VERIFY_PHONE_PATH,
+        };
         for (path, item) in &mut api.paths.paths {
             if !matches!(
                 path.as_str(),
-                NOTICE_PATH | PROFILE_PATH | CONSENTS_PATH | PURPOSE_PATH | DATA_PATH
+                NOTICE_PATH
+                    | PROFILE_PATH
+                    | CONSENTS_PATH
+                    | PURPOSE_PATH
+                    | DATA_PATH
+                    | PHONE_PATH
+                    | VERIFY_PHONE_PATH
             ) {
                 continue;
             }
@@ -140,6 +149,13 @@ impl Modify for ProfilePrivacyContract {
                     ]);
                 }
                 match (path.as_str(), method) {
+                    (VERIFY_PHONE_PATH, "post") => errors.extend([
+                        ("422", "invalid_input / invalid_phone_code"),
+                        ("503", "service_unavailable；结果可能未知，不重发专用码"),
+                    ]),
+                    (PHONE_PATH, "delete") | (DATA_PATH, "get") => {
+                        errors.push(("503", "service_unavailable"))
+                    }
                     (PROFILE_PATH, "patch") => errors.extend([
                         ("422", "invalid_input / content_rejected"),
                         ("503", "service_unavailable"),
@@ -150,6 +166,9 @@ impl Modify for ProfilePrivacyContract {
                     _ => (),
                 }
                 for (status, code) in errors {
+                    if status == "408" && matches!(path.as_str(), PHONE_PATH | VERIFY_PHONE_PATH) {
+                        continue;
+                    }
                     let mut response = ResponseBuilder::new().description(code).content(
                         "application/json",
                         Content::new(Some(Ref::from_schema_name("ApiError"))),

@@ -156,9 +156,8 @@ struct State {
 impl AppAccessTokens {
     pub(crate) fn prepare(
         bindings: HashMap<AppId, WechatCredentials>,
-        #[cfg(test)] addr: Option<std::net::SocketAddr>,
+        addr: Option<std::net::SocketAddr>,
     ) -> Result<Self, super::ClientBuildError> {
-        #[cfg(test)]
         if let Some(addr) = addr {
             return Ok(Self::with_transport(
                 StableTokenClient::loopback(addr),

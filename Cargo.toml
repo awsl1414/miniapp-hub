@@ -26,6 +26,7 @@ async-trait = { version = "0.1.92" }
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["non-fips"] }
 axum = { version = "0.8.9" }
 multer = "3.1.0"
+http-body-util = "0.1.5"
 futures-util = "0.3.34"
 tower = "0.5.3"
 tower-http = { version = "0.6.11", features = ["timeout"] }
@@ -51,6 +52,7 @@ unicode-segmentation = "1.13.3"
 ip2region = { git = "https://github.com/lionsoul2014/ip2region.git", rev = "d003e9ea1cbce169488cea7d7de3ac6d6fd00249" }
 base64 = { version = "0.23.1" }
 migration = { path = "migration" }
+mime = "0.3.17"
 sea-orm = { version = "2.0.4", features = [
   "sqlx-postgres",
   "runtime-tokio-rustls",
@@ -66,6 +68,7 @@ path = "src/bin/main.rs"
 required-features = []
 
 [dev-dependencies]
+sea-orm = { version = "2.0.4", features = ["mock"] }
 # `testing-core` leaves out the HTML selector assertions (`assert_css_*`);
 # switch to `testing` to get them, at the cost of a slower first `cargo test`.
 loco-rs = { workspace = true, features = ["testing-core"] }

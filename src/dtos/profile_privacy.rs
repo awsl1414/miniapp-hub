@@ -44,11 +44,33 @@ pub(crate) struct Consents {
 pub(crate) struct PersonalData {
     pub profile: Profile,
     pub consents: Consents,
-    #[schema(schema_with = null_phone_schema)]
-    pub phone: (),
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = PhoneCopy)]
+    pub phone: Option<PhoneCopy>,
 }
 
-fn null_phone_schema() -> utoipa::openapi::schema::Object {
-    use utoipa::openapi::schema::{ObjectBuilder, Type};
-    ObjectBuilder::new().schema_type(Type::Null).build()
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PhoneCopy {
+    #[schema(pattern = "^\\+[1-9][0-9]{1,14}$")]
+    pub number: String,
+    pub purpose: String,
+    pub verified_at_ms: i64,
+}
+
+impl From<crate::platform::users::phone::OwnPhoneCopy> for PhoneCopy {
+    fn from(value: crate::platform::users::phone::OwnPhoneCopy) -> Self {
+        Self {
+            number: value.number,
+            purpose: value.purpose,
+            verified_at_ms: value.verified_at_ms,
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifyPhone {
+    #[schema(min_length = 1, max_length = 256, pattern = "^[!-~]{1,256}$")]
+    pub code: String,
 }

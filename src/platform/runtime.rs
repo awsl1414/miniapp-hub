@@ -14,7 +14,10 @@ use super::{
     customer_service::ProgramApps,
     settings::{PlatformSettings, ValidatedRedis},
     storage::PrivateFiles,
-    users::privacy::{Privacy, Publication},
+    users::{
+        phone::Phones,
+        privacy::{Privacy, Publication},
+    },
 };
 use crate::{
     integrations::{
@@ -38,6 +41,7 @@ pub(crate) struct PlatformRuntime {
     pub text_review: Option<Arc<dyn TextSafety>>,
     pub media_reviews: Option<Arc<MediaReviews>>,
     pub privacy: Arc<Privacy>,
+    pub phones: Arc<Phones>,
     pub private_files: Option<Arc<PrivateFiles>>,
     pub speed_test_candidates: CandidateRuntime,
     _redis: Option<Redis>,
@@ -48,12 +52,12 @@ pub struct ControlledDependencies {
     auth: Dependencies,
     callbacks: CallbackHandlers,
     text_review: Option<Arc<dyn TextSafety>>,
-    #[cfg(test)]
     pub(crate) stable_token_addr: Option<std::net::SocketAddr>,
     #[cfg(test)]
     pub(crate) text_review_addr: Option<std::net::SocketAddr>,
     #[cfg(test)]
     pub(crate) media_review_addr: Option<std::net::SocketAddr>,
+    pub(crate) phone_addr: Option<std::net::SocketAddr>,
 }
 
 struct StagedDependencies(ControlledDependencies);
@@ -64,13 +68,22 @@ impl ControlledDependencies {
             auth,
             callbacks: CallbackHandlers::default(),
             text_review: None,
-            #[cfg(test)]
             stable_token_addr: None,
             #[cfg(test)]
             text_review_addr: None,
             #[cfg(test)]
             media_review_addr: None,
+            phone_addr: None,
         }
+    }
+
+    pub fn with_loopback_phone(mut self, addr: std::net::SocketAddr) -> Result<Self> {
+        if !addr.ip().is_loopback() {
+            return Err(Error::string("合成微信手机号上游必须为回环地址"));
+        }
+        self.stable_token_addr = Some(addr);
+        self.phone_addr = Some(addr);
+        Ok(self)
     }
 
     pub fn with_callbacks(mut self, callbacks: CallbackHandlers) -> Self {
@@ -85,6 +98,9 @@ impl ControlledDependencies {
 
     /// 依赖在启动时一次性消费，不是运行态的替换入口。
     pub fn stage(self, ctx: &AppContext) -> Result<()> {
+        if self.phone_addr.is_some() && ctx.environment != Environment::Test {
+            return Err(Error::string("只允许在测试环境注入合成手机号上游"));
+        }
         let gate = ctx
             .shared_store
             .get::<Arc<StartupGate>>()
@@ -113,6 +129,7 @@ impl PlatformRuntime {
             &DatabaseConnection,
             &[Binding],
             &[Publication],
+            &Phones,
         ) -> Result<()>
         + Send,
     ) -> Result<()> {
@@ -143,7 +160,6 @@ impl PlatformRuntime {
                     budget,
                     controlled.as_ref().map(|deps| &deps.auth),
                     secrets,
-                    #[cfg(test)]
                     controlled.as_ref().and_then(|deps| deps.stable_token_addr),
                 )
             })
@@ -195,6 +211,11 @@ impl PlatformRuntime {
                 .map(|app| &app.binding),
         )
         .await?;
+        let phones = Arc::new(Phones::prepare(
+            &settings.enabled,
+            secrets,
+            controlled.as_ref().and_then(|deps| deps.phone_addr),
+        )?);
         let mut publications: Vec<_> = settings
             .enabled
             .into_iter()
@@ -212,11 +233,12 @@ impl PlatformRuntime {
             text_review,
             media_reviews,
             privacy: Arc::new(Privacy::prepare(&publications)),
+            phones: Arc::clone(&phones),
             private_files,
             speed_test_candidates,
             _redis: redis,
         });
-        persist_candidate(&ctx.db, &settings.bindings, &publications).await?;
+        persist_candidate(&ctx.db, &settings.bindings, &publications, &phones).await?;
         ctx.shared_store.insert(candidate);
         tracing::debug!(redis_status, "平台运行态已发布");
         Ok(())
@@ -227,6 +249,7 @@ async fn persist(
     db: &DatabaseConnection,
     bindings: &[Binding],
     publications: &[Publication],
+    phones: &Phones,
 ) -> Result<()> {
     if bindings.is_empty() {
         return Ok(());
@@ -244,6 +267,14 @@ async fn persist(
                 .publish(&txn)
                 .await
                 .map_err(|_| Error::string("无法核对平台隐私声明"))?;
+        }
+        let mut apps: Vec<_> = bindings.iter().map(Binding::id).collect();
+        apps.sort_unstable();
+        for app in apps {
+            phones
+                .publish(&txn, app)
+                .await
+                .map_err(|_| Error::string("无法核对手机号能力或摘要键轮换条件"))?;
         }
         Ok(())
     }
