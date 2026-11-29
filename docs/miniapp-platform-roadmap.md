@@ -36,16 +36,23 @@
 
 Precision Speed 若采用个人历史切片，单独定义记录来源、单位、重试、留存和客户端兼容。按会话主体创建、列表及读取，额外验证跨应用或同应用他人的记录 ID、列表和分页总数均无法泄露。排行榜及公开资料按各自需求定义发布规则。[业务模块归属](architecture.md#代码归属)
 
-## 后续通用能力
+## 第二批通用能力
 
 | 触发场景 | 可复用的交付范围 | 接入条件与验收 |
 | --- | --- | --- |
+| 开放接口首次需要应用级凭证 | 稳定 `access_token` 获取、按应用缓存、刷新和失效恢复 | 验证不同应用的凭证隔离、并发获取及错误处理。按调用语义处理超时、失效和重试。[稳定版调用凭据](https://developers.weixin.qq.com/miniprogram/dev/server/API/mp-access-token/api_getstableaccesstoken.html) |
 | 处理个人信息或业务确需手机号 | 资料、隐私要求和手机号授权兑换 | 按应用核对隐私指引、主体和授权。拒绝授权、过期或账号不匹配时不写入。验证访问、保留和删除范围。[隐私协议](https://developers.weixin.qq.com/miniprogram/dev/framework/user-privacy/PrivacyAuthorize.html) · [手机号接口](https://developers.weixin.qq.com/miniprogram/dev/server/API/user-info/phone-number/api_getphonenumber.html) |
 | 头像、附件或公开用户内容 | 文件授权、文本审核、媒体异步审核 | 文本可同步审核。异步媒体接应用验签回调并关联 `trace_id`，验证待审内容无法公开及重复回调幂等。[文本审核](https://developers.weixin.qq.com/miniprogram/dev/server/API/sec-center/sec-check/api_msgseccheck.html) · [媒体审核](https://developers.weixin.qq.com/miniprogram/dev/server/API/sec-center/sec-check/api_mediacheckasync.html) |
 | 用户订阅某项服务提醒，或首个微信事件需要入站 | 订阅模板、授权、发送记录；按事件实现入站验签、解密、归属校验及去重 | 按应用验证模板、收件人、授权和失败处理。订阅下发可独立接入，事件同步按需要建立入站能力。[订阅消息](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/subscribe-message.html) · [消息推送](https://developers.weixin.qq.com/miniprogram/dev/framework/server-ability/message-push.html) |
-| 线下物料、邀请或站外渠道 | 小程序码生成、`scene` 解析和按场景启用 URL Link | 核对主体和发布版本。验证跳入目标应用与页面，落地资源继续按用户权限读取。[小程序码](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/qr-code/api_getunlimitedqrcode.html) · [URL Link](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/url-link/api_generateurllink.html) |
 | 统一运营需要同步后台反馈或处理客服消息 | 反馈同步、附件、运营权限；按场景接收与发送客服消息 | 验证运营账号权限、分页去重、联系方式最小化和应用间隔离。[反馈接口](https://developers.weixin.qq.com/miniprogram/dev/server/API/operation/api_getfeedback.html) · [客服消息](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/customer-message/customer-message.html) |
+
+## 待后续立项
+
+| 触发场景 | 可复用的交付范围 | 接入条件与验收 |
+| --- | --- | --- |
+| 线下物料、邀请或站外渠道 | 小程序码生成、`scene` 解析和按场景启用 URL Link | 核对主体和发布版本。验证跳入目标应用与页面，落地资源继续按用户权限读取。[小程序码](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/qr-code/api_getunlimitedqrcode.html) · [URL Link](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/url-link/api_generateurllink.html) |
 | 开始收费 | 商品定性后选择普通小程序支付或虚拟支付，共用各自的交易、退款、核验和对账流程 | 核对商户、AppID、商品及主体资格。验证重复通知和主动查单只触发一次履约，退款和账务可复核。普通支付通知、虚拟支付事件各按对应协议实现。[普通支付](https://pay.wechatpay.cn/doc/v3/merchant/4012791911) · [虚拟支付](https://developers.weixin.qq.com/miniprogram/dev/server/API/VirtualPayment/) |
 | 外部商家授权代运营或代收款 | 开放平台第三方授权及代登录；有代收款需求时独立规划微信支付服务商能力 | 按授权应用和权限集隔离微信令牌，支付按服务商及特约商户隔离。验收授权、撤销和无权限拒绝。[开放平台授权](https://developers.weixin.qq.com/doc/oplatform/Third-party_Platforms/2.0/getting_started/how_to_read.html) · [支付服务商开发指引](https://pay.wechatpay.cn/doc/v3/partner/4012069859) |
+| 同一主体的小程序需要关联账号 | 按微信开放平台账号作用域关联 `UnionID` | 核对各 AppID 的开放平台绑定，定义账号关联、冲突和解除规则，验证应用数据访问仍受各自授权范围约束。[UnionID 机制](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/union-id.html) |
 
 每项能力出现实际场景后，先核实目标 AppID 的主体、类目、权限和额度，再将契约、验收条件及路径白名单写入独立的 OpenSpec 变更。共享注册点排入串行合入批次。
