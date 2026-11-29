@@ -75,12 +75,47 @@ async fn openapi_matches_registered_api_and_callback_routes() {
         })
         .collect();
 
+    let exported = serde_json::to_value(&document).unwrap();
+    let operations = exported["paths"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|path| path.as_object().unwrap().values())
+        .filter_map(|op| op["tags"].as_array());
+    let used: BTreeSet<_> = operations
+        .flatten()
+        .map(|tag| tag.as_str().unwrap())
+        .collect();
+    let tags: BTreeSet<_> = exported["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tag| tag["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(tags, used, "所有展示分组都须包含实际操作");
     let missing: Vec<_> = registered.difference(&documented).collect();
     let stale: Vec<_> = documented.difference(&registered).collect();
     assert!(
         missing.is_empty() && stale.is_empty(),
         "OpenAPI 缺少的路由：{missing:?}，已失效的文档路由：{stale:?}"
     );
+}
+
+#[test]
+fn documents_candidates_as_anonymous_with_conditional_retry_headers() {
+    use miniapp_hub::controllers::miniapps::precision_speed::CANDIDATES_PATH;
+    let value = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let path = &value["paths"][CANDIDATES_PATH];
+    let get = &path["get"];
+    assert!(path.get("head").is_none());
+    assert_eq!(get["security"], json!([{}]));
+    assert_eq!(get["tags"], json!(["precision-speed"]));
+    for status in ["200", "404", "422", "429", "503"] {
+        let headers = &get["responses"][status]["headers"];
+        assert!(headers.get("Cache-Control").is_some());
+        assert!(headers.get("x-request-id").is_some());
+        assert_eq!(headers.get("Retry-After").is_some(), status == "429");
+    }
 }
 
 #[test]

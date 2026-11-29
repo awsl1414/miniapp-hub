@@ -80,6 +80,18 @@ impl Hooks for App {
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
         let mut stack = default_middleware_stack(ctx);
         stack.insert_before("request_id", Box::new(AccessLog));
+        stack.insert_after(
+            "request_id",
+            Box::new(crate::middleware::access_log::CandidateRequestId {
+                framework_enabled: ctx
+                    .config
+                    .server
+                    .middlewares
+                    .request_id
+                    .as_ref()
+                    .is_none_or(|setting| setting.enable),
+            }),
+        );
         stack.replace(
             "timeout_request",
             Box::new(crate::middleware::private_file_limits::PrivateFileTimeout(
@@ -99,6 +111,7 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         let routes = AppRoutes::with_default_routes()
+            .add_route(controllers::miniapps::precision_speed::routes())
             .add_route(controllers::platform::miniapp_sessions::routes())
             .add_route(controllers::platform::profile_privacy::routes())
             .add_route(controllers::platform::private_files::routes())

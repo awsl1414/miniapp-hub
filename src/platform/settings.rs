@@ -8,9 +8,12 @@ use super::{
     applications::{AppId, Binding, validate_bindings},
     users::privacy::PrivacySettings,
 };
-use crate::integrations::{
-    redis::RedisFailure,
-    wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader},
+use crate::{
+    integrations::{
+        redis::RedisFailure,
+        wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader},
+    },
+    miniapps::precision_speed::candidates::CandidateSettings,
 };
 
 #[derive(Default, Deserialize)]
@@ -32,6 +35,8 @@ pub(crate) struct PlatformSettings {
     private_files: FileSettings,
     #[serde(deserialize_with = "object")]
     redis: RedisSettings,
+    #[serde(deserialize_with = "object")]
+    speed_test_candidates: CandidateSettings,
     code_exchange_timeout_ms: u64,
 }
 
@@ -41,6 +46,7 @@ impl Default for PlatformSettings {
             apps: Vec::new(),
             private_files: FileSettings::default(),
             redis: RedisSettings::default(),
+            speed_test_candidates: CandidateSettings::default(),
             code_exchange_timeout_ms: DEFAULT_EXCHANGE_TIMEOUT.as_millis() as u64,
         }
     }
@@ -135,6 +141,7 @@ pub(crate) struct CallbackSettings {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Capabilities {
     pub text_safety: bool,
+    pub speed_test_candidates: bool,
     pub customer_service_inbox: bool,
     #[serde(deserialize_with = "present_object")]
     pub profile_privacy: Option<PrivacySettings>,
@@ -145,6 +152,7 @@ pub(crate) struct ValidatedPlatform {
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
     pub redis: ValidatedRedis,
+    pub speed_test_candidates: CandidateSettings,
     pub precision_speed_catalog_sync_enabled: bool,
     code_exchange_timeout_ms: u64,
 }
@@ -223,6 +231,7 @@ impl PlatformSettings {
             if !app.enabled
                 && (wechat.stable_token
                     || callback.is_some()
+                    || capabilities.speed_test_candidates
                     || capabilities.text_safety
                     || capabilities.customer_service_inbox
                     || capabilities.profile_privacy.is_some())
@@ -266,6 +275,7 @@ impl PlatformSettings {
             enabled,
             private_files: platform.private_files.enabled,
             redis,
+            speed_test_candidates: platform.speed_test_candidates,
             precision_speed_catalog_sync_enabled: precision_speed_catalog.sync_enabled,
             code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
         })

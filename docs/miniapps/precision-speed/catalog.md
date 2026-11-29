@@ -25,7 +25,7 @@
 
 ## H3：只读候选
 
-`Catalog::read_candidates(db, app, now) -> Result<Option<CandidateSnapshot>, CatalogError>` 在同一只读一致性视图中读取当前完整 `CatalogSnapshot { info, nodes }` 和 `eligible: Vec<EligibleNode>`。`None` 表示尚无已发布快照；`Some` 且 `eligible` 为空表示无合格节点；两者都没有兜底地址。只从 `eligible` 构造响应，绝不能下发完整快照。`EligibleNode` 含源 ID、目录元数据、`last_success_at`、`latency_ms`、最近窗口的 `successful_probes / total_probes`；使用 `candidate_id()` 构造稳定的来源与 ID，使用 `snapshot.info.version.to_string()` 作为不透明版本。H3 用 H1 的归属规范化函数比较地域和运营商，再去重、排序和截取。对外候选只使用 OpenSpec 已定义字段，内部指纹、证据、运行指标和源引用不进入候选 JSON。
+`Catalog::read_candidates(db, app, now, hint: Option<&RegionHint>) -> Result<Option<CandidateSnapshot>, CatalogError>` 在同一只读一致性视图中读取当前目录及对应应用的准入和健康；调用方须先解析已启用的应用和候选能力。端口只返回最终入选的 1–3 条公开候选和不透明版本。尚无已发布快照或没有合格节点均返回 `None`，没有兜底地址；传入归属提示与否只影响排序，不影响准入。完整目录与健康排序字段留在内部，内部指纹、证据和源引用不进入候选 JSON。
 
 ## 数据所有权和并发
 
@@ -35,7 +35,7 @@
 
 ## 隔离验证
 
-按 [R0 验证环境](../../../tests/README.md) 准备独立回环 PostgreSQL 实例和角色，显式注入 `TEST_DATABASE_URL`。测试护栏验证专库和角色，创建并清理随机 schema；H2a 迁移往返仍截至目录准入版本。H2b 使用合成提交引用、`.invalid` 节点和回环 HTTP 替身，不访问真实供应商。
+按 [R0 验证环境](../../../tests/README.md) 准备独立回环 PostgreSQL 实例和角色，显式注入 `TEST_DATABASE_URL`。测试护栏验证专库和角色，创建并清理随机 schema；H2a 迁移往返仍截至目录准入版本。验证使用 `.invalid` 节点、合成准入证据及回环 HTTP 替身，不访问真实供应商。候选端口只返回实际对外的安全投影。
 
 `precision_speed_catalog_sync` 集成测试在护栏创建的 schema 中运行真实 Loco CLI：`task` 列出三个任务，`task precision_speed_sync` 默认跳过联网，`task precision_speed_import file:… source_ref:…` 补导两份合成文件，`task precision_speed_rollback version:…` 使用首次输出的版本回退。夹具生成临时配置并关闭自动迁移；直接对仓库 `config/test.yaml` 执行 Loco 任务不会进入 R0 护栏。
 

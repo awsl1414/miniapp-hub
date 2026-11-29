@@ -6,6 +6,7 @@ use crate::miniapps::precision_speed::catalog::{
     CatalogSnapshot, EndpointUrls, Observation, ProbeResult, ProbeTarget, Revision, SOURCE,
     SnapshotVersion, Suspension, SyncSnapshot,
 };
+use crate::miniapps::precision_speed::ip_region::RegionHint;
 use crate::platform::applications::AppId;
 
 use super::_entities::precision_speed_catalogs::{ActiveModel, Entity, Model};
@@ -158,18 +159,16 @@ impl Catalog {
         db: &DatabaseConnection,
         app: AppId,
         now: DateTimeWithTimeZone,
+        hint: Option<&RegionHint>,
     ) -> Result<Option<CandidateSnapshot>, CatalogError> {
         let Some((_, snapshot, admissions)) = Self::read_approved(db, app, now).await? else {
             return Ok(None);
         };
-        let eligible = admissions
-            .into_iter()
-            .filter_map(|row| {
-                let node = matching_node(&snapshot, &row)?;
-                row.eligible(node, now)
-            })
-            .collect();
-        Ok(Some(CandidateSnapshot { snapshot, eligible }))
+        let eligible = admissions.into_iter().filter_map(|row| {
+            let node = matching_node(&snapshot, &row)?;
+            row.eligible(node, now)
+        });
+        Ok(CandidateSnapshot::select(snapshot.version, eligible, hint))
     }
 
     pub async fn probe_targets(

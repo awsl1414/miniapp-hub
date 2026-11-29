@@ -99,11 +99,9 @@ pub struct CatalogHead {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SnapshotInfo {
-    pub version: SnapshotVersion,
-    pub source_ref: String,
-    pub content_sha256: String,
-    pub synced_at: Timestamp,
+pub(crate) struct CatalogSnapshot {
+    pub(crate) version: SnapshotVersion,
+    pub(crate) nodes: BTreeMap<String, CatalogNode>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -232,12 +230,6 @@ impl SyncSnapshot {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CatalogSnapshot {
-    pub info: SnapshotInfo,
-    pub nodes: BTreeMap<String, CatalogNode>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalEvidence {
     pub mainland_exit_ref: String,
@@ -307,24 +299,10 @@ pub enum Observation {
     Stale,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EligibleNode {
-    pub node_id: String,
-    pub node: CatalogNode,
-    pub last_success_at: Timestamp,
-    pub latency_ms: i32,
-    pub successful_probes: i16,
-    pub total_probes: i16,
-}
-
-impl EligibleNode {
-    pub fn candidate_id(&self) -> String {
-        format!("{SOURCE}:{}", self.node_id)
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CandidateSnapshot {
-    pub snapshot: CatalogSnapshot,
-    pub eligible: Vec<EligibleNode>,
+pub(crate) struct EligibleNode<'a> {
+    pub(crate) node_id: String,
+    pub(crate) node: &'a CatalogNode,
+    pub(crate) latency_ms: i32,
+    pub(crate) successful_probes: i16,
+    pub(crate) total_probes: i16,
 }

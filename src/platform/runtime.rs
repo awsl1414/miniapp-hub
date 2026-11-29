@@ -21,6 +21,7 @@ use crate::{
             callback::{CallbackHandlers, Callbacks},
         },
     },
+    miniapps::precision_speed::candidates::CandidateRuntime,
     models::miniapp_applications::ensure_bindings_in,
 };
 
@@ -34,6 +35,7 @@ pub(crate) struct PlatformRuntime {
     pub text_review: Option<Arc<dyn TextSafety>>,
     pub privacy: Arc<Privacy>,
     pub private_files: Option<Arc<PrivateFiles>>,
+    pub speed_test_candidates: CandidateRuntime,
     _redis: Option<Redis>,
 }
 
@@ -167,6 +169,15 @@ impl PlatformRuntime {
             }
         };
         let redis_status = if redis.is_some() { "ready" } else { "disabled" };
+        let speed_test_candidates = CandidateRuntime::prepare(
+            settings.speed_test_candidates,
+            settings
+                .enabled
+                .iter()
+                .filter(|app| app.capabilities.speed_test_candidates)
+                .map(|app| &app.binding),
+        )
+        .await?;
         let mut publications: Vec<_> = settings
             .enabled
             .into_iter()
@@ -184,6 +195,7 @@ impl PlatformRuntime {
             text_review,
             privacy: Arc::new(Privacy::prepare(&publications)),
             private_files,
+            speed_test_candidates,
             _redis: redis,
         });
         persist_candidate(&ctx.db, &settings.bindings, &publications).await?;

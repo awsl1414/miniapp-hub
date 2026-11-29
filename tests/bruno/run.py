@@ -18,6 +18,7 @@ SUITES = {
     'files': ('bruno_private_files', ['platform/private_files'], 7),
     'text': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/text'], 26),
     'moderation': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/moderation'], 19),
+    'candidates': ('bruno_precision_speed_candidates', ['miniapps/precision-speed/candidates'], 12),
 }
 
 

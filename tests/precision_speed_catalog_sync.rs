@@ -2,13 +2,13 @@ mod common;
 
 use miniapp_hub::{
     miniapps::precision_speed::catalog::{
-        ApprovalEvidence, Catalog, CatalogError, ProbeResult, Suspension,
+        ApprovalEvidence, Catalog, CatalogError, EndpointUrls, ProbeResult, Suspension,
         sync::{self, SyncError},
     },
     platform::applications::{AppId, Binding, ensure_bindings},
 };
 use sea_orm::{
-    DatabaseConnection,
+    ConnectionTrait, DatabaseConnection, DbBackend, Statement,
     prelude::{DateTimeUtc, Uuid},
 };
 use std::{
@@ -45,17 +45,29 @@ async fn contract(db: &DatabaseConnection) {
             .unwrap()
             .fixed_offset()
     };
-    let view = |t| Catalog::read_candidates(db, app, at(t));
-    let original = view(0).await.unwrap().unwrap().snapshot;
+    let view = |t| Catalog::read_candidates(db, app, at(t), None);
+    assert!(view(0).await.unwrap().is_none());
+    let original = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT source_ref, content_sha256 FROM precision_speed_snapshots",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        original.info.source_ref,
+        original.try_get::<String>("", "source_ref").unwrap(),
         format!("spiritLHLS/speedtest.cn-CN-ID@{FIRST}:CN.csv")
     );
     assert_eq!(
-        original.info.content_sha256,
+        original.try_get::<String>("", "content_sha256").unwrap(),
         "23f2cc95f065a87b040e858a256022f4991f86ad43a199516a7aae155e45acb0"
     );
-    let urls = &original.nodes["001"].urls;
+    let urls = &EndpointUrls {
+        ping_url: "https://old.example.invalid/hello".into(),
+        download_url: "https://old.example.invalid/download".into(),
+        upload_url: "https://old.example.invalid/upload".into(),
+    };
     Catalog::approve(
         db,
         app,
@@ -90,7 +102,7 @@ async fn contract(db: &DatabaseConnection) {
             error => panic!("{file}: {error}"),
         }
         assert_eq!(Catalog::head(db).await.unwrap(), repeated);
-        assert_eq!(view(2).await.unwrap().unwrap().eligible.len(), 1);
+        assert_eq!(view(2).await.unwrap().unwrap().candidates.len(), 1);
     }
     assert!(matches!(
         sync::import(db, FIRST.parse().unwrap(), Path::new(FIXTURES)).await,
@@ -98,9 +110,7 @@ async fn contract(db: &DatabaseConnection) {
     ));
     let changed = load("changed.csv", SECOND).await.unwrap();
     assert_ne!(changed.version, first.version);
-    let candidate = view(3).await.unwrap().unwrap();
-    assert_ne!(&candidate.snapshot.nodes["001"].urls, urls);
-    assert!(candidate.eligible.is_empty());
+    assert!(view(3).await.unwrap().is_none());
     assert!(matches!(
         Catalog::rollback(db, repeated.revision, first.version.unwrap()).await,
         Err(CatalogError::Conflict)
@@ -108,14 +118,16 @@ async fn contract(db: &DatabaseConnection) {
     let rolled_back = sync::rollback(db, first.version.unwrap()).await.unwrap();
     assert_eq!(rolled_back.version, first.version);
     assert_eq!(rolled_back.last_synced_at, changed.last_synced_at);
-    assert_eq!(view(4).await.unwrap().unwrap().eligible.len(), 1);
-    assert!(view(3600).await.unwrap().unwrap().eligible.is_empty());
+    let restored = view(4).await.unwrap().unwrap();
+    assert_eq!(restored.candidates.len(), 1);
+    assert_eq!(restored.candidates[0].ping_url, urls.ping_url);
+    assert!(view(3600).await.unwrap().is_none());
     Catalog::suspend(db, app, "001", urls, Suspension::Revoked)
         .await
         .unwrap();
     sync::rollback(db, changed.version.unwrap()).await.unwrap();
     sync::rollback(db, first.version.unwrap()).await.unwrap();
-    assert!(view(4).await.unwrap().unwrap().eligible.is_empty());
+    assert!(view(4).await.unwrap().is_none());
 }
 
 #[tokio::test]

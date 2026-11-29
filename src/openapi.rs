@@ -9,7 +9,7 @@ use utoipa::{Modify, OpenApi};
 
 use crate::{
     controllers::{
-        miniapps::precision_speed_community as community,
+        miniapps::{precision_speed as candidates, precision_speed_community as community},
         platform::{miniapp_sessions, private_files, profile_privacy},
         webhooks::wechat_callback,
     },
@@ -30,18 +30,54 @@ use crate::{
         community::owner_post, community::draft_status, community::context,
         community::moderation::report, community::moderation::reports,
         community::moderation::report_detail, community::moderation::resolve_report,
-        wechat_callback::challenge, wechat_callback::receive
+        candidates::candidates, wechat_callback::challenge, wechat_callback::receive
     ),
     components(schemas(ApiError), responses(ApiError)),
-    modifiers(&PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CommunityContract, &CallbackContract),
+    modifiers(&PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CommunityContract, &CallbackContract, &CandidateContract),
     tags(
         (name = "platform", description = "平台公共接口"),
         (name = "wechat-callback", description = "微信服务端安全模式消息推送，不用于小程序用户请求"),
-        (name = "precision-speed", description = "Precision Speed 接口"),
+        (name = "precision-speed", description = "Precision Speed 匿名候选；按应用启用，默认关闭"),
         (name = "precision-speed-community", description = "Precision Speed 社区文字、举报及维护能力；仅受控环境启用")
     )
 )]
 pub struct ApiDoc;
+
+struct CandidateContract;
+
+impl Modify for CandidateContract {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        let operation = api
+            .paths
+            .paths
+            .get_mut(candidates::CANDIDATES_PATH)
+            .and_then(|item| item.get.as_mut())
+            .expect("测速候选已登记");
+        response_headers(operation);
+        for parameter in operation.parameters.iter_mut().flatten() {
+            if let utoipa::openapi::RefOr::T(parameter) = parameter
+                && parameter.name == "network_type"
+            {
+                parameter.schema = Some(
+                    ObjectBuilder::new()
+                        .schema_type(Type::String)
+                        .enum_values(Some(
+                            crate::miniapps::precision_speed::candidates::NETWORK_TYPES,
+                        ))
+                        .default(Some(serde_json::json!("unknown")))
+                        .into(),
+                );
+            }
+        }
+        if let Some(utoipa::openapi::RefOr::T(response)) =
+            operation.responses.responses.get_mut("429")
+        {
+            response
+                .headers
+                .insert("Retry-After".into(), retry_after("429").into());
+        }
+    }
+}
 
 struct PrivateFilesContract;
 

@@ -47,6 +47,8 @@ settings:
     otlp_traces_endpoint: >-
       <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>
   platform:
-    apps: []
+    apps: [] # 未声明 capabilities.speed_test_candidates 的应用默认关闭候选。
+    speed_test_candidates:
+      ingress: unknown
     code_exchange_timeout_ms:
       <%= get_env(name="WECHAT_TIMEOUT_MS", default="2000") %>

@@ -4,7 +4,7 @@ use sea_orm::entity::prelude::*;
 use sea_orm::{DbBackend, QueryOrder, QuerySelect, Statement};
 
 use crate::miniapps::precision_speed::catalog::{
-    CatalogError, CatalogSnapshot, SOURCE, SnapshotInfo, SnapshotVersion, SyncSnapshot,
+    CatalogError, CatalogSnapshot, SOURCE, SnapshotVersion, SyncSnapshot,
 };
 
 use super::_entities::precision_speed_snapshots::{ActiveModel, Column, Entity, Model};
@@ -24,18 +24,9 @@ impl Model {
             .ok_or(CatalogError::UnknownVersion)
     }
 
-    fn info(&self) -> SnapshotInfo {
-        SnapshotInfo {
-            version: SnapshotVersion(self.id),
-            source_ref: self.source_ref.clone(),
-            content_sha256: self.content_sha256.clone(),
-            synced_at: self.synced_at,
-        }
-    }
-
     pub(super) fn into_snapshot(self) -> Result<CatalogSnapshot, CatalogError> {
         Ok(CatalogSnapshot {
-            info: self.info(),
+            version: SnapshotVersion(self.id),
             nodes: serde_json::from_value::<BTreeMap<_, _>>(self.nodes)
                 .map_err(|_| DbErr::Json("节点快照无法解析".to_owned()))?,
         })

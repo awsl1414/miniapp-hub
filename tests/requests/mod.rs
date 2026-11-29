@@ -3,3 +3,5 @@ mod openapi;
 mod runtime;
 
 pub mod miniapp_sessions;
+
+mod precision_speed_candidates;

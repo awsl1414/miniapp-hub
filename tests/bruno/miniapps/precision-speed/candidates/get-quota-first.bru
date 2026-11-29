@@ -1,0 +1,44 @@
+meta {
+  name: get-quota-first
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/candidate-limited/speed-test-candidates
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-synthetic-request
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("仅返回安全的响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("content-type")).to.match(/^application\/json(?:;|$)/);
+    expect(res.getHeader("x-request-id")).to.be.a("string").and.not.be.empty;
+    expect(res.getHeader("x-request-id")).not.to.equal("bruno-synthetic-request");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+    expect(res.getHeader("retry-after") == null).to.equal(true);
+  });
+
+  test("只返回本应用获准的同版候选", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["candidates", "snapshot_version"]);
+    expect(body.snapshot_version).to.be.a("string").and.not.be.empty;
+    expect(body.candidates).to.have.length(1);
+    expect(body.candidates[0]).to.deep.equal({
+      id: "speedtest-cn/CN.csv:a",
+      city: null, operator: "电信", province: "广东",
+      ping_url: "https://a.example.invalid/hello",
+      download_url: "https://a.example.invalid/download",
+      upload_url: "https://a.example.invalid/upload"
+    });
+  });
+}

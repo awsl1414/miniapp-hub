@@ -38,12 +38,11 @@ impl Model {
         self,
         node: &CatalogNode,
         now: DateTimeWithTimeZone,
-    ) -> Option<EligibleNode> {
+    ) -> Option<EligibleNode<'_>> {
         let success = self.last_success_at?;
         (self.healthy && fresh(success, now)).then_some(EligibleNode {
             node_id: self.node_id,
-            node: node.clone(),
-            last_success_at: success,
+            node,
             latency_ms: self.latency_ms?,
             successful_probes: self.probe_window.count_ones() as i16,
             total_probes: self.total_probes,

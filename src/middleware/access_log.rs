@@ -2,15 +2,19 @@ use std::time::Instant;
 
 use axum::{
     Router,
+    body::Body,
     extract::{MatchedPath, Request},
-    http::Method,
+    http::{Method, StatusCode, header},
     middleware::{Next, from_fn},
     response::Response,
 };
 use loco_rs::{
     Result,
     app::AppContext,
-    controller::middleware::{MiddlewareLayer, request_id::LocoRequestId},
+    controller::middleware::{
+        MiddlewareLayer,
+        request_id::{LocoRequestId, request_id_middleware},
+    },
 };
 use opentelemetry::trace::TraceContextExt;
 use tracing::{Instrument, Span, field};
@@ -18,6 +22,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use super::api_errors;
 use crate::{
+    controllers::miniapps::precision_speed::CANDIDATES_PATH,
     controllers::platform::{
         miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH},
         profile_privacy::{CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PROFILE_PATH, PURPOSE_PATH},
@@ -41,15 +46,50 @@ impl MiddlewareLayer for AccessLog {
     }
 }
 
+pub(crate) struct CandidateRequestId {
+    pub(crate) framework_enabled: bool,
+}
+
+impl MiddlewareLayer for CandidateRequestId {
+    fn name(&self) -> &'static str {
+        "candidate_request_id"
+    }
+
+    fn config(&self) -> serde_json::Result<serde_json::Value> {
+        Ok(serde_json::json!({}))
+    }
+
+    fn apply(&self, app: Router<AppContext>) -> Result<Router<AppContext>> {
+        let framework_enabled = self.framework_enabled;
+        Ok(app.layer(from_fn(
+            move |mut request: Request, next: Next| async move {
+                if request
+                    .extensions()
+                    .get::<MatchedPath>()
+                    .is_some_and(|path| path.as_str() == CANDIDATES_PATH)
+                {
+                    request.headers_mut().remove("x-request-id");
+                    if !framework_enabled {
+                        return request_id_middleware(request, next).await;
+                    }
+                }
+                next.run(request).await
+            },
+        )))
+    }
+}
+
 async fn log_request(request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    let normalize_error =
-        (path == "/api" || path.starts_with("/api/")) && request.method() != Method::HEAD;
+    let head = request.method() == Method::HEAD;
     let route = request
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
-    let no_store = super::private_file_limits::is_upload(&request)
+    let candidates = route == CANDIDATES_PATH;
+    let normalize_error = candidates || ((path == "/api" || path.starts_with("/api/")) && !head);
+    let no_store = candidates
+        || super::private_file_limits::is_upload(&request)
         || matches!(
             (request.method(), route),
             (&Method::POST, LOGIN_PATH)
@@ -75,6 +115,9 @@ async fn log_request(request: Request, next: Next) -> Response {
     async move {
         let started = Instant::now();
         let mut response = next.run(request).await;
+        if candidates && response.status() == StatusCode::REQUEST_TIMEOUT {
+            *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+        }
         if normalize_error {
             response = api_errors::normalize(response);
         }
@@ -83,6 +126,11 @@ async fn log_request(request: Request, next: Next) -> Response {
                 axum::http::header::CACHE_CONTROL,
                 axum::http::HeaderValue::from_static("no-store"),
             );
+        }
+        if candidates && head {
+            // Axum 已丢弃原正文；外层错误归一化不得为 HEAD 重新添加正文。
+            response.headers_mut().remove(header::CONTENT_LENGTH);
+            *response.body_mut() = Body::empty();
         }
         let span = Span::current();
         span.record("http.response.status_code", response.status().as_u16());

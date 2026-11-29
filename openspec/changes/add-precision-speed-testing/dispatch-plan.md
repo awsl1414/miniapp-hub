@@ -30,7 +30,7 @@
 | --- | --- | --- |
 | H1 离线归属数据 | 规划签收即派；可与 C0 并行 | 规划 → H1 |
 | H2 目录、准入与健康 | H1 合入后派；同一 Hub 注册/Cargo 写锁交接 | H1 → H2 |
-| H3 可信入口、候选 API、OpenAPI、Bruno | H2 合入且目录读取端口可用后派；Hub 契约变更如需裁决须先批准 | H2 → H3；启用默认关闭。无需客户端真实节点证据即可合入 |
+| H3 可信入口、候选 API、OpenAPI、Bruno | H2a 只读端口可用，由协调者在 H2b 签收后分配共享写窗；不依赖实际同步或 H2c 调度 | 启用默认关闭；合成 V0 不要求真实节点或生产入口 |
 | C0 客户端 OpenSpec | 规划签收即派，与 H1 并行；协调者先给出上述裁决再定稿 | 规划和双方裁决 → C0；不等 Hub 代码 |
 | C1 客户端测速接入 | C0 合入后派；使用固定候选 JSON、注入时钟及微信任务替身，不等 H2/H3 或外部输入 | C0 + H3；先做两端隔离联调，核对同一 JSON/错误契约再合入客户端 `dev`，未签收不得进入可用发布配置 |
 | V0 受控集成／V1 真实签收（零提交） | V0 在 H3 合入、C1 可构建时派；V1 只在两端代码、V0 与外部前置批准齐备后派 | V0 通过后可合入 C1；V1 通过后才允许启用/归档或按项目规则推进稳定分支 |
@@ -73,10 +73,10 @@ git diff --check
 
 ### H3 — 可信来源、候选 API 和契约回归（任务 3.1–3.4）
 
-- 允许 `src/miniapps/precision_speed/{mod.rs,candidates/**,ingress/**}`、`src/controllers/miniapps/{mod.rs,precision_speed.rs}`、`src/app.rs` 的本能力初始化和路由、`src/bin/main.rs`（仅当需接真实 socket metadata，保留现有启动语义）、`src/middleware/{access_log.rs,api_errors.rs}` 的本接口范围、`src/openapi.rs`、`config/{development,production,test}.yaml` 的本功能配置、`docs/api/openapi.json`、`tests/requests/{mod.rs,precision_speed_candidates.rs,openapi.rs}`、`examples/bruno_precision_speed_candidates.rs`、`tests/bruno/{README.md,miniapps/precision-speed/**}`、`docs/miniapps/precision-speed/ingress.md`；必要依赖由本批独占根 `Cargo.toml` / `Cargo.lock`，不得更新无关依赖。禁止改旧会话权限/错误语义、H1/H2 数据实现、生产反代、客户端。若 Loco 真实入口需要额外公共文件或更改已有启动契约，先报协调者；隔离测试继续做，来源默认未知，不退回信任客户端头。
+- R10 准备与接线分开：准备只写 `src/miniapps/precision_speed/catalog/`、`src/models/precision_speed_{catalogs,admissions,snapshots}.rs`、`tests/precision_speed_catalog.rs`、目录文档及本变更的 H3 材料；不挂公共路由。正式 H3 在共享窗口内方可接线，使用 `src/miniapps/precision_speed/{mod.rs,candidates/**,ingress/**}`、`src/controllers/miniapps/{mod.rs,precision_speed.rs}`、`src/dtos/{mod.rs,precision_speed_candidates.rs}`、`src/app.rs` 的本能力初始化和路由、`src/platform/{settings.rs,runtime.rs}` 的 R1 单一装配、`src/middleware/{access_log.rs,api_errors.rs}` 的窄响应接缝、`src/openapi.rs`、`config/{development,production,test}.yaml` 的本功能配置、`docs/api/{README.md,openapi.json}`、`tests/requests/{mod.rs,precision_speed_candidates.rs,openapi.rs}`、`examples/bruno_precision_speed_candidates.rs`、`tests/bruno/{README.md,run.py,miniapps/precision-speed/candidates/**}` 和 `docs/miniapps/precision-speed/ingress.md`。`src/bin/main.rs` 仅用于经确认必须接的 TCP 对端元数据，保留既有启动语义；额外公共文件、根 `Cargo.toml` / `Cargo.lock` 或启动契约改动须另交共享锁。测试可在 H3 专属夹具内适配 H2b 测试的旧读端口；不得恢复完整读投影。禁止改旧会话权限/错误、H1/H2 写入协议与迁移、生产反代和客户端。若入口无法证明来源，默认不用 IP 提示，不退回信任客户端头。合成 V0 可用 H2a 直接构造目录和健康状态，不等 H2b 同步或 H2c 探测上线。
 - 复用应用键校验和 ID 绑定，测速能力单独启用并默认关闭。验证真实 TCP 入口直连对端；反代模式只允许受信的直接对端和被入口覆盖的单值规范来源头，拒绝异常、多值、非公网/自报地址。说明网关删除同名入站头、脱敏入口日志；分别用本地启动/真实 socket 和注入测试证明来源选择，不拿测试伪头代替部署核验。未授权、已知代理、不可信来源、未知或预算超时直接用通用候选；归属过程不得输出原始地址。
 - 只读当前目录，过滤、探测入口去重、确定性排序和跨运营商备选，稳定同分，未知时按健康和多样性。H3 用 H1/H2 的端口测试同城同运营商、同省、部分字段、两家族、单条、过期及撤销后的下一次读取；拒绝客户端提交 IP、重复/非法参数。对 `GET /api/v1/apps/{app}/speed-test-candidates` 核对 `200`（1–3 条、字段/null、稳定排序）、`404`（应用未知/关闭/能力未开）、`422`、`429`（`Retry-After` 秒数）、`503`（无节点），适用响应 `no-store`、`x-request-id` 和统一错误。限流应用级每进程默认 600/min，不等待；测试两应用隔离且匿名无微信兑换。隔离请求捕捉日志/trace 检查无用户、凭据、原始 IP，并断言候选处理未调用同步、健康或第三方。
-- 生成控制器后只注册本能力；`cargo api-docs` 更新 OpenAPI，路由测试核对注册/文档一致。新 Bruno example 出独立测试 schema、仅绑定 `127.0.0.1`、只加载合成目录、归属及应用开关（至少启用有/无候选、停用、其他应用），固定测试限额/时钟供 `429` 独立覆盖，退出只清理自己创建的 schema。Bruno 按本项目测试技能做 HTTP 方法、参数、状态、响应头结构和隔离断言；并发/网络替身边界由 Rust 覆盖。
+- 生成控制器后只注册本能力；`cargo api-docs` 更新 OpenAPI，路由测试核对注册/文档一致。R6 在 H3 未导出时移除空 `precision-speed` 标签，随 H3 实际操作导出才挂此标签；`precision-speed-community` 保持仅受控，测试断言每个展示标签至少挂一个显式操作，同时更新 API 清单。新 Bruno example 出独立测试 schema、仅绑定 `127.0.0.1`、只加载合成目录、归属及应用开关（至少启用有/无候选、停用、其他应用），独立应用使用低限额供 `429` 覆盖，Rust 使用可控时刻验证窗口边界，退出只清理自己创建的 schema。Bruno 按本项目测试技能做 HTTP 方法、参数、状态、响应头结构和隔离断言；并发/网络替身边界由 Rust 覆盖。
 
 ```sh
 cargo fmt --all -- --check
@@ -90,19 +90,10 @@ openspec validate add-precision-speed-testing --type change --strict --no-intera
 git diff --check
 ```
 
-另用显式 `TEST_DATABASE_URL` 指向专库，在两个终端分别执行下列命令（`BRUNO_PORT` 由隔离运行者预留；示例用 15150，已占用则两端统一改值）。不打印配置或响应体。
+显式注入独享回环专库的 `TEST_DATABASE_URL`，从仓库根运行下列命令。运行器只启动候选示例，等待独占 schema 清理并仅保留计数。
 
 ```sh
-BRUNO_PORT=15150 cargo run --locked --example bruno_precision_speed_candidates
-```
-
-```sh
-mkdir -p target/bruno
-cd tests/bruno
-npx --yes --package=@usebruno/cli@latest bru run miniapps/precision-speed \
-  --env local --env-var baseUrl=http://127.0.0.1:15150 --noproxy --bail \
-  --reporter-json ../../target/bruno/precision-speed.json \
-  --reporter-skip-all-headers --reporter-skip-body
+python3 tests/bruno/run.py candidates
 ```
 
 ### C0 — 客户端行为裁决落稿
@@ -135,7 +126,7 @@ git diff --check
 
 ### V0 — 两端受控集成（任务 5.2–5.3 的代码证据）
 
-协调者或隔离验证 worker：只读两端代码，允许工件 `target/bruno/`、客户端 `.tmp/` 和运行者独享临时资源；禁止写跟踪文件、共享配置、微信后台及真实服务。按 H2 演练回退，复跑 H3 Bruno 与 C1 发布接线/构建；用同一份合成响应/错误消费契约对照 Swagger 的字段、空值、顺序、重试及状态映射。用替身实际确认两端行为，不把宿主模拟器、样例响应或本地 P95 写成生产证据。运行（Hub 根；数据库显式隔离）：
+协调者或隔离验证 worker：只读两端代码，允许工件 `target/bruno/`、客户端 `.tmp/` 和运行者独享临时资源；禁止写跟踪文件、共享配置、微信后台及真实服务。按 H2 演练回退，复跑 H3 Bruno 与 C1 发布接线/构建。隔离工作区中通过 C1 微信请求替身只把候选请求映射到真实回环 Hub，完整消费其状态、响应头和原始 JSON 字节；保持节点探测、下载和上传为受控替身。用同一回环合同核对 OpenAPI 的字段、空值、顺序、重试及状态映射，不把样例 JSON、宿主替身或回环延迟写成生产证据。运行（Hub 根；数据库显式隔离）：
 
 ```sh
 cargo fmt --all -- --check
