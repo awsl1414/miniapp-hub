@@ -59,9 +59,20 @@ M1 默认关闭，供已获准的业务后端使用。头像和社区还没有�
 
 1. 启用上方 F1 私有文件和同应用的 [稳定凭证与安全回调](wechat.md)。在该应用的 `capabilities` 配置中加 `media_review.origin`，例如 `https://media.example.invalid`；该值是部署批准的 HTTPS 源，不含路径、凭据、查询或片段。保留该应用的其他配置。
 2. 网关仅在获准主机转发原始精确取图路径，禁止从备用主机或客户端直达原站；不改写、不重定向、不缓存。在访问日志、WAF、限流错误页和追踪里隐藏原始 URL 与票据，不信任外部请求 ID。受控验证不等于生产已允许访问。
-3. 域按当版资格登记精确净化图后，使用与 HTTP 服务相同的数据库、私有根和应用设置运行 `cargo loco --environment development task sweep_media_reviews app:<应用键>`。默认无调度。输出的 `claimed` 是本批已认领的尝试，`expired_receipts_removed` 是到期收件清理数；两者都不表示审核已通过。业务后端仍须在自己的事务中确认当版判定才能发布。
+3. 业务后端登记待审核图片后，使用与 HTTP 服务相同的数据库、私有根和应用设置执行领取。默认无定时调度。本机从项目根目录运行，将 `example` 替换为实际应用键：
 
-没有生产许可时保持关闭。使用 [R0 专库](local.md#postgresql-与隔离验证)，备好支持 `-addext` 和 `-noenc` 的 OpenSSL 及 Python 3，运行 `cargo test --locked --lib platform::content_safety::media` 验证真实回环取图和持久收件，全程不用微信账号或公网隧道。
+   ```sh
+   (
+     set -a
+     . ./.env
+     set +a
+     cargo loco --environment development task sweep_media_reviews app:example
+   )
+   ```
+
+   `claimed` 是本批已认领的尝试数，`expired_receipts_removed` 是已清理的到期回执数。业务后端负责根据当前版本的审核结果决定发布。
+
+生产许可和网关验收齐备后再启用。[隔离验收与技术设计](../../openspec/changes/archive/2026-11-30-add-miniapp-private-content/design.md)
 
 取图 `404` 先核目标应用开关、票据和 F1 证据期限、撤销及代次；`503` 查数据库、私有盘完整性和并发预算。受理未确认先核对原尝试，不换尝试补发。停用先暂停该应用的任务并由域撤销相关尝试，再移除 `media_review`、重启并关闭网关入口；若该应用不再有任何回调消费者，也移除其回调声明。恢复前先核对原台账和私有盘。
 
