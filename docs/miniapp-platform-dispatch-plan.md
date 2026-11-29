@@ -1,6 +1,6 @@
 # 第二批通用能力派发方案
 
-本轮派发基线为 F1 合入后的 `dev@1c712abfa2b02945cea7a4f6c2bc86704e018f25`。A1/A2/T1/P1/K1/F1 已合入，社区 B1a/B1b 仅有受控装配；全仓实测和生产启用缺口见 [F1 后质量审查](miniapp-platform-quality-review.md)。后续卡沿用下文业务验收，**接线顺序以本节新增的前置门为准**。本文不派工、不宣称已经生产签收；每张卡一个可验收提交，依赖以**已合入 SHA 及通过证据**为准，实施按派发时最新已签收基线。
+原派发基线为 F1 合入后的 `dev@1c712abfa2b02945cea7a4f6c2bc86704e018f25`；本轮复核以 R1 已签收的 `dev@8dfcb5233a1d9de69aba6cfaed062910da3768b3` 为基线。A1/A2/T1/P1/K1/F1 已入库，社区 B1a/B1b 仍仅受控。见 [F1 后质量审查](miniapp-platform-quality-review.md)、[R1 验证归档](../openspec/changes/archive/2026-11-29-unify-platform-runtime/verification.md)和[精准测速全局矩阵](miniapps/precision-speed/feature-inventory.md)。本文不派工、不宣称生产签收；每张卡一个可验收提交，依赖以已合入 SHA 及通过证据为准。
 
 取证输入是已签收的 `wechat-core-report.md`、`profile-files-report.md`、`messaging-report.md`（派发材料 `/tmp/miniapp-hub-capabilities.B0f0D8pC/`）。各设计保留采用的官方来源、现场不确定项和取舍；独立实施无需本机临时报告才能执行。
 
@@ -18,11 +18,13 @@ R0–R11 的白名单、目标、验收和准备代码回写见 [质量审查重
 | W2 | W1 + R1/R4 及 R3 的净化端口；只做按需净化输出，不等持久盘、M1 或 P2。 |
 | B2 → B3 → B4 | R7 先以单一 T1 端口和直接切换的文字合同交社区；B3 再等 R3/M1/R5，B4 另验权威附件。实际切换另等 R10，不以受控通过批准外部迁移。 |
 
-首派 R0 验证护栏和脱敏诊断、R1 单一装配；R9 规格对账、R8 Linux 默认补证、R10 外部证据可并行。R1 后优先 R2；R3/R4/R5/R6 可并行准备，建议共享窗口 R2 → R5 → R3 → R4 → R6；R4 缺批准的驱动可让出窗口，不解锁其下游。R7、R9 资料组合、R11 按依赖另排。M1/P3/K2/W1/S1/S2/W2 的既有准备片段不重置，可在专属范围继续协议、夹具和数据边界准备；获签收后由原 owner 对照新接缝回写，不能直接以旧基线接入。P2/P3 不并写资料副本、擦除和 OpenAPI。共享锁仍按下节执行。
+R0、R9a、R1 已签收，不重派。R2（`task_aa817a988242`）与 Redis 基础设施（`task_d42a52c96601`）在 R1 后均已放行、尚未签收：R2 独占授权与直接受影响领域及夹具；Redis 独占启动/配置、运行态、注册与 Cargo 接线。两者不共用写测试资源，越界先交锁。Redis 单验默认关闭、认证、短超时、断连恢复、隔离和脱敏，不接会话/队列/排行；仅当排行有可靠 Pg 权威和真实性能需要时另议可重建索引。
+
+R3/R4/R5/R6 可独立准备；建议共享窗口 R2 → R5 → R3 → R4 → R6，R4 缺获准驱动可让窗但不解锁其下游。R8 默认 Linux、R10 的外部只读证据及 R11 清点可并行，实际启用和共享接线仍分开。R6/H3 一并处理 Scalar 分组：移除没有操作的 `precision-speed` 声明、对齐接口清单，断言展示分组均挂真实操作；H3 交付时才加其实际分组，社区现有 16 操作仍仅受控，不另立修分组卡。H3 只需 R6 的必要 HTTP 边界和已签投影，不必等待 R7 或 R8；合成 H3/C1/V0 不等真实 H2c/V1。现有 M1/P3/K2/W1/S1/S2/W2 准备件按签收接缝回写，不整支合入旧基线；P3 与 R9b 合卡、P2 后取资料组合锁。K2/W1/S1 的原串边是共享调度，不应当成手机号/反馈等产品依赖；R4 和 S1 的事实生产者仍是硬门。建议由协调者验收矩阵后再更改队列。
 
 ### 社区交接门
 
-由社区 owner 在 R7 一次更新现有 `proposal.md`、`design.md`、`specs/precision-speed-community/spec.md`、`tasks.md`、`dispatch-plan.md`，不勾未交付任务、不改测速计划。A2 使用唯一 `GET/POST /webhooks/wechat/apps/{app}`；旧规划中的 `/wechat-callback` 未实现，不加重定向或兼容入口。社区只保留自己的字段约束、额度、版本绑定、案件证据及发布事务；复用平台身份、T1 及 F1/M1。实际装配和受控回归分别签收；C0/C1 校对新合同。旧客户端 V1/V2、HMAC、库存、附件权威和迁移审批仍是实际切换门，不阻塞隔离重写。
+由社区 owner 在 R7 一次更新现有 `proposal.md`、`design.md`、`specs/precision-speed-community/spec.md`、`tasks.md`、`dispatch-plan.md`，不勾未交付任务、不改测速计划。A2 使用唯一 `GET/POST /webhooks/wechat/apps/{app}`；旧规划中的 `/wechat-callback` 未实现，不加重定向或兼容入口。社区只保留自己的字段约束、额度、版本绑定、案件证据及发布事务；复用平台身份、T1 及 F1/M1。实际装配和受控回归分别签收；C0/C1 联同 I0/I1 校对新合同，既有 V0/V1/V2 继续验收。B4 共用精准测速域的成绩登记/首写声明，不等排行上线；榜单另接 Pg、发布/撤回样本及本机删除联动，测速当次读数不入榜、不附帖。目标包不留 CloudBase 回退或旧 RPC 代理。旧包、授权映射、库存和未知应答只能在切换前按原权威结清；V2 及榜单共用单写切换与退云门，不能从昵称、同 AppID 或旧 token 推归属。具体阶段、关闭证据和各 owner 见[矩阵的切换方案](miniapps/precision-speed/feature-inventory.md#直接切换数据权威与关闭条件)。
 
 ## 每张卡继承的边界、工具与验收
 
@@ -47,7 +49,7 @@ npx --yes --package=@usebruno/cli@latest bru run platform/<名称> --env local -
 | 卡、前置或阻塞 | 独占可写 + 确需时申请共享 | 套件及必须观察到的结果 | 真实启用门 |
 | --- | --- | --- | --- |
 | A1（已合入；R1 更新共享接缝） | `src/integrations/wechat/{access_token.rs,access_token/**,http.rs,tests.rs}`；接线后 `src/platform/{applications,auth}/**`、`src/controllers/platform/miniapp_sessions.rs`；若确需仅窄只读 `src/models/{miniapp_sessions,miniapp_identities}.rs`；S(core/tests/deps) | `wechat_foundation_a1`：冷启、两应用并发、TTL、轮换、旧拒绝和三种失败语义；原会话完全回归 | 应用登记、AppSecret、权限/出口、轮换与副本预算 |
-| A2：A1 | `src/integrations/wechat/callback/**`、`src/controllers/webhooks/wechat_callback.rs`、`tests/bruno/platform/wechat_callback/**`、`examples/bruno_wechat_callback.rs`；S(core/http/tests/deps) | `wechat_foundation_a2` + `wechat_callback` Bruno：官方向量、未启用和篡改、PostgreSQL 合成判重及失败不 ACK | HTTPS 域、独立秘密、后台安全 JSON、CloudBase/网页客服路由切换与回退 |
+| A2：A1 | `src/integrations/wechat/callback/**`、`src/controllers/webhooks/wechat_callback.rs`、`tests/bruno/platform/wechat_callback/**`、`examples/bruno_wechat_callback.rs`；S(core/http/tests/deps) | `wechat_foundation_a2` + `wechat_callback` Bruno：官方向量、未启用和篡改、PostgreSQL 合成判重及失败不 ACK | HTTPS 域、独立秘密、后台安全 JSON、现行客服路由及启停验收；精准测速不以 CloudBase 作目标回退 |
 | F1：A1 可信接缝 | `src/platform/storage/**`、`src/integrations/storage/**`、L(miniapp_private_file)、H(private_files)；S(core/db/http/jobs/tests/deps) | `miniapp_private_files_f1` + `private_files` Bruno：格式/体积、封存竞争、租约、按次读及物理回收 | 存储持久性/最小权限、容量、网关限体、对象回收与备份 |
 | T1：A1 | `src/platform/content_safety/{mod.rs,text.rs,text/**}`、`src/integrations/wechat/{text_safety.rs,text_safety/**}`；S(core/tests) | `miniapp_text_safety_t1`：V2 场景/身份、终值判定、错误隔离及脱敏 | 真实审核权限、未上架额度、访问时效 |
 | M1：A1、A2、F1；与 T1 共用 mod 交锁 | `src/platform/content_safety/{mod.rs,media.rs,media/**}`、`src/integrations/wechat/{media_safety.rs,media_safety/**}`、`src/controllers/webhooks/wechat_media_read.rs`、L(miniapp_media_review)；S(core/db/http/jobs/tests) | `miniapp_media_safety_m1`：回环微信拉净化图，尝试/trace/冲突、截止、独立事务及不重发 | 审核 URL 确实可达且不泄露、额度/格式、同应用回执 |
