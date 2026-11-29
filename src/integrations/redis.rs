@@ -97,25 +97,28 @@ fn validated_client(uri: &str, transport: RedisTransport) -> Result<Client, Redi
     {
         return Err(RedisFailure::InvalidConfig);
     }
-    match (url.scheme(), transport) {
-        ("rediss", _) => {}
-        ("redis", RedisTransport::Development) if is_development_host(url.host()) => {}
+    let local_development =
+        matches!(transport, RedisTransport::Development) && is_development_host(url.host());
+    match url.scheme() {
+        "rediss" => {}
+        "redis" if local_development => {}
         _ => return Err(RedisFailure::InvalidConfig),
     }
     let info = url
         .into_connection_info()
         .map_err(|_| RedisFailure::InvalidConfig)?;
     let settings = info.redis_settings();
-    if !settings
-        .username()
-        .is_some_and(|name| !name.trim().is_empty() && name != "default")
+    let username = settings.username().unwrap_or("default");
+    if username.trim().is_empty()
+        || (username == "default" && !local_development)
         || !settings.password().is_some_and(|pw| !pw.trim().is_empty())
     {
         return Err(RedisFailure::InvalidConfig);
     }
-    // RESP2 遇到旧版 AUTH 响应会回退成默认用户；HELLO 3 AUTH 不允许这种回退。
+    // RESP3 直接认证选定账号，避免 RESP2 在旧版 AUTH 响应后切换身份。
     let settings = settings
         .clone()
+        .set_username(username)
         .set_protocol(ProtocolVersion::RESP3)
         .set_skip_set_lib_name();
     Client::open(info.set_redis_settings(settings)).map_err(|_| RedisFailure::InvalidConfig)

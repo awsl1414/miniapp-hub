@@ -14,7 +14,7 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(default_user: bool) -> Self {
         let executable = std::env::var_os("MINIAPP_TEST_REDIS_SERVER")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -36,11 +36,11 @@ impl Fixture {
             port,
             password,
         };
-        fixture.config();
+        fixture.write_config(default_user);
         fixture
     }
 
-    fn config(&self) {
+    fn write_config(&self, default_user: bool) {
         let mut options = std::fs::OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]
@@ -49,9 +49,14 @@ impl Fixture {
             options.mode(0o600);
         }
         let mut config = options.open(self.work.path().join("redis.conf")).unwrap();
+        let default_acl = if default_user {
+            format!("on resetpass >{}-default -@all +ping", self.password)
+        } else {
+            "off".to_owned()
+        };
         writeln!(
             config,
-            "bind 127.0.0.1\nport {}\nprotected-mode yes\nsave \"\"\nappendonly no\nuser default off\nuser probe on >{} -@all +ping\nuser denied on >{} -@all\nuser keys on >{}-keys -@all +ping +set +get +del ~miniapp-hub:test:sample:probe:v1:*",
+            "bind 127.0.0.1\nport {}\nprotected-mode yes\nsave \"\"\nappendonly no\nuser default {default_acl}\nuser probe on >{} -@all +ping\nuser denied on >{} -@all\nuser keys on >{}-keys -@all +ping +set +get +del ~miniapp-hub:test:sample:probe:v1:*",
             self.port, self.password, self.password, self.password,
         )
         .unwrap();

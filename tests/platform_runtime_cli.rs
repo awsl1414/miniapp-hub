@@ -155,6 +155,7 @@ impl Cli {
             assert!(!text.contains("SYNTH_REDIS_URI"));
             assert!(!text.contains("redis-fixture-"));
             assert!(!text.contains("redis://"));
+            assert!(!text.contains("rediss://"));
             if let Some((_, endpoint)) = self
                 .redis_uri
                 .as_deref()
@@ -400,7 +401,7 @@ async fn redis_start_requires_authentication_before_registration() {
     common::db::Scope::run(async |scope| {
         let mut cli = Cli::new(scope)?;
         cli.environment = "development";
-        let mut fixture = redis::Fixture::new();
+        let mut fixture = redis::Fixture::new(true);
         let settings = |enabled| {
             json!({"platform":{
                 "apps":[app(42, false)],
@@ -408,7 +409,7 @@ async fn redis_start_requires_authentication_before_registration() {
             }})
             .to_string()
         };
-        cli.redis_uri = Some(fixture.uri("probe", "redis-fixture-wrong-password"));
+        cli.redis_uri = Some(fixture.uri("", &fixture.password));
         cli.configure(&settings(true), true, None)?;
 
         let listener = TcpListener::bind(("127.0.0.1", fixture.port))?;
@@ -420,7 +421,18 @@ async fn redis_start_requires_authentication_before_registration() {
         cli.configure(&settings(true), true, None)?;
         let output = cli.run(&["doctor"]).await;
         assert!(String::from_utf8_lossy(&output.stdout).contains("数据库：通过"));
+        for user in ["", "default"] {
+            cli.redis_uri = Some(
+                fixture
+                    .uri(user, &format!("{}-default", fixture.password))
+                    .replacen("redis://", "rediss://", 1),
+            );
+            let output = cli.run(&["start", "--no-banner"]).await;
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("Any(InvalidConfig)"));
+        }
         cli.environment = "development";
+        cli.redis_uri = Some(fixture.uri("", &fixture.password));
         assert_eq!(
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
@@ -439,7 +451,7 @@ async fn redis_start_requires_authentication_before_registration() {
         assert!(String::from_utf8_lossy(&denied.stderr).contains("Any(Authentication)"));
         assert_eq!(counts(scope.db()).await, (0, 0, 0));
 
-        cli.redis_uri = Some(fixture.uri("probe", &fixture.password));
+        cli.redis_uri = Some(fixture.uri("", &format!("{}-default", fixture.password)));
         let (server, url) = cli.start().await;
         fixture.stop();
         assert_eq!(

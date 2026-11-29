@@ -20,7 +20,7 @@ fn assert_invalid(input: &str, transport: RedisTransport) {
 }
 
 #[test]
-fn endpoint_requires_named_acl_db_zero_and_safe_transport() {
+fn endpoint_requires_db_zero_and_safe_transport() {
     const ACL: &str = "fixture:standalone%3A%40secret";
     use RedisTransport::{Development, TlsOnly};
 
@@ -60,6 +60,35 @@ fn endpoint_requires_named_acl_db_zero_and_safe_transport() {
 }
 
 #[test]
+fn default_user_is_limited_to_development_ip_literals() {
+    use RedisTransport::{Development, TlsOnly};
+    for userinfo in [":fake%3A%40", "default:fake%3A%40", "%64efault:fake%3A%40"] {
+        for scheme in ["redis", "rediss"] {
+            for host in [
+                "127.0.0.1",
+                "[::1]",
+                "10.123.0.1",
+                "172.16.0.1",
+                "192.168.0.1",
+            ] {
+                let input = uri(scheme, userinfo, host);
+                let client = validated_client(&input, Development).unwrap();
+                let credentials = client.get_connection_info().redis_settings();
+                assert_eq!(credentials.username(), Some("default"));
+                assert_eq!(credentials.password(), Some("fake:@"));
+                assert_invalid(&input, TlsOnly);
+            }
+            for host in ["localhost", "cache.example.invalid", "203.0.113.1"] {
+                assert_invalid(&uri(scheme, userinfo, host), Development);
+            }
+        }
+    }
+    for userinfo in [":", ":%20", "default:", "%20:fake"] {
+        assert_invalid(&uri("redis", userinfo, "127.0.0.1"), Development);
+    }
+}
+
+#[test]
 fn redis_details_are_not_included_in_error_format_or_source() {
     let marker = "fixture-secret-marker";
     let raw = RedisError::from((
@@ -93,8 +122,44 @@ impl Fixture {
 
 #[tokio::test]
 #[ignore = "需要显式指定 redis-server，仅启动独立回环实例"]
+async fn password_only_and_explicit_default_authenticate_as_default() {
+    let mut fixture = Fixture::new(true);
+    fixture.ready().await;
+    let default_password = format!("{}-default", fixture.password);
+    for user in ["", "default"] {
+        assert!(
+            Redis::connect(
+                &fixture.uri(user, &default_password),
+                RedisTransport::Development
+            )
+            .await
+            .is_ok()
+        );
+        assert_eq!(
+            Redis::connect(
+                &fixture.uri(user, &fixture.password),
+                RedisTransport::Development
+            )
+            .await
+            .err(),
+            Some(RedisFailure::Authentication)
+        );
+    }
+    assert_eq!(
+        Redis::connect(
+            &fixture.uri("probe", &default_password),
+            RedisTransport::Development
+        )
+        .await
+        .err(),
+        Some(RedisFailure::Authentication)
+    );
+}
+
+#[tokio::test]
+#[ignore = "需要显式指定 redis-server，仅启动独立回环实例"]
 async fn authenticated_ping_permissions_and_recovery() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::new(false);
     let redis = fixture.ready().await;
     let (first, second, third) = tokio::join!(
         redis.ping_before(OPERATION),
@@ -168,7 +233,7 @@ async fn authenticated_ping_permissions_and_recovery() {
 #[tokio::test]
 #[ignore = "需要显式指定 redis-server，仅启动独立回环实例"]
 async fn acl_separates_environment_application_and_purpose() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::new(false);
     fixture.ready().await;
     assert_eq!(
         Redis::connect(
@@ -224,7 +289,7 @@ async fn acl_separates_environment_application_and_purpose() {
 #[tokio::test]
 #[ignore = "需要通过 SSL_CERT_FILE 注入独立试验 CA，并提供试验服务器证书和私钥"]
 async fn tls_requires_a_trusted_matching_endpoint() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::new(false);
     for (file, variable) in [
         ("cert.pem", "MINIAPP_TEST_REDIS_CERT"),
         ("key.pem", "MINIAPP_TEST_REDIS_KEY"),
