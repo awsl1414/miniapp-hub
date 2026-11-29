@@ -1,7 +1,7 @@
 # Miniapp Hub 功能使用 Wiki
 
 - **开发接入**：先[启动本地服务](local.md#本地启动)，再跑 [Bruno 合成用例](local.md#api-契约与-bruno)，按需阅读[会话](applications.md#登录与会话)、[隐私](privacy.md#本人资料与隐私)或 [Precision Speed](precision-speed.md)。
-- **日常运行**：看[探针和日志](local.md#探针和日志)、[应用登记与停用](applications.md#应用登记)、[微信回调与客服](wechat.md)、[私有文件回收](content.md#私有文件回收)和[目录更新与回退](precision-speed.md#目录更新与回退)。
+- **日常运行**：看[探针和日志](local.md#探针和日志)、[应用登记与停用](applications.md#应用登记)、[微信回调与客服](wechat.md)、[私有文件回收](content.md#私有文件回收)、[三渠道告警与自检](notifications.md)和[目录更新与回退](precision-speed.md#目录更新与回退)。
 - **问题排查**：从[故障速查](local.md#故障速查)确认是没启动、没启用还是请求失败，再到相应功能页核对前置和恢复方式。
 
 ## 功能状态
@@ -23,7 +23,7 @@
 | Precision Speed 文字社区、举报和维护 | [仅受控；标准启动无路由](precision-speed.md#受控文字社区与举报) |
 | 手机号、头像、图片审核 | [在研；占位或内部准备](status.md#手机号头像与图片审核) |
 | 客服回复、反馈、订阅消息 | [在研；未正式接线](status.md#客服回复反馈与订阅消息) |
-| 三渠道告警 | [在研；适配器候选未合入](status.md#三渠道服务端告警) |
+| 三渠道告警 | [内部 Loco 任务；已接线、默认关闭，生产启用未签](notifications.md) |
 | 排行榜、微信云迁移 | [排行榜未交付、迁移未切换](status.md#排行榜与微信云迁移) |
 
 ## 查证入口
