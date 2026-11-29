@@ -5,10 +5,16 @@
 ## H2b：固定源导入、同步和回退
 
 1. 开始这次同步时调用 `Catalog::head(db)`，得到 `CatalogHead { revision, version, last_synced_at }`。保留此 `Revision` 直至发布，不要在下载完成后重新取出版号再提交旧内容。
-2. 在事务外取得并限制固定上游文件的大小，校验必需列，解析每行得到 `(String, CatalogNode)`。键是精确的源节点 ID，不转数字（保留前导零）；`CatalogNode` 包含 `country_code`、可空的 `province/city/operator` 以及 `EndpointUrls { ping_url, download_url, upload_url }`。保留不符合协议但可解析的行，供维护者查验；候选过滤不会下发这些行。无需经纬度。同步器负责确认文件确来自固定上游、引用可追溯、下载和解析符合边界；目录端口不访问上游。
+2. 在事务外取得并限制固定上游文件的大小，校验必需列，解析每行得到 `(String, CatalogNode)`。键是精确的源节点 ID，不转数字（保留前导零）；`CatalogNode` 包含 `country_code`、可空的 `province/city/operator` 以及 `EndpointUrls { ping_url, download_url, upload_url }`。保留不符合协议但可解析的行，供维护者查验；候选过滤不会下发这些行。无需经纬度。联网同步只请求固定上游；离线补导由维护者核对文件来源。目录持久化端口本身不访问上游。
 3. 调用 `SyncSnapshot::new(source_ref: String, source_bytes: &[u8], synced_at, nodes)`。散列按原始文件字节计算 SHA-256，空内容、空目录、空/无效 ID 或重复 ID 返回错误，不进入发布。`synced_at` 是本次取得并成功校验数据的时间。时间参数统一为 `sea_orm::prelude::DateTimeWithTimeZone`。
 4. `Catalog::publish(db, expected: Revision, input: SyncSnapshot) -> Result<CatalogHead, CatalogError>` 比较出版号后发布。同源同散列复用仍保留的内容版本；若传入同一散列但节点数据不同，返回 `DigestMismatch`。`SnapshotInfo` 保留首次入库的 `source_ref`、`content_sha256`、`synced_at`。成功同步推进 `last_synced_at`（不倒退），即使内容未变；失败或冲突不写成功时间。收到 `Conflict` 应放弃这次发布或从取 head 开始重新同步，不直接重试旧输入。
-5. `Catalog::rollback(db, expected: Revision, version: SnapshotVersion) -> Result<CatalogHead, CatalogError>` 只切指针，不更新同步时间、不还原批准或健康。`SnapshotVersion` 实现 `Display` / `FromStr`；运营上应记录成功发布的内容版本。版本不在保留窗口时返回 `UnknownVersion`，可经固定源重新导入原构件，重新导入不授予准入。回退手动命令由后续任务接入。
+5. `Catalog::rollback(db, expected: Revision, version: SnapshotVersion) -> Result<CatalogHead, CatalogError>` 只切指针，不更新同步时间、不还原批准或健康。`SnapshotVersion` 实现 `Display` / `FromStr`；运营上应记录成功发布的内容版本。版本不在保留窗口时返回 `UnknownVersion`，可经固定源重新导入原构件，重新导入不授予准入。
+
+### 任务和恢复
+
+- `cargo loco --environment production task precision_speed_sync` 不接受参数。`settings.precision_speed_catalog.sync_enabled` 缺省和生产配置均为 `false`，此时任务跳过联网。启用后先从 `api.github.com/repos/spiritLHLS/speedtest.cn-CN-ID/git/ref/heads/main` 解析 `refs/heads/main` 对应的提交，再从 `raw.githubusercontent.com` 请求该完整提交下的 `CN.csv`。`main` 仅用于发现，不保存为来源引用；快照记录 `仓库@完整提交:CN.csv`。解析引用和下载 CSV（含重试）共用 8 秒预算，每次连接最多 2 秒，每个请求遇到 502、503、504 时最多重试一次。拒绝重定向，不重试限额响应。引用响应上限 8 KiB，CSV 上限 256 KiB、1,024 条记录、32 列、单字段 4 KiB。不请求目录中的测速地址。任务模式使用统一的严格设置解析，不启动平台运行态，也不要求 Redis 凭据。H2b 不注册调度、不批准节点、不检查测速协议；调度与真实健康由 H2c 接入，许可、协议、域名及真机验收仍是测速 V1 的发布门。
+- 离线补导前，由受信维护者从该固定仓库的完整提交取得 `CN.csv`，核对仓库、路径和提交，记录来源与文件 SHA-256。用 `cargo loco --environment production task precision_speed_import file:"$CSV_PATH" source_ref:"$GIT_COMMIT_SHA"` 补导。仅接受非全零的 40 位小写提交 SHA；补导不联网校验文件来历，不能用其他 CSV、删改行、运营商子表或分支名代替。仅接受常规文件，使用相同的体积和格式限制，读取预算 5 秒。导入不会授予任何节点准入。
+- 用 `cargo loco --environment production task precision_speed_rollback version:"$SNAPSHOT_VERSION"` 切回任务成功输出中的历史内容版本。需要阻止日后同步再次发布新内容时，先关闭同步开关并确认已启动的同步任务结束，再回退。遇到出版号冲突，检查当前版本，再决定是否重新执行，而不是直接重试旧提交。
 
 ## H2c：批准、停用和健康
 
@@ -29,12 +35,15 @@
 
 ## 隔离验证
 
-显式提供 `TEST_DATABASE_URL`，指向独享的 `miniapp_hub_precision_catalog_test`，或工作区回归使用的 `miniapp_hub_test`。测试核对实际库名和声明一致，只在本次新建的 schema 迁移至目录准入版本，再清理该 schema；后续无关迁移不影响目录的回退验证。没有变量时直接失败。样本用 `.invalid` 保留域名和测试专用证据，只做持久化验证，不访问真实节点。
+按 [R0 验证环境](../../../tests/README.md) 准备独立回环 PostgreSQL 实例和角色，显式注入 `TEST_DATABASE_URL`。测试护栏验证专库和角色，创建并清理随机 schema；H2a 迁移往返仍截至目录准入版本。H2b 使用合成提交引用、`.invalid` 节点和回环 HTTP 替身，不访问真实供应商。
+
+`precision_speed_catalog_sync` 集成测试在护栏创建的 schema 中运行真实 Loco CLI：`task` 列出三个任务，`task precision_speed_sync` 默认跳过联网，`task precision_speed_import file:… source_ref:…` 补导两份合成文件，`task precision_speed_rollback version:…` 使用首次输出的版本回退。夹具生成临时配置并关闭自动迁移；直接对仓库 `config/test.yaml` 执行 Loco 任务不会进入 R0 护栏。
 
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --lib miniapps::precision_speed::catalog
-cargo test --locked --test precision_speed_catalog
+cargo test --locked --test precision_speed_catalog --test precision_speed_catalog_sync
+cargo api-docs --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 openspec validate add-precision-speed-testing --type change --strict --no-interactive
 git diff --check

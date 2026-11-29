@@ -60,14 +60,13 @@ git diff --check
 - 目录导入来源只认 `CN.csv`，上游引用、散列、同步成功时间分开；固定快照引用可追溯，同步用有界受控文件/响应测试解析、格式异常、空表、哈希去重、重试和超时。审批绑定应用、来源、源 ID、完整端点及证据版本；只读发布指针可见完整快照。停用/撤销即时生效，换地址同旧端点退出，旧健康写入不能覆盖新版本。回退重算当前准入及健康；所有合格节点退出时目录读取不得提供默认候选。
 - 调度每天同步，健康默认 10 分钟、并发 ≤4、2 秒/请求、成功时效 30 分钟、失败 3 次退出、成功 2 次恢复，运营方额度更紧则下调。仅已准入 HTTPS 允许目标、小负载、拒绝重定向及非公网目标并核对连接地址；解析/下载/网络检查都在发布事务之外。所有网络边界只测试拒绝与合规行为，使用 DNS/连接/时钟替身。不启动真实调度。交付目录端口供 H3 只读已发布快照，以及导入、停用和回退运行手册。
 
-先显式注入独享 `TEST_DATABASE_URL` 且使用准备好的合成 CSV（下列集成测试需验证数据库状态、并发、边界、停用、回退；定时任务仅列出）。任务名及 `file:` / `source_ref:` 是本批交付接口，补导命令必须实际跑通。
+按 [R0 验证环境](../../../tests/README.md) 注入独享 `TEST_DATABASE_URL`。H2b 用合成 CSV 和回环 HTTP 替身验证同步；`precision_speed_catalog_sync` 在护栏创建的 schema 中运行真实 Loco CLI，检查任务列表、默认关闭及 `file:` / `source_ref:` 补导和 `version:` 回退。H2c 单独验证调度注册，只列出、不运行。
 
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --lib miniapps::precision_speed::catalog
-cargo test --locked --test precision_speed_catalog
-cargo loco --environment test scheduler --config config/scheduler.yaml --list
-cargo loco --environment test task precision_speed_import file:tests/fixtures/precision_speed/catalog/valid.csv source_ref:synthetic-v1
+cargo test --locked --test precision_speed_catalog --test precision_speed_catalog_sync
+cargo api-docs --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 git diff --check
 ```

@@ -18,6 +18,8 @@ use crate::integrations::{
 struct Settings {
     #[serde(deserialize_with = "object")]
     platform: PlatformSettings,
+    #[serde(deserialize_with = "object")]
+    precision_speed_catalog: PrecisionSpeedCatalogSettings,
     #[serde(rename = "telemetry")]
     _telemetry: Option<de::IgnoredAny>,
 }
@@ -42,6 +44,12 @@ impl Default for PlatformSettings {
             code_exchange_timeout_ms: DEFAULT_EXCHANGE_TIMEOUT.as_millis() as u64,
         }
     }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct PrecisionSpeedCatalogSettings {
+    sync_enabled: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -137,6 +145,7 @@ pub(crate) struct ValidatedPlatform {
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
     pub redis: ValidatedRedis,
+    pub precision_speed_catalog_sync_enabled: bool,
     code_exchange_timeout_ms: u64,
 }
 
@@ -183,7 +192,11 @@ impl SecretRef {
 
 impl PlatformSettings {
     pub fn parse(config: &Config) -> Result<ValidatedPlatform> {
-        let Settings { platform, .. } = match config.settings.as_ref() {
+        let Settings {
+            platform,
+            precision_speed_catalog,
+            ..
+        } = match config.settings.as_ref() {
             None => Settings::default(),
             Some(raw) => object(raw).map_err(|_| Error::string("平台设置格式无效"))?,
         };
@@ -253,6 +266,7 @@ impl PlatformSettings {
             enabled,
             private_files: platform.private_files.enabled,
             redis,
+            precision_speed_catalog_sync_enabled: precision_speed_catalog.sync_enabled,
             code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
         })
     }
