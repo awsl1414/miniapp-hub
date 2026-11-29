@@ -19,6 +19,7 @@ serde_json = { version = "1.0.154" }
 tokio = { version = "1.54.1", default-features = false, features = [
   "macros",
   "rt-multi-thread",
+  "sync",
   "time",
 ] }
 async-trait = { version = "0.1.92" }
@@ -32,6 +33,7 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 reqwest = { version = "0.13.5", default-features = false, features = ["query", "rustls"] }
 getrandom = { version = "0.4.3" }
 sha2 = { version = "0.11.2" }
+ip2region = { git = "https://github.com/lionsoul2014/ip2region.git", rev = "d003e9ea1cbce169488cea7d7de3ac6d6fd00249" }
 base64 = { version = "0.23.1" }
 migration = { path = "migration" }
 sea-orm = { version = "2.0.4", features = [

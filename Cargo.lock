@@ -1853,6 +1853,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ip2region"
+version = "0.2.1"
+source = "git+https://github.com/lionsoul2014/ip2region.git?rev=d003e9ea1cbce169488cea7d7de3ac6d6fd00249#d003e9ea1cbce169488cea7d7de3ac6d6fd00249"
+dependencies = [
+ "maker",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2184,6 +2194,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "maker"
+version = "0.2.0"
+source = "git+https://github.com/lionsoul2014/ip2region.git?rev=d003e9ea1cbce169488cea7d7de3ac6d6fd00249#d003e9ea1cbce169488cea7d7de3ac6d6fd00249"
+dependencies = [
+ "bytes",
+ "chrono",
+ "clap",
+ "itertools",
+ "num-derive",
+ "num-traits",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2256,6 +2282,7 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
  "insta",
+ "ip2region",
  "loco-rs",
  "migration",
  "opentelemetry",
@@ -2413,6 +2440,17 @@ name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+
+[[package]]
+name = "num-derive"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed3955f1a9c7c0c15e092f9c887db08b1fc683305fdf6eb6684f22555355e202"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "num-integer"
