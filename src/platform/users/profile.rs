@@ -1,0 +1,90 @@
+use std::time::Duration;
+
+use loco_rs::app::AppContext;
+use tokio::time::{Instant, timeout_at};
+
+use super::privacy::Privacy;
+use crate::{
+    models::{
+        miniapp_privacy::{NICKNAME, PrivacyError, Result, Subject},
+        miniapp_profile::{Profile, normalize_nickname},
+    },
+    platform::{
+        auth::{Authenticated, EnabledApp},
+        content_safety::text::{TextReviewers, TextScene, TextVerdict},
+    },
+};
+
+const REVIEW_WINDOW: Duration = Duration::from_secs(2);
+
+pub(crate) async fn read(ctx: &AppContext, actor: &Authenticated) -> Result<Profile> {
+    let subject = Subject::lock(&ctx.db, actor).await?;
+    let profile = Profile::read(&subject).await?;
+    subject.commit().await?;
+    Ok(profile)
+}
+
+pub(crate) async fn patch(
+    ctx: &AppContext,
+    app: &EnabledApp,
+    actor: &Authenticated,
+    privacy: &Privacy,
+    expected: i64,
+    nickname: Option<&str>,
+) -> Result<Profile> {
+    let canonical = nickname.map(normalize_nickname).transpose()?;
+    let subject = Subject::lock(&ctx.db, actor).await?;
+    let Some(canonical) = canonical else {
+        Profile::check(&subject, expected, None).await?;
+        let profile = Profile::write(&subject, expected, None).await?;
+        subject.commit().await?;
+        return Ok(profile);
+    };
+    let notice = privacy.notice(&subject.db, actor.app_id()).await?;
+    if !notice.allows(NICKNAME) {
+        return Err(PrivacyError::NotFound);
+    }
+    // 从前置检查起计时；任何等待锁或上游返回都不能扩展可写回窗口。
+    let deadline = Instant::now() + REVIEW_WINDOW;
+    let guard = Profile::check(&subject, expected, Some(&notice.version)).await?;
+    subject.commit().await?;
+
+    let reviewer = TextReviewers::get(ctx).ok_or(PrivacyError::Unavailable)?;
+    if Instant::now() >= deadline {
+        return Err(PrivacyError::Unavailable);
+    }
+    match timeout_at(
+        deadline,
+        reviewer.check(
+            &ctx.db,
+            app,
+            actor,
+            TextScene::Profile,
+            &canonical,
+            deadline,
+        ),
+    )
+    .await
+    {
+        Ok(TextVerdict::Pass) => (),
+        Ok(TextVerdict::Rejected) => return Err(PrivacyError::Rejected),
+        Ok(TextVerdict::Unavailable) | Err(_) => return Err(PrivacyError::Unavailable),
+    }
+
+    let subject = Subject::lock(&ctx.db, actor).await?;
+    let current = match privacy.notice(&subject.db, actor.app_id()).await {
+        Err(PrivacyError::NotFound) => return Err(PrivacyError::Conflict),
+        result => result?,
+    };
+    if current.version != notice.version
+        || Profile::check(&subject, expected, Some(&current.version)).await? != guard
+    {
+        return Err(PrivacyError::Conflict);
+    }
+    if Instant::now() >= deadline {
+        return Err(PrivacyError::Conflict);
+    }
+    let profile = Profile::write(&subject, expected, Some(canonical)).await?;
+    subject.commit().await?;
+    Ok(profile)
+}

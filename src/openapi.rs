@@ -9,7 +9,8 @@ use utoipa::{Modify, OpenApi};
 
 use crate::{
     controllers::{
-        miniapps::precision_speed_community as community, platform::miniapp_sessions,
+        miniapps::precision_speed_community as community,
+        platform::{miniapp_sessions, profile_privacy},
         webhooks::wechat_callback,
     },
     dtos::common::ApiError,
@@ -21,6 +22,9 @@ use crate::{
     info(title = "Miniapp Hub API", description = "多微信小程序后端的 HTTP 接口契约。"),
     paths(
         miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
+        profile_privacy::notice, profile_privacy::read_profile, profile_privacy::patch_profile,
+        profile_privacy::consents, profile_privacy::grant, profile_privacy::withdraw,
+        profile_privacy::copy, profile_privacy::erase,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
@@ -29,7 +33,7 @@ use crate::{
         wechat_callback::challenge, wechat_callback::receive
     ),
     components(schemas(ApiError), responses(ApiError)),
-    modifiers(&SessionContract, &CommunityContract, &CallbackContract),
+    modifiers(&SessionContract, &ProfilePrivacyContract, &CommunityContract, &CallbackContract),
     tags(
         (name = "platform", description = "平台公共接口"),
         (name = "wechat-callback", description = "微信服务端安全模式消息推送，不用于小程序用户请求"),
@@ -38,6 +42,72 @@ use crate::{
     )
 )]
 pub struct ApiDoc;
+
+struct ProfilePrivacyContract;
+
+impl Modify for ProfilePrivacyContract {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        use profile_privacy::{CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PROFILE_PATH, PURPOSE_PATH};
+        for (path, item) in &mut api.paths.paths {
+            if !matches!(
+                path.as_str(),
+                NOTICE_PATH | PROFILE_PATH | CONSENTS_PATH | PURPOSE_PATH | DATA_PATH
+            ) {
+                continue;
+            }
+            for (method, operation) in [
+                ("get", &mut item.get),
+                ("patch", &mut item.patch),
+                ("post", &mut item.post),
+                ("delete", &mut item.delete),
+            ] {
+                let Some(op) = operation else {
+                    continue;
+                };
+                let mut errors = vec![
+                    ("404", "not_found"),
+                    ("408", "request_timeout"),
+                    ("500", "internal_error"),
+                ];
+                if path != NOTICE_PATH {
+                    errors.push(("401", "unauthorized"));
+                }
+                if matches!(method, "patch" | "post") {
+                    errors.extend([
+                        ("400", "bad_request"),
+                        ("409", "conflict"),
+                        ("413", "payload_too_large"),
+                        ("415", "unsupported_media_type"),
+                    ]);
+                }
+                match (path.as_str(), method) {
+                    (PROFILE_PATH, "patch") => errors.extend([
+                        ("422", "invalid_input / content_rejected"),
+                        ("503", "service_unavailable"),
+                    ]),
+                    (CONSENTS_PATH, "post") | (DATA_PATH, "delete") => {
+                        errors.push(("422", "invalid_input"))
+                    }
+                    _ => (),
+                }
+                for (status, code) in errors {
+                    let mut response = ResponseBuilder::new().description(code).content(
+                        "application/json",
+                        Content::new(Some(Ref::from_schema_name("ApiError"))),
+                    );
+                    if status == "401" {
+                        response =
+                            response.header("WWW-Authenticate", header("Bearer", Some("Bearer")));
+                    }
+                    op.responses
+                        .responses
+                        .insert(status.into(), response.build().into());
+                }
+                response_headers(op);
+            }
+        }
+    }
+}
 
 struct CallbackContract;
 

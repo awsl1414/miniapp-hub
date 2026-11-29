@@ -172,6 +172,69 @@ fn documents_community_scope_mutations_and_private_confirmation() {
 }
 
 #[test]
+fn documents_profile_privacy_scope_and_erasure() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let path = |suffix: &str| format!("/api/v1/apps/{{app}}/{suffix}");
+    let paths = &doc["paths"];
+    let schemas = &doc["components"]["schemas"];
+    assert_eq!(
+        schemas["PatchProfile"]["required"],
+        json!(["expectedRevision", "nickname"])
+    );
+    assert_eq!(schemas["PatchProfile"]["additionalProperties"], false);
+    assert_eq!(schemas["GrantConsent"]["additionalProperties"], false);
+    assert_eq!(
+        schemas["PersonalData"]["properties"]["phone"]["type"],
+        "null"
+    );
+    assert_eq!(
+        schemas["Profile"]["properties"]["hasAvatar"]["enum"],
+        json!([false])
+    );
+    let notice = &paths[path("privacy-notice")]["get"];
+    assert!(notice.get("security").is_none());
+    assert!(notice["responses"].get("401").is_none());
+    let profile = &paths[path("me/profile")];
+    let consents = &paths[path("me/privacy-consents")];
+    let data = &paths[path("me/personal-data")];
+    let purpose = &paths[path("me/privacy-consents/{purpose}")]["delete"];
+    for op in [
+        &profile["get"],
+        &profile["patch"],
+        &consents["get"],
+        &consents["post"],
+        purpose,
+        &data["get"],
+        &data["delete"],
+    ] {
+        assert_eq!(op["security"], json!([{"sessionBearer": []}]));
+        assert_eq!(
+            op["responses"]["401"]["headers"]["WWW-Authenticate"]["schema"]["enum"],
+            json!(["Bearer"])
+        );
+        for response in op["responses"].as_object().unwrap().values() {
+            assert_eq!(
+                response["headers"]["Cache-Control"]["schema"]["enum"],
+                json!(["no-store"])
+            );
+        }
+    }
+    for op in [&consents["post"], purpose, &data["delete"]] {
+        assert!(op["responses"]["204"].get("content").is_none());
+    }
+    assert!(data["delete"].get("requestBody").is_none());
+    assert!(
+        data["delete"]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "X-Confirm-Erase"
+                && p["required"] == true
+                && p["schema"]["pattern"] == "^profile-privacy$")
+    );
+}
+
+#[test]
 fn documents_session_input_bearer_and_every_public_result() {
     let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
     let components = &spec["components"];

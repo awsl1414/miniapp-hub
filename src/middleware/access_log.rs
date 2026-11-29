@@ -18,7 +18,10 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use super::api_errors;
 use crate::{
-    controllers::platform::miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH},
+    controllers::platform::{
+        miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH},
+        profile_privacy::{CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PROFILE_PATH, PURPOSE_PATH},
+    },
     telemetry::SPAN_TARGET,
 };
 
@@ -51,6 +54,9 @@ async fn log_request(request: Request, next: Next) -> Response {
         (&Method::POST, LOGIN_PATH)
             | (&Method::GET | &Method::HEAD, ME_PATH)
             | (&Method::DELETE, REVOKE_PATH)
+    ) || matches!(
+        route,
+        CONSENTS_PATH | DATA_PATH | NOTICE_PATH | PROFILE_PATH | PURPOSE_PATH
     );
     let request_id = request
         .extensions()

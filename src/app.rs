@@ -18,7 +18,7 @@ use std::path::Path;
 use crate::{
     controllers,
     integrations::wechat::callback::Callbacks,
-    platform::{auth::Sessions, content_safety::text::TextReviewers},
+    platform::{auth::Sessions, content_safety::text::TextReviewers, users::privacy::Privacy},
     tasks, telemetry,
 };
 #[allow(unused_imports)]
@@ -63,7 +63,8 @@ impl Hooks for App {
     async fn before_run(ctx: &AppContext) -> Result<()> {
         Sessions::initialize(ctx).await?;
         Callbacks::initialize(ctx)?;
-        TextReviewers::initialize(ctx)
+        TextReviewers::initialize(ctx)?;
+        Privacy::initialize(ctx).await
     }
 
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
@@ -75,6 +76,7 @@ impl Hooks for App {
     fn routes(ctx: &AppContext) -> AppRoutes {
         let routes = AppRoutes::with_default_routes()
             .add_route(controllers::platform::miniapp_sessions::routes())
+            .add_route(controllers::platform::profile_privacy::routes())
             .add_route(controllers::webhooks::wechat_callback::routes());
         if crate::miniapps::precision_speed::community::Community::get(ctx).is_some() {
             routes.add_route(controllers::miniapps::precision_speed_community::routes())
@@ -90,6 +92,7 @@ impl Hooks for App {
 
     fn register_tasks(tasks: &mut Tasks) {
         tasks.register(tasks::purge_miniapp_sessions::PurgeMiniappSessions);
+        tasks.register(tasks::miniapp_privacy_purge::MiniappPrivacyPurge);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

@@ -1,0 +1,29 @@
+meta {
+  name: get-personal-data
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/a/me/personal-data
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: p1-get-personal-data
+  Authorization: Bearer {{profileTokenA}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("核对响应头与业务结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("p1-get-personal-data");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+    expect(res.getBody()).to.deep.equal({profile:{"revision":1,"nickname":"Café","hasAvatar":false,"avatarStatus":"none"},consents:{version:"p1-v2",consents:[{purpose:"nickname",granted:true}]},phone:null});
+  });
+}

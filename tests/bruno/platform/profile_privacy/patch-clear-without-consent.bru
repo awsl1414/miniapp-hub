@@ -1,0 +1,33 @@
+meta {
+  name: patch-clear-without-consent
+  type: http
+  seq: 16
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/apps/a/me/profile
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: p1-patch-clear-without-consent
+  Authorization: Bearer {{profileTokenA}}
+}
+
+body:json {
+  {"expectedRevision":1,"nickname":null}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("核对响应头与业务结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("p1-patch-clear-without-consent");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+    expect(res.getBody()).to.deep.equal({"revision":2,"nickname":null,"hasAvatar":false,"avatarStatus":"none"});
+  });
+}

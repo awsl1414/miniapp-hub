@@ -28,6 +28,14 @@
 
 来源：[头像昵称](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/userProfile.html)、[隐私接入](https://developers.weixin.qq.com/miniprogram/dev/framework/user-privacy/PrivacyAuthorize.html)、[手机号组件](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/getPhoneNumber.html)、[手机号 API](https://developers.weixin.qq.com/miniprogram/dev/server/API/user-info/phone-number/api_getphonenumber.html)。
 
+### P1 运行约束
+
+- 在 `settings.miniapp_profile_privacy` 中按服务端应用键配置 `{version,purposes:[{id,description,dataTypes}]}`；不配置则该应用的 P1 路由返回 404。P1 只允许 `nickname` 一个用途；版本为 1–64 个 ASCII 字符（字母或数字开头，后续可含 `.`、`_`、`-`），说明至多 1024 UTF-8 字节，数据类型为 1–8 项、每项至多 64 UTF-8 字节。已发布的声明不可更新或删除；以数据库发布序列确定当前版本，拒绝重新激活旧版。发布新版期间旧实例不再提供旧声明或接收同意，仍支持本域行权。
+- 数据库按应用、主体及用途保存最近一次有效用途事件，不累积历史授权；未设置及旧声明在当前投影均为 `granted=false`。同意后重复提交仍为 204 且不更换事件，撤回后重新同意产生新事件。未配置用途 404；有字符串昵称但无当版授权、修订过期或审核通过后绑定条件变化时返回 409，明确驳回为 422 `content_rejected`，审核缺席、未知或超时为 503；均不覆盖旧昵称。空值清除只校验本人及修订，不调用审核方。最终值额外限 1024 UTF-8 字节且不含 NUL；修订是非负 JSON 安全整数，首写从 0 到 1。
+- 主体事务先以应用共享锁与声明发布互斥，再以同一应用身份行的非键更新锁序列化本域；空读不建档。审核窗口为单调时钟 2 秒，离开事务后才调用 T1；重新加锁后检查会话、声明、授权事件、修订及擦除世代。撤回停止新审核，已获准进入在途审核的请求可能已向第三方发送，结果不可再生效，即使随后重新同意。
+- 擦除在同一事务内移除资料及授权，并在实际移除时登记仅含复合主体键、随机世代与期限的栅栏；重复空擦除不延期。栅栏用 PostgreSQL 语句时钟保留 30 秒，覆盖 2 秒可写回窗口；`cargo loco task miniapp_privacy_purge` 每次回收最多 1000 条到期记录。生产启用前须安排定期清理并另签实际保留期、擦除与备份策略。P1 不产生头像或手机号记录，不登记虚构的对象回收任务。
+- P2/P3 在 `Subject::lock` 所得事务内扩展本人副本、用途撤回及 `Subject::erase`：同一事务提交引用断开、相关世代/候选失效和真实回收登记。新增较长生命周期的回调或绑定不得依赖 P1 的 30 秒栅栏；须另验证对应候选或兑换身份及期限。
+
 ## Risks / Trade-offs
 
 - 同意、解绑、擦除或新图与迟到响应竞态 → 复验会话及版本/授权、清除先断新读；在途及已下载副本无法追回。

@@ -1,0 +1,29 @@
+meta {
+  name: get-cross-app-profile
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/a/me/profile
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: p1-get-cross-app-profile
+  Authorization: Bearer {{profileTokenB}}
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("核对响应头与业务结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("p1-get-cross-app-profile");
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    expect(res.getBody().code).to.equal("unauthorized");
+  });
+}
