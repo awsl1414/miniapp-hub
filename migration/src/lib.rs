@@ -4,12 +4,18 @@
 use loco_rs as _;
 pub use sea_orm_migration::prelude::*;
 
+mod m20261129_030556_miniapp_applications;
+mod m20261129_030601_miniapp_identities;
+mod m20261129_030606_miniapp_sessions;
 pub struct Migrator;
 
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         vec![
+            Box::new(m20261129_030556_miniapp_applications::Migration),
+            Box::new(m20261129_030601_miniapp_identities::Migration),
+            Box::new(m20261129_030606_miniapp_sessions::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }
