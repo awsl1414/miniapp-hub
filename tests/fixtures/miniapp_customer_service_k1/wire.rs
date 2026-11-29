@@ -84,7 +84,7 @@ pub async fn context(s: &Isolation, programs: &[&str], bind_program: bool) -> Ap
     let mut handlers = CallbackHandlers::default();
     handlers
         .register(
-            "customer-k1-2",
+            app(2),
             "event",
             Some("synthetic_other"),
             Arc::new(OtherConsumer),
@@ -93,7 +93,7 @@ pub async fn context(s: &Isolation, programs: &[&str], bind_program: bool) -> Ap
     if bind_program {
         handlers
             .register(
-                "customer-k1-1",
+                app(1),
                 "event",
                 Some("synthetic_other"),
                 Arc::new(OtherConsumer),

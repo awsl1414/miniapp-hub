@@ -99,10 +99,15 @@ impl Isolation {
     pub fn handlers(&self) -> Result<CallbackHandlers> {
         let mut handlers = CallbackHandlers::default();
         let consumer = Arc::new(Consumer(self.db.clone()));
-        for app in [MAIN, OTHER] {
-            handlers.register(app, "event", Some("debug_demo"), consumer.clone())?;
-            handlers.ignore(app, "event", Some("synthetic_ignore"))?;
-        }
+        handlers.register(app_id(), "event", Some("debug_demo"), consumer.clone())?;
+        handlers.register(
+            other_app_id(),
+            "event",
+            Some("debug_demo"),
+            consumer.clone(),
+        )?;
+        handlers.register(app_id(), "event", Some("synthetic_other"), consumer)?;
+        handlers.ignore(app_id(), "event", Some("synthetic_ignore"))?;
         Ok(handlers)
     }
 }
@@ -110,6 +115,10 @@ impl Isolation {
 #[allow(dead_code)]
 pub fn app_id() -> AppId {
     AppId::new(Uuid::from_u128(1)).unwrap()
+}
+
+pub fn other_app_id() -> AppId {
+    AppId::new(Uuid::from_u128(2)).unwrap()
 }
 
 fn default_settings() -> Value {
@@ -187,7 +196,7 @@ impl Consumer {
                     "INSERT INTO callback_conflicts (app, fingerprint) VALUES ($1, $2) ON CONFLICT DO NOTHING",
                     [app.into(), digest.to_vec().into()],
                 )).await?;
-                CallbackOutcome::Committed
+                CallbackOutcome::Malformed
             } else {
                 CallbackOutcome::Duplicate
             }

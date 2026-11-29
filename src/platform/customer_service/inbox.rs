@@ -3,12 +3,13 @@ use std::{fmt, num::NonZeroU64};
 use sea_orm::DatabaseConnection;
 
 use crate::{
-    integrations::wechat::{
-        callback::MAX_FUTURE_SKEW_SECONDS, customer_service_events::CustomerText,
-    },
-    models::miniapp_customer_service_inboxes,
-    platform::applications::AppId,
+    integrations::wechat::callback::MAX_FUTURE_SKEW_SECONDS,
+    models::miniapp_customer_service_inboxes, platform::applications::AppId,
 };
+
+mod text;
+
+pub use text::{CustomerSender, CustomerText};
 
 const RETENTION: i64 = 7 * 24 * 60 * 60;
 const REPLY_WINDOW: i64 = 48 * 60 * 60;

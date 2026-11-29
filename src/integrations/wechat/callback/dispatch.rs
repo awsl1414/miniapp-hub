@@ -30,7 +30,7 @@ pub trait CallbackConsumer: Send + Sync {
 
 #[derive(Clone, Default)]
 pub struct CallbackHandlers {
-    apps: HashMap<String, HashMap<Kind, Handler>>,
+    apps: HashMap<AppId, HashMap<Kind, Handler>>,
     invalid: bool,
 }
 
@@ -42,30 +42,36 @@ enum Handler {
     Ignore,
 }
 
+pub(crate) enum DispatchOutcome {
+    Handled(CallbackOutcome),
+    Ignored,
+    Unknown,
+    WrongApp,
+}
+
 impl CallbackHandlers {
     pub fn register(
         &mut self,
-        app_key: &str,
+        app: AppId,
         message_type: &'static str,
         event: Option<&'static str>,
         consumer: Arc<dyn CallbackConsumer>,
     ) -> Result<()> {
-        self.add(app_key, (message_type, event), Handler::Consume(consumer))
+        self.add(app, (message_type, event), Handler::Consume(consumer))
     }
 
     /// 只能登记已确认不必消费且不接管现有客服转发的具体类型。
     pub fn ignore(
         &mut self,
-        app_key: &str,
+        app: AppId,
         message_type: &'static str,
         event: Option<&'static str>,
     ) -> Result<()> {
-        self.add(app_key, (message_type, event), Handler::Ignore)
+        self.add(app, (message_type, event), Handler::Ignore)
     }
 
-    fn add(&mut self, app_key: &str, kind: Kind, handler: Handler) -> Result<()> {
-        if !crate::platform::applications::is_valid_key(app_key)
-            || check_identifier(kind.0, MAX_KIND_BYTES).is_err()
+    fn add(&mut self, app: AppId, kind: Kind, handler: Handler) -> Result<()> {
+        if check_identifier(kind.0, MAX_KIND_BYTES).is_err()
             || kind
                 .1
                 .is_some_and(|name| check_identifier(name, MAX_KIND_BYTES).is_err())
@@ -74,7 +80,7 @@ impl CallbackHandlers {
             self.invalid = true;
             return Err(Error::string("微信回调处理器登记无效"));
         }
-        match self.apps.entry(app_key.to_owned()).or_default().entry(kind) {
+        match self.apps.entry(app).or_default().entry(kind) {
             std::collections::hash_map::Entry::Occupied(_) => {
                 self.invalid = true;
                 Err(Error::string("微信回调处理器重复登记"))
@@ -112,7 +118,7 @@ impl Callbacks {
             };
             let handlers = registry
                 .apps
-                .remove(app.binding.key())
+                .remove(&app.binding.id())
                 .filter(|handlers| {
                     handlers
                         .values()
@@ -133,6 +139,9 @@ impl Callbacks {
             }
             callbacks.insert(app.binding.id(), AppCallbacks { verifier, handlers });
         }
+        if !registry.apps.is_empty() {
+            return Err(Error::string("微信回调登记缺少已启用的验签绑定"));
+        }
         Ok(Self(callbacks))
     }
 
@@ -146,17 +155,65 @@ impl Callbacks {
 }
 
 impl AppCallbacks {
-    pub(crate) async fn dispatch(&self, event: VerifiedCallback<AppId>) -> Option<CallbackOutcome> {
+    pub(crate) async fn dispatch(&self, event: VerifiedCallback<AppId>) -> DispatchOutcome {
+        if event.app() != self.verifier.app {
+            return DispatchOutcome::WrongApp;
+        }
         let handler = self.handlers.get(&event.kind()).cloned();
         match handler {
-            Some(Handler::Consume(consumer)) => Some(consumer.receive(event).await),
-            Some(Handler::Ignore) => None,
+            Some(Handler::Consume(consumer)) => {
+                DispatchOutcome::Handled(consumer.receive(event).await)
+            }
+            Some(Handler::Ignore) => DispatchOutcome::Ignored,
             // 未知类型不得因缺少处理器而确认，尤其是需要转发应答的客服消息。
-            None => Some(CallbackOutcome::Unavailable),
+            None => DispatchOutcome::Unknown,
         }
     }
 }
 
 pub(crate) fn now_seconds() -> Result<u64, std::time::SystemTimeError> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::prelude::Uuid;
+
+    use super::*;
+
+    use super::super::tests::vectors;
+
+    #[tokio::test]
+    async fn wrong_app_and_unknown_never_match_an_explicit_ignore() {
+        let first = AppId::new(Uuid::from_u128(1)).unwrap();
+        let second = AppId::new(Uuid::from_u128(2)).unwrap();
+        let verifier = |app| {
+            CallbackVerifier::new(app, vectors::OFFICIAL_APP, "AAAAA", vectors::OFFICIAL_KEY)
+                .unwrap()
+        };
+        let body = serde_json::json!({"Encrypt": vectors::OFFICIAL_ENCRYPT}).to_string();
+        let verify = |app| {
+            verifier(app)
+                .verify_post(vectors::OFFICIAL_POST, body.as_bytes(), 1_750_000_000)
+                .unwrap()
+        };
+        let mut app = AppCallbacks {
+            verifier: verifier(first),
+            handlers: HashMap::new(),
+        };
+        assert!(matches!(
+            app.dispatch(verify(first)).await,
+            DispatchOutcome::Unknown
+        ));
+        app.handlers
+            .insert(("event", Some("debug_demo")), Handler::Ignore);
+        assert!(matches!(
+            app.dispatch(verify(first)).await,
+            DispatchOutcome::Ignored
+        ));
+        assert!(matches!(
+            app.dispatch(verify(second)).await,
+            DispatchOutcome::WrongApp
+        ));
+    }
 }

@@ -7,8 +7,8 @@ mod query;
 mod security;
 mod strict_json;
 
-pub(crate) use dispatch::now_seconds;
 pub use dispatch::{CallbackConsumer, CallbackHandlers, CallbackOutcome, Callbacks};
+pub(crate) use dispatch::{DispatchOutcome, now_seconds};
 
 #[cfg(test)]
 mod tests;

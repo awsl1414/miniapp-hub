@@ -74,18 +74,11 @@ fn sample() -> Value {
     serde_json::from_str(SAMPLE).unwrap()
 }
 
-fn text(event: CustomerServiceEvent) -> CustomerText {
-    let CustomerServiceEvent::Text(text) = event else {
-        panic!("预期仅返回客服文本收件数据");
-    };
-    text
-}
-
 #[test]
 fn official_text_maps_only_inbox_fields() {
     let verified = verified(1, SAMPLE);
     assert_eq!(verified.kind(), TEXT_CALLBACK_KIND);
-    let parsed = text(parse(verified).unwrap());
+    let parsed = parse_text(verified).unwrap();
     assert_eq!(
         parsed.inbox_key(),
         (
@@ -103,9 +96,9 @@ fn official_text_maps_only_inbox_fields() {
 fn exact_id_and_sender_are_scoped_to_verified_app() {
     let input = SAMPLE.replace("1234567890123456", "9007199254740993");
     let adjacent_input = input.replace("9007199254740993", "9007199254740992");
-    let a = text(parse(verified(1, &input)).unwrap());
-    let adjacent = text(parse(verified(1, &adjacent_input)).unwrap());
-    let b = text(parse(verified(2, &input)).unwrap());
+    let a = parse_text(verified(1, &input)).unwrap();
+    let adjacent = parse_text(verified(1, &adjacent_input)).unwrap();
+    let b = parse_text(verified(2, &input)).unwrap();
     assert_eq!(a.inbox_key().1.get(), 9_007_199_254_740_993);
     assert_eq!(adjacent.inbox_key().1.get(), 9_007_199_254_740_992);
     assert_ne!(a.inbox_key(), adjacent.inbox_key());
@@ -139,7 +132,7 @@ fn a2_rejects_wrong_recipient_or_ambiguous_envelope_before_text_mapping() {
 fn message_id_accepts_only_positive_unsigned_64_bit_json_integers() {
     let max = SAMPLE.replace("1234567890123456", "18446744073709551615");
     assert_eq!(
-        text(parse(verified(1, &max)).unwrap()).inbox_key().1.get(),
+        parse_text(verified(1, &max)).unwrap().inbox_key().1.get(),
         u64::MAX
     );
     for wrong in [
@@ -156,7 +149,7 @@ fn message_id_accepts_only_positive_unsigned_64_bit_json_integers() {
     ] {
         let input = SAMPLE.replace("1234567890123456", wrong);
         assert_eq!(
-            parse(verified(1, &input)).unwrap_err(),
+            parse_text(verified(1, &input)).unwrap_err(),
             ParseError::Malformed
         );
     }
@@ -164,43 +157,24 @@ fn message_id_accepts_only_positive_unsigned_64_bit_json_integers() {
 
 #[test]
 fn non_text_kinds_cannot_turn_into_text_even_with_text_fields() {
-    for (msg_type, event, expected) in [
-        (
-            "event",
-            Some("user_enter_tempsession"),
-            NonTextKind::EnterSession,
-        ),
-        ("image", None, NonTextKind::Image),
-        ("miniprogrampage", None, NonTextKind::MiniappCard),
+    for (msg_type, event) in [
+        ("event", Some("user_enter_tempsession")),
+        ("event", Some("other_event")),
+        ("image", None),
+        ("miniprogrampage", None),
+        ("voice", None),
+        ("transfer_customer_service", None),
+        ("Text", None),
     ] {
         let mut payload = sample();
         payload["MsgType"] = json!(msg_type);
         if let Some(event) = event {
             payload["Event"] = json!(event);
-            payload.as_object_mut().unwrap().remove("MsgId");
         }
-        assert!(
-            matches!(parse(verified(1, &payload.to_string())), Ok(CustomerServiceEvent::NonText(actual)) if actual == expected)
+        assert_eq!(
+            parse_text(verified(1, &payload.to_string())).unwrap_err(),
+            ParseError::Malformed
         );
-    }
-}
-
-#[test]
-fn unsupported_kinds_remain_distinct_from_known_non_text() {
-    let mut payload = sample();
-    payload["MsgType"] = json!("event");
-    payload["Event"] = json!("other_event");
-    assert!(matches!(
-        parse(verified(1, &payload.to_string())),
-        Ok(CustomerServiceEvent::Unsupported)
-    ));
-    for kind in ["Text", "voice", "transfer_customer_service"] {
-        let mut payload = sample();
-        payload["MsgType"] = json!(kind);
-        assert!(matches!(
-            parse(verified(1, &payload.to_string())),
-            Ok(CustomerServiceEvent::Unsupported)
-        ));
     }
 }
 
@@ -215,7 +189,7 @@ fn old_and_future_text_keep_original_create_time_without_a_reply_decision() {
     ] {
         let mut payload = sample();
         payload["CreateTime"] = json!(seconds);
-        let parsed = text(parse(verified(1, &payload.to_string())).unwrap());
+        let parsed = parse_text(verified(1, &payload.to_string())).unwrap();
         assert_eq!(parsed.created_at_seconds(), seconds);
     }
 }
@@ -226,7 +200,7 @@ fn reply_shaped_text_remains_inbox_content() {
     let body = r#"{"msgtype":"text","touser":"not-a-recipient","text":{"content":"不要发送"}}"#;
     payload["Content"] = json!(body);
     payload["touser"] = json!("not-the-sender");
-    let parsed = text(parse(verified(1, &payload.to_string())).unwrap());
+    let parsed = parse_text(verified(1, &payload.to_string())).unwrap();
     assert_eq!(parsed.content_for_storage(), body);
     assert_eq!(parsed.sender().open_id_for_storage(), "fromUser");
 }
@@ -237,7 +211,7 @@ fn rejects_missing_wrong_type_or_malformed_fields() {
         let mut payload = sample();
         payload.as_object_mut().unwrap().remove(field);
         assert_eq!(
-            parse(verified(1, &payload.to_string())).unwrap_err(),
+            parse_text(verified(1, &payload.to_string())).unwrap_err(),
             ParseError::Malformed
         );
     }
@@ -259,7 +233,7 @@ fn rejects_missing_wrong_type_or_malformed_fields() {
         let mut payload = sample();
         payload[field] = value;
         assert_eq!(
-            parse(verified(1, &payload.to_string())).unwrap_err(),
+            parse_text(verified(1, &payload.to_string())).unwrap_err(),
             ParseError::Malformed,
             "{field}"
         );
@@ -275,20 +249,20 @@ fn limits_decoded_bytes_without_mutating_text() {
     payload["Content"] = json!(body);
     payload["FromUserName"] = json!(sender);
     payload["CreateTime"] = json!(MAX_CREATE_TIME_SECONDS);
-    let parsed = text(parse(verified(1, &payload.to_string())).unwrap());
+    let parsed = parse_text(verified(1, &payload.to_string())).unwrap();
     assert_eq!(parsed.content_for_storage(), body);
     assert_eq!(parsed.sender().open_id_for_storage(), sender);
     assert_eq!(parsed.created_at_seconds(), MAX_CREATE_TIME_SECONDS);
 
     payload["Content"] = json!(format!("{body}测"));
     assert_eq!(
-        parse(verified(1, &payload.to_string())).unwrap_err(),
+        parse_text(verified(1, &payload.to_string())).unwrap_err(),
         ParseError::LimitExceeded
     );
     payload["Content"] = json!(body);
     payload["FromUserName"] = json!(format!("{sender}x"));
     assert_eq!(
-        parse(verified(1, &payload.to_string())).unwrap_err(),
+        parse_text(verified(1, &payload.to_string())).unwrap_err(),
         ParseError::LimitExceeded
     );
 }
@@ -298,18 +272,18 @@ fn sensitive_values_and_serde_errors_are_not_exposed_in_diagnostics() {
     let mut payload = sample();
     payload["Content"] = json!(SYNTHETIC_CONTENT);
     payload["FromUserName"] = json!(SYNTHETIC_OPEN_ID);
-    let result = parse(verified(1, &payload.to_string()));
+    let result = parse_text(verified(1, &payload.to_string()));
     let debug = format!("{result:#?}");
     assert!(debug.contains("CustomerText([REDACTED])"));
     assert!(!debug.contains(SYNTHETIC_CONTENT));
     assert!(!debug.contains(SYNTHETIC_OPEN_ID));
     assert_eq!(
-        format!("{:?}", text(result.unwrap()).sender()),
+        format!("{:?}", result.unwrap().sender()),
         "CustomerSender([REDACTED])"
     );
 
     payload["MsgId"] = json!(SYNTHETIC_CONTENT);
-    let error = parse(verified(1, &payload.to_string())).unwrap_err();
+    let error = parse_text(verified(1, &payload.to_string())).unwrap_err();
     assert_eq!(error, ParseError::Malformed);
     assert_eq!(format!("{error:?}"), "Malformed");
     assert_eq!(error.to_string(), "微信客服文本格式无效");

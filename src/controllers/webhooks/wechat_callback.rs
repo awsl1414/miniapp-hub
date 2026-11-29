@@ -8,8 +8,8 @@ use loco_rs::prelude::*;
 
 use crate::{
     integrations::wechat::callback::{
-        CallbackError, CallbackOutcome, Callbacks, Envelope, MAX_BODY_BYTES, MAX_QUERY_BYTES,
-        now_seconds,
+        CallbackError, CallbackOutcome, Callbacks, DispatchOutcome, Envelope, MAX_BODY_BYTES,
+        MAX_QUERY_BYTES, now_seconds,
     },
     platform::auth::Sessions,
 };
@@ -125,11 +125,13 @@ pub async fn receive(
         Err(error) => return invalid(error),
     };
     match app.dispatch(event).await {
-        None | Some(CallbackOutcome::Committed | CallbackOutcome::Duplicate) => {
-            text(Body::from("success"))
+        DispatchOutcome::Handled(CallbackOutcome::Committed | CallbackOutcome::Duplicate)
+        | DispatchOutcome::Ignored => text(Body::from("success")),
+        DispatchOutcome::Handled(CallbackOutcome::Malformed) => empty(StatusCode::BAD_REQUEST),
+        DispatchOutcome::Unknown | DispatchOutcome::Handled(CallbackOutcome::Unavailable) => {
+            empty(StatusCode::SERVICE_UNAVAILABLE)
         }
-        Some(CallbackOutcome::Malformed) => empty(StatusCode::BAD_REQUEST),
-        Some(CallbackOutcome::Unavailable) => empty(StatusCode::SERVICE_UNAVAILABLE),
+        DispatchOutcome::WrongApp => empty(StatusCode::FORBIDDEN),
     }
 }
 

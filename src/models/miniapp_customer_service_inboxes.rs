@@ -3,12 +3,9 @@ use sea_orm::{
     Statement, TransactionTrait,
 };
 
-use crate::{
-    integrations::wechat::customer_service_events::CustomerText,
-    platform::{
-        applications::AppId,
-        customer_service::inbox::{InboxError, ReceiveOutcome},
-    },
+use crate::platform::{
+    applications::AppId,
+    customer_service::inbox::{CustomerText, InboxError, ReceiveOutcome},
 };
 
 pub(crate) async fn store(

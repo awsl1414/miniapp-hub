@@ -12,9 +12,12 @@ use base64::{
 use miniapp_hub::{
     integrations::wechat::{
         callback::{CallbackVerifier, VerifiedCallback},
-        customer_service_events::{CustomerServiceEvent, CustomerText, parse},
+        customer_service_events::parse_text,
     },
-    platform::applications::{AppId, Binding, ensure_bindings},
+    platform::{
+        applications::{AppId, Binding, ensure_bindings},
+        customer_service::inbox::CustomerText,
+    },
 };
 use sea_orm::{DatabaseConnection, prelude::Uuid};
 use serde_json::json;
@@ -89,10 +92,7 @@ pub fn signed_payload(id: u8, signed: u64, payload: serde_json::Value) -> Envelo
 }
 
 pub fn text(event: VerifiedCallback<AppId>) -> CustomerText {
-    let CustomerServiceEvent::Text(text) = parse(event).unwrap() else {
-        panic!("合成客服文本未映射");
-    };
-    text
+    parse_text(event).unwrap()
 }
 
 pub struct Isolation {

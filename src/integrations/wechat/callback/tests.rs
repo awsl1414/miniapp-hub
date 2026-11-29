@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::{CallbackError, CallbackVerifier, ConfigError, MAX_BODY_BYTES, MAX_QUERY_BYTES};
 
 #[path = "../../../../tests/fixtures/wechat_foundation_a2/vectors.rs"]
-mod vectors;
+pub(super) mod vectors;
 use vectors::*;
 const NOW: u64 = 1_750_000_000;
 const A: TestBinding = TestBinding {

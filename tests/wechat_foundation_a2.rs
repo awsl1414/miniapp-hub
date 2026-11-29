@@ -321,15 +321,24 @@ async fn rejects_bad_wire_before_dispatch_and_does_not_ack_unknown_customer_serv
             br#"{"ToUserName":"gh_fixture","MsgType":"text","Content":"unknown customer flow"}"#;
         let (query, payload) = encrypt(customer, OFFICIAL_APP, [0; 32], "AAAAA");
         assert_wire(send(&router, MAIN, &query, payload).await, 503, b"").await;
-        let (query, payload) = encrypt(
-            &event("synthetic_ignore", "not consumed"),
-            OFFICIAL_APP,
-            [0; 32],
-            "AAAAA",
-        );
-        assert_wire(send(&router, MAIN, &query, payload).await, 200, b"success").await;
+        for kind in ["synthetic_ignore", "synthetic_other"] {
+            let message = event(kind, "按应用和事件类别分流");
+            let (query, payload) = encrypt(
+                &message,
+                "wxA2FixtureOther",
+                [0x11; 32],
+                "FixtureTokenOther",
+            );
+            assert_wire(send(&router, OTHER, &query, payload).await, 503, b"").await;
+            assert_eq!(counts(&fixture.db).await, (0, 0, 0));
+            let (query, payload) = encrypt(&message, OFFICIAL_APP, [0; 32], "AAAAA");
+            assert_wire(send(&router, MAIN, &query, payload).await, 200, b"success").await;
+            if kind == "synthetic_ignore" {
+                assert_eq!(counts(&fixture.db).await, (0, 0, 0));
+            }
+        }
         chunked_request(router.clone(), false).await;
-        assert_eq!(counts(&fixture.db).await, (0, 0, 0));
+        assert_eq!(counts(&fixture.db).await, (1, 1, 0));
         Ok(())
     })
     .await
@@ -388,8 +397,8 @@ async fn concurrent_retry_waits_for_commit_and_preserves_app_scoped_conflicts() 
     for _ in 0..2 {
         assert_wire(
             send(&router, MAIN, &query, payload.clone()).await,
-            200,
-            b"success",
+            400,
+            b"",
         )
         .await;
     }
@@ -517,7 +526,6 @@ async fn enabled_bad_settings_fail_closed() {
         let cases = [
             (1, "/key", json!(MAIN)),
             (1, "/enabled", json!(false)),
-            (1, "/key", json!("not-registered")),
             (1, "/wechat/callback/token_env", json!("A2_TOKEN_MAIN")),
             (
                 1,
@@ -543,23 +551,58 @@ async fn enabled_bad_settings_fail_closed() {
                 "{field}"
             );
         }
-        let mut ignore_only = CallbackHandlers::default();
-        ignore_only
-            .ignore(MAIN, "event", Some("debug_demo"))
+        let mut orphan = fixture.handlers().unwrap();
+        orphan
+            .ignore(
+                miniapp_hub::platform::applications::AppId::new(sea_orm::prelude::Uuid::from_u128(
+                    3,
+                ))
+                .unwrap(),
+                "event",
+                Some("synthetic_ignore"),
+            )
             .unwrap();
         assert!(
             fixture
-                .router(Some(good.clone()), Some(ignore_only))
+                .router(Some(good.clone()), Some(orphan))
+                .await
+                .is_err()
+        );
+        let mut ignore_only = CallbackHandlers::default();
+        ignore_only
+            .ignore(fixture::app_id(), "event", Some("debug_demo"))
+            .unwrap();
+        let mut single = good.clone();
+        single["platform"]["apps"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        assert!(
+            fixture
+                .router(Some(single), Some(ignore_only))
                 .await
                 .is_err()
         );
         let mut conflicting = fixture.handlers().unwrap();
         assert!(
             conflicting
-                .ignore(MAIN, "event", Some("debug_demo"))
+                .ignore(fixture::app_id(), "event", Some("debug_demo"))
                 .is_err()
         );
-        assert!(fixture.router(Some(good), Some(conflicting)).await.is_err());
+        assert!(
+            fixture
+                .router(Some(good.clone()), Some(conflicting))
+                .await
+                .is_err()
+        );
+        let mut key_renamed = good;
+        key_renamed["platform"]["apps"][1]["key"] = json!("a2-renamed-before-start");
+        assert!(
+            fixture
+                .router(Some(key_renamed), Some(fixture.handlers().unwrap()))
+                .await
+                .is_ok()
+        );
         Ok(())
     })
     .await
