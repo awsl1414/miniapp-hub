@@ -1,35 +1,17 @@
 # Miniapp Hub
 
-基于 Rust、Loco 和 PostgreSQL 的多微信小程序后端。当前唯一的小程序是 Precision Speed，应用已提供运行探针和 API 文档生成能力。[架构文档](docs/architecture.md)
+基于 Rust、Loco 和 PostgreSQL 的多微信小程序后端。当前唯一的小程序是 Precision Speed。
 
-[功能使用 Wiki](docs/wiki/README.md)：按开发接入、日常运行和问题排查查找使用步骤与能力状态。
+## 使用指南
 
-## 本地启动
+- [第一次启动：主机 Rust 或 Compose](docs/wiki/local.md#本地启动)
+- [登记小程序并完成一次登录](docs/wiki/applications.md)
+- [配置文件与环境变量](docs/wiki/configuration.md) · [部署与恢复](docs/wiki/deployment.md)
+- [按功能查用法](docs/wiki/README.md) · [故障速查](docs/wiki/local.md#故障速查)
 
-使用 Compose 启动 API 和 PostgreSQL。
+## 开发与架构
 
-```sh
-docker compose up --build --wait
-curl -fsS http://127.0.0.1:5150/_readiness
-```
-
-也可以仅通过 Compose 启动数据库，再在主机上运行 Rust 应用。
-
-```sh
-docker compose up -d --wait postgres
-cargo loco start
-```
-
-Compose 首次初始化数据库卷时会创建开发库 `miniapp_hub_development` 和测试库 `miniapp_hub_test`。本机可从 `.env.example` 复制 `.env`。Compose 自动读取 `.env`，在主机运行 Cargo 命令时可用以下方式导出变量。[环境变量模板](.env.example)
-
-```sh
-set -a
-. ./.env
-set +a
-```
-
-- `POSTGRES_PORT` 控制开发 PostgreSQL 的宿主机映射端口。调整它时，同步修改主机的 `DATABASE_URL`。不要将 Compose 测试库或模板里的 `TEST_DATABASE_URL` 用作写入测试目标。
-- `APP_PORT` 控制 Compose 中应用的宿主机映射端口。在主机直接启动应用时，用 `PORT` 配置监听端口，默认 `5150`。
+[架构与运行边界](docs/architecture.md) · [平台路线图](docs/miniapp-platform-roadmap.md) · [隔离验证环境](tests/README.md)
 
 ## 开发检查
 

@@ -1,43 +1,76 @@
-# Precision Speed 使用与维护
+# Precision Speed：选站、目录与受控社区
 
-[返回功能索引](README.md)
+[返回使用指南](README.md)
 
 ## 匿名选站
 
-供测速客户端在用户主动开始一轮时获取候选，不要求登录。标准 `start` 有 `GET /api/v1/apps/{app}/speed-test-candidates`；应用要登记且启用，并显式配置 `capabilities.speed_test_candidates: true`，默认关闭。成功最多返回三条同版、已准入且健康的候选。手机直接连接获准节点，Hub 不代理字节、不存本轮历史、不授予成绩资格。[入口与配置](../miniapps/precision-speed/ingress.md) · [测速主规格](../../openspec/specs/precision-speed-testing/spec.md)
+测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中，与 `wechat` 同级加入 `capabilities.speed_test_candidates: true`；已有 `capabilities` 就在其下新增该键。重启后可请求（把 `precision-speed` 换成部署的应用键）：
 
-在 [R0 专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py candidates`。夹具先建合成目录、准入与健康状态；[匿名请求范例](../../tests/bruno/miniapps/precision-speed/candidates/get-candidates-a.bru) 的入口为 `GET /api/v1/apps/candidate-a/speed-test-candidates`。预期 200、`no-store` 和服务端请求 ID；不要访问响应中的 `.invalid` 节点。仅开启配置而未准备目录和合格节点时，不会返回示例地址。
+```sh
+curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-test-candidates
+```
 
-- 404 核应用和能力开关；422 核 [OpenAPI](../api/openapi.json) 中查询参数，去掉重复键、未知键和错误值，不发送客户端 IP。
-- 429 按 `Retry-After` 等待；配额和目录查询预算见 `settings.platform.speed_test_candidates`。503 既可能无节点也可能目录读失败或超时；查目录版本、当前审批及健康和数据库，不用硬编码地址或旧云补站。
-- 临时停服务可关闭该应用的候选能力并重启；如只撤一个节点，由授权维护者核对当前指纹后停用或撤销准入。真实可用性还需节点运营方许可、合法域名、实际健康驱动及双端真机证据；候选回环合同不代表正式测速。
+有获准且健康的节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `snapshot_version` 和 1–3 条 `candidates`。客户端从同站的 `ping_url`、`download_url`、`upload_url` 直接测速，Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。想离线看到 `200`，用[隔离专库](local.md#postgresql-与隔离验证)执行 `python3 tests/bruno/run.py candidates`；它准备合成目录、审批和健康结果，再发[匿名请求](../../tests/bruno/miniapps/precision-speed/candidates/get-candidates-a.bru)，其中的 `.invalid` 节点不能访问。
+
+- `404` 查应用与开关；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 查当前目录版本、节点准入和健康、数据库；不改用硬编码地址或向旧云补站。
+- 暂停整个应用的选站时关闭这个开关并重启。只撤一个节点由授权维护者停用或撤销当前端点的准入；无合格节点时应保留 `503`。恢复先验证节点批准仍有效，再重验。
+- Hub 匿名候选（H3）与客户端接入（C1）已合入各自项目，合成双端联调（V0）已通过；本页的候选集合可独立演练 Hub，不重复证明客户端发布构建。真实启用仍要节点运营方许可、可信健康驱动、合法域名、双端真机以及真实测速回执。现网旧包和旧云保持各自已承诺行为，未验签前不切流、不双写、不关旧服务。[候选启用边界](../miniapps/precision-speed/ingress.md) · [迁移条件](status.md#排行榜与微信云迁移)
+
+### 小程序发布配置
+
+获准接入的 Precision Speed 客户端，在自己的发布构建环境设置以下两个**公开值**，然后重新构建。origin 必须是 HTTPS DNS 主机，可带端口，不填路径、查询或密钥；不能把本机 HTTP curl 的地址直接填给测速客户端。
+
+```sh
+# 在 Precision Speed 客户端项目根目录，替换为获准的 HTTPS origin 和应用键
+VITE_PRECISION_SPEED_HUB_ORIGIN=https://hub.example.invalid \
+VITE_PRECISION_SPEED_HUB_APP=precision-speed \
+pnpm build
+```
+
+未配置或值无效时不会发请求。先确认首页空闲时无请求；主动点开始后查候选及同站测速；只在选择归属推荐时传归属同意。上线前把 Hub 和所有获准测速节点的 HTTPS origin 纳入微信 request 合法域名，在关闭调试的 iOS/Android 上检查 Wi-Fi 和蜂窝。要关闭客户端测速，清空这两个构建值后重新构建并发布（已发布旧版本仍需服务侧开关兜底）。[客户端发布配置参考](https://github.com/awsl1414/precision-speed/blob/dev/src/platform/speed-test/README.md)
 
 ## 目录更新与回退
 
-目录维护者可用 `precision_speed_import` 补导固定源 `CN.csv`，用 `precision_speed_rollback` 切回已保留内容版本。`precision_speed_sync` 按 `settings.precision_speed_catalog.sync_enabled` 执行固定源联网同步，默认关闭、无自动调度；导入、同步与回退均不批准节点、不探测目录中的测速 URL。[任务参数、来源要求和恢复](../miniapps/precision-speed/catalog.md#任务和恢复)
+供获准维护固定源目录的人使用。选中已迁移、对应应用所在的库，如主机开发用 [.env 与模板](configuration.md#本机配对示例)；部署作业用注入对应环境的 `miniapp-hub --environment production task …`。任务运行后即退出，不要求 HTTP 服务常驻，不自动批准节点或访问目录中的测速 URL。
+
+- **离线补导**：从 `spiritLHLS/speedtest.cn-CN-ID` 的完整提交取原始 `CN.csv`。核对源、路径和 SHA-256，保留证据；不要改文件或用其他表替代。命令接收绝对文件路径与非全零的 40 位小写提交 SHA，离线不能证明文件来源。
+- **联网同步**：默认关闭、无默认调度。真正获准联网时，在所选配置的 `settings.precision_speed_catalog` 下设 `sync_enabled: true`，再执行无参同步。未开启会打印「Precision Speed 节点目录联网同步未启用」并成功退出；开启且成功时输出「同步版本：…」。
+- **补导和回退**：替换 `CSV_PATH`、`GIT_COMMIT_SHA`，`SNAPSHOT_VERSION` 填先前「补导版本：…」或「同步版本：…」中仍保留的内容版本。下面都需要先加载选定的环境；按当前操作选择一条任务，不是整段连续运行。
 
 ```sh
-cargo test --locked --test precision_speed_catalog_sync real_cli_lists_tasks_and_runs_offline_without_platform_startup -- --exact
+cargo loco --environment development task precision_speed_import file:"$CSV_PATH" source_ref:"$GIT_COMMIT_SHA"
+cargo loco --environment development task precision_speed_sync
+cargo loco --environment development task precision_speed_rollback version:"$SNAPSHOT_VERSION"
 ```
 
-R0 夹具演练默认跳过联网、导入合成 CSV 并按首次输出版本回退。日常操作先记录来源提交、散列和成功版本；补导不联网验证来源，不能任意换 CSV。失败或冲突先读当前 head，不重放旧发布；要回退，先关闭同步并等待在途同步任务结束，按保留版本切指针。回退不还原准入和健康，已撤销节点不会复活。未批准或过期时保持无候选。批准与健康端口见[目录技术说明](../miniapps/precision-speed/catalog.md#h2c批准停用和健康)，不把内部端口写成可自行开通的运维 CLI。
+补导会发布目录版本；回退成功打印「回退版本：…」并切换当前指针，不还原批准或健康状态。要回退先禁用同步并等在途同步结束；遇到版本冲突先读当前状态再决定，不重放旧发布。保留历史版本不会恢复已撤销、停用或已过期的节点。没有普通 CLI 可直接批准节点或配置真实健康驱动；演练用[候选合成路径](#匿名选站)，不写真实准入。[固定源、准入和任务参考](../miniapps/precision-speed/catalog.md#任务和恢复)
 
 ## 离线 IP 归属
 
-用于可选的粗粒度选站。默认 `ingress: unknown`，没有可信来源，不推断。运行方先按 [XDB 准备步骤](../miniapps/precision-speed/ip-region.md#准备加载和回退)从已审核构件核对双栈文件与散列，再设置 `settings.platform.speed_test_candidates.xdb_directory`，选择与实际网络一致的 `direct` 或 `proxy`，按[入口要求](../miniapps/precision-speed/ingress.md#配置与转发边界)核对直连/代理边界。客户端经用户同意才传 `use_ip_hint=true`，不传 IP；明确开启系统代理时不查询。示例见[带同意的合成请求](../../tests/bruno/miniapps/precision-speed/candidates/get-candidates-b.bru)，它不验证真实公网归属。
+用于粗选站，默认不查。取得获准使用的完整双栈 XDB，按[数据准备与校验](../miniapps/precision-speed/ip-region.md#准备加载和回退)核对文件名和 SHA-256，给运行账号读取和临时目录写入权限。以下合进所选配置；目录换成实际挂载的绝对路径，直连示例只适用于无反代的拓扑：
 
-```sh
-cargo test --locked --lib miniapps::precision_speed::ip_region
+```yaml
+settings:
+  platform:
+    speed_test_candidates:
+      ingress: direct
+      xdb_directory: /opt/miniapp/data/ip-example
 ```
 
-此命令从合成记录构件验证双栈、坏/缺文件和无提示兜底。坏文件或超预算时走通用排序；不回退在线查 IP，不改变准入。排错先看 XDB 文件名、散列、读取权限和本地临时空间，再看入口是否提供可信来源；不要把地址或来源头写入业务日志。要禁用，把入口设回 `unknown` 并移除代理列表和可选目录后重启；要回退构件，用已审核的完整双栈版本重启，不混搭文件。生产另验数据许可、可信代理及绕过路径、日志脱敏，不能将粗提示当用户实际位置。
+有反代才选 `proxy` 并配 `trusted_proxies` 为实际直接对端精确地址；入口删除用户传来的 `X-Precision-Speed-Client-IP`，只用核实的公网地址覆盖，隔离绕过入口的通路。入口不能保证可信来源则保持 `unknown`，不猜 IP。重启后，仅在获得用户同意且未明确开系统代理时随选站传 `use_ip_hint=true`；如果已知开启系统代理，可传 `has_system_proxy=true`，不传客户端 IP。无可信来源、坏/缺文件或查不到时用通用排序，不影响准入。响应不显示原始 IP；不要从回环请求的候选列表推断真实归属。
+
+禁用时改 `ingress: unknown`，移除代理列表和可选目录后重启。回退时用完整已校验的成对文件，不混搭。生产独立核数据许可、可信代理和日志脱敏。[直连和反代完整要求](../miniapps/precision-speed/ingress.md#配置与转发边界)
 
 ## 受控文字社区与举报
 
-仅供开发、测试和受控维护演练。标准 Loco Hooks 不实例化社区，只有预注入社区的进程才挂载 `/api/v1/apps/{app}/community`；没有用于标准启动的 YAML 开关。OpenAPI 展示的是受控合同。夹具注入合成应用、会话、文字判定及维护角色，**不代表已接微信 T1 或正式维护授权**。
+标准启动不会开放 `/api/v1/apps/{app}/community`，没有 YAML 开关。需要体验游客、作者和维护方流程时，先备[隔离专库与 Bruno](local.md#api-契约与-bruno)，从根目录执行：
 
-1. 准备 [R0 专库](local.md#postgresql-与隔离验证)，运行 `python3 tests/bruno/run.py text`。跟随夹具游客读帖、合成登录、作者发帖和查草稿、回复、删帖的顺序。公开视图只见公开内容，私有状态从本人入口读取。
-2. 另跑 `python3 tests/bruno/run.py moderation`；由合成作者创建帖子、另一主体[提交举报](../../tests/bruno/miniapps/precision-speed/community/moderation/report-post.bru)、受控维护者查队列和处理。重复举报不重复处置，去权或跨应用不能访问维护证据；下架后公开入口读不到目标。
-3. 404 先区分标准启动无路由、应用未开和内容不可见；401 检查同应用会话；403 查维护绑定或自举报；版本冲突先读回再由当前授权主体决定是否重提；游标无效从首页重读。断链不向另一后端补写，审核不可用时保留私有草稿。停止夹具即可关闭入口，R0 回收该轮 schema。
+```sh
+python3 tests/bruno/run.py text
+python3 tests/bruno/run.py moderation
+```
 
-[文字夹具说明](../../tests/fixtures/precision_speed/community/text/README.md) · [举报和维护用例](../../tests/precision_speed_community_moderation.rs) · [受控主规格](../../openspec/specs/precision-speed-community/spec.md) · [后续活动规格](../../openspec/changes/add-precision-speed-community/proposal.md)。举报待处理有实现；文字帖的 202、空富字段或受控角色不证明异步待审、话题、图片、附件或正式发布。
+- `text` 自动准备会话，游客读 `GET /api/v1/apps/precision-speed/community/posts?category=networkExperience`（`200`），作者带同应用 Bearer 和 JSON 发帖、读本人状态、回复、删除；公开列表只显示公开内容。[发帖请求](../../tests/bruno/miniapps/precision-speed/community/moderation/create-post.bru)
+- `moderation` 准备隔离账号和维护绑定；另一账号带 Bearer 发 [POST /api/v1/apps/precision-speed/community/reports](../../tests/bruno/miniapps/precision-speed/community/moderation/report-post.bru)（JSON `targetType`、`targetId`、`reason`，`201`）；获准维护者查看 [GET /api/v1/apps/precision-speed/community/moderation/reports?state=pending](../../tests/bruno/miniapps/precision-speed/community/moderation/queue-pending.bru) 并按[处置请求](../../tests/bruno/miniapps/precision-speed/community/moderation/resolve.bru)下架（`200`），随后游客读不到该帖。重复举报或处置不会重复产生结果。不要把合成授权搬入真实部署。
+
+遇 `404` 先区分标准启动无路由、应用未开和帖子不可见；`401` 查会话；`403` 查维护授权或自举报，冲突先读回当前状态；无效游标从首页开始。审核不可用时保留私有草稿，不向另一后端补写。停止演练即可关闭入口；图片、话题、成绩附件和榜单不在这个用法内。[受控社区范围](../../openspec/specs/precision-speed-community/spec.md)

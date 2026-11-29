@@ -1,30 +1,34 @@
-# 在研与尚未启用的能力
+# 功能状态与上线边界
 
-[返回功能索引](README.md) · [全局路线图](../miniapp-platform-roadmap.md#仍在排队)
+[返回使用指南](README.md) · [全局路线图](../miniapp-platform-roadmap.md)
 
-在研条目不提供启用命令。活动规格、候选分支、合成回执和旧云行为各有验证范围，不能当当前 Hub 的正式接口。
+标准入口是当前服务可用或可按说明启用；内部操作不能当客户端接口。受控演练不授予生产权限。
+
+| 能力 | 当前可用范围 |
+| --- | --- |
+| [服务、探针、日志](local.md) · [部署](deployment.md) | 标准启动需要 PostgreSQL；无应用、Redis 和 OTLP 也能运行。 |
+| [应用登记和会话](applications.md) | 标准入口，默认无应用；真实登录需要本应用的微信凭据。 |
+| [本人资料、声明、行权](privacy.md) | 标准入口，按应用启用；非空昵称需[文本审核](content.md#文本内容安全)。 |
+| [微信凭证、回调与客服](wechat.md) | 内部稳定凭证、标准回调和文本收件；查询及清理仅供受信维护，不对外。 |
+| [私有文件](content.md#私有文件) | 标准暂存，需业务签发；封存与授权读取不提供通用 HTTP。 |
+| [Redis](local.md#可选-redis) | 可选启动连接，无业务读写。 |
+| [Precision Speed](precision-speed.md) | 标准候选需显式启用和获准健康节点；目录维护是内部任务；文字社区及维护仅受控。 |
+| [三渠道告警](notifications.md) | 受管任务，默认关闭；生产真实送达与调度尚未签收。 |
+| [API 与 Bruno](local.md#api-契约与-bruno) | 查请求契约和运行离线演练。 |
 
 ## 手机号、头像与图片审核
 
-| 能力 | 当前能查到的证据 | 去哪里看计划 |
-| --- | --- | --- |
-| 手机号（P3） | 有适配与持久化准备记录；P1 响应里的占位不支持实时验证、绑定或解绑。 | [手机号活动规格](../../openspec/changes/add-miniapp-profile-privacy/specs/miniapp-phone-verification/spec.md) · [功能库存](../miniapps/precision-speed/feature-inventory.md#跨应用平台与延后能力) |
-| 头像（P2） | P1 有占位，F1 已用合成精确引用验封存和授权，但没有头像写入或读图消费者。 | [资料活动规格](../../openspec/changes/add-miniapp-profile-privacy/specs/miniapp-profile-privacy/spec.md) · [F1 领域交接](../private-file-lifecycle-verification.md#领域接口) |
-| 图片审核（M1） | T1 只审核文字。F1 能净化图片；R5 只记录后续事件接缝，标准回调未登记 M1 消费者。 | [内容安全活动规格](../../openspec/changes/add-miniapp-private-content/specs/miniapp-content-safety/spec.md) · [R5 交接](../../openspec/changes/archive/2026-11-30-prepare-wechat-callback-dispatch/verification.md#integration) |
+目前不能用 Hub 绑定、解绑或验证手机号，也不能设置头像；响应里的占位不表示已经交付。私有文件能暂存图片；文本审核只审文字，标准启动尚无图片审核消费方。参见[资料与隐私进展](../../openspec/changes/add-miniapp-profile-privacy/proposal.md)和[内容安全进展](../../openspec/changes/add-miniapp-private-content/proposal.md)。
 
 ## 客服回复、反馈与订阅消息
 
-| 能力 | 当前能查到的证据 | 去哪里看计划 |
-| --- | --- | --- |
-| 客服回复（K2） | 仅有适配准备；K1 收到文本不授予出站回复资格。 | [客服活动规格](../../openspec/changes/add-miniapp-support/specs/miniapp-customer-service/spec.md) · [准备记录](../miniapps/precision-speed/feature-inventory.md#跨应用平台与延后能力) |
-| 反馈（W1/W2） | 有准备记录；没有正式反馈作业或面向用户的反馈 HTTP。 | [反馈活动规格](../../openspec/changes/add-miniapp-support/specs/miniapp-feedback/spec.md) |
-| 一次性订阅（S1/S2） | 仅准备；R5 交接列有事件键，但标准启动未登记。没有已交付的订阅发送或状态收件。 | [订阅活动规格](../../openspec/changes/add-miniapp-subscriptions/specs/miniapp-subscriptions/spec.md) · [R5 交接](../../openspec/changes/archive/2026-11-30-prepare-wechat-callback-dispatch/verification.md#integration) |
+程序客服可收规定的文本，不能用 Hub 回复。没有正式反馈入口、一次性订阅发送或订阅状态收件。参见[客服与反馈进展](../../openspec/changes/add-miniapp-support/proposal.md)、[订阅进展](../../openspec/changes/add-miniapp-subscriptions/proposal.md)。
 
 ## 三渠道服务端告警
 
-已接入会话清理任务，默认关闭。配置、自检、故障排查和停用见[三渠道服务端告警使用页](notifications.md)。隔离验证不代表 Linux/systemd 实机、真实服务授权或送达已验收。
+接线已交付、默认关闭；按[告警页](notifications.md)配置与自检。隔离检查不代表 Linux/systemd 实机、真实服务授权或送达已验收。
 
 ## 排行榜与微信云迁移
 
-- **排行榜未交付。** 旧端库存有榜单、对比及发布/撤回的代码证据，当前 Hub 没有接口或可信成绩登记。可选 Redis 的 `PING` 不构成排行验收；本轮 Hub 候选也不使成绩可报送。[待后续立项](../miniapp-platform-roadmap.md#待后续立项) · [榜单与成绩库存](../miniapps/precision-speed/feature-inventory.md#身份榜单和成绩边界)
-- **微信云迁移尚未切换。** Hub 已有[匿名候选](precision-speed.md#匿名选站)和[受控社区](precision-speed.md#受控文字社区与举报)，库存还区分客户端候选构建、合成联调 V0、真实双端 V1、库存及身份 V2。不要用某条回环请求成功推断真机、旧库存或旧云可以关闭；没有双写或运行时回退的操作指南。待授权方完成现网承诺、数据权威和切换签收再行动。[功能库存与切换门](../miniapps/precision-speed/feature-inventory.md#直接切换数据权威与关闭条件) · [测速活动任务](../../openspec/changes/add-precision-speed-testing/tasks.md) · [社区活动任务](../../openspec/changes/add-precision-speed-community/tasks.md)
+- **排行榜未交付**：现网旧榜单与 Hub 的匿名测速相互独立；选站成功、一次测速结果和 Redis 连通都不是成绩报送资格。参见[路线图](../miniapp-platform-roadmap.md#待后续立项)。
+- **尚未切换微信云**：现网上仍承诺的旧包和库存需维持原有行为。切换前分别核验真机体验、原有数据权威、身份与未确认写入、旧包过渡及关停条件。不要因为[合成候选](precision-speed.md#匿名选站)或[受控社区](precision-speed.md#受控文字社区与举报)可用就关闭旧服务、双写或向另一后端重放未知结果。参见[功能库存与切换门](../miniapps/precision-speed/feature-inventory.md#直接切换数据权威与关闭条件)。

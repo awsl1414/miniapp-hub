@@ -1,0 +1,75 @@
+# 配置文件与环境变量
+
+[返回使用指南](README.md)
+
+## 生效顺序
+
+1. CLI 的 `-e development` 或 `--environment production` 优先。没传才看进程的 `LOCO_ENV`，再看 `RAILS_ENV` / `NODE_ENV`，最后是 `development`。镜像默认 `LOCO_ENV=production`；不要用空串表示默认。主机命令从仓库根目录运行，并显式选环境。
+2. Loco 在工作目录的 `config/`（或者 `LOCO_CONFIG_FOLDER` 指定的**唯一目录**）找 `<环境>.yaml` 和可选的 `<环境>.local.yaml`。只有覆盖文件时，它须是一份完整配置；两者都没有就失败。生产容器的默认目录是 `/app/config`。
+3. 分别用当前进程环境渲染文件，再解析 YAML。`get_env` 只读进程环境：缺失时才用 `default`，没有默认则报错。设成空字符串不会回落，可能导致必填项、数字或布尔值无效。生产模板缺少 `HOST` 或 `DATABASE_URL` 时，即使覆盖文件另填这些字段，基础文件仍渲染失败。
+4. 覆盖文件按对象逐键深合并。标量和列表整体替换：覆盖 `server.port` 不丢 `server.binding`，但 `settings.platform.apps` 要填该环境需要的**完整**应用清单，不会按 key 合并；空列表清空清单。停用已登记应用按[停用步骤](applications.md#应用登记)显式登记为停用，不把删除配置当成删除数据。未知平台键、无效依赖或重复键要修正，别用 `null` 隐藏错误。
+
+## 本机配对示例
+
+从仓库根目录运行 `test -f .env || cp .env.example .env`。有文件就编辑已有变量，不覆盖真实本机配置。以下全是合成值；IP、端口、库名和账号应与你自己的独占开发库一致。第一次启动只需数据库、端口和日志那几行，不必添加任何应用秘密或 Redis。
+
+```sh
+# .env（本机使用，不提交）
+DATABASE_URL='postgres://wiki_dev:example-password@127.0.0.1:15432/miniapp_hub_development'
+PORT=5150
+LOG_LEVEL=info
+# 仅在启用下方合成登记时需要；不能用于真正的 wx.login
+EXAMPLE_WECHAT_SECRET='synthetic-only'
+# 仅在需要 Redis，且本机已有启用密码的独占实例时填写
+# MINIAPP_REDIS_URI='redis://:example-password@127.0.0.1:16379'
+```
+
+保存为 `config/development.local.yaml`（已忽略）。基础文件由仓库提供；如已有本机覆盖，合并到已有键下，不重复写同级 `settings`。
+
+```yaml
+settings:
+  platform:
+    apps:
+      - key: example
+        id: 11111111-1111-4111-8111-111111111111
+        enabled: true
+        wechat:
+          app_id: wx-example
+          secret_env: EXAMPLE_WECHAT_SECRET
+    # 可选；有独占 Redis 时解除以下三行的注释
+    # redis:
+    #   enabled: true
+    #   uri_env: MINIAPP_REDIS_URI
+```
+
+```sh
+(
+  set -a
+  . ./.env
+  set +a
+  cargo loco --environment development start
+)
+```
+
+正常启动会保留基础配置中的数据库、回环绑定和日志，并登记 `example`。真实接入请换成自己负责的标识和凭据，按[登录闭环](applications.md#登录与会话)查 `/me`；本机合成值只验证登记，微信不会接受它。修改任何一份文件都要退出、重新加载环境并重启；不要打印环境变量或渲染结果。
+
+## 常用项速查
+
+| 项 | 在哪里填，何时必填 |
+| --- | --- |
+| 环境与目录 | 主机用 `--environment development`；部署通常用 `production`；自带模板目录才设置 `LOCO_CONFIG_FOLDER`，建议绝对路径。 |
+| PostgreSQL | 主机或作业注入 `DATABASE_URL`。开发有默认值，但只有库、账号、密码和端口都碰巧匹配时可用；生产必填。URI 密码中的保留字符要百分号编码。 |
+| 监听与 URL | 主机和镜像进程用 `PORT`（默认 5150）和 `BINDING`（开发 127.0.0.1，生产 0.0.0.0）；CLI `start --port/--binding` 可覆盖本次监听。`HOST` 是服务 URL，不控制监听，生产必填。`APP_PORT` / `POSTGRES_PORT` 只控制 Compose 的宿主机映射。 |
+| 日志与超时 | `LOG_LEVEL=info`；`REQUEST_TIMEOUT_MS=5000`、`WECHAT_TIMEOUT_MS=2000`（启用会话时应大于零且严格小于请求总超时）、`REQUEST_BODY_LIMIT=2mb`。`MINIAPP_OTLP_TRACES_ENDPOINT` 缺失或留空均不导出。 |
+| 微信 AppSecret / 回调密钥 | 每个应用分别引用，在启用对应能力的服务进程注入。`secret_env` 是变量名；回调另用 `token_env` 与 `encoding_aes_key_env`。标识和引用放 YAML，密钥值不进 YAML 或模板。 |
+| Redis / 通知 | 仅在启用后需要。`uri_env` 指向服务进程秘密；告警渠道变量只注入[告警作业](notifications.md)，不要把它们传给所有 HTTP 副本。 |
+| 验证专库 | `TEST_DATABASE_URL` 只传给 [Rust/Bruno 的隔离验证](local.md#postgresql-与隔离验证)；它不是 `DATABASE_URL`，也不是 Compose 初始化的测试库。普通 `-e test` 不会自动套用护栏。 |
+| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，仓库示例无任务；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
+
+| 场景 | 从哪里注入值 |
+| --- | --- |
+| 主机写 `.env` | 仅加载信任的文件，用上面的子 shell；Loco 不自动读。想用 `.env.staging`，显式把命令改为 `. ./.env.staging`，改文件名不会选择 Loco 环境。 |
+| Compose 开发 | 从仓库根目录默认读 `.env` 做插值（可显式 `--env-file .env.staging`）；只有位于 Compose `environment` 等传入配置的值才进入容器。仓库自带模板不会转发主机 `DATABASE_URL`、应用秘密或本机 YAML。 |
+| 预发布/生产 | 由服务管理器或容器编排器把值注入指定的进程，配置目录单独挂载，只读授权；不能用仓库合成值替代部署密钥。 |
+
+旧配置改名或原地迁移见[平台配置参考](../platform-configuration.md#从旧设置原地切换)。

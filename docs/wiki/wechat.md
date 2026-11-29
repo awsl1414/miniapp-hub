@@ -1,42 +1,45 @@
 # 微信凭证、回调与客服
 
-[返回功能索引](README.md)
+[返回使用指南](README.md)
 
 ## 微信稳定凭证
 
-给后端能力集成者：登录用应用配置的码兑换，普通稳定令牌（A1）供可信服务端操作使用，例如[文本内容安全](content.md#文本内容安全)，没有客户端领票 API。默认不启用；对已登记的启用应用在 `settings.platform.apps[].wechat` 设 `stable_token: true`，并通过该应用的 `secret_env` 从进程环境读秘密。不要把客户端传来的 AppID、OpenID、令牌或另一个应用的租约当可信主体。
+后端启用[文本审核](content.md#文本内容安全)等已接入操作时使用。没有客户端领票 API，也不需要手工复制微信 access token。修改对应环境（本机 `config/development.local.yaml`）的启用应用，在现有 `wechat` 下加 `stable_token: true`，保留 `app_id` 和 `secret_env`；由服务进程读取该应用的 AppSecret。重启后通过使用该凭证的实际业务（例如已同意用途的昵称写入）验证：通过审核的昵称才会成功保存。仅打开开关并通过健康探针不证明能向微信领票。
 
-先准备 [R0 专库](local.md#postgresql-与隔离验证)，再运行：
-
-```sh
-cargo test --locked --lib integrations::wechat::access_token::tests
-```
-
-该组用受控依赖验证令牌同应用共享刷新、应用隔离、晚到拒票及未知结果不自动补发。生产须另核微信资格、额度和单进程缓存的部署预算。失败时对照同应用绑定、引用和额度，不切其他应用的凭证；换秘密后重启，先关闭依赖它的能力才可关闭稳定令牌。[底座规格](../../openspec/specs/wechat-openapi-foundation/spec.md) · [令牌测试](../../src/integrations/wechat/access_token/tests.rs)
+失败先核对同应用的 AppID、AppSecret、审核资格、额度和网络；不要改用别的应用凭证。换密钥后重启，停用前先关闭需要稳定凭证的能力。没有真实微信授权时，可走[昵称合成演练](privacy.md#本人资料与隐私)检查使用路径；该演练不验证真实领票。[微信开放接口规格](../../openspec/specs/wechat-openapi-foundation/spec.md)
 
 ## 安全回调
 
-供接入负责人校验握手和消费结果。标准入口唯一：`GET/POST /webhooks/wechat/apps/{app}`。默认无绑定。配置对应应用的 `wechat.callback.token_env` 和 `encoding_aes_key_env`，分别注入独立秘密；该应用必须有持久消费者，标准启动目前为程序客服文本。详见[配置样例](../platform-configuration.md)。不能只配握手就当业务接通，不能用 API Bearer；响应为回调协议的纯文本或空错误体。
+供负责微信后台配置和收件的人员使用。默认无绑定。标准服务的回调地址为 `GET/POST /webhooks/wechat/apps/{app}`，与会话的 `/api` 路径分开，不使用 Bearer。先登记应用，在该应用的 `wechat` 下加 `callback`，并启用一个实际消费者；以下用程序客服文本举例（与原有 `wechat` / `capabilities` 合并）：
 
-1. 在 [R0 专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py callback`，用夹具的合成签名复现有效 GET 回显、无效签名拒绝、POST 持久确认与重复确认。
-2. 需要验证标准装配与实际 K1 消费时，运行[应用登记页的原生 CLI 用例](applications.md#应用登记)；它把已验文本送到客服收件，不用 Bruno 替身冒充 K1。
-3. 生产须另签微信安全 JSON 模式、应用归属、入口 TLS、转发与超时预算，以及原生转发需求。未签保持关闭；不能用普通成功确认冒充原生转发。停用先协调微信侧流量和在途交付，再取消同应用的消费能力和回调块并重启，不删除已存记录。
+```yaml
+wechat:
+  app_id: wx-example
+  secret_env: EXAMPLE_WECHAT_SECRET
+  callback:
+    token_env: EXAMPLE_CALLBACK_TOKEN
+    encoding_aes_key_env: EXAMPLE_CALLBACK_AES
+capabilities:
+  customer_service_inbox: true
+```
 
-| 现象 | 检查 |
+位于 `config/development.local.yaml` 的应用条目内，部署则用对应配置。注入独立的回调 Token 和微信后台对应的 EncodingAESKey（43 字符的密钥，不含末尾填充），每个应用分别设置；只把变量名写入 YAML。重启后，在获准的微信小程序后台选安全 JSON 模式，将服务器地址设为自己的 HTTPS 域名加完整路径，例如 `https://hub.example.invalid/webhooks/wechat/apps/example`，用同一套 Token / EncodingAESKey。保存时微信发 GET；有效签名应返回 `200` 和挑战原文，不产生收件。随后从获准的小程序发送一条客服文本；微信 POST 获 `200` 正文 `success` 才是协议确认。检查接收范围仍需获准的维护渠道；不要记录原始报文。
+
+没有微信账号时，准备[隔离专库](local.md#postgresql-与隔离验证)并执行 `python3 tests/bruno/run.py callback`。运行器带合成签名，发送[完整 GET](../../tests/bruno/platform/wechat_callback/echo-challenge.bru)（`signature`、`echostr`、`timestamp`、`nonce`）、[完整 POST](../../tests/bruno/platform/wechat_callback/ack-receipt.bru)及重复请求，检查 `200`、挑战回显或 `success`，并验证错误签名被拒。请不要把过期的合成签名复制到自己的服务。此演练验证协议，不是实际微信后台或真机验收。
+
+| 结果 | 怎么处理 |
 | --- | --- |
-| 404、403 | 先查应用启用与回调绑定，再查签名、时间和同应用归属；不记录原始签名、密钥或消息。 |
-| 400、413 | 查格式、收件冲突或大小限制；不替换原已持久的消息。 |
-| POST 空 503 | 查应用内精确事件登记与数据库；未登记或提交未确认不会成功 ACK。保持微信侧原投递语义，不自己拼一条新消息。 |
-| `success` 但未见文本 | 区分已登记消费者的持久/等价确认和明确忽略。GET 仅回显，不写收件。 |
+| `404` / `403` | 核该应用是否启用和绑定、签名、时间及应用归属；不要记录原始签名或消息。 |
+| `400` / `413` | 查报文格式、冲突、限体，不替换已确认的收件。 |
+| `503` | 查该应用是否支持所收事件、数据库及请求 ID；提交未确认不会成功 ACK，不手工伪造新消息补投。 |
+| `success` 但没看到收件 | 确认是不是明确忽略的事件而非程序文本；GET 成功不代表收件。 |
 
-[R5 回调实跑与证据](../../openspec/changes/archive/2026-11-30-prepare-wechat-callback-dispatch/verification.md#verification) · [回调规格](../../openspec/specs/wechat-openapi-foundation/spec.md)
+停用前先协调微信侧流量及在途投递，再关闭消费者、移除回调块、重启。既有记录不删除；恢复使用同一应用绑定并重做握手与文本投递。生产先确认微信资格、TLS、超时与原生转发要求；普通确认不会触发原生客服转发。
 
 ## 客服收件与维护
 
-服务接入者通过上述唯一回调收同应用的程序客服文本。在同一应用打开 `capabilities.customer_service_inbox` 并配置安全回调；默认关闭。验签后仅支持规定的程序文本，精确 MsgId 重送不会新增收件；图片、卡片、进入会话不算文本收件或回复资格。没有客服专用 HTTP，也没有自助查询/回复台。
+用上方 `customer_service_inbox: true` 开始收取该应用的程序客服文本。同 MsgId 重送不会新增一条；图片、卡片、进入会话不算文本收件，也不授予回复资格。没有客服专用查询或回复 HTTP。
 
-```sh
-cargo test --locked --test miniapp_customer_service_k1
-```
+`miniapp_customer_service_inbox` 的 `read` / `clean` 只供预先取得受信单次绑定的维护方；普通 CLI 没有此权限，不提供一条可自行开通的命令。到期内容不再交付。没有获准的维护驱动时不要启用需要长期留存与到期清理的真实收件；遇拒绝应让授权方核对范围和期限，不直接从数据库导出正文。停收按上方停用步骤，清理职责仍要安排。
 
-在 R0 专库运行上例，验证收件、冲突与到期，以及合成可信作业的读取和清理。`miniapp_customer_service_inbox` 虽列在任务清单，`read`、`clean` 必须各有受信单次绑定；普通 CLI 拒绝，不能靠环境变量、猜参数或调度赋权。到期文本不交付，维护驱动及停收后持续清理需要另签。遇到拒绝先确认绑定范围和期限，不能从数据库导出正文补流程；停收沿用回调页的停用流程。详见[K1 规格](../../openspec/specs/miniapp-customer-service/spec.md)、[夹具](../../tests/fixtures/miniapp_customer_service_k1/)和[客服回复状态](status.md#客服回复反馈与订阅消息)。
+参考：[客服使用范围](../../openspec/specs/miniapp-customer-service/spec.md) · [回调验收参考](../../openspec/changes/archive/2026-11-30-prepare-wechat-callback-dispatch/verification.md#verification) · [客服回复状态](status.md#客服回复反馈与订阅消息)
