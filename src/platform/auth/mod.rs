@@ -18,6 +18,7 @@ use crate::{
         SecretReader, WechatClient, WechatCredentials,
     },
     models::miniapp_sessions::{IssuedSession, Model as Session, UserId},
+    telemetry::observe_dependency,
 };
 
 const MINUTE_MS: u64 = 60_000;
@@ -192,17 +193,36 @@ impl Sessions {
     ) -> Result<(String, IssuedSession), AuthError> {
         let code_session = {
             let _permit = self.admit(app)?;
-            self.exchange
-                .exchange(&app.credentials, code)
-                .await
-                .map_err(AuthError::Exchange)?
+            observe_dependency(
+                "wechat.code2session",
+                self.exchange.exchange(&app.credentials, code),
+                |result| match result {
+                    Ok(_) => "ok",
+                    Err(error) => match error {
+                        ExchangeError::InvalidCode => "invalid_code",
+                        ExchangeError::Blocked => "blocked",
+                        ExchangeError::Throttled => "throttled",
+                        ExchangeError::Busy => "busy",
+                        ExchangeError::Timeout => "timeout",
+                        ExchangeError::Transport => "transport",
+                        ExchangeError::Malformed => "malformed",
+                        ExchangeError::UnexpectedUpstream => "unexpected_upstream",
+                    },
+                },
+            )
+            .await
+            .map_err(AuthError::Exchange)?
         };
         let mut random = [0_u8; 32];
         getrandom::fill(&mut random).map_err(|_| AuthError::Internal)?;
         let token = URL_SAFE_NO_PAD.encode(random);
-        let issued = Session::issue(db, app.id, code_session.open_id(), digest(&token))
-            .await
-            .map_err(|_| AuthError::Internal)?;
+        let issued = observe_dependency(
+            "postgresql.session.issue",
+            Session::issue(db, app.id, code_session.open_id(), digest(&token)),
+            database_outcome,
+        )
+        .await
+        .map_err(|_| AuthError::Internal)?;
         Ok((token, issued))
     }
 
@@ -236,10 +256,14 @@ impl EnabledApp {
         db: &DatabaseConnection,
         token: &str,
     ) -> Result<UserId, AuthError> {
-        Session::find_active(db, self.id, digest(token))
-            .await
-            .map_err(|_| AuthError::Internal)?
-            .ok_or(AuthError::Unauthorized)
+        observe_dependency(
+            "postgresql.session.find_active",
+            Session::find_active(db, self.id, digest(token)),
+            database_outcome,
+        )
+        .await
+        .map_err(|_| AuthError::Internal)?
+        .ok_or(AuthError::Unauthorized)
     }
 
     pub(crate) async fn revoke(
@@ -247,14 +271,26 @@ impl EnabledApp {
         db: &DatabaseConnection,
         token: &str,
     ) -> Result<(), AuthError> {
-        if Session::revoke_active(db, self.id, digest(token))
-            .await
-            .map_err(|_| AuthError::Internal)?
+        if observe_dependency(
+            "postgresql.session.revoke_active",
+            Session::revoke_active(db, self.id, digest(token)),
+            database_outcome,
+        )
+        .await
+        .map_err(|_| AuthError::Internal)?
         {
             Ok(())
         } else {
             Err(AuthError::Unauthorized)
         }
+    }
+}
+
+fn database_outcome<T, E>(result: &Result<T, E>) -> &'static str {
+    if result.is_ok() {
+        "ok"
+    } else {
+        "database_error"
     }
 }
 

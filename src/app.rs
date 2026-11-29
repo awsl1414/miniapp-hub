@@ -15,7 +15,7 @@ use loco_rs::{
 use migration::Migrator;
 use std::path::Path;
 
-use crate::{controllers, platform::auth::Sessions, tasks};
+use crate::{controllers, platform::auth::Sessions, tasks, telemetry};
 #[allow(unused_imports)]
 use loco_rs::bgworker::BackgroundWorker;
 
@@ -44,6 +44,15 @@ impl Hooks for App {
         config: Config,
     ) -> Result<BootResult> {
         create_app::<Self, Migrator>(mode, environment, config).await
+    }
+
+    fn init_logger(ctx: &AppContext) -> Result<bool> {
+        telemetry::init(ctx)?;
+        Ok(true)
+    }
+
+    async fn on_shutdown(ctx: &AppContext) {
+        telemetry::shutdown(ctx).await;
     }
 
     async fn before_run(ctx: &AppContext) -> Result<()> {

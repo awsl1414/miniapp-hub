@@ -27,7 +27,8 @@ workers:
   mode: BackgroundAsync
 
 database:
-  uri: '<%= get_env(name="DATABASE_URL", default="postgres://loco:loco@127.0.0.1:5432/miniapp_hub_development") %>'
+  uri: '<%= get_env(name="DATABASE_URL",
+    default="postgres://loco:loco@127.0.0.1:5432/miniapp_hub_development") %>'
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="3000") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
@@ -38,6 +39,9 @@ database:
   dangerously_recreate: false
 
 settings:
+  telemetry:
+    otlp_traces_endpoint: >-
+      <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>
   miniapp_sessions:
     apps: []
     wechat_timeout_ms: <%= get_env(name="WECHAT_TIMEOUT_MS", default="2000") %>

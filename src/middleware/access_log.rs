@@ -12,10 +12,15 @@ use loco_rs::{
     app::AppContext,
     controller::middleware::{MiddlewareLayer, request_id::LocoRequestId},
 };
-use tracing::Instrument;
+use opentelemetry::trace::TraceContextExt;
+use tracing::{Instrument, Span, field};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use super::api_errors;
-use crate::controllers::platform::miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH};
+use crate::{
+    controllers::platform::miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH},
+    telemetry::SPAN_TARGET,
+};
 
 pub(crate) struct AccessLog;
 
@@ -51,7 +56,13 @@ async fn log_request(request: Request, next: Next) -> Response {
         .extensions()
         .get::<LocoRequestId>()
         .map(LocoRequestId::get);
-    let span = tracing::info_span!("http_request", method = %request.method(), route, request_id);
+    // 公开入口既不继承调用方报头，也不继承进程内当前的 span。
+    let span = tracing::info_span!(
+        target: SPAN_TARGET, parent: None, "http_request",
+        otel.kind = "server", otel.status_code = field::Empty,
+        method = %request.method(), route, request_id,
+        http.response.status_code = field::Empty,
+    );
 
     async move {
         let started = Instant::now();
@@ -65,7 +76,17 @@ async fn log_request(request: Request, next: Next) -> Response {
                 axum::http::HeaderValue::from_static("no-store"),
             );
         }
+        let span = Span::current();
+        span.record("http.response.status_code", response.status().as_u16());
+        if response.status().is_server_error() {
+            span.record("otel.status_code", "ERROR");
+        }
+        let context = span.context();
+        let otel_span = context.span();
+        let ids = otel_span.span_context();
         tracing::info!(
+            trace_id = ids.is_valid().then(|| field::display(ids.trace_id())),
+            span_id = ids.is_valid().then(|| field::display(ids.span_id())),
             status = response.status().as_u16(),
             duration_ms = started.elapsed().as_secs_f64() * 1000.0,
             "http_request_completed"

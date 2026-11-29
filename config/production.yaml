@@ -41,6 +41,9 @@ database:
   dangerously_recreate: false
 
 settings:
+  telemetry:
+    otlp_traces_endpoint: >-
+      <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>
   miniapp_sessions:
     apps: []
     wechat_timeout_ms: <%= get_env(name="WECHAT_TIMEOUT_MS", default="2000") %>

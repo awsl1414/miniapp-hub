@@ -2,7 +2,7 @@
 
 Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一的小程序是 Precision Speed。Rust 模块名为 `precision_speed`，接口文档和业务事件使用 `precision-speed`。
 
-当前应用只注册 Loco 的 `/_ping`、`/_health` 和 `/_readiness`。Precision Speed 和平台的业务接口会通过对应的 OpenSpec 变更接入。下表给出新增代码的归属。
+应用注册 Loco 的 `/_ping`、`/_health`、`/_readiness`，以及平台的小程序登录、当前身份查询和会话撤销接口。Precision Speed 的专用业务接口不属于平台会话接口。
 
 ## 代码归属
 
@@ -23,19 +23,19 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 
 ## 日志与埋点
 
-- Loco 的日志订阅器输出到标准输出。开发环境使用紧凑格式，生产环境使用 JSON，可用 `LOG_LEVEL` 调节级别。
-- 请求完成日志 `http_request_completed` 包含 HTTP 方法、路由模板、请求 ID、状态码和毫秒耗时。路由模板可以聚合访问，查询参数、请求体和动态路径值不会进入这条日志。客户端可将响应中的 `x-request-id` 用于问题定位。
+- 应用通过 Loco 的自定义 logger 扩展点输出到标准输出。开发环境使用紧凑格式，生产环境使用 JSON，可用 `LOG_LEVEL` 调节级别。
+- 请求完成日志 `http_request_completed` 包含 HTTP 方法、路由模板、请求 ID、状态码、毫秒耗时及 `trace_id`、`span_id`。客户端可用响应中的 `x-request-id` 找到这条日志。查询参数、请求体和动态路径值不会进入日志。
 - 在业务动作确认完成的位置调用 `telemetry::record_event`，传入 `Application` 和代码定义的稳定事件名。日志通过 `app` 和 `event` 两个字段聚合。请求内产生的业务事件共用当前请求的日志跨度。
 
-## 链路追踪规划
+## 链路追踪
 
-当前 `http_request` span 和 `x-request-id` 用于关联本进程中的日志。分布式追踪计划在首个包含 PostgreSQL 或微信调用的业务接口接入时落地，验收覆盖该接口实际调用的依赖。
+请求入口为每次请求创建独立的 OpenTelemetry 服务端根 span。当前没有受信任的网关追踪配置；入口不采用 `traceparent` 或 `tracestate`，也不向微信发送追踪上下文。微信兑换和实际执行的 PostgreSQL 会话操作分别创建子 span，仅记录固定操作名和结果类别。例如，微信超时会记录 `wechat.code2session` 的 `timeout`，不会产生未执行的会话签发 span。
 
-- **请求入口**由现有中间件创建 OpenTelemetry 服务端 span。受信任的网关和内部服务之间按 W3C Trace Context 传递 `traceparent` 和 `tracestate`。公开入口自行创建链路，避免外部调用者决定采样或加入已有链路。请求日志保留 `request_id`，增加 `trace_id` 与 `span_id`，以便从客户端报错找到整条链路。[W3C Trace Context](https://www.w3.org/TR/trace-context/)
-- **PostgreSQL 和微信 API 调用**分别记录子 span，并向支持该协议的内部依赖传递上下文。后台任务接入后，在任务元数据保存发起上下文，执行和重试分别记录 span，便于区分排队时间和执行时间。HTTP 属性使用路由模板、方法和状态码。采集字段排除请求体、查询参数、SQL 绑定值、令牌和用户标识。[OpenTelemetry HTTP 语义约定](https://opentelemetry.io/docs/specs/semconv/http/http-spans/)
-- **Span 批量导出**沿用应用的 `tracing` 订阅器，通过 OTLP 发往 OpenTelemetry Collector，同时保留标准输出 JSON 日志。开发环境可全量采样，生产采样率由部署配置。Collector 不可用时业务请求仍可正常服务，本地请求日志继续输出。[OpenTelemetry Rust](https://opentelemetry.io/docs/languages/rust/) · [Collector](https://opentelemetry.io/docs/collector/)
+日志与导出不采集登录码、微信标识、秘密、会话令牌及其摘要、内部用户 ID、查询参数或 SQL 绑定值。请求和依赖的脱敏 span 才能导出。HTTP 客户端、SQLx、SeaORM 和可能打印原始路径或错误链的 Loco 日志目标不会因提高日志级别而启用；会话故障通过请求状态码和依赖结果类别定位。
 
-首期以一个真实业务请求验收。用响应的 `x-request-id` 找到日志，再用其中的 `trace_id` 找到同一请求的服务端 span 和依赖子 span。验证依赖超时可定位，以及 Collector 停止时请求仍可完成。
+开发和生产通过 `MINIAPP_OTLP_TRACES_ENDPOINT` 设置 Collector 的完整 OTLP/HTTP protobuf 地址（通常以 `/v1/traces` 结尾）。留空时仍生成本地追踪 ID，但不建导出队列，也不尝试连接 Collector。配置后按全量采样记录；SDK 后台线程每 500 毫秒或满足批量条件时导出，每批最多 128 个 span，队列最多 1024 个。导出尝试限时 2 秒，不重试；队列满或接收失败时可以丢弃 span，不阻塞业务请求或本地日志。停止服务时尽力刷新，等待上限为 3 秒。
+
+生产 Collector 的网络可达性、TLS、访问授权、采集容量和留存策略由部署侧管理；端点使用受控内网或 HTTPS，不把凭据写进 URL。当前未配置生产 Collector，也未启用网关父级传播。本地验收使用回环 OTLP 接收端、专用 PostgreSQL 和微信替身，可用响应请求 ID 对照日志和导出链路；这不代表真实微信或生产网络验收。
 
 ## 错误和请求保护
 

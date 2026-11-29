@@ -1,3 +1,4 @@
+mod miniapp_tracing;
 mod openapi;
 mod runtime;
 

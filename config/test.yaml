@@ -39,6 +39,8 @@ database:
   dangerously_recreate: false
 
 settings:
+  telemetry:
+    otlp_traces_endpoint: ''
   miniapp_sessions:
     apps: []
     wechat_timeout_ms: 2000

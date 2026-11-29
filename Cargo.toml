@@ -54,6 +54,8 @@ required-features = []
 loco-rs = { workspace = true, features = ["testing-core"] }
 insta = { version = "1.49.0" }
 serial_test = { version = "4.0.1" }
+opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "trace"] }
+prost = { version = "0.14.6", default-features = false }
 tokio = { version = "1.54.1", default-features = false, features = ["io-util", "net"] }
 
 # Dependencies build without debug info. Your own crates keep it, so
