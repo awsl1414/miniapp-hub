@@ -96,10 +96,13 @@ impl Model {
         user: UserId,
         id: i64,
     ) -> ModelResult<bool> {
+        // 外层在取锁后才检查时钟，避免锁等待跨过到期时刻。
         let statement = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT id FROM miniapp_sessions WHERE app_id=$1 AND user_id=$2 AND id=$3
-             AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE",
+            "WITH locked AS MATERIALIZED (
+                 SELECT expires_at FROM miniapp_sessions WHERE app_id=$1 AND user_id=$2 AND id=$3
+                 AND revoked_at IS NULL FOR SHARE
+             ) SELECT 1 FROM locked WHERE expires_at>clock_timestamp()",
             [app.as_uuid().into(), user.into(), id.into()],
         );
         Ok(txn

@@ -54,7 +54,7 @@ impl Writes<'_> {
         let submitted = self.community.now()?;
         let receipt = action.receipt(author, Operation::Submit, submitted, &(&draft, &revision))?;
         let initial = self
-            .transaction(|tx| {
+            .transaction(Authorization::Write, |tx| {
                 let receipt = &receipt;
                 let draft = &draft;
                 let revision = &revision;
@@ -90,7 +90,7 @@ impl Writes<'_> {
                 .await
         };
         let (post, replayed) = self
-            .transaction(|tx| {
+            .transaction(Authorization::Write, |tx| {
                 let receipt = &receipt;
                 let draft = &draft;
                 let revision = &revision;
@@ -141,7 +141,7 @@ impl Writes<'_> {
             &(post_id, &body),
         )?;
         if let Some(already) = self
-            .transaction(|tx| {
+            .transaction(Authorization::Write, |tx| {
                 let receipt = &receipt;
                 Box::pin(async move {
                     let (parent, recorded) = reply_target(&tx, author, receipt, post_id).await?;
@@ -161,7 +161,7 @@ impl Writes<'_> {
             self.community.review.reply(author, &body).await
         };
 
-        self.transaction(|tx| {
+        self.transaction(Authorization::Write, |tx| {
             let receipt = &receipt;
             let review = &review;
             let body = &body;
@@ -229,7 +229,7 @@ impl Writes<'_> {
         unpublished_only: bool,
     ) -> Result<Removal> {
         let author = self.author();
-        self.transaction(|tx| {
+        self.transaction(Authorization::Write, |tx| {
             let receipt = &receipt;
             Box::pin(async move {
                 let replay = receipt.lock(&tx).await?;
@@ -264,7 +264,7 @@ impl Writes<'_> {
             self.community.now()?,
             &(target, reason),
         )?;
-        self.transaction(|tx| {
+        self.transaction(Authorization::Write, |tx| {
             let receipt = &receipt;
             Box::pin(async move {
                 let (record, replayed) = match receipt.lock(&tx).await? {
@@ -313,7 +313,7 @@ impl Writes<'_> {
             self.community.now()?,
             &(id, expected),
         )?;
-        self.transaction(|tx| {
+        self.transaction(Authorization::Write, |tx| {
             let receipt = &receipt;
             Box::pin(async move {
                 Maintainer::require_in(&tx, author).await?;
@@ -360,7 +360,7 @@ impl Writes<'_> {
         >,
     > {
         let author = self.author();
-        self.transaction(|tx| {
+        self.transaction(Authorization::Read, |tx| {
             let query = &query;
             Box::pin(async move {
                 Maintainer::require_in(&tx, author).await?;
@@ -383,7 +383,7 @@ impl Writes<'_> {
         id: Uuid,
     ) -> Result<crate::dtos::precision_speed_community::moderation::ReportDetail> {
         let author = self.author();
-        self.transaction(|tx| {
+        self.transaction(Authorization::Read, |tx| {
             Box::pin(async move {
                 Maintainer::require_in(&tx, author).await?;
                 Report::find(&*tx, author.app, id, self.community.now()?)
@@ -404,6 +404,7 @@ impl Writes<'_> {
 
     async fn transaction<'work, T>(
         &self,
+        authorization: Authorization,
         work: impl Fn(
             Arc<DatabaseTransaction>,
         ) -> Pin<Box<dyn Future<Output = Result<T>> + Send + 'work>>
@@ -415,13 +416,19 @@ impl Writes<'_> {
                 .db
                 .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
                 .await?;
-            self.session
-                .revalidate(&tx)
-                .await
-                .map_err(|err| match err {
-                    crate::platform::auth::AuthError::Unauthorized => Error::Unauthorized,
-                    _ => Error::Storage,
-                })?;
+            let author = self.author();
+            let authorized = match authorization {
+                Authorization::Write => {
+                    self.session
+                        .lock_for_write(&tx, author.app, author.user)
+                        .await
+                }
+                Authorization::Read => self.session.revalidate(&tx).await,
+            };
+            authorized.map_err(|err| match err {
+                crate::platform::auth::AuthError::Unauthorized => Error::Unauthorized,
+                _ => Error::Storage,
+            })?;
             let tx = Arc::new(tx);
             let result = work(tx.clone()).await;
             let tx = Arc::try_unwrap(tx).map_err(|_| Error::Storage)?;
@@ -441,6 +448,11 @@ impl Writes<'_> {
         }
         Err(Error::Storage)
     }
+}
+
+enum Authorization {
+    Read,
+    Write,
 }
 
 enum SubmissionTarget {

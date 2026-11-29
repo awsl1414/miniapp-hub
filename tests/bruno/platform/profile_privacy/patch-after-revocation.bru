@@ -1,0 +1,34 @@
+meta {
+  name: patch-after-revocation
+  type: http
+  seq: 23
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/apps/a/me/profile
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: p1-patch-after-revocation
+  Authorization: Bearer {{profileTokenA}}
+}
+
+body:json {
+  {"expectedRevision":0,"nickname":null}
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("撤销后新写入统一拒绝", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("p1-patch-after-revocation");
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    expect(res.getBody().code).to.equal("unauthorized");
+    expect(res.getBody().details).to.equal(null);
+  });
+}

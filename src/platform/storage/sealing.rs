@@ -9,7 +9,7 @@ use sea_orm::{
 use crate::{
     integrations::storage::local::PrivateLocalObjects,
     models::miniapp_private_files::{change, row},
-    platform::applications::AppId,
+    platform::{applications::AppId, auth::SessionReference},
 };
 
 use super::{
@@ -160,7 +160,8 @@ impl PrivateFiles {
         digest: [u8; 32],
     ) -> Result<(Upload, usize), FileError> {
         let txn = self.db.begin().await?;
-        let found = row(&txn, "SELECT * FROM miniapp_private_files WHERE id=$1 AND app_id=$2 AND grant_digest=$3 FOR SHARE", vec![id.into(), app.as_uuid().into(), digest.to_vec().into()]).await?.ok_or(FileError::Missing)?;
+        let args = vec![id.into(), app.as_uuid().into(), digest.to_vec().into()];
+        let found = row(&txn, "SELECT user_id,purpose,session_id FROM miniapp_private_files WHERE id=$1 AND app_id=$2 AND grant_digest=$3", args.clone()).await?.ok_or(FileError::Missing)?;
         let purpose = match get::<i16>(&found, "purpose")? {
             1 => Purpose::Community,
             2 => Purpose::Avatar,
@@ -177,6 +178,8 @@ impl PrivateFiles {
             session_id: get(&found, "session_id")?,
         };
         lock_live_session(&txn, upload).await?;
+        // 候选查询不锁槽位；取得会话锁后必须重新校验凭据和槽位归属。
+        let found = row(&txn, "SELECT * FROM miniapp_private_files WHERE id=$1 AND app_id=$2 AND grant_digest=$3 AND user_id=$4 AND purpose=$5 FOR SHARE", args.into_iter().chain([upload.slot.subject.into(), (purpose as i16).into()]).collect()).await?.ok_or(FileError::Missing)?;
         validate_upload(&found, upload, (self.now)())?;
         let limit = limit(&found)?;
         txn.commit().await?;
@@ -191,9 +194,9 @@ impl PrivateFiles {
 
     async fn claim_stage(&self, upload: Upload, len: usize) -> Result<StageWork, FileError> {
         let txn = self.db.begin().await?;
+        lock_live_session(&txn, upload).await?;
         let slot = lock_slot(&txn, upload.slot).await?;
         let now = (self.now)();
-        lock_live_session(&txn, upload).await?;
         validate_upload(&slot, upload, now)?;
         if get::<Option<i64>>(&slot, "lease_until")?.is_some_and(|until| until > now) {
             return Err(FileError::Conflict);
@@ -224,9 +227,9 @@ impl PrivateFiles {
 
     async fn finish_stage(&self, upload: Upload, record: ObjectRecord) -> Result<Uuid, FileError> {
         let txn = self.db.begin().await?;
+        lock_live_session(&txn, upload).await?;
         let slot = lock_slot(&txn, upload.slot).await?;
         let now = (self.now)();
-        lock_live_session(&txn, upload).await?;
         validate_upload(&slot, upload, now)?;
         let id = record.key().generation();
         if record.key() != ObjectKey::from_record(upload.slot.scope(), id, ObjectKind::Staging)
@@ -301,9 +304,9 @@ impl PrivateFiles {
 
     async fn claim_seal(&self, upload: Upload, staged: Uuid) -> Result<SealWork, FileError> {
         let txn = self.db.begin().await?;
+        lock_live_session(&txn, upload).await?;
         let slot = lock_slot(&txn, upload.slot).await?;
         let now = (self.now)();
-        lock_live_session(&txn, upload).await?;
         validate_upload(&slot, upload, now)?;
         if get::<Option<Uuid>>(&slot, "staged")? != Some(staged) {
             return Err(FileError::Missing);
@@ -345,9 +348,9 @@ impl PrivateFiles {
         thumb: Variant,
     ) -> Result<Uuid, FileError> {
         let txn = self.db.begin().await?;
+        lock_live_session(&txn, upload).await?;
         let slot = lock_slot(&txn, upload.slot).await?;
         let now = (self.now)();
-        lock_live_session(&txn, upload).await?;
         validate_upload(&slot, upload, now)?;
         let id = full.record.key().generation();
         if get::<Option<Uuid>>(&slot, "lease")? != Some(id)
@@ -376,8 +379,8 @@ impl PrivateFiles {
 
     pub(super) async fn current_staged(&self, upload: Upload) -> Result<Uuid, FileError> {
         let txn = self.db.begin().await?;
-        let slot = lock_slot(&txn, upload.slot).await?;
         lock_live_session(&txn, upload).await?;
+        let slot = lock_slot(&txn, upload.slot).await?;
         validate_upload(&slot, upload, (self.now)())?;
         let id = get::<Option<Uuid>>(&slot, "staged")?.ok_or(FileError::Missing)?;
         txn.commit().await?;
@@ -464,16 +467,10 @@ impl PrivateFiles {
 
 async fn lock_live_session(txn: &DatabaseTransaction, upload: Upload) -> Result<(), FileError> {
     let Slot { app, subject, .. } = upload.slot;
-    crate::models::miniapp_sessions::Model::lock_active_reference(
-        txn,
-        app,
-        subject,
-        upload.session_id,
-    )
-    .await
-    .map_err(|_| DB)?
-    .then_some(())
-    .ok_or(FileError::Missing)
+    SessionReference::from_file_binding(upload.session_id)
+        .lock_for_write(txn, app, subject)
+        .await
+        .map_err(super::auth_error)
 }
 
 async fn lock_slot(

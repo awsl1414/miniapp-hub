@@ -12,11 +12,11 @@ python3 tests/bruno/run.py all
 | --- | --- | ---: | --- |
 | `sessions` | `bruno_sessions` | 24 | 健康、就绪、两应用签发和撤销、跨应用隔离、错误与头；合成身份使用相同的 OpenID。 |
 | `callback` | `bruno_wechat_callback` | 5 | 合成握手、签名拒绝、接收和重复确认、停用应用。 |
-| `privacy` | `bruno_profile_privacy` | 21 | 声明、跨应用、审核、撤回和明确确认擦除。 |
+| `privacy` | `bruno_profile_privacy` | 23 | 声明、跨应用、审核、撤回、确认擦除及撤销后拒绝资料写入。 |
 | `files` | `bruno_private_files` | 6 | 正常、错应用、错字段、超限、封存冲突和写入暂时失败。 |
-| `text` | `bruno_precision_speed_community` | 24 | 游客和作者视图、跨应用会话、审核失败、重提、回复和删除。 |
+| `text` | `bruno_precision_speed_community` | 26 | 游客和作者视图、跨应用会话、审核失败、重提、回复、删除及撤销后拒绝发帖。 |
 | `moderation` | `bruno_precision_speed_community` | 19 | 合成维护角色、重复举报、下架和跨应用拒绝。 |
 
-全量共 99 个不同的请求文件，包含一次冒烟。运行器保留 `--noproxy`、`--bail`、`--reporter-skip-all-headers` 和 `--reporter-skip-body`。即使 Bruno 返回成功，只要请求重复、漏跑、跳过或断言未通过，运行器仍失败。保留的 `target/bruno/<套件>-summary.json` 只含套件名和计数；原始 stdout/stderr 不转存，原始 JSON 和 F1 临时环境文件只存在于本轮私有临时目录，退出后删除。强杀后不上传临时文件，按 [验证环境](../README.md) 回收一次性实例。
+全量共 103 个不同的请求文件，包含一次冒烟。运行器保留 `--noproxy`、`--bail`、`--reporter-skip-all-headers` 和 `--reporter-skip-body`。即使 Bruno 返回成功，只要请求重复、漏跑、跳过或断言未通过，运行器仍失败。保留的 `target/bruno/<套件>-summary.json` 只含套件名和计数；原始 stdout/stderr 不转存，原始 JSON 和 F1 临时环境文件只存在于本轮私有临时目录，退出后删除。强杀后不上传临时文件，按 [验证环境](../README.md) 回收一次性实例。
 
 请求结构以 [OpenAPI](../../docs/api/openapi.json) 为准，按 OpenSpec 验收场景断言业务行为。事务、迁移、并发和受控依赖由 Rust 用例覆盖。不会调用真实微信或验证小程序真机。

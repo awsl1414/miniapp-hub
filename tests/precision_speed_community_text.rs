@@ -1,5 +1,133 @@
 mod common;
 
+#[path = "common/lock_order.rs"]
+mod lock_order;
+
+#[tokio::test]
+async fn reply_and_revoke_serialize_at_final_authorization() {
+    for revoke_first in [true, false] {
+        common::db::Scope::run(async |scope| {
+            use sea_orm::TransactionTrait;
+
+            let t = Test::start(scope).await;
+            let author = t.login("precision-speed", "text-login-b").await;
+            let actor = t.login("precision-speed", "text-login-a").await;
+            let post = t
+                .write(
+                    &format!("{ROOT}/posts"),
+                    &author,
+                    "parent",
+                    &draft("parent", "标题", "正文"),
+                    201,
+                )
+                .await;
+            let target = format!("{ROOT}/posts/{}", post["postId"].as_str().unwrap());
+            let replies = format!("{target}/replies");
+            let body = json!({"body":"暂停样本"});
+            let control = scope.reconnect().await.unwrap();
+            let blocker = control.begin().await.unwrap();
+            let write = t.write(
+                &replies,
+                &actor,
+                "reply-r2",
+                &body,
+                if revoke_first { 401 } else { 201 },
+            );
+            let revoke = async {
+                let response = t
+                    .server
+                    .delete("/api/v1/apps/precision-speed/sessions/current")
+                    .authorization_bearer(token(&actor))
+                    .await;
+                assert_eq!(response.status_code().as_u16(), 204);
+            };
+            let order = async {
+                t.reviewer.ready.notified().await;
+                if revoke_first {
+                    lock_order::pause_revoke(&control, &blocker).await;
+                    let compete = async {
+                        let revoker = lock_order::wait_for_blocker(
+                            &control,
+                            &blocker,
+                            "UPDATE miniapp_sessions SET revoked_at",
+                        )
+                        .await;
+                        t.reviewer.resume.notify_one();
+                        lock_order::wait_for_blocked_by(
+                            &control,
+                            revoker,
+                            "WITH locked AS MATERIALIZED",
+                        )
+                        .await;
+                        blocker.commit().await.unwrap();
+                    };
+                    tokio::join!(revoke, compete);
+                } else {
+                    blocker
+                        .execute_unprepared(
+                            "SELECT id FROM precision_speed_community_text_posts FOR UPDATE",
+                        )
+                        .await
+                        .unwrap();
+                    t.reviewer.resume.notify_one();
+                    let writer = lock_order::wait_for_blocker(
+                        &control,
+                        &blocker,
+                        "SELECT \"precision_speed_community_text_posts\"",
+                    )
+                    .await;
+                    let compete = async {
+                        lock_order::wait_for_blocked_by(
+                            &control,
+                            writer,
+                            "UPDATE miniapp_sessions SET revoked_at",
+                        )
+                        .await;
+                        blocker.commit().await.unwrap();
+                    };
+                    tokio::join!(revoke, compete);
+                }
+            };
+            tokio::join!(write, order);
+            t.write(
+                &replies,
+                &actor,
+                "after-r2",
+                &json!({"body":"撤销之后"}),
+                401,
+            )
+            .await;
+            let n = i64::from(!revoke_first);
+            assert_eq!(t.read(&target, None, 200).await["replyCount"], n);
+            assert_eq!(
+                t.read(&replies, None, 200).await["items"]
+                    .as_array()
+                    .unwrap()
+                    .len() as i64,
+                n
+            );
+            let effects = t
+                .isolated
+                .db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    "SELECT (SELECT count(*) FROM precision_speed_community_text_replies),
+                        (SELECT count(*) FROM precision_speed_community_text_receipts),
+                        (SELECT count(*) FROM precision_speed_community_text_profiles)",
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(effects.try_get_by_index::<i64>(0).unwrap(), n);
+            assert_eq!(effects.try_get_by_index::<i64>(1).unwrap(), 1 + n);
+            assert_eq!(effects.try_get_by_index::<i64>(2).unwrap(), 1 + n);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+}
+
 #[path = "fixtures/precision_speed/community/text/app.rs"]
 mod fixture;
 #[path = "fixtures/precision_speed/community/text/review.rs"]

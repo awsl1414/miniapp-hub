@@ -1,5 +1,79 @@
 mod common;
 
+#[path = "common/lock_order.rs"]
+mod lock_order;
+
+#[tokio::test]
+async fn upload_waits_for_session_before_locking_slot() {
+    use sea_orm::TransactionTrait;
+
+    common::db::Scope::run(async |scope| {
+        let f = wire::Fixture::new(scope).unwrap();
+        let boot = f.start(true, 5000).await.unwrap();
+        let ctx = boot.app_context;
+        let files = PrivateFiles::get(&ctx).unwrap();
+        let sessions = Sessions::get(&ctx).unwrap();
+        let alpha = sessions.resolve("alpha").unwrap();
+        Model::issue(
+            &ctx.db,
+            alpha.id(),
+            "wire-lock-order",
+            Sha256::digest(TOKEN).into(),
+        )
+        .await
+        .unwrap();
+        let actor = alpha.authenticate(&ctx.db, TOKEN).await.unwrap();
+        let form = files
+            .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
+            .await
+            .unwrap();
+        let control = scope.reconnect().await.unwrap();
+        let blocker = control.begin().await.unwrap();
+        blocker
+            .execute_unprepared("SELECT id FROM miniapp_sessions FOR UPDATE")
+            .await
+            .unwrap();
+        let router = boot.router.unwrap();
+        let request = send(
+            &router,
+            &form.upload_url,
+            &form,
+            "file",
+            JPEG,
+            StatusCode::NOT_FOUND,
+        );
+        let order = async {
+            lock_order::wait_for_blocker(&control, &blocker, "WITH locked AS MATERIALIZED").await;
+            let probe = control.begin().await.unwrap();
+            probe
+                .execute_unprepared("SELECT id FROM miniapp_private_files FOR UPDATE NOWAIT")
+                .await
+                .unwrap();
+            probe.rollback().await.unwrap();
+            blocker
+                .execute_unprepared("UPDATE miniapp_sessions SET revoked_at=clock_timestamp()")
+                .await
+                .unwrap();
+            blocker.commit().await.unwrap();
+        };
+        tokio::join!(request, order);
+        let result = ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT count(*) FROM miniapp_private_file_generations",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.try_get_by_index::<i64>(0).unwrap(), 0);
+        assert_eq!(file_count(f.root.path()), 0);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
 #[path = "fixtures/miniapp_private_files_f1/wire.rs"]
 mod wire;
 

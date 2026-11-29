@@ -1,0 +1,36 @@
+meta {
+  name: post-after-revocation
+  type: http
+  seq: 26
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/community/posts
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-post-after-revocation
+  Authorization: Bearer {{textTokenA}}
+  Idempotency-Key: after-revocation
+  X-Mutation-Started-At-Ms: 1800000000000
+}
+
+body:json {
+  {"draftId":"after-revocation","title":"合成标题","body":"合成正文","imageIds":[],"category":"networkExperience"}
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("撤销后新写入统一拒绝", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-post-after-revocation");
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    expect(res.getBody().code).to.equal("unauthorized");
+    expect(res.getBody().details).to.equal(null);
+  });
+}

@@ -118,7 +118,21 @@ pub(crate) struct Subject {
 }
 
 impl Subject {
-    pub async fn lock(db: &DatabaseConnection, actor: &Authenticated) -> Result<Self> {
+    pub async fn for_read(db: &DatabaseConnection, actor: &Authenticated) -> Result<Self> {
+        let subject = Self::lock_subject(db, actor).await?;
+        actor.revalidate(&subject.db).await?;
+        Ok(subject)
+    }
+
+    pub async fn for_write(db: &DatabaseConnection, actor: &Authenticated) -> Result<WriteSubject> {
+        let subject = Self::lock_subject(db, actor).await?;
+        actor
+            .lock_for_write(&subject.db, actor.app_id(), subject.user)
+            .await?;
+        Ok(WriteSubject(subject))
+    }
+
+    async fn lock_subject(db: &DatabaseConnection, actor: &Authenticated) -> Result<Self> {
         let db = db
             .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
             .await?;
@@ -136,7 +150,6 @@ impl Subject {
         ))
         .await?
         .ok_or(PrivacyError::Unauthorized)?;
-        actor.revalidate(&db).await?;
         Ok(Self { db, app, user })
     }
 
@@ -168,6 +181,34 @@ impl Subject {
             .transpose()
     }
 
+    pub async fn erase_fence(&self) -> Result<Option<Uuid>> {
+        self.db
+            .query_one_raw(self.statement(
+                "SELECT generation FROM miniapp_privacy_erase_fences
+             WHERE app_id = $1 AND user_id = $2 AND expires_at > statement_timestamp()",
+                [],
+            ))
+            .await?
+            .map(|row| row.try_get("", "generation").map_err(Into::into))
+            .transpose()
+    }
+}
+
+pub(crate) struct WriteSubject(Subject);
+
+impl std::ops::Deref for WriteSubject {
+    type Target = Subject;
+
+    fn deref(&self) -> &Subject {
+        &self.0
+    }
+}
+
+impl WriteSubject {
+    pub async fn commit(self) -> Result<()> {
+        self.0.commit().await
+    }
+
     pub async fn set_consent(&self, version: &str, purpose: &str, granted: bool) -> Result<()> {
         if granted {
             self.db.execute_raw(self.statement(
@@ -187,18 +228,6 @@ impl Subject {
             )).await?;
         }
         Ok(())
-    }
-
-    pub async fn erase_fence(&self) -> Result<Option<Uuid>> {
-        self.db
-            .query_one_raw(self.statement(
-                "SELECT generation FROM miniapp_privacy_erase_fences
-             WHERE app_id = $1 AND user_id = $2 AND expires_at > statement_timestamp()",
-                [],
-            ))
-            .await?
-            .map(|row| row.try_get("", "generation").map_err(Into::into))
-            .transpose()
     }
 
     pub async fn erase(&self) -> Result<()> {

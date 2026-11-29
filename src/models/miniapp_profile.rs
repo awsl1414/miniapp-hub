@@ -3,7 +3,7 @@ use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::miniapp_privacy::{NICKNAME, PrivacyError, Result, Subject};
+use super::miniapp_privacy::{NICKNAME, PrivacyError, Result, Subject, WriteSubject};
 
 pub(crate) const MAX_REVISION: i64 = 9_007_199_254_740_991;
 
@@ -93,7 +93,11 @@ impl Profile {
         })
     }
 
-    pub async fn write(subject: &Subject, expected: i64, nickname: Option<String>) -> Result<Self> {
+    pub async fn write(
+        subject: &WriteSubject,
+        expected: i64,
+        nickname: Option<String>,
+    ) -> Result<Self> {
         let revision = expected + 1;
         subject.db.execute_raw(subject.statement(
             "INSERT INTO miniapp_profiles (app_id, user_id, revision, nickname) VALUES ($1, $2, $3, $4)

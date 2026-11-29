@@ -92,7 +92,7 @@ impl Privacy {
     }
 
     pub async fn consents(&self, ctx: &AppContext, actor: &Authenticated) -> Result<Consents> {
-        let subject = Subject::lock(&ctx.db, actor).await?;
+        let subject = Subject::for_read(&ctx.db, actor).await?;
         let notice = PrivacyNotice::current(&subject.db, actor.app_id())
             .await?
             .ok_or(PrivacyError::NotFound)?;
@@ -108,7 +108,7 @@ impl Privacy {
         purpose: &str,
         version: Option<&str>,
     ) -> Result<()> {
-        let subject = Subject::lock(&ctx.db, actor).await?;
+        let subject = Subject::for_write(&ctx.db, actor).await?;
         // 撤回是本人权利：滚动发布期间旧实例也不能阻止撤回，且撤回覆盖旧版同用途。
         let notice = PrivacyNotice::current(&subject.db, actor.app_id())
             .await?
@@ -128,7 +128,7 @@ impl Privacy {
     }
 
     pub async fn copy(&self, ctx: &AppContext, actor: &Authenticated) -> Result<PersonalData> {
-        let subject = Subject::lock(&ctx.db, actor).await?;
+        let subject = Subject::for_read(&ctx.db, actor).await?;
         let profile = Profile::read(&subject).await?;
         let notice = PrivacyNotice::current(&subject.db, actor.app_id())
             .await?
@@ -143,7 +143,7 @@ impl Privacy {
     }
 
     pub async fn erase(ctx: &AppContext, actor: &Authenticated) -> Result<()> {
-        let subject = Subject::lock(&ctx.db, actor).await?;
+        let subject = Subject::for_write(&ctx.db, actor).await?;
         subject.erase().await?;
         subject.commit().await
     }

@@ -22,7 +22,56 @@ mod db_guard;
 use super::reap::ReapSummary;
 use super::*;
 
+#[allow(
+    clippy::duplicate_mod,
+    reason = "内联模型测试与 HTTP 测试共用 PostgreSQL 锁观测"
+)]
+#[path = "../../../common/lock_order.rs"]
+mod lock_order;
+
 const JPEG: &[u8] = include_bytes!("../images/progressive.jpg");
+
+#[tokio::test]
+async fn stage_claim_waits_for_session_without_locking_slot_and_rechecks_expiry() {
+    db_guard::Scope::run(async |scope| {
+        let f = Fixture::new(scope).await;
+        let files = f.files(f.db.clone());
+        f.reserve(&files).await;
+        let control = scope.reconnect().await.unwrap();
+        let blocker = control.begin().await.unwrap();
+        blocker
+            .execute_unprepared("SELECT id FROM miniapp_sessions FOR UPDATE")
+            .await
+            .unwrap();
+        let claim = files.claim_stage(f.upload, JPEG.len());
+        let order = async {
+            lock_order::wait_for_blocker(&control, &blocker, "WITH locked AS MATERIALIZED").await;
+            let probe = control.begin().await.unwrap();
+            probe
+                .execute_unprepared("SELECT id FROM miniapp_private_files FOR UPDATE NOWAIT")
+                .await
+                .unwrap();
+            probe.rollback().await.unwrap();
+            f.advance(SLOT_MS);
+            blocker.rollback().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(claim, order);
+        assert!(matches!(result, Err(FileError::Missing)));
+        assert!(
+            row(
+                &f.db,
+                "SELECT id FROM miniapp_private_file_generations",
+                vec![]
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
 
 #[tokio::test]
 async fn revoked_session_fences_outstanding_stage_and_seal() {

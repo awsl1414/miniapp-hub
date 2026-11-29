@@ -25,4 +25,10 @@ python3 tests/bruno/run.py all
 
 每轮新建随机 `verify_` schema；数据库连接进入连接池前核验服务器地址、库、会话角色、角色权限、schema 归属与搜索路径。已运行的迁移、测试返回错误或断言失败都走同一清理；正常退出和 Bruno Ctrl+C/TERM 等待清理完成。`SIGKILL`、数据库断开或进程崩溃不能保证清理。新轮不会复用任何旧 schema，也不自动扫描或删除同前缀的其他轮次。批次异常后停止所有夹具，由专库管理员确认没有活跃用例后销毁整个一次性实例；不在共享实例上按前缀批量删除。
 
+## 会话撤销与写入顺序
+
+`patch_and_revoke_serialize_at_final_authorization` 和 `reply_and_revoke_serialize_at_final_authorization` 走真实 PATCH、发回复和 DELETE 路由。合成审核先暂停；撤销先行时，在本轮 schema 的 UPDATE 触发器中暂停已取得会话行锁的撤销请求，再释放审核并观察最终会话查询正在等撤销。写入先行时，阻塞资料写入或父帖行锁，观察写入已通过最终授权、撤销正在等当前写事务后再释放业务锁。断言本人副本、资料行、社区回复、昵称、计数和回执，而不是根据响应到达顺序猜测提交顺序。
+
+F1 的上传路由和暂存领取模型用 `NOWAIT` 探测等待会话时槽位未锁。模型测试还将文件时钟推进到期限等号，确认不会登记新的代次。锁观测只读独立专库的 PostgreSQL 系统视图，不增加应用诊断入口。
+
 运行时诊断使用 `cargo loco doctor --environment development` 或镜像中的 `doctor --environment production`。诊断仅保留检查名称和状态，不提供完整渲染配置；`--config` 与 `-c` 在加载配置前拒绝。查看参数使用 `doctor --help`。

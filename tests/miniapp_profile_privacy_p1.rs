@@ -1,5 +1,130 @@
 mod common;
 
+#[path = "common/lock_order.rs"]
+mod lock_order;
+
+#[tokio::test]
+async fn patch_and_revoke_serialize_at_final_authorization() {
+    for revoke_first in [true, false] {
+        common::db::Scope::run(async |scope| {
+            use sea_orm::TransactionTrait;
+
+            let iso = Isolation::new(scope).unwrap();
+            let reviewer = Reviewer::new();
+            let srv = server(
+                iso.start("v2", "合成声明", Some(reviewer.clone()))
+                    .await
+                    .unwrap(),
+            );
+            let (actor, user) = login(&srv, "a", "alpha").await;
+            let (observer, same_user) = login(&srv, "a", "alpha").await;
+            assert_eq!(same_user, user);
+            grant(&srv, "a", &actor, "v2", 204).await;
+            let before = get(&srv, "a/me/personal-data", &observer).await;
+            let control = scope.reconnect().await.unwrap();
+            let blocker = control.begin().await.unwrap();
+            let revoke = || {
+                wire(
+                    &srv,
+                    Method::DELETE,
+                    "a/sessions/current",
+                    Some(&actor),
+                    None,
+                    false,
+                    204,
+                )
+            };
+            let write = patch(
+                &srv,
+                "a",
+                &actor,
+                0,
+                Some("在途"),
+                if revoke_first { 401 } else { 200 },
+            );
+            let order = async {
+                reviewer.entered().await;
+                if revoke_first {
+                    // 让真实撤销先取得会话行锁，避免把锁等待队列误当作提交顺序。
+                    lock_order::pause_revoke(&control, &blocker).await;
+                    let compete = async {
+                        let revoker = lock_order::wait_for_blocker(
+                            &control,
+                            &blocker,
+                            "UPDATE miniapp_sessions SET revoked_at",
+                        )
+                        .await;
+                        reviewer.release.add_permits(1);
+                        lock_order::wait_for_blocked_by(
+                            &control,
+                            revoker,
+                            "WITH locked AS MATERIALIZED",
+                        )
+                        .await;
+                        blocker.commit().await.unwrap();
+                    };
+                    tokio::join!(revoke(), compete);
+                } else {
+                    // 空表也可阻塞 INSERT；观察写入已通过最终授权，再发撤销。
+                    blocker
+                        .execute_unprepared("LOCK TABLE miniapp_profiles IN SHARE MODE")
+                        .await
+                        .unwrap();
+                    reviewer.release.add_permits(1);
+                    let writer = lock_order::wait_for_blocker(
+                        &control,
+                        &blocker,
+                        "INSERT INTO miniapp_profiles",
+                    )
+                    .await;
+                    let compete = async {
+                        lock_order::wait_for_blocked_by(
+                            &control,
+                            writer,
+                            "UPDATE miniapp_sessions SET revoked_at",
+                        )
+                        .await;
+                        blocker.commit().await.unwrap();
+                    };
+                    tokio::join!(revoke(), compete);
+                }
+            };
+            tokio::join!(write, order);
+            patch(&srv, "a", &actor, 0, None, 401).await;
+            grant(&srv, "a", &actor, "v2", 401).await;
+            wire(
+                &srv,
+                Method::DELETE,
+                "a/me/privacy-consents/nickname",
+                Some(&actor),
+                None,
+                false,
+                401,
+            )
+            .await;
+            erase(&srv, &actor, true, 401).await;
+            let after = get(&srv, "a/me/personal-data", &observer).await;
+            if revoke_first {
+                assert_eq!(after, before);
+            } else {
+                assert_eq!(after["profile"], profile(1, Some("在途")));
+                assert_eq!(after["consents"], before["consents"]);
+            }
+            assert_eq!(
+                scalar(&iso.db, "SELECT count(*) FROM miniapp_profiles").await,
+                i64::from(!revoke_first)
+            );
+            assert_eq!(
+                scalar(&iso.db, "SELECT count(*) FROM miniapp_privacy_erase_fences").await,
+                0
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+}
+
 #[path = "fixtures/miniapp_profile_privacy_p1/app.rs"]
 mod fixture;
 

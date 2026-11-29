@@ -7,7 +7,7 @@ use std::{
 use axum::http::{HeaderMap, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use loco_rs::{Error, Result, app::AppContext};
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use sha2::{Digest, Sha256};
 use tokio::{
     sync::{Semaphore, SemaphorePermit},
@@ -231,6 +231,27 @@ impl SessionReference {
     pub(crate) fn row_id(&self) -> i64 {
         self.0
     }
+
+    pub(crate) fn from_file_binding(id: i64) -> Self {
+        Self(id)
+    }
+
+    pub(crate) async fn lock_for_write(
+        &self,
+        tx: &DatabaseTransaction,
+        app: AppId,
+        user: UserId,
+    ) -> Result<(), AuthError> {
+        observe_dependency(
+            "postgresql.session.lock_for_write",
+            Session::lock_active_reference(tx, app, user, self.0),
+            database_outcome,
+        )
+        .await
+        .map_err(|_| AuthError::Internal)?
+        .then_some(())
+        .ok_or(AuthError::Unauthorized)
+    }
 }
 
 impl Authenticated {
@@ -252,6 +273,24 @@ impl Authenticated {
         self.user
     }
 
+    /// 先取调用域需要的应用或主体锁，再取会话锁，最后取业务资源锁。
+    /// 撤销等待该事务结束；事务内不得调用微信、审核或文件 IO。
+    pub(crate) async fn lock_for_write(
+        &self,
+        tx: &DatabaseTransaction,
+        app: AppId,
+        user: UserId,
+    ) -> Result<(), AuthError> {
+        if self.app != app || self.user != user {
+            return Err(AuthError::Unauthorized);
+        }
+        self.session_reference(tx)
+            .await?
+            .lock_for_write(tx, app, user)
+            .await
+    }
+
+    /// 只确认读取时的状态，不能作为提交授权。
     pub async fn revalidate(&self, db: &impl ConnectionTrait) -> Result<(), AuthError> {
         (find_active(db, self.app, self.digest).await? == self.user)
             .then_some(())
