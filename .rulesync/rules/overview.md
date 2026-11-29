@@ -25,6 +25,12 @@ Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问�
 - 设计或审查小程序 REST 契约时，使用 `api-design-principles` 技能，将客户端可观察的行为和验收场景记入 OpenSpec。修改 `/api` 及其子路径的接口后，运行 `cargo api-docs`，将更新后的 `docs/api/openapi.json` 随接口提交。
 - OpenSpec 文档使用简体中文，保留英文结构标题和规范关键词，以 `openspec/config.yaml` 为准。
 
+## 可维护性与可扩展性
+
+- 设计和评审变更时，优先保证职责清晰、依赖方向明确、行为可独立验证。平台模块承载跨小程序的共用规则，各小程序模块维护自己的业务，微信等外部协议集中在对应适配层。
+- 扩展功能时优先复用已有模块和接口。接入新小程序时，将该应用的差异收敛在对应模块、配置和注册点。跨模块调用通过明确的接口，保留现有调用方依赖的行为。
+- 提取共享组件应有明确的复用场景或变化边界。保持接口和配置满足当前需求，避免增加只有假设场景才会使用的抽象层。
+
 ## 工作树
 
 - Orca 创建工作树时，按主工作树的 `.worktreeinclude` 复制可选的本机 Cargo 配置 `.cargo/config.local.toml`、rulesync 生成的 `.agents/skills` 和 `.claude/skills`，以及下载的上游技能缓存 `.rulesync/skills/.curated`。各工作树可以独立修改本机 Cargo 配置和运行 `rulesync generate`。
