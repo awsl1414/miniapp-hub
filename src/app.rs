@@ -15,8 +15,7 @@ use loco_rs::{
 use migration::Migrator;
 use std::path::Path;
 
-#[allow(unused_imports)]
-use crate::{controllers, tasks};
+use crate::{controllers, platform::auth::Sessions, tasks};
 #[allow(unused_imports)]
 use loco_rs::bgworker::BackgroundWorker;
 
@@ -47,6 +46,10 @@ impl Hooks for App {
         create_app::<Self, Migrator>(mode, environment, config).await
     }
 
+    async fn before_run(ctx: &AppContext) -> Result<()> {
+        Sessions::initialize(ctx).await
+    }
+
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
         let mut stack = default_middleware_stack(ctx);
         stack.insert_before("request_id", Box::new(AccessLog));
@@ -55,6 +58,7 @@ impl Hooks for App {
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes()
+            .add_route(controllers::platform::miniapp_sessions::routes())
     }
 
     #[allow(unused_variables)]
@@ -62,8 +66,8 @@ impl Hooks for App {
         Ok(())
     }
 
-    #[allow(unused_variables)]
     fn register_tasks(tasks: &mut Tasks) {
+        tasks.register(tasks::purge_miniapp_sessions::PurgeMiniappSessions);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

@@ -15,6 +15,7 @@ use loco_rs::{
 use tracing::Instrument;
 
 use super::api_errors;
+use crate::controllers::platform::miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH};
 
 pub(crate) struct AccessLog;
 
@@ -40,6 +41,12 @@ async fn log_request(request: Request, next: Next) -> Response {
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
+    let no_store = matches!(
+        (request.method(), route),
+        (&Method::POST, LOGIN_PATH)
+            | (&Method::GET | &Method::HEAD, ME_PATH)
+            | (&Method::DELETE, REVOKE_PATH)
+    );
     let request_id = request
         .extensions()
         .get::<LocoRequestId>()
@@ -51,6 +58,12 @@ async fn log_request(request: Request, next: Next) -> Response {
         let mut response = next.run(request).await;
         if normalize_error {
             response = api_errors::normalize(response);
+        }
+        if no_store {
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
+            );
         }
         tracing::info!(
             status = response.status().as_u16(),

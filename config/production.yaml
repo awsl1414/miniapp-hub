@@ -39,3 +39,8 @@ database:
   auto_migrate: <%= get_env(name="DB_AUTO_MIGRATE", default="true") %>
   dangerously_truncate: false
   dangerously_recreate: false
+
+settings:
+  miniapp_sessions:
+    apps: []
+    wechat_timeout_ms: <%= get_env(name="WECHAT_TIMEOUT_MS", default="2000") %>

@@ -1,3 +1,4 @@
 //! 多微信小程序共用的业务能力。
 
 pub mod applications;
+pub mod auth;
