@@ -26,15 +26,13 @@ workers:
   mode: ForegroundBlocking
 
 database:
-  uri: >-
-    <%= get_env(name="TEST_DATABASE_URL",
-    default="postgres://loco:loco@127.0.0.1:5432/miniapp_hub_test") %>
+  uri: 'disabled://use-guarded-test-db'
   enable_logging: false
   connect_timeout: 3000
   idle_timeout: 60000
   min_connections: 1
   max_connections: 5
-  auto_migrate: true
+  auto_migrate: false
   dangerously_truncate: false
   dangerously_recreate: false
 

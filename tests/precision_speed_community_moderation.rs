@@ -1,3 +1,5 @@
+mod common;
+
 #[path = "fixtures/precision_speed/community/text/app.rs"]
 mod fixture;
 #[path = "fixtures/precision_speed/community/text/review.rs"]
@@ -45,8 +47,8 @@ struct Test {
 }
 
 impl Test {
-    async fn start() -> Self {
-        let isolated = fixture::Isolation::open().await.unwrap();
+    async fn start(scope: &common::db::Scope) -> Self {
+        let isolated = fixture::Isolation::open(scope).unwrap();
         let clock = Arc::new(AtomicU64::new(fixture::NOW));
         let reviewer = Arc::new(review::Reviewer::default());
         let router = isolated
@@ -115,10 +117,6 @@ impl Test {
             .await;
         check!(&response, status)
     }
-
-    async fn close(self) {
-        self.isolated.close().await.unwrap();
-    }
 }
 
 fn token(viewer: &Value) -> &str {
@@ -168,7 +166,8 @@ async fn count(t: &Test, table: &str) -> i64 {
 
 #[tokio::test]
 async fn report_replay_role_revocation_and_scoped_cursors() {
-    let t = Test::start().await;
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
     let a = t.login("precision-speed", "text-login-a").await;
     let b = t.login("precision-speed", "text-login-b").await;
     let other = t.login("text-other", "text-login-other").await;
@@ -302,12 +301,14 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     )
     .await;
     assert_eq!(count(&t, "actions").await, 0);
-    t.close().await;
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
-    let t = Test::start().await;
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
     let a = t.login("precision-speed", "text-login-a").await;
     let b = t.login("precision-speed", "text-login-b").await;
     role(&t, 1, &a).await;
@@ -409,91 +410,98 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
             .await["items"],
         json!([])
     );
-    t.close().await;
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn author_and_maintainer_share_one_reply_removal() {
-    let t = Test::start().await;
-    let a = t.login("precision-speed", "text-login-a").await;
-    let b = t.login("precision-speed", "text-login-b").await;
-    role(&t, 1, &a).await;
-    let post = t
-        .write(
-            &format!("{ROOT}/posts"),
-            &a,
-            "post",
-            &draft("post", "父帖", "父帖正文"),
-            201,
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let a = t.login("precision-speed", "text-login-a").await;
+        let b = t.login("precision-speed", "text-login-b").await;
+        role(&t, 1, &a).await;
+        let post = t
+            .write(
+                &format!("{ROOT}/posts"),
+                &a,
+                "post",
+                &draft("post", "父帖", "父帖正文"),
+                201,
+            )
+            .await;
+        let post_url = format!("{ROOT}/posts/{}", post["postId"].as_str().unwrap());
+        let replies = format!("{post_url}/replies");
+        let reply = t
+            .write(&replies, &b, "reply", &json!({"body":"竞态回复"}), 201)
+            .await;
+        let id = &reply["reply"]["replyId"];
+        let submitted = t
+            .write(
+                &format!("{ROOT}/reports"),
+                &a,
+                "report-reply",
+                &report_target("reply", id),
+                201,
+            )
+            .await;
+        use miniapp_hub::{
+            models::miniapp_sessions::Model as Session, platform::applications::AppId,
+        };
+        use sea_orm::prelude::Uuid;
+        use sha2::{Digest, Sha256};
+        let token = "ccccccccccccccccccccccccccccccccccccccccccc";
+        let third = Session::issue(
+            &t.isolated.db,
+            AppId::new(Uuid::from_u128(1)).unwrap(),
+            "controlled-third-reporter",
+            Sha256::digest(token.as_bytes()).into(),
         )
-        .await;
-    let post_url = format!("{ROOT}/posts/{}", post["postId"].as_str().unwrap());
-    let replies = format!("{post_url}/replies");
-    let reply = t
-        .write(&replies, &b, "reply", &json!({"body":"竞态回复"}), 201)
-        .await;
-    let id = &reply["reply"]["replyId"];
-    let submitted = t
-        .write(
-            &format!("{ROOT}/reports"),
-            &a,
-            "report-reply",
-            &report_target("reply", id),
-            201,
-        )
-        .await;
-    use miniapp_hub::{models::miniapp_sessions::Model as Session, platform::applications::AppId};
-    use sea_orm::prelude::Uuid;
-    use sha2::{Digest, Sha256};
-    let token = "ccccccccccccccccccccccccccccccccccccccccccc";
-    let third = Session::issue(
-        &t.isolated.db,
-        AppId::new(Uuid::from_u128(1)).unwrap(),
-        "controlled-third-reporter",
-        Sha256::digest(token.as_bytes()).into(),
-    )
+        .await
+        .unwrap();
+        let c = json!({"token":token,"user":{"id":third.user_id}});
+        let second = t
+            .write(
+                &format!("{ROOT}/reports"),
+                &c,
+                "other-reporter",
+                &report_target("reply", id),
+                201,
+            )
+            .await;
+        assert_ne!(submitted["reportId"], second["reportId"]);
+        assert_eq!(count(&t, "cases").await, 1);
+        let report = format!("{REPORTS}/{}", submitted["reportId"].as_str().unwrap());
+        let other_report = format!("{REPORTS}/{}", second["reportId"].as_str().unwrap());
+        let resolution = format!("{report}/resolution");
+        let remove = format!("{ROOT}/replies/{}", id.as_str().unwrap());
+        let expectation = json!({"expectedTargetRevision":1});
+        let (result, _) = tokio::join!(
+            t.write(&resolution, &a, "decision", &expectation, 200),
+            t.remove(&remove, &b, "delete", 200)
+        );
+        assert!(matches!(
+            result["outcome"].as_str(),
+            Some("takenDown" | "targetRemoved")
+        ));
+        assert_eq!(
+            t.read(&report, Some(&a), 200).await["outcome"],
+            result["outcome"]
+        );
+        assert_eq!(
+            t.write(&resolution, &a, "decision", &expectation, 200)
+                .await,
+            result
+        );
+        assert_eq!(
+            t.read(&other_report, Some(&a), 200).await["outcome"],
+            result["outcome"]
+        );
+        assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 0);
+        assert_eq!(t.read(&replies, None, 200).await["items"], json!([]));
+        assert_eq!(count(&t, "actions").await, 1);
+        Ok(())
+    })
     .await
     .unwrap();
-    let c = json!({"token":token,"user":{"id":third.user_id}});
-    let second = t
-        .write(
-            &format!("{ROOT}/reports"),
-            &c,
-            "other-reporter",
-            &report_target("reply", id),
-            201,
-        )
-        .await;
-    assert_ne!(submitted["reportId"], second["reportId"]);
-    assert_eq!(count(&t, "cases").await, 1);
-    let report = format!("{REPORTS}/{}", submitted["reportId"].as_str().unwrap());
-    let other_report = format!("{REPORTS}/{}", second["reportId"].as_str().unwrap());
-    let resolution = format!("{report}/resolution");
-    let remove = format!("{ROOT}/replies/{}", id.as_str().unwrap());
-    let expectation = json!({"expectedTargetRevision":1});
-    let (result, _) = tokio::join!(
-        t.write(&resolution, &a, "decision", &expectation, 200),
-        t.remove(&remove, &b, "delete", 200)
-    );
-    assert!(matches!(
-        result["outcome"].as_str(),
-        Some("takenDown" | "targetRemoved")
-    ));
-    assert_eq!(
-        t.read(&report, Some(&a), 200).await["outcome"],
-        result["outcome"]
-    );
-    assert_eq!(
-        t.write(&resolution, &a, "decision", &expectation, 200)
-            .await,
-        result
-    );
-    assert_eq!(
-        t.read(&other_report, Some(&a), 200).await["outcome"],
-        result["outcome"]
-    );
-    assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 0);
-    assert_eq!(t.read(&replies, None, 200).await["items"], json!([]));
-    assert_eq!(count(&t, "actions").await, 1);
-    t.close().await;
 }

@@ -1,31 +1,29 @@
+#[path = "../tests/common/bruno.rs"]
+mod bruno;
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 #[path = "../tests/fixtures/precision_speed/community/text/app.rs"]
 mod fixture;
 #[path = "../tests/fixtures/precision_speed/community/text/review.rs"]
 mod review;
 
-use std::{
-    net::Ipv4Addr,
-    sync::{Arc, atomic::AtomicU64},
-};
+use std::sync::{Arc, atomic::AtomicU64};
 
-use loco_rs::{Error, Result};
+use loco_rs::Result;
 use sea_orm::ConnectionTrait;
-use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let port = std::env::var("BRUNO_PORT")
-        .unwrap_or_else(|_| "0".into())
-        .parse::<u16>()
-        .map_err(|_| Error::string("BRUNO_PORT 必须是有效端口"))?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-    let isolated = fixture::Isolation::open().await?;
-    let result = serve(listener, &isolated).await;
-    isolated.close().await?;
-    result
+    let listener = bruno::Server::bind().await?;
+    common::db::Scope::run(async move |scope| {
+        let isolated = fixture::Isolation::open(scope)?;
+        serve(listener, &isolated).await
+    })
+    .await
 }
 
-async fn serve(listener: TcpListener, isolated: &fixture::Isolation) -> Result<()> {
+async fn serve(listener: bruno::Server, isolated: &fixture::Isolation) -> Result<()> {
     let router = isolated
         .router(
             Arc::new(AtomicU64::new(fixture::NOW)),
@@ -40,11 +38,6 @@ async fn serve(listener: TcpListener, isolated: &fixture::Isolation) -> Result<(
         ) INSERT INTO precision_speed_community_moderation_maintainers (app_id,user_id)
           SELECT app_id,id FROM actor").await?;
     }
-    println!("Bruno community fixture: http://{}", listener.local_addr()?);
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
-    Ok(())
+    println!("Bruno community fixture: http://{}", listener.addr()?);
+    listener.serve(router).await
 }

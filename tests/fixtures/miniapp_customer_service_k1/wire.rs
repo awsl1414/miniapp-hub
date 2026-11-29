@@ -62,7 +62,6 @@ pub fn now() -> u64 {
 pub async fn context(s: &Isolation, programs: &[&str], bind_program: bool) -> AppContext {
     let env = Environment::Test;
     let mut config = App::load_config(&env).await.unwrap();
-    config.database.uri = s.uri().into();
     config.database.enable_logging = false;
     let entry = |id: u8| {
         json!({"id": app(id).as_uuid(), "key": format!("customer-k1-{id}"),
@@ -80,10 +79,9 @@ pub async fn context(s: &Isolation, programs: &[&str], bind_program: bool) -> Ap
         settings["wechat_customer_service"] = json!({"program_apps": programs});
     }
     config.settings = Some(settings);
-    let mut ctx = boot::create_context::<App>(&env, config)
+    let ctx = crate::common::db::context::<App>(config, s.db.clone())
         .await
         .unwrap_or_else(|_| panic!("无法构造 K1 测试上下文"));
-    ctx.db = s.db.clone();
     ctx.shared_store.insert(Dependencies {
         secrets: Arc::new(FakeWechat),
         exchange: Arc::new(FakeWechat),

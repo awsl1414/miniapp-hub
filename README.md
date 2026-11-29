@@ -26,7 +26,7 @@ set -a
 set +a
 ```
 
-- `POSTGRES_PORT` 控制 PostgreSQL 的宿主机映射端口。调整它时，同步修改主机的 `DATABASE_URL` 和 `TEST_DATABASE_URL`。
+- `POSTGRES_PORT` 控制开发 PostgreSQL 的宿主机映射端口。调整它时，同步修改主机的 `DATABASE_URL`。不要将 Compose 测试库或模板里的 `TEST_DATABASE_URL` 用作写入测试目标。
 - `APP_PORT` 控制 Compose 中应用的宿主机映射端口。在主机直接启动应用时，用 `PORT` 配置监听端口，默认 `5150`。
 
 ## 开发检查
@@ -38,11 +38,11 @@ cargo api-docs --check
 cargo test --workspace --locked
 ```
 
-测试使用 `TEST_DATABASE_URL` 连接独立测试库。开发库启动后，可用 `cargo loco routes` 查看注册的路由。`/_health` 用于检查进程响应，`/_readiness` 检查 PostgreSQL 等运行时依赖。
+运行带写入的测试前，按 [验证环境](tests/README.md) 准备一次性回环专库并注入 `TEST_DATABASE_URL`。开发库启动后，可用 `cargo loco routes` 查看注册的路由。`/_health` 用于检查进程响应，`/_readiness` 检查 PostgreSQL 等运行时依赖。
 
 ### Bruno 接口测试
 
-Bruno 集合位于 `tests/bruno/`，可用桌面端或 CLI 对运行中的服务执行健康和就绪冒烟测试。[运行命令与用例目录](tests/bruno/README.md)
+Bruno 集合位于 `tests/bruno/`。统一运行器在合成回环夹具上执行冒烟和业务回归，仅保留脱敏计数。[运行命令与用例目录](tests/bruno/README.md)
 
 ### 编辑器诊断
 

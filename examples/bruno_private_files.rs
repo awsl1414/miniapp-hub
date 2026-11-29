@@ -1,3 +1,8 @@
+#[path = "../tests/common/bruno.rs"]
+mod bruno;
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 #[path = "../tests/fixtures/miniapp_private_files_f1/wire.rs"]
 mod wire;
 
@@ -14,7 +19,6 @@ use miniapp_hub::{
 };
 use sea_orm::ConnectionTrait;
 use sha2::{Digest, Sha256};
-use tokio::net::TcpListener;
 use tower::ServiceExt;
 
 const JPEG: &[u8] =
@@ -25,14 +29,15 @@ const TOKEN: &str = "abcdefghijklmnopqrstuvwxyz1234567890abcdefg";
 async fn main() -> Result<()> {
     let path = std::env::var_os("F1_BRUNO_ENV")
         .ok_or_else(|| Error::string("请指定用于写入的全新 F1_BRUNO_ENV 文件"))?;
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
-    let fixture = wire::Fixture::new().await?;
-    let result = serve(&fixture, listener, Path::new(&path)).await;
-    fixture.close().await?;
-    result
+    let listener = bruno::Server::bind().await?;
+    common::db::Scope::run(async move |scope| {
+        let fixture = wire::Fixture::new(scope)?;
+        serve(&fixture, listener, Path::new(&path)).await
+    })
+    .await
 }
 
-async fn serve(fixture: &wire::Fixture, listener: TcpListener, env: &Path) -> Result<()> {
+async fn serve(fixture: &wire::Fixture, listener: bruno::Server, env: &Path) -> Result<()> {
     let boot = fixture.start(true, 5000).await?;
     let ctx = boot.app_context;
     let router = boot
@@ -84,7 +89,7 @@ async fn serve(fixture: &wire::Fixture, listener: TcpListener, env: &Path) -> Re
         .map_err(|_| failed())?;
     ctx.db.execute_unprepared(&format!("CREATE FUNCTION f1_fixture_unavailable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.slot_id = '{}'::uuid THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER f1_fixture_unavailable BEFORE INSERT ON miniapp_private_file_generations FOR EACH ROW EXECUTE FUNCTION f1_fixture_unavailable()",unavailable.slot.id)).await.map_err(|_|failed())?;
     let data = serde_json::json!({
-        "baseUrl":format!("http://{}", listener.local_addr()?),
+        "baseUrl":format!("http://{}", listener.addr()?),
         "validUrl":valid.upload_url,"validGrant":valid.upload_grant,
         "wrongUrl":valid.upload_url.replace("/alpha/","/beta/"),
         "sealedUrl":sealed.upload_url,"sealedGrant":sealed.upload_grant,
@@ -101,11 +106,5 @@ async fn serve(fixture: &wire::Fixture, listener: TcpListener, env: &Path) -> Re
     writeln!(out, "{}", serde_json::json!({"variables":variables}))?;
     drop(out);
     println!("F1 合成回环服务就绪");
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async move {
-            tokio::select! { _ = tokio::signal::ctrl_c() => (), _ = terminate.recv() => () }
-        })
-        .await?;
-    Ok(())
+    listener.serve(router).await
 }

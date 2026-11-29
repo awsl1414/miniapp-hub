@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use loco_rs::{app::Hooks, testing::prelude::boot_test};
+use loco_rs::app::Hooks;
 use miniapp_hub::{
     app::App, controllers::webhooks::wechat_callback,
     miniapps::precision_speed::community::Community, openapi::ApiDoc,
@@ -18,7 +18,9 @@ use utoipa::OpenApi;
 #[tokio::test]
 #[serial]
 async fn openapi_matches_registered_api_and_callback_routes() {
-    let boot = boot_test::<App>().await.unwrap();
+    let boot = crate::common::boot(sea_orm::DatabaseConnection::default())
+        .await
+        .unwrap();
     assert!(
         App::routes(&boot.app_context)
             .collect()

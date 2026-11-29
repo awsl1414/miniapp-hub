@@ -5,25 +5,11 @@ mod miniapp_applications;
 mod miniapp_identities;
 mod miniapp_sessions;
 
-use loco_rs::testing::prelude::boot_test;
-use miniapp_hub::{
-    app::App,
-    platform::applications::{AppId, Binding, ensure_bindings},
-};
+use miniapp_hub::platform::applications::{AppId, Binding, ensure_bindings};
 use sea_orm::entity::prelude::*;
 
-async fn database() -> DatabaseConnection {
-    assert!(
-        std::env::var("TEST_DATABASE_URL").is_ok_and(|url| !url.trim().is_empty()),
-        "模型测试需要显式指定独立的 TEST_DATABASE_URL"
-    );
-    let db = boot_test::<App>().await.unwrap().app_context.db;
-    truncate(&db).await;
-    db
-}
-
-async fn truncate(db: &DatabaseConnection) {
-    crate::common::truncate_platform_fixtures(db).await;
+async fn truncate(scope: &crate::common::db::Scope) {
+    crate::common::truncate_platform_fixtures(scope).await;
 }
 
 fn binding(id: u128, key: &str, wechat_app_id: &str) -> Binding {

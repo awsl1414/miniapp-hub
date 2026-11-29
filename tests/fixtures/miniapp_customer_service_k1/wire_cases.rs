@@ -1,69 +1,50 @@
 use super::*;
 use serde_json::json;
 
-#[test]
-fn ci_database_guard_requires_literal_loopback_and_no_query() {
-    use reqwest::Url;
-    for input in [
-        "postgres://127.0.0.1/miniapp_hub_test",
-        "postgres://[::1]/miniapp_hub_test",
-    ] {
-        assert_eq!(
-            fixture::allowed_database(&Url::parse(input).unwrap()),
-            Some("miniapp_hub_test")
-        );
-    }
-    for input in [
-        "postgres://192.0.2.1/miniapp_hub_test",
-        "postgres://localhost/miniapp_hub_test",
-        "postgres://127.0.0.1/miniapp_hub_test?sslmode=disable",
-        "postgres://127.0.0.1/miniapp_hub_test?",
-        "postgres://127.0.0.1/miniapp_hub_customer_k1_implementation_test",
-        "postgres://127.0.0.1/miniapp_hub_customer_k1_clean_implementation_test?host=192.0.2.1",
-    ] {
-        assert!(fixture::allowed_database(&Url::parse(input).unwrap()).is_none());
-    }
-}
-
 #[tokio::test]
 async fn program_requires_enabled_app_and_a2_binding() {
-    let s = Isolation::open().await;
-    for (programs, bind) in [
-        (vec!["customer-k1-1"], false),
-        (vec!["customer-k1-3"], true),
-        (vec!["customer-k1-1", "customer-k1-1"], true),
-    ] {
-        let ctx = wire::context(&s, &programs, bind).await;
-        assert!(
-            boot::run_app::<App>(&StartMode::ServerOnly, ctx)
-                .await
-                .is_err()
+    crate::common::db::Scope::run(async |scope| {
+        let s = Isolation::open(scope).await;
+        for (programs, bind) in [
+            (vec!["customer-k1-1"], false),
+            (vec!["customer-k1-3"], true),
+            (vec!["customer-k1-1", "customer-k1-1"], true),
+        ] {
+            let ctx = wire::context(&s, &programs, bind).await;
+            assert!(
+                boot::run_app::<App>(&StartMode::ServerOnly, ctx)
+                    .await
+                    .is_err()
+            );
+        }
+        let ctx = wire::context(&s, &[], true).await;
+        let server = wire::Server::start(wire::router(&ctx).await).await;
+        let now = wire::now();
+        assert_eq!(
+            server
+                .push(1, &envelope(1, 100, now, now, "合成原生模式"))
+                .await,
+            (503, String::new())
         );
-    }
-    let ctx = wire::context(&s, &[], true).await;
-    let server = wire::Server::start(wire::router(&ctx).await).await;
-    let now = wire::now();
-    assert_eq!(
-        server
-            .push(1, &envelope(1, 100, now, now, "合成原生模式"))
+        assert_eq!(
+            count(
+                &s.db,
+                "SELECT count(*) AS n FROM miniapp_customer_service_inboxes"
+            )
             .await,
-        (503, String::new())
-    );
-    assert_eq!(
-        count(
-            &s.db,
-            "SELECT count(*) AS n FROM miniapp_customer_service_inboxes"
-        )
-        .await,
-        0
-    );
-    drop(server);
-    s.close().await;
+            0
+        );
+        drop(server);
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn http_ack_requires_committed_program_text_or_durable_equivalent() {
-    let s = Isolation::open().await;
+    crate::common::db::Scope::run(async |scope| {
+    let s = Isolation::open(scope).await;
     let db = &s.db;
     let ctx = wire::context(&s, &["customer-k1-1"], true).await;
     let server = wire::Server::start(wire::router(&ctx).await).await;
@@ -142,7 +123,8 @@ async fn http_ack_requires_committed_program_text_or_durable_equivalent() {
         .unwrap();
     assert_eq!(server.push(1, &retry).await, (200, "success".into()));
     drop(server);
-    s.close().await;
+        Ok(())
+    }).await.unwrap();
 }
 
 struct Job {
@@ -214,64 +196,68 @@ fn bind(
 
 #[tokio::test]
 async fn tasks_require_current_app_action_and_expiry_before_isolated_delivery() {
-    let s = Isolation::open().await;
-    let ctx = wire::context(&s, &["customer-k1-1", "customer-k1-2"], true).await;
-    App::before_run(&ctx).await.unwrap();
-    let now = wire::now();
-    for (app, id, time) in [
-        (1, 51, now),
-        (1, 52, now - WEEK - 2),
-        (2, 53, now - WEEK - 2),
-    ] {
+    crate::common::db::Scope::run(async |scope| {
+        let s = Isolation::open(scope).await;
+        let ctx = wire::context(&s, &["customer-k1-1", "customer-k1-2"], true).await;
+        App::before_run(&ctx).await.unwrap();
+        let now = wire::now();
+        for (app, id, time) in [
+            (1, 51, now),
+            (1, 52, now - WEEK - 2),
+            (2, 53, now - WEEK - 2),
+        ] {
+            assert_eq!(
+                deliver(
+                    &s.db,
+                    &envelope(app, id, time, time, "隔离输出合成正文"),
+                    time
+                )
+                .await,
+                Ok(ReceiveOutcome::Stored)
+            );
+        }
+        let id = row_id(&s.db, 1, 51).await;
+        let expired = row_id(&s.db, 1, 52).await;
+        assert!(task(&ctx, &["read"]).await.is_err());
+        assert!(task(&ctx, &["read", "actor:operator"]).await.is_err());
+        assert!(task(&ctx, &["read", "bearer:session"]).await.is_err());
+        let cross = bind(&ctx, 2, id, Action::Read, true);
+        assert!(task(&ctx, &["read"]).await.is_err());
+        assert_eq!(cross.deliveries.load(Ordering::SeqCst), 0);
+        let revoked = bind(&ctx, 1, id, Action::Read, false);
+        assert!(task(&ctx, &["read"]).await.is_err());
+        assert_eq!(revoked.checks.load(Ordering::SeqCst), 2);
+        assert_eq!(revoked.deliveries.load(Ordering::SeqCst), 0);
+        let old = bind(&ctx, 1, expired, Action::Read, true);
+        assert!(task(&ctx, &["read"]).await.is_err());
+        assert_eq!(old.deliveries.load(Ordering::SeqCst), 0);
+        bind(&ctx, 1, id, Action::Read, true);
+        assert!(task(&ctx, &["clean"]).await.is_err());
+        let valid = bind(&ctx, 1, id, Action::Read, true);
+        assert!(task(&ctx, &["read"]).await.is_ok());
+        assert!(task(&ctx, &["read"]).await.is_err());
+        assert_eq!(valid.deliveries.load(Ordering::SeqCst), 1);
+        let clean = bind(&ctx, 1, 0, Action::Clean, true);
+        assert!(task(&ctx, &["clean"]).await.is_ok());
+        assert_eq!(clean.deliveries.load(Ordering::SeqCst), 0);
         assert_eq!(
-            deliver(
+            count(
                 &s.db,
-                &envelope(app, id, time, time, "隔离输出合成正文"),
-                time
+                "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE message_id = '52'"
             )
             .await,
-            Ok(ReceiveOutcome::Stored)
+            0
         );
-    }
-    let id = row_id(&s.db, 1, 51).await;
-    let expired = row_id(&s.db, 1, 52).await;
-    assert!(task(&ctx, &["read"]).await.is_err());
-    assert!(task(&ctx, &["read", "actor:operator"]).await.is_err());
-    assert!(task(&ctx, &["read", "bearer:session"]).await.is_err());
-    let cross = bind(&ctx, 2, id, Action::Read, true);
-    assert!(task(&ctx, &["read"]).await.is_err());
-    assert_eq!(cross.deliveries.load(Ordering::SeqCst), 0);
-    let revoked = bind(&ctx, 1, id, Action::Read, false);
-    assert!(task(&ctx, &["read"]).await.is_err());
-    assert_eq!(revoked.checks.load(Ordering::SeqCst), 2);
-    assert_eq!(revoked.deliveries.load(Ordering::SeqCst), 0);
-    let old = bind(&ctx, 1, expired, Action::Read, true);
-    assert!(task(&ctx, &["read"]).await.is_err());
-    assert_eq!(old.deliveries.load(Ordering::SeqCst), 0);
-    bind(&ctx, 1, id, Action::Read, true);
-    assert!(task(&ctx, &["clean"]).await.is_err());
-    let valid = bind(&ctx, 1, id, Action::Read, true);
-    assert!(task(&ctx, &["read"]).await.is_ok());
-    assert!(task(&ctx, &["read"]).await.is_err());
-    assert_eq!(valid.deliveries.load(Ordering::SeqCst), 1);
-    let clean = bind(&ctx, 1, 0, Action::Clean, true);
-    assert!(task(&ctx, &["clean"]).await.is_ok());
-    assert_eq!(clean.deliveries.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        count(
-            &s.db,
-            "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE message_id = '52'"
-        )
-        .await,
-        0
-    );
-    assert_eq!(
-        count(
-            &s.db,
-            "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE message_id = '53'"
-        )
-        .await,
-        1
-    );
-    s.close().await;
+        assert_eq!(
+            count(
+                &s.db,
+                "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE message_id = '53'"
+            )
+            .await,
+            1
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
 }

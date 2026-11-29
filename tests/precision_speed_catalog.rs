@@ -1,16 +1,14 @@
+mod common;
+
 use migration::{Migrator, MigratorTrait};
 use miniapp_hub::miniapps::precision_speed::catalog::{
     ApprovalEvidence, Catalog, CatalogError, CatalogNode, EndpointUrls, Observation, ProbeResult,
     Suspension, SyncSnapshot,
 };
 use miniapp_hub::platform::applications::{AppId, Binding, ensure_bindings};
-use reqwest::Url;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone as Timestamp, Uuid};
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, SqlErr, Statement,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, SqlErr, Statement};
 
-const TEST_DBS: [&str; 2] = ["miniapp_hub_precision_catalog_test", "miniapp_hub_test"];
 const FIRST_CATALOG: &str = "m20261129_042222_precision_speed_snapshots";
 const LAST_CATALOG: &str = "m20261129_042326_precision_speed_admissions";
 
@@ -104,9 +102,6 @@ async fn eligible(db: &DatabaseConnection, app: AppId, time: i64) -> Vec<String>
 }
 
 async fn test_catalog(db: DatabaseConnection) {
-    CatalogMigrator::up(&db, None)
-        .await
-        .expect("独立 schema 迁移失败");
     let a = AppId::new(Uuid::from_u128(1)).unwrap();
     let b = AppId::new(Uuid::from_u128(2)).unwrap();
     let unknown = AppId::new(Uuid::from_u128(3)).unwrap();
@@ -456,55 +451,10 @@ async fn test_catalog(db: DatabaseConnection) {
 
 #[tokio::test]
 async fn postgres_catalog_contract() {
-    let uri =
-        std::env::var("TEST_DATABASE_URL").expect("必须显式提供目录测试专库 TEST_DATABASE_URL");
-    let parsed = Url::parse(&uri).expect("测试专库连接格式无效");
-    let declared_name = parsed
-        .path()
-        .strip_prefix('/')
-        .filter(|name| TEST_DBS.contains(name))
-        .expect("TEST_DATABASE_URL 必须指向目录测试专库");
-    assert!(
-        matches!(parsed.scheme(), "postgres" | "postgresql")
-            && !parsed
-                .query_pairs()
-                .any(|(key, _)| matches!(key.as_ref(), "dbname" | "database" | "options")),
-        "TEST_DATABASE_URL 必须指向目录测试专库"
-    );
-    let mut options = ConnectOptions::new(uri);
-    options.sqlx_logging(false);
-    let admin = Database::connect(options.clone())
-        .await
-        .unwrap_or_else(|_| panic!("无法连接目录测试专库"));
-    let name: String = admin
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT current_database() AS name",
-        ))
-        .await
-        .expect("无法确认目录测试专库名")
-        .unwrap()
-        .try_get("", "name")
-        .unwrap();
-    assert_eq!(name, declared_name, "连接的数据库不是声明的目录测试专库");
-    let schema = format!("catalog_{}", Uuid::new_v4().simple());
-    admin
-        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
-        .await
-        .expect("无法创建隔离 schema");
-    options.set_schema_search_path(&schema);
-    let result = tokio::spawn(async move {
-        let db = Database::connect(options)
-            .await
-            .unwrap_or_else(|_| panic!("无法连接目录隔离 schema"));
-        test_catalog(db).await;
+    common::db::Scope::run_with::<CatalogMigrator, _>(async |scope| {
+        test_catalog(scope.db().clone()).await;
+        Ok(())
     })
-    .await;
-    admin
-        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
-        .await
-        .expect("无法清理隔离 schema");
-    if let Err(err) = result {
-        std::panic::resume_unwind(err.into_panic());
-    }
+    .await
+    .unwrap();
 }

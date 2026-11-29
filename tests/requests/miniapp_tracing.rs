@@ -12,7 +12,6 @@ use loco_rs::{
     boot::{self, StartMode},
     environment::Environment,
     logger::LogLevel,
-    testing::prelude::boot_test,
 };
 use miniapp_hub::{
     app::App,
@@ -238,11 +237,7 @@ fn assert_absent(bytes: &[u8], markers: &[&[u8]]) {
 #[tokio::test]
 #[serial]
 async fn exports_correlated_root_and_real_dependencies_and_survives_collector_shutdown() {
-    assert!(std::env::var("TEST_DATABASE_URL").is_ok_and(|url| !url.trim().is_empty()));
-    let boot = boot_test::<App>().await.unwrap();
-    crate::common::truncate_platform_fixtures(&boot.app_context.db).await;
-    drop(boot);
-
+    crate::common::db::Scope::run(async |scope| {
     let mut collector = Collector::start().await;
     let mut config = App::load_config(&Environment::Test).await.unwrap();
     config.logger.enable = true;
@@ -261,7 +256,7 @@ async fn exports_correlated_root_and_real_dependencies_and_survives_collector_sh
     let tracked_provider = provider.clone();
 
     async {
-        let ctx = boot::create_context::<App>(&Environment::Test, config)
+        let ctx = crate::common::db::context::<App>(config, scope.db().clone())
             .await
             .unwrap();
         ctx.shared_store.insert(tracked_provider);
@@ -433,6 +428,8 @@ async fn exports_correlated_root_and_real_dependencies_and_survives_collector_sh
     }
     .with_subscriber(dispatch)
     .await;
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
@@ -444,7 +441,11 @@ async fn correlates_health_logs_without_configuring_an_exporter() {
     let writer = logs.clone();
     let (dispatch, _provider) = build_subscriber(&config, move || writer.clone()).unwrap();
     async {
-        let router = boot_test::<App>().await.unwrap().router.unwrap();
+        let router = crate::common::boot(sea_orm::DatabaseConnection::default())
+            .await
+            .unwrap()
+            .router
+            .unwrap();
         let server = TestServer::builder()
             .mock_transport()
             .build(router)

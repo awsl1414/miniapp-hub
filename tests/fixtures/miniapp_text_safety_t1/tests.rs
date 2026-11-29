@@ -1,3 +1,10 @@
+#[allow(
+    clippy::duplicate_mod,
+    reason = "内联测试与集成测试共用护栏，不把测试数据库入口加入应用模块"
+)]
+#[path = "../../common/db.rs"]
+mod db_guard;
+
 use std::{
     io,
     net::SocketAddr,
@@ -15,12 +22,10 @@ use axum::{
 };
 use loco_rs::{
     app::{AppContext, Hooks},
-    boot,
     config::Config,
     environment::Environment,
 };
-use migration::{Migrator, MigratorTrait};
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, prelude::Uuid};
+use sea_orm::prelude::Uuid;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -213,10 +218,7 @@ fn settings(stable_apps: &[&str]) -> Value {
 }
 
 async fn context(config: Config, db: &DatabaseConnection, addr: SocketAddr) -> AppContext {
-    let mut ctx = boot::create_context::<App>(&Environment::Test, config)
-        .await
-        .unwrap();
-    ctx.db = db.clone();
+    let ctx = db_guard::context::<App>(config, db.clone()).await.unwrap();
     ctx.shared_store.insert(Dependencies {
         secrets: Arc::new(SyntheticWechat),
         exchange: Arc::new(SyntheticWechat),
@@ -229,41 +231,13 @@ async fn context(config: Config, db: &DatabaseConnection, addr: SocketAddr) -> A
 
 #[tokio::test]
 async fn miniapp_text_safety_t1_uses_real_a1_app_actor_and_lease_boundaries() {
-    let uri = std::env::var("TEST_DATABASE_URL").expect("必须显式提供 T1 测试数据库");
-    assert!(!uri.trim().is_empty());
-    let mut config = App::load_config(&Environment::Test).await.unwrap();
-    config.database.uri = uri.clone();
-    let mut options = ConnectOptions::new(uri);
-    options.sqlx_logging(false);
-    let admin = Database::connect(options.clone())
-        .await
-        .expect("无法连接 T1 测试数据库");
-    let schema = format!("wechat_t1_{}", Uuid::new_v4().simple());
-    admin
-        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
-        .await
-        .expect("无法创建 T1 测试 schema");
-    options.set_schema_search_path(schema.clone());
-
-    // 先回收本次专用 schema，再传播测试断言失败。
-    let result = tokio::spawn(async move {
-        let db = Database::connect(options)
-            .await
-            .expect("无法连接 T1 测试 schema");
-        Migrator::up(&db, None).await.unwrap();
-        verify_foundation(config, db).await;
+    db_guard::Scope::run(async |scope| {
+        let config = App::load_config(&Environment::Test).await.unwrap();
+        verify_foundation(config, scope.db().clone()).await;
+        Ok(())
     })
-    .await;
-    let cleanup = admin
-        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
-        .await;
-    if let Err(error) = result {
-        if error.is_panic() {
-            std::panic::resume_unwind(error.into_panic());
-        }
-        panic!("T1 测试执行被取消");
-    }
-    cleanup.expect("无法回收 T1 测试 schema");
+    .await
+    .unwrap();
 }
 
 async fn verify_foundation(mut config: Config, db: DatabaseConnection) {

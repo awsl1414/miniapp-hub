@@ -1,7 +1,6 @@
 use loco_rs::{
     app::Hooks,
     task::{Tasks, Vars},
-    testing::prelude::boot_test,
 };
 use miniapp_hub::{
     app::App,
@@ -17,9 +16,8 @@ use serial_test::serial;
 #[tokio::test]
 #[serial]
 async fn registered_cleanup_is_bounded_and_repeatable_without_removing_active_sessions() {
-    assert!(std::env::var("TEST_DATABASE_URL").is_ok_and(|url| !url.trim().is_empty()));
-    let ctx = boot_test::<App>().await.unwrap().app_context;
-    crate::common::truncate_platform_fixtures(&ctx.db).await;
+    crate::common::db::Scope::run(async |scope| {
+        let ctx = crate::common::boot(scope.db().clone()).await.unwrap().app_context;
     let app = AppId::new(Uuid::from_u128(1)).unwrap();
     ensure_bindings(
         &ctx.db,
@@ -67,4 +65,6 @@ async fn registered_cleanup_is_bounded_and_repeatable_without_removing_active_se
             Some(active.user_id)
         );
     }
+        Ok(())
+    }).await.unwrap();
 }

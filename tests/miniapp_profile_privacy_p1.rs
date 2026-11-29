@@ -1,3 +1,5 @@
+mod common;
+
 #[path = "fixtures/miniapp_profile_privacy_p1/app.rs"]
 mod fixture;
 
@@ -217,7 +219,8 @@ async fn scalar(db: &DatabaseConnection, query: &str) -> i64 {
 
 #[tokio::test]
 async fn scoped_copy_public_contract_and_fail_closed_review() {
-    let iso = Isolation::new().await.unwrap();
+    common::db::Scope::run(async |scope| {
+        let iso = Isolation::new(scope).unwrap();
     let reviewer = Reviewer::new();
     let srv = server(
         iso.start("v2", "本应用展示昵称", Some(reviewer.clone()))
@@ -377,12 +380,14 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
         profile(2, None)
     );
     assert_eq!(reviewer.calls.lock().unwrap().len(), 4);
-    iso.close().await.unwrap();
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
-    let iso = Isolation::new().await.unwrap();
+    common::db::Scope::run(async |scope| {
+        let iso = Isolation::new(scope).unwrap();
     let reviewer = Reviewer::new();
     let srv = server(
         iso.start("v1", "第一版", Some(reviewer.clone()))
@@ -515,12 +520,14 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
     });
     let (fresh, _) = login(&next, "a", "alpha").await;
     assert_eq!(get(&next, "a/me/profile", &fresh).await, profile(0, None));
-    iso.close().await.unwrap();
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
-    let iso = Isolation::new().await.unwrap();
+    common::db::Scope::run(async |scope| {
+        let iso = Isolation::new(scope).unwrap();
     let reviewer = Reviewer::new();
     let boot = iso.start("v1", "昵称声明", Some(reviewer)).await.unwrap();
     let ctx = boot.app_context.clone();
@@ -592,5 +599,6 @@ async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
         scalar(&iso.db, "SELECT count(*) FROM miniapp_privacy_erase_fences").await,
         0
     );
-    iso.close().await.unwrap();
+        Ok(())
+    }).await.unwrap();
 }

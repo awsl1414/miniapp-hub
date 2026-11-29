@@ -1,3 +1,8 @@
+#[path = "../tests/common/bruno.rs"]
+mod bruno;
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 #[path = "../tests/fixtures/miniapp_profile_privacy_p1/app.rs"]
 mod fixture;
 
@@ -10,7 +15,7 @@ use miniapp_hub::platform::{
     content_safety::text::{TextSafety, TextScene, TextVerdict},
 };
 use sea_orm::DatabaseConnection;
-use tokio::{net::TcpListener, time::Instant};
+use tokio::time::Instant;
 
 struct Reviewer;
 
@@ -38,29 +43,21 @@ impl TextSafety for Reviewer {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let port = std::env::var("BRUNO_PORT")
-        .unwrap_or_else(|_| "0".into())
-        .parse::<u16>()
-        .map_err(|_| Error::string("BRUNO_PORT 必须是有效端口"))?;
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    let isolation = fixture::Isolation::new().await?;
-    let result = serve(listener, &isolation).await;
-    isolation.close().await?;
-    result
+    let listener = bruno::Server::bind().await?;
+    common::db::Scope::run(async move |scope| {
+        let isolation = fixture::Isolation::new(scope)?;
+        serve(listener, &isolation).await
+    })
+    .await
 }
 
-async fn serve(listener: TcpListener, isolation: &fixture::Isolation) -> Result<()> {
+async fn serve(listener: bruno::Server, isolation: &fixture::Isolation) -> Result<()> {
     let app = isolation
         .start("p1-v2", "显示昵称", Some(Arc::new(Reviewer)))
         .await?;
     let router = app
         .router
         .ok_or_else(|| Error::string("未生成 P1 Bruno HTTP 路由"))?;
-    println!("Bruno fixture: http://{}", listener.local_addr()?);
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
-    Ok(())
+    println!("Bruno fixture: http://{}", listener.addr()?);
+    listener.serve(router).await
 }

@@ -1,7 +1,22 @@
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+pub mod db;
 
-pub async fn truncate_platform_fixtures(db: &DatabaseConnection) {
-    db.execute_unprepared(
+#[allow(dead_code)]
+pub async fn boot(db: sea_orm::DatabaseConnection) -> loco_rs::Result<loco_rs::boot::BootResult> {
+    use loco_rs::{
+        app::Hooks,
+        boot::{self, StartMode},
+        environment::Environment,
+    };
+    use miniapp_hub::app::App;
+    let config = App::load_config(&Environment::Test).await?;
+    let ctx = self::db::context::<App>(config, db).await?;
+    boot::run_app::<App>(&StartMode::ServerOnly, ctx).await
+}
+
+#[allow(dead_code)]
+pub async fn truncate_platform_fixtures(scope: &db::Scope) {
+    use sea_orm::ConnectionTrait;
+    scope.db().execute_unprepared(
         "TRUNCATE miniapp_private_files, miniapp_private_file_generations, precision_speed_community_text_replies, precision_speed_community_text_posts,
          precision_speed_community_text_profiles, precision_speed_community_text_receipts,
          precision_speed_community_moderation_actions, precision_speed_community_moderation_reports,

@@ -1,10 +1,16 @@
+#[allow(
+    clippy::duplicate_mod,
+    reason = "内联测试与集成测试共用护栏，不把测试数据库入口加入应用模块"
+)]
+#[path = "../../../../tests/common/db.rs"]
+mod db_guard;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
-use loco_rs::{app::Hooks, boot, config::Config, environment::Environment};
-use migration::{Migrator, MigratorTrait};
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, prelude::Uuid};
+use loco_rs::{app::Hooks, config::Config, environment::Environment};
+use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 
 use super::{A, B, BUDGET, SECRET_A, SECRET_B, Server, TOKEN_A, TOKEN_B, id};
@@ -69,41 +75,13 @@ fn header_token(token: &str) -> HeaderMap {
 
 #[tokio::test]
 async fn wechat_foundation_a1_assembles_shared_tokens_and_revalidates_same_app_actor() {
-    let uri = std::env::var("TEST_DATABASE_URL").expect("必须显式提供 A1 测试数据库");
-    assert!(!uri.trim().is_empty());
-    let mut config = App::load_config(&Environment::Test).await.unwrap();
-    config.database.uri = uri.clone();
-    let mut options = ConnectOptions::new(uri);
-    options.sqlx_logging(false);
-    let admin = Database::connect(options.clone())
-        .await
-        .expect("无法连接 A1 测试数据库");
-    let schema = format!("wechat_a1_{}", Uuid::new_v4().simple());
-    admin
-        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
-        .await
-        .expect("无法创建 A1 测试 schema");
-    options.set_schema_search_path(schema.clone());
-
-    // 在断言失败时也先回收本次创建的 schema，再恢复原测试失败。
-    let result = tokio::spawn(async move {
-        let db = Database::connect(options)
-            .await
-            .expect("无法连接 A1 测试 schema");
-        Migrator::up(&db, None).await.unwrap();
-        verify_foundation(config, db).await;
+    db_guard::Scope::run(async |scope| {
+        let config = App::load_config(&Environment::Test).await.unwrap();
+        verify_foundation(config, scope.db().clone()).await;
+        Ok(())
     })
-    .await;
-    let cleanup = admin
-        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
-        .await;
-    if let Err(error) = result {
-        if error.is_panic() {
-            std::panic::resume_unwind(error.into_panic());
-        }
-        panic!("A1 测试执行被取消");
-    }
-    cleanup.expect("无法回收 A1 测试 schema");
+    .await
+    .unwrap();
 }
 
 async fn verify_foundation(mut config: Config, db: DatabaseConnection) {
@@ -111,10 +89,9 @@ async fn verify_foundation(mut config: Config, db: DatabaseConnection) {
 
     for apps in [&["a1-off"][..], &["a1-unknown"], &["a1-a", "a1-a"]] {
         config.settings = Some(settings(apps));
-        let mut ctx = boot::create_context::<App>(&Environment::Test, config.clone())
+        let ctx = db_guard::context::<App>(config.clone(), db.clone())
             .await
             .unwrap();
-        ctx.db = db.clone();
         assert!(App::before_run(&ctx).await.is_err());
         assert!(ctx.shared_store.get::<Arc<AppAccessTokens>>().is_none());
     }
@@ -125,10 +102,9 @@ async fn verify_foundation(mut config: Config, db: DatabaseConnection) {
             candidate.as_object_mut().unwrap().remove("wechat");
         }
         config.settings = Some(candidate);
-        let mut ctx = boot::create_context::<App>(&Environment::Test, config.clone())
+        let ctx = db_guard::context::<App>(config.clone(), db.clone())
             .await
             .unwrap();
-        ctx.db = db.clone();
         ctx.shared_store.insert(Dependencies {
             secrets: Arc::new(SyntheticWechat),
             exchange: Arc::new(SyntheticWechat),

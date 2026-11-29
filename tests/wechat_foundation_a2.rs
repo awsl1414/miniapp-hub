@@ -1,3 +1,5 @@
+mod common;
+
 #[path = "fixtures/wechat_foundation_a2/app.rs"]
 mod fixture;
 #[path = "fixtures/wechat_foundation_a2/vectors.rs"]
@@ -176,159 +178,168 @@ async fn counts(db: &impl ConnectionTrait) -> (i64, i64, i64) {
 
 #[tokio::test]
 async fn official_handshake_no_writes_and_disabled_routes_stay_registered() {
-    let fixture = Isolation::open().await.unwrap();
-    let default = fixture.router(None, None).await.unwrap();
-    let active = fixture
-        .router(Some(fixture::settings()), Some(fixture.handlers().unwrap()))
-        .await
-        .unwrap();
-    for (router, app, expected) in [
-        (&default, MAIN, 404),
-        (&active, DISABLED, 404),
-        (&active, "unregistered", 404),
-        (&active, OTHER, 403),
-        (&active, MAIN, 200),
-    ] {
-        let resp = issue(
-            router.clone(),
-            Request::get(uri(app, OFFICIAL_GET))
-                .body(Body::empty())
-                .unwrap(),
+    common::db::Scope::run(async |scope| {
+        let fixture = Isolation::open(scope).await.unwrap();
+        let default = fixture.router(None, None).await.unwrap();
+        let active = fixture
+            .router(Some(fixture::settings()), Some(fixture.handlers().unwrap()))
+            .await
+            .unwrap();
+        for (router, app, expected) in [
+            (&default, MAIN, 404),
+            (&active, DISABLED, 404),
+            (&active, "unregistered", 404),
+            (&active, OTHER, 403),
+            (&active, MAIN, 200),
+        ] {
+            let resp = issue(
+                router.clone(),
+                Request::get(uri(app, OFFICIAL_GET))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_wire(
+                resp,
+                expected,
+                if expected == 200 {
+                    b"4375120948345356249"
+                } else {
+                    b""
+                },
+            )
+            .await;
+        }
+        assert_wire(
+            send(&default, MAIN, OFFICIAL_POST, official_body()).await,
+            404,
+            b"",
         )
         .await;
         assert_wire(
-            resp,
-            expected,
-            if expected == 200 {
-                b"4375120948345356249"
-            } else {
-                b""
-            },
+            send(&active, DISABLED, OFFICIAL_POST, official_body()).await,
+            404,
+            b"",
         )
         .await;
-    }
-    assert_wire(
-        send(&default, MAIN, OFFICIAL_POST, official_body()).await,
-        404,
-        b"",
-    )
-    .await;
-    assert_wire(
-        send(&active, DISABLED, OFFICIAL_POST, official_body()).await,
-        404,
-        b"",
-    )
-    .await;
-    assert_eq!(counts(&fixture.db).await, (0, 0, 0));
-    for invalid_method in [Method::HEAD, Method::PUT] {
-        let resp = issue(
-            active.clone(),
-            Request::builder()
-                .method(invalid_method)
-                .uri(uri(MAIN, OFFICIAL_GET))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
-    }
-    fixture.close().await.unwrap();
+        assert_eq!(counts(&fixture.db).await, (0, 0, 0));
+        for invalid_method in [Method::HEAD, Method::PUT] {
+            let resp = issue(
+                active.clone(),
+                Request::builder()
+                    .method(invalid_method)
+                    .uri(uri(MAIN, OFFICIAL_GET))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn rejects_bad_wire_before_dispatch_and_does_not_ack_unknown_customer_service() {
-    let fixture = Isolation::open().await.unwrap();
-    let router = fixture
-        .router(Some(fixture::settings()), Some(fixture.handlers().unwrap()))
-        .await
-        .unwrap();
-    let bad_signature = OFFICIAL_POST.replace("046e", "146e");
-    assert_wire(
-        send(&router, MAIN, &bad_signature, official_body()).await,
-        403,
-        b"",
-    )
-    .await;
-    assert_wire(
-        send(&router, OTHER, OFFICIAL_POST, official_body()).await,
-        403,
-        b"",
-    )
-    .await;
-    let (cross, payload) = encrypt(
-        &event("debug_demo", "cross"),
-        "wxA2FixtureOther",
-        [0; 32],
-        "AAAAA",
-    );
-    assert_wire(send(&router, MAIN, &cross, payload).await, 403, b"").await;
-    assert_wire(
-        send(
-            &router,
-            MAIN,
-            &format!("{OFFICIAL_POST}&nonce=1"),
-            official_body(),
+    common::db::Scope::run(async |scope| {
+        let fixture = Isolation::open(scope).await.unwrap();
+        let router = fixture
+            .router(Some(fixture::settings()), Some(fixture.handlers().unwrap()))
+            .await
+            .unwrap();
+        let bad_signature = OFFICIAL_POST.replace("046e", "146e");
+        assert_wire(
+            send(&router, MAIN, &bad_signature, official_body()).await,
+            403,
+            b"",
         )
-        .await,
-        400,
-        b"",
-    )
-    .await;
-    for (body, kind, encoding) in [
-        (official_body(), "application/json", "gzip"),
-        (official_body(), "application/xml", "identity"),
-        (b"<xml/>".to_vec(), "application/json", "identity"),
-        (event("debug_demo", "plain"), "application/json", "identity"),
-    ] {
+        .await;
+        assert_wire(
+            send(&router, OTHER, OFFICIAL_POST, official_body()).await,
+            403,
+            b"",
+        )
+        .await;
+        let (cross, payload) = encrypt(
+            &event("debug_demo", "cross"),
+            "wxA2FixtureOther",
+            [0; 32],
+            "AAAAA",
+        );
+        assert_wire(send(&router, MAIN, &cross, payload).await, 403, b"").await;
+        assert_wire(
+            send(
+                &router,
+                MAIN,
+                &format!("{OFFICIAL_POST}&nonce=1"),
+                official_body(),
+            )
+            .await,
+            400,
+            b"",
+        )
+        .await;
+        for (body, kind, encoding) in [
+            (official_body(), "application/json", "gzip"),
+            (official_body(), "application/xml", "identity"),
+            (b"<xml/>".to_vec(), "application/json", "identity"),
+            (event("debug_demo", "plain"), "application/json", "identity"),
+        ] {
+            let resp = issue(
+                router.clone(),
+                Request::post(uri(MAIN, OFFICIAL_POST))
+                    .header(header::CONTENT_TYPE, kind)
+                    .header(header::CONTENT_ENCODING, encoding)
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await;
+            assert_wire(resp, 400, b"").await;
+        }
         let resp = issue(
             router.clone(),
             Request::post(uri(MAIN, OFFICIAL_POST))
-                .header(header::CONTENT_TYPE, kind)
-                .header(header::CONTENT_ENCODING, encoding)
-                .body(Body::from(body))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_LENGTH, MAX_BODY_BYTES + 1)
+                .body(Body::empty())
                 .unwrap(),
         )
         .await;
-        assert_wire(resp, 400, b"").await;
-    }
-    let resp = issue(
-        router.clone(),
-        Request::post(uri(MAIN, OFFICIAL_POST))
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::CONTENT_LENGTH, MAX_BODY_BYTES + 1)
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_wire(resp, 413, b"").await;
-    chunked_request(router.clone(), true).await;
-    let resp = issue(
-        router.clone(),
-        Request::get(uri(MAIN, &"q".repeat(4097)))
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_wire(resp, 413, b"").await;
-    let customer =
-        br#"{"ToUserName":"gh_fixture","MsgType":"text","Content":"unknown customer flow"}"#;
-    let (query, payload) = encrypt(customer, OFFICIAL_APP, [0; 32], "AAAAA");
-    assert_wire(send(&router, MAIN, &query, payload).await, 503, b"").await;
-    let (query, payload) = encrypt(
-        &event("synthetic_ignore", "not consumed"),
-        OFFICIAL_APP,
-        [0; 32],
-        "AAAAA",
-    );
-    assert_wire(send(&router, MAIN, &query, payload).await, 200, b"success").await;
-    chunked_request(router.clone(), false).await;
-    assert_eq!(counts(&fixture.db).await, (0, 0, 0));
-    fixture.close().await.unwrap();
+        assert_wire(resp, 413, b"").await;
+        chunked_request(router.clone(), true).await;
+        let resp = issue(
+            router.clone(),
+            Request::get(uri(MAIN, &"q".repeat(4097)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_wire(resp, 413, b"").await;
+        let customer =
+            br#"{"ToUserName":"gh_fixture","MsgType":"text","Content":"unknown customer flow"}"#;
+        let (query, payload) = encrypt(customer, OFFICIAL_APP, [0; 32], "AAAAA");
+        assert_wire(send(&router, MAIN, &query, payload).await, 503, b"").await;
+        let (query, payload) = encrypt(
+            &event("synthetic_ignore", "not consumed"),
+            OFFICIAL_APP,
+            [0; 32],
+            "AAAAA",
+        );
+        assert_wire(send(&router, MAIN, &query, payload).await, 200, b"success").await;
+        chunked_request(router.clone(), false).await;
+        assert_eq!(counts(&fixture.db).await, (0, 0, 0));
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn concurrent_retry_waits_for_commit_and_preserves_app_scoped_conflicts() {
-    let fixture = Isolation::open().await.unwrap();
+    common::db::Scope::run(async |scope| {
+        let fixture = Isolation::open(scope).await.unwrap();
     let router = fixture
         .router(Some(fixture::settings()), Some(fixture.handlers().unwrap()))
         .await
@@ -404,12 +415,14 @@ async fn concurrent_retry_waits_for_commit_and_preserves_app_scoped_conflicts() 
         row.try_get::<String>("", "digest").unwrap(),
         "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
     );
-    fixture.close().await.unwrap();
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn commit_failure_does_not_ack_and_retry_can_commit() {
-    let fixture = Isolation::open().await.unwrap();
+    common::db::Scope::run(async |scope| {
+        let fixture = Isolation::open(scope).await.unwrap();
     let router = fixture
         .router(Some(fixture::settings()), Some(fixture.handlers().unwrap()))
         .await
@@ -434,7 +447,8 @@ async fn commit_failure_does_not_ack_and_retry_can_commit() {
     )
     .await;
     assert_eq!(counts(&fixture.db).await, (1, 1, 0));
-    fixture.close().await.unwrap();
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
@@ -461,76 +475,84 @@ async fn access_logs_only_public_route_and_never_callback_material() {
             .finish(),
     )
     .unwrap();
-    let fixture = Isolation::open().await.unwrap();
-    let router = fixture
-        .router(Some(fixture::settings()), Some(fixture.handlers().unwrap()))
-        .await
-        .unwrap();
-    let (query, payload) = encrypt(
-        &event("debug_demo", "SensitiveA2Plaintext"),
-        OFFICIAL_APP,
-        [0; 32],
-        "AAAAA",
-    );
-    let query = format!("{query}&openid=SensitiveA2Query");
-    let envelope: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-    assert_wire(send(&router, MAIN, &query, payload).await, 200, b"success").await;
-    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert!(log.contains("http_request_completed"));
-    assert!(log.contains("/webhooks/wechat/apps/{app}"));
-    for secret in [
-        "SensitiveA2Query",
-        "SensitiveA2Plaintext",
-        "msg_signature=",
-        envelope["Encrypt"].as_str().unwrap(),
-        vectors::OFFICIAL_KEY,
-    ] {
-        assert!(!log.contains(secret), "回调日志含敏感内容");
-    }
-    fixture.close().await.unwrap();
+    common::db::Scope::run(async |scope| {
+        let fixture = Isolation::open(scope).await.unwrap();
+        let router = fixture
+            .router(Some(fixture::settings()), Some(fixture.handlers().unwrap()))
+            .await
+            .unwrap();
+        let (query, payload) = encrypt(
+            &event("debug_demo", "SensitiveA2Plaintext"),
+            OFFICIAL_APP,
+            [0; 32],
+            "AAAAA",
+        );
+        let query = format!("{query}&openid=SensitiveA2Query");
+        let envelope: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_wire(send(&router, MAIN, &query, payload).await, 200, b"success").await;
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("http_request_completed"));
+        assert!(log.contains("/webhooks/wechat/apps/{app}"));
+        for secret in [
+            "SensitiveA2Query",
+            "SensitiveA2Plaintext",
+            "msg_signature=",
+            envelope["Encrypt"].as_str().unwrap(),
+            vectors::OFFICIAL_KEY,
+        ] {
+            assert!(!log.contains(secret), "回调日志含敏感内容");
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn enabled_bad_settings_fail_closed() {
-    let fixture = Isolation::open().await.unwrap();
-    let good = fixture::settings();
-    assert!(fixture.router(Some(good.clone()), None).await.is_err());
-    let cases = [
-        (1, "key", json!(MAIN)),
-        (1, "key", json!(DISABLED)),
-        (1, "key", json!("not-registered")),
-        (1, "token_env", json!("A2_TOKEN_MAIN")),
-        (1, "encoding_aes_key_env", json!("A2_KEY_MAIN")),
-        (1, "encoding_aes_key_env", json!("A2_KEY_MISSING")),
-        (1, "wechat_app_id", json!("duplicate-config-source")),
-    ];
-    for (index, field, value) in cases {
-        let mut invalid = good.clone();
-        invalid["apps"][index][field] = value;
+    common::db::Scope::run(async |scope| {
+        let fixture = Isolation::open(scope).await.unwrap();
+        let good = fixture::settings();
+        assert!(fixture.router(Some(good.clone()), None).await.is_err());
+        let cases = [
+            (1, "key", json!(MAIN)),
+            (1, "key", json!(DISABLED)),
+            (1, "key", json!("not-registered")),
+            (1, "token_env", json!("A2_TOKEN_MAIN")),
+            (1, "encoding_aes_key_env", json!("A2_KEY_MAIN")),
+            (1, "encoding_aes_key_env", json!("A2_KEY_MISSING")),
+            (1, "wechat_app_id", json!("duplicate-config-source")),
+        ];
+        for (index, field, value) in cases {
+            let mut invalid = good.clone();
+            invalid["apps"][index][field] = value;
+            assert!(
+                fixture
+                    .router(Some(invalid), Some(fixture.handlers().unwrap()))
+                    .await
+                    .is_err(),
+                "{field}"
+            );
+        }
+        let mut ignore_only = CallbackHandlers::default();
+        ignore_only
+            .ignore(MAIN, "event", Some("debug_demo"))
+            .unwrap();
         assert!(
             fixture
-                .router(Some(invalid), Some(fixture.handlers().unwrap()))
+                .router(Some(good.clone()), Some(ignore_only))
                 .await
-                .is_err(),
-            "{field}"
+                .is_err()
         );
-    }
-    let mut ignore_only = CallbackHandlers::default();
-    ignore_only
-        .ignore(MAIN, "event", Some("debug_demo"))
-        .unwrap();
-    assert!(
-        fixture
-            .router(Some(good.clone()), Some(ignore_only))
-            .await
-            .is_err()
-    );
-    let mut conflicting = fixture.handlers().unwrap();
-    assert!(
-        conflicting
-            .ignore(MAIN, "event", Some("debug_demo"))
-            .is_err()
-    );
-    assert!(fixture.router(Some(good), Some(conflicting)).await.is_err());
-    fixture.close().await.unwrap();
+        let mut conflicting = fixture.handlers().unwrap();
+        assert!(
+            conflicting
+                .ignore(MAIN, "event", Some("debug_demo"))
+                .is_err()
+        );
+        assert!(fixture.router(Some(good), Some(conflicting)).await.is_err());
+        Ok(())
+    })
+    .await
+    .unwrap();
 }

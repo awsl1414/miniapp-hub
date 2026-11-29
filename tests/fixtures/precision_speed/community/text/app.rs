@@ -1,6 +1,5 @@
 use std::{
     collections::HashSet,
-    net::Ipv4Addr,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -15,7 +14,6 @@ use loco_rs::{
     boot::{self, StartMode},
     environment::Environment,
 };
-use migration::{Migrator, MigratorTrait};
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -25,15 +23,10 @@ use miniapp_hub::{
     miniapps::precision_speed::community::{Community, moderation::text::TextReviewer},
     platform::{applications::AppId, auth::Dependencies},
 };
-use reqwest::Url;
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
-    prelude::Uuid,
-};
+use sea_orm::{DatabaseConnection, prelude::Uuid};
 use serde_json::json;
 
 pub const NOW: u64 = 1_800_000_000_000;
-const DATABASES: [&str; 2] = ["miniapp_hub_community_text_test", "miniapp_hub_test"];
 const APPS: [(&str, &str, bool); 4] = [
     ("precision-speed", "text-fixture-a", true),
     ("text-other", "text-fixture-b", true),
@@ -87,59 +80,13 @@ impl CodeSessionExchange for Wechat {
 }
 
 pub struct Isolation {
-    uri: String,
-    schema: String,
-    admin: DatabaseConnection,
     pub db: DatabaseConnection,
 }
 
 impl Isolation {
-    pub async fn open() -> Result<Self> {
-        let uri = std::env::var("TEST_DATABASE_URL").map_err(|_| database_required())?;
-        let parsed = Url::parse(&uri).map_err(|_| database_required())?;
-        let database_name = parsed
-            .path()
-            .strip_prefix('/')
-            .filter(|name| DATABASES.contains(name))
-            .ok_or_else(database_required)?;
-        if !matches!(parsed.scheme(), "postgres" | "postgresql")
-            || parsed
-                .host_str()
-                .and_then(|host| host.parse::<Ipv4Addr>().ok())
-                != Some(Ipv4Addr::LOCALHOST)
-            || parsed.query().is_some()
-        {
-            return Err(database_required());
-        }
-        let schema = format!("community_text_{}", Uuid::new_v4().simple());
-        let mut options = ConnectOptions::new(uri.clone());
-        options.sqlx_logging(false);
-        let admin = connect(options.clone()).await?;
-        let database = admin
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT current_database() AS name",
-            ))
-            .await
-            .map_err(|_| database_required())?
-            .and_then(|row| row.try_get::<String>("", "name").ok());
-        if database.as_deref() != Some(database_name) {
-            return Err(database_required());
-        }
-        admin
-            .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
-            .await
-            .map_err(|_| Error::string("无法创建社区专用 schema"))?;
-        let db = connect(options.set_schema_search_path(&schema).clone()).await?;
-        Migrator::up(&db, None)
-            .await
-            .map_err(|_| Error::string("社区专用 schema 迁移失败"))?;
-        Ok(Self {
-            uri,
-            schema,
-            admin,
-            db,
-        })
+    pub fn open(scope: &crate::common::db::Scope) -> Result<Self> {
+        let db = scope.db().clone();
+        Ok(Self { db })
     }
 
     pub async fn router(
@@ -152,7 +99,6 @@ impl Isolation {
         let mut config = App::load_config(&environment)
             .await
             .map_err(|_| Error::string("无法加载测试配置"))?;
-        config.database.uri = self.uri.clone();
         config.database.enable_logging = false;
         config.settings = Some(
             json!({"miniapp_sessions": {"apps": APPS.iter().enumerate().map(|(i, (key, appid, enabled))| json!({
@@ -160,10 +106,9 @@ impl Isolation {
             "secret_env": "TEXT_FIXTURE_SECRET", "enabled": enabled,
         })).collect::<Vec<_>>()}}),
         );
-        let mut ctx = boot::create_context::<App>(&environment, config)
+        let ctx = crate::common::db::context::<App>(config, self.db.clone())
             .await
             .map_err(|_| Error::string("无法初始化社区测试应用"))?;
-        ctx.db = self.db.clone();
         let clock: miniapp_hub::platform::auth::Clock =
             Arc::new(move || clock.load(Ordering::Acquire));
         let wechat = Arc::new(Wechat::default());
@@ -191,32 +136,4 @@ impl Isolation {
             .router
             .ok_or_else(|| Error::string("未生成社区 HTTP 路由"))
     }
-
-    pub async fn close(self) -> Result<()> {
-        self.db
-            .close()
-            .await
-            .map_err(|_| Error::string("无法关闭社区连接池"))?;
-        self.admin
-            .execute_unprepared(&format!("DROP SCHEMA {} CASCADE", self.schema))
-            .await
-            .map_err(|_| Error::string("无法清理社区专用 schema"))?;
-        self.admin
-            .close()
-            .await
-            .map_err(|_| Error::string("无法关闭社区管理连接池"))?;
-        Ok(())
-    }
-}
-
-fn database_required() -> Error {
-    Error::string(
-        "TEST_DATABASE_URL 必须显式指向 127.0.0.1 的 miniapp_hub_test 或 miniapp_hub_community_text_test 专库",
-    )
-}
-
-async fn connect(options: ConnectOptions) -> Result<DatabaseConnection> {
-    Database::connect(options)
-        .await
-        .map_err(|_| Error::string("无法连接社区专库"))
 }

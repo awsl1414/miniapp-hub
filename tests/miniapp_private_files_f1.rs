@@ -1,3 +1,5 @@
+mod common;
+
 #[path = "fixtures/miniapp_private_files_f1/wire.rs"]
 mod wire;
 
@@ -58,8 +60,8 @@ async fn send(
 
 #[tokio::test]
 async fn disabled_upload_has_no_write_or_reap_entry() {
-    let f = wire::Fixture::new().await.unwrap();
-    let result = async {
+    common::db::Scope::run(async |scope| {
+        let f = wire::Fixture::new(scope).unwrap();
         let boot = f.start(false, 5000).await.unwrap();
         assert!(PrivateFiles::get(&boot.app_context).is_none());
         let path = format!(
@@ -84,23 +86,21 @@ async fn disabled_upload_has_no_write_or_reap_entry() {
             .is_err()
         );
         assert_eq!(file_count(f.root.path()), 0);
-    };
-    let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(result)).await;
-    f.close().await.unwrap();
-    if let Err(panic) = result {
-        std::panic::resume_unwind(panic);
-    }
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn authorized_upload_seal_private_reads_and_revoke() {
-    let f = wire::Fixture::new().await.unwrap();
-    let result = std::panic::AssertUnwindSafe(exercise(&f));
-    let result = futures_util::FutureExt::catch_unwind(result).await;
-    f.close().await.unwrap();
-    if let Err(panic) = result {
-        std::panic::resume_unwind(panic);
-    }
+    common::db::Scope::run(async |scope| {
+        let f = wire::Fixture::new(scope).unwrap();
+        exercise(&f).await;
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 async fn verify_form_limits_and_cancellation(router: &Router, form: &UploadForm) {

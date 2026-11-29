@@ -1,3 +1,5 @@
+mod common;
+
 #[path = "fixtures/miniapp_customer_service_k1/inbox.rs"]
 mod fixture;
 #[path = "fixtures/miniapp_customer_service_k1/wire.rs"]
@@ -64,7 +66,8 @@ async fn count(db: &DatabaseConnection, sql: &str) -> i64 {
 
 #[tokio::test]
 async fn concurrent_duplicates_and_conflicts_do_not_change_first_row_or_cross_app() {
-    let s = Isolation::open().await;
+    crate::common::db::Scope::run(async |scope| {
+    let s = Isolation::open(scope).await;
     let db = &s.db;
     let original = envelope(1, u64::MAX, NOW, NOW, "合成首条正文");
     let (a, b, c) = tokio::join!(
@@ -139,61 +142,67 @@ async fn concurrent_duplicates_and_conflicts_do_not_change_first_row_or_cross_ap
         count(db, "SELECT count(*) AS n FROM miniapp_sessions").await,
         0
     );
-    s.close().await;
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn exact_expiry_batches_never_restore_old_signed_delivery() {
-    let s = Isolation::open().await;
-    let db = &s.db;
-    let prior = NOW - 49 * 3600;
-    let message = envelope(1, 7, prior, NOW, "仍可收件但不能回复");
-    assert_eq!(deliver(db, &message, NOW).await, Ok(ReceiveOutcome::Stored));
-    let seq = row_id(db, 1, 7).await;
-    assert!(
-        read_unexpired(db, app(1), seq, prior + WEEK - 1)
-            .await
-            .unwrap()
-            .unwrap()
-            .reply_window_deadline(NOW)
-            .is_none()
-    );
-    assert!(
-        read_unexpired(db, app(1), seq, prior + WEEK)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let second = envelope(1, 8, prior, NOW, "第二条");
-    assert_eq!(deliver(db, &second, NOW).await, Ok(ReceiveOutcome::Stored));
-    let other = envelope(2, 7, prior, NOW, "其他应用");
-    assert_eq!(deliver(db, &other, NOW).await, Ok(ReceiveOutcome::Stored));
-    assert_eq!(
-        clean_expired(db, app(1), prior + WEEK, 0).await,
-        Err(InboxError::InvalidBatch)
-    );
-    assert_eq!(clean_expired(db, app(1), prior + WEEK - 1, 1).await, Ok(0));
-    assert_eq!(clean_expired(db, app(1), prior + WEEK, 1).await, Ok(1));
-    assert_eq!(
-        deliver(db, &message, prior + WEEK).await,
-        Ok(ReceiveOutcome::Expired)
-    );
-    assert_eq!(clean_expired(db, app(1), prior + WEEK, 1).await, Ok(1));
-    assert_eq!(
-        count(
-            db,
-            "SELECT count(*) AS n FROM miniapp_customer_service_inboxes"
-        )
-        .await,
-        1
-    );
-    assert_eq!(clean_expired(db, app(2), prior + WEEK, 1).await, Ok(1));
-    s.close().await;
+    crate::common::db::Scope::run(async |scope| {
+        let s = Isolation::open(scope).await;
+        let db = &s.db;
+        let prior = NOW - 49 * 3600;
+        let message = envelope(1, 7, prior, NOW, "仍可收件但不能回复");
+        assert_eq!(deliver(db, &message, NOW).await, Ok(ReceiveOutcome::Stored));
+        let seq = row_id(db, 1, 7).await;
+        assert!(
+            read_unexpired(db, app(1), seq, prior + WEEK - 1)
+                .await
+                .unwrap()
+                .unwrap()
+                .reply_window_deadline(NOW)
+                .is_none()
+        );
+        assert!(
+            read_unexpired(db, app(1), seq, prior + WEEK)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let second = envelope(1, 8, prior, NOW, "第二条");
+        assert_eq!(deliver(db, &second, NOW).await, Ok(ReceiveOutcome::Stored));
+        let other = envelope(2, 7, prior, NOW, "其他应用");
+        assert_eq!(deliver(db, &other, NOW).await, Ok(ReceiveOutcome::Stored));
+        assert_eq!(
+            clean_expired(db, app(1), prior + WEEK, 0).await,
+            Err(InboxError::InvalidBatch)
+        );
+        assert_eq!(clean_expired(db, app(1), prior + WEEK - 1, 1).await, Ok(0));
+        assert_eq!(clean_expired(db, app(1), prior + WEEK, 1).await, Ok(1));
+        assert_eq!(
+            deliver(db, &message, prior + WEEK).await,
+            Ok(ReceiveOutcome::Expired)
+        );
+        assert_eq!(clean_expired(db, app(1), prior + WEEK, 1).await, Ok(1));
+        assert_eq!(
+            count(
+                db,
+                "SELECT count(*) AS n FROM miniapp_customer_service_inboxes"
+            )
+            .await,
+            1
+        );
+        assert_eq!(clean_expired(db, app(2), prior + WEEK, 1).await, Ok(1));
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn future_envelope_is_not_readable_or_promoted_by_replay() {
-    let s = Isolation::open().await;
+    crate::common::db::Scope::run(async |scope| {
+    let s = Isolation::open(scope).await;
     let db = &s.db;
     let future = envelope(1, 9, NOW + 2 * WEEK, NOW, "拒绝存储此正文");
     assert_eq!(
@@ -238,12 +247,14 @@ async fn future_envelope_is_not_readable_or_promoted_by_replay() {
         .await,
         0
     );
-    s.close().await;
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
 async fn commit_failure_and_missing_app_return_storage_error_without_success() {
-    let s = Isolation::open().await;
+    crate::common::db::Scope::run(async |scope| {
+    let s = Isolation::open(scope).await;
     let db = &s.db;
     let message = envelope(1, 81, NOW, NOW, "只允许确认已提交数据");
     db.execute_unprepared("CREATE TABLE synthetic_commit_targets (id text PRIMARY KEY);
@@ -276,5 +287,6 @@ async fn commit_failure_and_missing_app_return_storage_error_without_success() {
         deliver(db, &envelope(3, 81, NOW, NOW, "未登记应用"), NOW).await,
         Err(InboxError::Storage)
     );
-    s.close().await;
+        Ok(())
+    }).await.unwrap();
 }

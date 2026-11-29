@@ -1,4 +1,4 @@
-use std::{net::Ipv4Addr, sync::Arc};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use aws_lc_rs::digest;
@@ -8,7 +8,6 @@ use loco_rs::{
     boot::{self, StartMode},
     environment::Environment,
 };
-use migration::{Migrator, MigratorTrait};
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -18,16 +17,13 @@ use miniapp_hub::{
     },
     platform::{applications::AppId, auth::Dependencies},
 };
-use reqwest::Url;
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
-    TransactionTrait, prelude::Uuid,
+    ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, prelude::Uuid,
 };
 use serde_json::{Value, json};
 
 use super::vectors::{OFFICIAL_APP, OFFICIAL_KEY};
 
-const A2_DATABASE: &str = "miniapp_hub_wechat_a2_implementation_test";
 pub const MAIN: &str = "a2-fixture-main";
 pub const OTHER: &str = "a2-fixture-other";
 pub const DISABLED: &str = "a2-fixture-disabled";
@@ -60,75 +56,16 @@ impl CodeSessionExchange for Wechat {
 }
 
 pub struct Isolation {
-    uri: String,
-    schema: String,
-    admin: DatabaseConnection,
     pub db: DatabaseConnection,
 }
 
 impl Isolation {
-    pub async fn open() -> Result<Self> {
-        let uri = std::env::var("TEST_DATABASE_URL").map_err(|_| database_required())?;
-        let parsed = Url::parse(&uri).map_err(|_| database_required())?;
-        let database = parsed
-            .path()
-            .strip_prefix('/')
-            .ok_or_else(database_required)?;
-        if !matches!(parsed.scheme(), "postgres" | "postgresql")
-            || parsed
-                .query_pairs()
-                .any(|(key, _)| matches!(key.as_ref(), "dbname" | "database" | "host" | "port"))
-            || !(database == A2_DATABASE
-                || database == "miniapp_hub_test"
-                    && parsed
-                        .host_str()
-                        .and_then(|host| host.parse::<Ipv4Addr>().ok())
-                        == Some(Ipv4Addr::LOCALHOST)
-                    && parsed.query().is_none())
-        {
-            return Err(database_required());
-        }
-        let schema = format!("wechat_a2_{}", Uuid::new_v4().simple());
-        let mut options = ConnectOptions::new(uri.clone());
-        options.sqlx_logging(false).max_connections(8);
-        let admin = connect(options.clone()).await?;
-        let actual = admin
-            .query_one_raw(statement("SELECT current_database() AS name", []))
+    pub async fn open(scope: &crate::common::db::Scope) -> Result<Self> {
+        let db = scope.db().clone();
+        db.execute_unprepared(include_str!("consumer.sql"))
             .await
-            .map_err(|_| database_required())?
-            .and_then(|row| row.try_get::<String>("", "name").ok());
-        if actual.as_deref() != Some(database) {
-            return Err(database_required());
-        }
-        admin
-            .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
-            .await
-            .map_err(|_| Error::string("无法创建回调测试 schema"))?;
-        let isolated = async {
-            let db = connect(options.set_schema_search_path(&schema).clone()).await?;
-            Migrator::up(&db, None)
-                .await
-                .map_err(|_| Error::string("回调测试 schema 迁移失败"))?;
-            db.execute_unprepared(include_str!("consumer.sql"))
-                .await
-                .map_err(|_| Error::string("无法创建合成消费者表"))?;
-            Ok(db)
-        }
-        .await;
-        match isolated {
-            Ok(db) => Ok(Self {
-                uri,
-                schema,
-                admin,
-                db,
-            }),
-            Err(error) => {
-                let _ = admin
-                    .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
-                    .await;
-                Err(error)
-            }
-        }
+            .map_err(|_| Error::string("无法创建合成消费者表"))?;
+        Ok(Self { db })
     }
 
     pub async fn router(
@@ -140,7 +77,6 @@ impl Isolation {
         let mut config = App::load_config(&env)
             .await
             .map_err(|_| Error::string("无法加载回调测试配置"))?;
-        config.database.uri = self.uri.clone();
         config.database.enable_logging = false;
         let mut settings = json!({"miniapp_sessions": {"apps": [
             app_setting(1, MAIN, OFFICIAL_APP, true),
@@ -151,10 +87,9 @@ impl Isolation {
             settings["wechat_callbacks"] = callbacks;
         }
         config.settings = Some(settings);
-        let mut ctx = boot::create_context::<App>(&env, config)
+        let ctx = crate::common::db::context::<App>(config, self.db.clone())
             .await
             .map_err(|_| Error::string("无法初始化回调测试上下文"))?;
-        ctx.db = self.db.clone();
         ctx.shared_store.insert(Dependencies {
             secrets: Arc::new(Wechat),
             exchange: Arc::new(Wechat),
@@ -178,22 +113,6 @@ impl Isolation {
         }
         Ok(handlers)
     }
-
-    pub async fn close(self) -> Result<()> {
-        self.db
-            .close()
-            .await
-            .map_err(|_| Error::string("无法关闭回调测试连接池"))?;
-        self.admin
-            .execute_unprepared(&format!("DROP SCHEMA {} CASCADE", self.schema))
-            .await
-            .map_err(|_| Error::string("无法清理回调测试 schema"))?;
-        self.admin
-            .close()
-            .await
-            .map_err(|_| Error::string("无法关闭回调测试管理连接池"))?;
-        Ok(())
-    }
 }
 
 #[allow(dead_code)]
@@ -210,16 +129,6 @@ pub fn settings() -> Value {
 
 fn app_setting(id: u128, key: &str, app_id: &str, enabled: bool) -> Value {
     json!({"key":key, "id":Uuid::from_u128(id).to_string(), "enabled":enabled, "secret_env":"A2_SESSION_SECRET", "wechat_app_id":app_id})
-}
-
-fn database_required() -> Error {
-    Error::string("TEST_DATABASE_URL 必须显式指向 A2 专库或独占回环工作区测试库")
-}
-
-async fn connect(options: ConnectOptions) -> Result<DatabaseConnection> {
-    Database::connect(options)
-        .await
-        .map_err(|_| Error::string("无法连接回调测试专库"))
 }
 
 #[derive(serde::Deserialize)]

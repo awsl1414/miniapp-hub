@@ -1,7 +1,4 @@
-use std::{
-    fmt::Write as _,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
-};
+use std::fmt::Write as _;
 
 use aws_lc_rs::{
     cipher::{AES_256, EncryptingKey, EncryptionContext, UnboundCipherKey},
@@ -12,7 +9,6 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
 };
-use migration::{Migrator, MigratorTrait};
 use miniapp_hub::{
     integrations::wechat::{
         callback::{CallbackVerifier, VerifiedCallback},
@@ -20,14 +16,12 @@ use miniapp_hub::{
     },
     platform::applications::{AppId, Binding, ensure_bindings},
 };
-use reqwest::Url;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, prelude::Uuid};
+use sea_orm::{DatabaseConnection, prelude::Uuid};
 use serde_json::json;
 
 pub const NOW: u64 = 1_750_000_000;
 pub const WEEK: u64 = 7 * 86400;
 pub const SENDER: &str = "synthetic-k1-sender";
-const DATABASE: &str = "miniapp_hub_customer_k1_clean_implementation_test";
 
 pub fn app(id: u8) -> AppId {
     AppId::new(Uuid::from_u128(id.into())).unwrap()
@@ -101,79 +95,13 @@ pub fn text(event: VerifiedCallback<AppId>) -> CustomerText {
     text
 }
 
-pub fn allowed_database(url: &Url) -> Option<&str> {
-    if !matches!(url.scheme(), "postgres" | "postgresql") {
-        return None;
-    }
-    let name = url.path().strip_prefix('/')?;
-    let is_loopback = url
-        .host_str()
-        .and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok())
-        .is_some_and(|ip| {
-            ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
-        });
-    match name {
-        DATABASE
-            if !url.query_pairs().any(|(key, _)| {
-                matches!(key.as_ref(), "dbname" | "database" | "host" | "port")
-            }) =>
-        {
-            Some(name)
-        }
-        "miniapp_hub_test" if is_loopback && url.query().is_none() => Some(name),
-        _ => None,
-    }
-}
-
 pub struct Isolation {
-    uri: String,
-    admin: DatabaseConnection,
-    schema: String,
     pub db: DatabaseConnection,
 }
 
 impl Isolation {
-    pub async fn open() -> Self {
-        let uri = std::env::var("TEST_DATABASE_URL").expect("必须提供 K1 专库");
-        let url = Url::parse(&uri).expect("K1 专库连接格式无效");
-        let expected =
-            allowed_database(&url).expect("测试库必须是 K1 专库或指定无查询参数的回环库");
-        let mut options = ConnectOptions::new(uri.clone());
-        options.sqlx_logging(false).max_connections(8);
-        let admin = Database::connect(options.clone())
-            .await
-            .unwrap_or_else(|_| panic!("K1 专库连接失败"));
-        let actual: String = admin
-            .query_one_raw(sea_orm::Statement::from_string(
-                sea_orm::DbBackend::Postgres,
-                "SELECT current_database() AS name",
-            ))
-            .await
-            .unwrap()
-            .unwrap()
-            .try_get("", "name")
-            .unwrap();
-        assert_eq!(actual, expected);
-        let schema = format!("customer_k1_{}", Uuid::new_v4().simple());
-        admin
-            .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
-            .await
-            .unwrap();
-        let db = Database::connect(options.set_schema_search_path(schema.clone()).clone())
-            .await
-            .unwrap_or_else(|_| panic!("K1 隔离 schema 连接失败"));
-        let current: String = db
-            .query_one_raw(sea_orm::Statement::from_string(
-                sea_orm::DbBackend::Postgres,
-                "SELECT current_schema() AS name",
-            ))
-            .await
-            .unwrap()
-            .unwrap()
-            .try_get("", "name")
-            .unwrap();
-        assert_eq!(current, schema);
-        Migrator::up(&db, None).await.unwrap();
+    pub async fn open(scope: &crate::common::db::Scope) -> Self {
+        let db = scope.db().clone();
         ensure_bindings(
             &db,
             &[1, 2].map(|id| {
@@ -187,24 +115,6 @@ impl Isolation {
         )
         .await
         .unwrap();
-        Self {
-            uri,
-            admin,
-            schema,
-            db,
-        }
-    }
-
-    pub fn uri(&self) -> &str {
-        &self.uri
-    }
-
-    pub async fn close(self) {
-        self.db.close().await.unwrap();
-        self.admin
-            .execute_unprepared(&format!("DROP SCHEMA {} CASCADE", self.schema))
-            .await
-            .unwrap();
-        self.admin.close().await.unwrap();
+        Self { db }
     }
 }
