@@ -1,0 +1,167 @@
+use sea_orm::{
+    ActiveValue::Set, ConnectionTrait, DatabaseTransaction, DbBackend, Statement, prelude::*,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::models::precision_speed_community_text_receipts as records;
+
+use super::policy::{Author, Error, Field, Issue, MAX_SAFE_INTEGER, Result, decimal};
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const ACTION_WINDOW_MS: i64 = 7 * DAY_MS;
+const FUTURE_SKEW_MS: i64 = 5 * 60 * 1000;
+
+pub(crate) struct Action {
+    key: String,
+    started_at_ms: i64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Operation {
+    Submit,
+    Reply,
+    RemovePost,
+    RemoveReply,
+}
+
+impl Operation {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Submit => "submit",
+            Self::Reply => "reply",
+            Self::RemovePost => "removePost",
+            Self::RemoveReply => "removeReply",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Recorded {
+    Target(Uuid),
+    ReplyRejected,
+    ReplyUnavailable,
+}
+
+pub(crate) struct Receipt<'a> {
+    author: Author,
+    action: &'a Action,
+    operation: Operation,
+    digest: [u8; 32],
+}
+
+impl Action {
+    pub(crate) fn new(key: &str, started: &str) -> Result<Self> {
+        if !(1..=128).contains(&key.len()) || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(Issue::invalid(Field::IdempotencyKey));
+        }
+        let started_at_ms = decimal(started, 0, MAX_SAFE_INTEGER, Field::MutationStartedAtMs)?;
+        Ok(Self {
+            key: key.to_owned(),
+            started_at_ms,
+        })
+    }
+
+    pub(crate) fn receipt(
+        &self,
+        author: Author,
+        operation: Operation,
+        now: i64,
+        payload: &impl Serialize,
+    ) -> Result<Receipt<'_>> {
+        if self.started_at_ms <= now - ACTION_WINDOW_MS || self.started_at_ms > now + FUTURE_SKEW_MS
+        {
+            return Err(Error::Expired);
+        }
+        let bytes =
+            serde_json::to_vec(&(self.started_at_ms, payload)).map_err(|_| Error::Storage)?;
+        Ok(Receipt {
+            author,
+            action: self,
+            operation,
+            digest: Sha256::digest(bytes).into(),
+        })
+    }
+}
+
+impl Receipt<'_> {
+    pub(crate) async fn lock(&self, tx: &DatabaseTransaction) -> Result<Option<Recorded>> {
+        lock_key(
+            tx,
+            self.author,
+            self.operation.as_str(),
+            self.action.key.as_bytes(),
+        )
+        .await?;
+        let row = records::Entity::find()
+            .filter(records::Column::AppId.eq(self.author.app.as_uuid()))
+            .filter(records::Column::UserId.eq(self.author.user))
+            .filter(records::Column::Operation.eq(self.operation.as_str()))
+            .filter(records::Column::ActionKey.eq(&self.action.key))
+            .one(tx)
+            .await?;
+        match row {
+            Some(row) if row.payload_digest != self.digest => Err(Error::Conflict),
+            Some(row) => serde_json::from_value(row.result)
+                .map(Some)
+                .map_err(|_| Error::Storage),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) async fn remember(
+        &self,
+        tx: &DatabaseTransaction,
+        now: i64,
+        result: Recorded,
+    ) -> Result<()> {
+        use sea_orm::sea_query::OnConflict;
+        records::Entity::insert(records::ActiveModel {
+            app_id: Set(self.author.app.as_uuid()),
+            user_id: Set(self.author.user),
+            operation: Set(self.operation.as_str().to_owned()),
+            action_key: Set(self.action.key.clone()),
+            payload_digest: Set(self.digest.to_vec()),
+            result: Set(serde_json::to_value(result).map_err(|_| Error::Storage)?),
+            purge_at_ms: Set(now + 30 * DAY_MS),
+            ..Default::default()
+        })
+        .on_conflict(
+            OnConflict::columns([
+                records::Column::AppId,
+                records::Column::UserId,
+                records::Column::Operation,
+                records::Column::ActionKey,
+            ])
+            .update_columns([records::Column::Result, records::Column::PurgeAtMs])
+            .to_owned(),
+        )
+        .exec(tx)
+        .await?;
+        Ok(())
+    }
+}
+
+pub(crate) async fn lock_key(
+    tx: &DatabaseTransaction,
+    author: Author,
+    domain: &str,
+    key: &[u8],
+) -> Result<()> {
+    let mut hash = Sha256::new();
+    hash.update(b"precision-speed.community\0");
+    hash.update(author.app.as_uuid().as_bytes());
+    hash.update(author.user.as_bytes());
+    hash.update(domain.as_bytes());
+    hash.update([0]);
+    hash.update(key);
+    let [a, b, c, d, e, f, g, h, ..] = <[u8; 32]>::from(hash.finalize());
+    let lock = i64::from_be_bytes([a, b, c, d, e, f, g, h]);
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_advisory_xact_lock($1)",
+        [lock.into()],
+    ))
+    .await?;
+    Ok(())
+}

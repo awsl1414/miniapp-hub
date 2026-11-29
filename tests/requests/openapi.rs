@@ -1,7 +1,15 @@
 use std::collections::BTreeSet;
 
 use loco_rs::{app::Hooks, testing::prelude::boot_test};
-use miniapp_hub::{app::App, openapi::ApiDoc};
+use miniapp_hub::{
+    app::App, miniapps::precision_speed::community::Community, openapi::ApiDoc,
+    platform::applications::AppId,
+};
+use sea_orm::prelude::Uuid;
+use std::{sync::Arc, time::Duration};
+
+#[path = "../fixtures/precision_speed/community/text/review.rs"]
+mod review;
 use serde_json::{Value, json};
 use serial_test::serial;
 use utoipa::OpenApi;
@@ -10,6 +18,22 @@ use utoipa::OpenApi;
 #[serial]
 async fn openapi_matches_registered_api_routes() {
     let boot = boot_test::<App>().await.unwrap();
+    assert!(
+        App::routes(&boot.app_context)
+            .collect()
+            .iter()
+            .all(|route| !route.uri.contains("/community/"))
+    );
+    let app = AppId::new(Uuid::from_u128(1)).unwrap();
+    boot.app_context
+        .shared_store
+        .insert(Arc::new(Community::controlled(
+            [app],
+            Arc::new(|| 0),
+            [1; 32],
+            Arc::new(review::Reviewer::default()),
+            Duration::from_millis(100),
+        )));
     let registered: BTreeSet<_> = App::routes(&boot.app_context)
         .collect()
         .into_iter()
@@ -50,6 +74,62 @@ async fn openapi_matches_registered_api_routes() {
         missing.is_empty() && stale.is_empty(),
         "OpenAPI 缺少的路由：{missing:?}，已失效的文档路由：{stale:?}"
     );
+}
+
+#[test]
+fn documents_community_scope_mutations_and_private_confirmation() {
+    let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let path = |suffix: &str| format!("/api/v1/apps/{{app}}/community{suffix}");
+    let paths = &spec["paths"];
+    let feed = &paths[path("/posts")]["get"];
+    assert_eq!(feed["security"], json!([{}, {"sessionBearer": []}]));
+    assert!(feed["responses"].get("401").is_none());
+    let submit = &paths[path("/posts")]["post"];
+    let revoke = &paths[path("/posts/{postId}")]["delete"];
+    let context = &paths[path("/me/context")]["get"];
+    for operation in [submit, revoke, context] {
+        assert_eq!(operation["security"], json!([{"sessionBearer": []}]));
+        let auth = &operation["responses"]["401"];
+        assert_eq!(
+            auth["headers"]["WWW-Authenticate"]["schema"]["enum"],
+            json!(["Bearer"])
+        );
+    }
+    for operation in [submit, revoke] {
+        let parameters = operation["parameters"].as_array().unwrap();
+        for name in ["Idempotency-Key", "X-Mutation-Started-At-Ms"] {
+            assert!(
+                parameters
+                    .iter()
+                    .any(|p| p["name"] == name && p["in"] == "header" && p["required"] == true)
+            );
+        }
+    }
+    assert!(revoke.get("requestBody").is_none());
+    for status in ["200", "201", "202", "409", "422", "503"] {
+        let response = &submit["responses"][status];
+        assert_eq!(
+            response["headers"]["Cache-Control"]["schema"]["enum"],
+            json!(["no-store"])
+        );
+    }
+    assert!(
+        submit["responses"]["503"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("review_unavailable")
+    );
+    let schemas = &spec["components"]["schemas"];
+    assert_eq!(schemas["CreatePost"]["additionalProperties"], false);
+    assert_eq!(
+        schemas["CreatePost"]["properties"]["imageIds"]["maxItems"],
+        0
+    );
+    assert_eq!(
+        schemas["Context"]["properties"]["nickname"]["type"],
+        json!(["string", "null"])
+    );
+    assert!(schemas["PostSummary"]["properties"].get("userId").is_none());
 }
 
 #[test]

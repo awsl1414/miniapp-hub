@@ -23,9 +23,7 @@ async fn database() -> DatabaseConnection {
 }
 
 async fn truncate(db: &DatabaseConnection) {
-    db.execute_unprepared("TRUNCATE precision_speed_admissions, miniapp_sessions, miniapp_identities, miniapp_applications")
-        .await
-        .unwrap();
+    crate::common::truncate_platform_fixtures(db).await;
 }
 
 fn binding(id: u128, key: &str, wechat_app_id: &str) -> Binding {

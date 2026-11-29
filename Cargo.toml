@@ -33,6 +33,9 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 reqwest = { version = "0.13.5", default-features = false, features = ["query", "rustls"] }
 getrandom = { version = "0.4.3" }
 sha2 = { version = "0.11.2" }
+hmac = "0.13.0"
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.13.3"
 ip2region = { git = "https://github.com/lionsoul2014/ip2region.git", rev = "d003e9ea1cbce169488cea7d7de3ac6d6fd00249" }
 base64 = { version = "0.23.1" }
 migration = { path = "migration" }

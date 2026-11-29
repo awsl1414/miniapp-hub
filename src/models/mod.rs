@@ -4,4 +4,8 @@ pub mod miniapp_identities;
 pub mod miniapp_sessions;
 mod precision_speed_admissions;
 mod precision_speed_catalogs;
+pub mod precision_speed_community_text_posts;
+pub mod precision_speed_community_text_profiles;
+pub mod precision_speed_community_text_receipts;
+pub mod precision_speed_community_text_replies;
 mod precision_speed_snapshots;

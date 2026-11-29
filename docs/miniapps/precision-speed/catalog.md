@@ -29,7 +29,7 @@
 
 ## 隔离验证
 
-提供显式 `TEST_DATABASE_URL`，指向新建专库 `miniapp_hub_precision_catalog_test`，测试角色可建删隔离 schema。测试核对专库名，只在本次生成的 schema 运行迁移并清理它；没有变量时失败，不回退到现有数据库。样本用 `.invalid` 保留域名和测试专用证据，只做持久化验证，不访问真实节点。
+显式提供 `TEST_DATABASE_URL`，指向独享的 `miniapp_hub_precision_catalog_test`，或工作区回归使用的 `miniapp_hub_test`。测试核对实际库名和声明一致，只在本次新建的 schema 迁移至目录准入版本，再清理该 schema；后续无关迁移不影响目录的回退验证。没有变量时直接失败。样本用 `.invalid` 保留域名和测试专用证据，只做持久化验证，不访问真实节点。
 
 ```sh
 cargo fmt --all -- --check

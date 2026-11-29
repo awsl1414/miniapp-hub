@@ -4,9 +4,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use axum::http::{HeaderMap, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use loco_rs::{Error, Result, app::AppContext};
-use sea_orm::{DatabaseConnection, prelude::Uuid};
+use sea_orm::{ConnectionTrait, DatabaseConnection, prelude::Uuid};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -250,20 +251,52 @@ impl Sessions {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Authenticated {
+    app: AppId,
+    user: UserId,
+    digest: [u8; 32],
+}
+
+impl Authenticated {
+    pub(crate) const fn app_id(&self) -> AppId {
+        self.app
+    }
+    pub(crate) const fn user_id(&self) -> UserId {
+        self.user
+    }
+
+    pub(crate) async fn revalidate(&self, db: &impl ConnectionTrait) -> Result<(), AuthError> {
+        (find_active(db, self.app, self.digest).await? == self.user)
+            .then_some(())
+            .ok_or(AuthError::Unauthorized)
+    }
+}
+
 impl EnabledApp {
+    pub(crate) const fn id(&self) -> AppId {
+        self.id
+    }
+
+    pub(crate) async fn authenticate(
+        &self,
+        db: &DatabaseConnection,
+        token: &str,
+    ) -> Result<Authenticated, AuthError> {
+        let digest = digest(token);
+        let user = find_active(db, self.id, digest).await?;
+        Ok(Authenticated {
+            app: self.id,
+            user,
+            digest,
+        })
+    }
     pub(crate) async fn find(
         &self,
         db: &DatabaseConnection,
         token: &str,
     ) -> Result<UserId, AuthError> {
-        observe_dependency(
-            "postgresql.session.find_active",
-            Session::find_active(db, self.id, digest(token)),
-            database_outcome,
-        )
-        .await
-        .map_err(|_| AuthError::Internal)?
-        .ok_or(AuthError::Unauthorized)
+        find_active(db, self.id, digest(token)).await
     }
 
     pub(crate) async fn revoke(
@@ -284,6 +317,37 @@ impl EnabledApp {
             Err(AuthError::Unauthorized)
         }
     }
+}
+
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let (scheme, token) = values.next()?.to_str().ok()?.split_once(' ')?;
+    let token = token.trim_start_matches(' ');
+    if values.next().is_some()
+        || !scheme.eq_ignore_ascii_case("Bearer")
+        || token.len() != 43
+        || !token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return None;
+    }
+    Some(token)
+}
+
+async fn find_active(
+    db: &impl ConnectionTrait,
+    app: AppId,
+    digest: [u8; 32],
+) -> Result<UserId, AuthError> {
+    observe_dependency(
+        "postgresql.session.find_active",
+        Session::find_active(db, app, digest),
+        database_outcome,
+    )
+    .await
+    .map_err(|_| AuthError::Internal)?
+    .ok_or(AuthError::Unauthorized)
 }
 
 fn database_outcome<T, E>(result: &Result<T, E>) -> &'static str {

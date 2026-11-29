@@ -39,6 +39,27 @@ npx --yes --package=@usebruno/cli@latest bru run smoke platform/sessions \
 
 令牌从登录响应写入本轮的 Bruno 运行变量，不写入共享环境。不要并行执行，不要仅运行依赖登录的单个请求，也不要使用 `--verbose`。核对执行摘要：应有 24 个请求、48 个测试、22 个 `assert` 块断言通过，无失败或跳过。完成后用 Ctrl+C 停止入口并清理本轮专用 schema；每次重跑前重新启动入口，以重置一次性码和数据库隔离空间。若进程被强制终止，可能在专库留下一份 `bruno_` 开头的独立 schema；新一轮不会复用它。此回归不验证真实微信或小程序真机。
 
+## Precision Speed 社区文字回归
+
+使用独享的本机 PostgreSQL 测试库 `miniapp_hub_community_text_test` 或工作区回归库 `miniapp_hub_test`。显式传入指向 `127.0.0.1` 的 `TEST_DATABASE_URL`，测试角色需要创建和删除独立 schema 的权限。
+
+```sh
+cargo run --locked --example bruno_precision_speed_community
+```
+
+此入口只监听回环，打印实际端口；也可以通过 `BRUNO_PORT` 指定端口。它启用两个合成应用，复用 Hub 会话，只替换微信兑换、文字审核及业务时钟。普通应用未装配该能力，不注册社区路由。每轮从登录开始，令牌只保存在 Bruno 本次运行变量里。
+
+```sh
+mkdir -p target/bruno
+cd tests/bruno
+npx --yes --package=@usebruno/cli@latest bru run miniapps/precision-speed/community/text \
+  --env local --env-var baseUrl=http://127.0.0.1:PORT --noproxy --bail \
+  --reporter-json ../../target/bruno/community-text.json \
+  --reporter-skip-all-headers --reporter-skip-body
+```
+
+预期 24 个请求、48 个测试、24 个状态断言通过，无跳过。套件覆盖游客、作者、同应用他人和跨应用会话，验证三种作者视图、审核失败、版本重提、回复及删除。退出入口后清理本轮 schema；重跑前重启入口。并发和回执回滚由 `cargo test --locked --test precision_speed_community_text` 验证。
+
 ## 目录与维护
 
 - `bruno.json` 定义集合。`environments/` 存放可共享的环境配置，请求通过 `{{baseUrl}}` 读取目标地址。

@@ -7,18 +7,27 @@ use utoipa::openapi::{
 };
 use utoipa::{Modify, OpenApi};
 
-use crate::{controllers::platform::miniapp_sessions, dtos::common::ApiError};
+use crate::{
+    controllers::{miniapps::precision_speed_community as community, platform::miniapp_sessions},
+    dtos::common::ApiError,
+};
 
 #[derive(OpenApi)]
 #[openapi(
     version = "3.1.0",
     info(title = "Miniapp Hub API", description = "多微信小程序后端的 HTTP 接口契约。"),
-    paths(miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke),
+    paths(
+        miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
+        community::feed, community::show, community::replies, community::submit, community::revise,
+        community::reply, community::remove_post, community::remove_reply, community::mine,
+        community::owner_post, community::draft_status, community::context
+    ),
     components(schemas(ApiError), responses(ApiError)),
-    modifiers(&SessionContract),
+    modifiers(&SessionContract, &CommunityContract),
     tags(
         (name = "platform", description = "平台公共接口"),
-        (name = "precision-speed", description = "Precision Speed 接口")
+        (name = "precision-speed", description = "Precision Speed 接口"),
+        (name = "precision-speed-community", description = "Precision Speed 社区文字能力；仅受控环境启用")
     )
 )]
 pub struct ApiDoc;
@@ -83,6 +92,10 @@ fn session_operation(operation: &mut Operation, errors: &[(&str, &str)]) {
             .responses
             .insert(status.into(), builder.build().into());
     }
+    response_headers(operation);
+}
+
+fn response_headers(operation: &mut Operation) {
     for response in operation.responses.responses.values_mut() {
         if let utoipa::openapi::RefOr::T(Response { headers, .. }) = response {
             headers.insert(
@@ -93,6 +106,76 @@ fn session_operation(operation: &mut Operation, errors: &[(&str, &str)]) {
                 "x-request-id".into(),
                 header("用于关联请求日志的标识", None).into(),
             );
+        }
+    }
+}
+
+struct CommunityContract;
+
+impl Modify for CommunityContract {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        for item in api.paths.paths.values_mut() {
+            for (method, operation) in [
+                ("get", &mut item.get),
+                ("post", &mut item.post),
+                ("delete", &mut item.delete),
+            ] {
+                let Some(op) = operation.as_mut().filter(|op| {
+                    op.tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == community::TAG))
+                }) else {
+                    continue;
+                };
+                let mut errors = vec![
+                    ("404", "not_found"),
+                    ("408", "request_timeout"),
+                    ("429", "too_many_requests"),
+                    ("503", "service_unavailable"),
+                ];
+                let optional_bearer = op
+                    .security
+                    .as_ref()
+                    .is_some_and(|security| security.len() > 1);
+                if !optional_bearer {
+                    errors.push(("401", "unauthorized"));
+                }
+                match method {
+                    "post" => errors.extend([
+                        ("400", "bad_request"),
+                        ("409", "conflict / request_expired"),
+                        ("413", "payload_too_large"),
+                        ("415", "unsupported_media_type"),
+                        ("422", "invalid_input / content_rejected"),
+                    ]),
+                    "delete" => errors.extend([
+                        ("409", "conflict / request_expired"),
+                        ("413", "payload_too_large"),
+                        ("422", "invalid_input"),
+                    ]),
+                    _ => errors.push(("422", "invalid_input / cursor_invalid")),
+                }
+                for (status, codes) in errors {
+                    let mut response = ResponseBuilder::new().description(codes).content(
+                        "application/json",
+                        Content::new(Some(Ref::from_schema_name("ApiError"))),
+                    );
+                    if status == "401" {
+                        response =
+                            response.header("WWW-Authenticate", header("Bearer", Some("Bearer")));
+                    }
+                    if status == "429" {
+                        response = response.header("Retry-After", retry_after(status));
+                    }
+                    if status == "503" && method == "post" {
+                        response = response.description("service_unavailable；文字审核暂不可用时 details.kind 为 review_unavailable，并附脱敏字段问题");
+                    }
+                    op.responses
+                        .responses
+                        .insert(status.into(), response.build().into());
+                }
+                response_headers(op);
+            }
         }
     }
 }

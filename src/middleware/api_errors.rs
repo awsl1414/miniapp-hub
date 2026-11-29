@@ -4,7 +4,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::dtos::common::{ApiError, PublicApiError};
+use crate::{
+    controllers::miniapps::precision_speed_community::ReviewUnavailable,
+    dtos::common::{ApiError, PublicApiError},
+};
 
 pub(super) fn normalize(response: Response) -> Response {
     let status = response.status();
@@ -34,10 +37,18 @@ pub(super) fn normalize(response: Response) -> Response {
     };
 
     let (mut parts, _) = response.into_parts();
+    let details = if status == StatusCode::SERVICE_UNAVAILABLE {
+        parts
+            .extensions
+            .remove::<ReviewUnavailable>()
+            .map(|error| error.safe_details())
+    } else {
+        None
+    };
     let (json, body) = Json(ApiError {
         code: code.into(),
         message: message.into(),
-        details: None,
+        details,
     })
     .into_response()
     .into_parts();

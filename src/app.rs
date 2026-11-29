@@ -65,9 +65,14 @@ impl Hooks for App {
         stack
     }
 
-    fn routes(_ctx: &AppContext) -> AppRoutes {
-        AppRoutes::with_default_routes()
-            .add_route(controllers::platform::miniapp_sessions::routes())
+    fn routes(ctx: &AppContext) -> AppRoutes {
+        let routes = AppRoutes::with_default_routes()
+            .add_route(controllers::platform::miniapp_sessions::routes());
+        if crate::miniapps::precision_speed::community::Community::get(ctx).is_some() {
+            routes.add_route(controllers::miniapps::precision_speed_community::routes())
+        } else {
+            routes
+        }
     }
 
     #[allow(unused_variables)]

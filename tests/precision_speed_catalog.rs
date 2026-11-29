@@ -10,7 +10,34 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, SqlErr, Statement,
 };
 
-const TEST_DB: &str = "miniapp_hub_precision_catalog_test";
+const TEST_DBS: [&str; 2] = ["miniapp_hub_precision_catalog_test", "miniapp_hub_test"];
+const FIRST_CATALOG: &str = "m20261129_042222_precision_speed_snapshots";
+const LAST_CATALOG: &str = "m20261129_042326_precision_speed_admissions";
+
+struct CatalogMigrator;
+
+impl CatalogMigrator {
+    fn range(migrations: &[Box<dyn migration::MigrationTrait>]) -> std::ops::RangeInclusive<usize> {
+        let position = |name| {
+            migrations
+                .iter()
+                .position(|migration| migration.name() == name)
+                .expect("缺少目录迁移边界")
+        };
+        let first = position(FIRST_CATALOG);
+        let last = position(LAST_CATALOG);
+        assert!(first <= last);
+        first..=last
+    }
+}
+
+impl MigratorTrait for CatalogMigrator {
+    fn migrations() -> Vec<Box<dyn migration::MigrationTrait>> {
+        let mut migrations = Migrator::migrations();
+        migrations.truncate(*Self::range(&migrations).end() + 1);
+        migrations
+    }
+}
 const SUCCESS: ProbeResult = ProbeResult::Success { latency_ms: 12 };
 
 fn at(seconds: i64) -> Timestamp {
@@ -77,7 +104,9 @@ async fn eligible(db: &DatabaseConnection, app: AppId, time: i64) -> Vec<String>
 }
 
 async fn test_catalog(db: DatabaseConnection) {
-    Migrator::up(&db, None).await.expect("独立 schema 迁移失败");
+    CatalogMigrator::up(&db, None)
+        .await
+        .expect("独立 schema 迁移失败");
     let a = AppId::new(Uuid::from_u128(1)).unwrap();
     let b = AppId::new(Uuid::from_u128(2)).unwrap();
     let unknown = AppId::new(Uuid::from_u128(3)).unwrap();
@@ -414,10 +443,14 @@ async fn test_catalog(db: DatabaseConnection) {
         Catalog::rollback(&db, current.revision, original_version).await,
         Err(CatalogError::UnknownVersion)
     ));
-    Migrator::down(&db, Some(3))
+    let steps =
+        u32::try_from(CatalogMigrator::range(&CatalogMigrator::migrations()).count()).unwrap();
+    CatalogMigrator::down(&db, Some(steps))
         .await
         .expect("目录迁移无法回退");
-    Migrator::up(&db, None).await.expect("目录迁移无法重建");
+    CatalogMigrator::up(&db, None)
+        .await
+        .expect("目录迁移无法重建");
     assert!(Catalog::head(&db).await.unwrap().version.is_none());
 }
 
@@ -426,9 +459,13 @@ async fn postgres_catalog_contract() {
     let uri =
         std::env::var("TEST_DATABASE_URL").expect("必须显式提供目录测试专库 TEST_DATABASE_URL");
     let parsed = Url::parse(&uri).expect("测试专库连接格式无效");
+    let declared_name = parsed
+        .path()
+        .strip_prefix('/')
+        .filter(|name| TEST_DBS.contains(name))
+        .expect("TEST_DATABASE_URL 必须指向目录测试专库");
     assert!(
         matches!(parsed.scheme(), "postgres" | "postgresql")
-            && parsed.path() == format!("/{TEST_DB}")
             && !parsed
                 .query_pairs()
                 .any(|(key, _)| matches!(key.as_ref(), "dbname" | "database" | "options")),
@@ -449,7 +486,7 @@ async fn postgres_catalog_contract() {
         .unwrap()
         .try_get("", "name")
         .unwrap();
-    assert!(name == TEST_DB, "连接的数据库不是目录测试专库");
+    assert_eq!(name, declared_name, "连接的数据库不是声明的目录测试专库");
     let schema = format!("catalog_{}", Uuid::new_v4().simple());
     admin
         .execute_unprepared(&format!("CREATE SCHEMA {schema}"))

@@ -30,7 +30,6 @@ use opentelemetry_proto::tonic::{
     trace::v1::{Span, span::SpanKind, status::StatusCode},
 };
 use prost::Message;
-use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use serial_test::serial;
 use sha2::{Digest, Sha256};
@@ -241,11 +240,7 @@ fn assert_absent(bytes: &[u8], markers: &[&[u8]]) {
 async fn exports_correlated_root_and_real_dependencies_and_survives_collector_shutdown() {
     assert!(std::env::var("TEST_DATABASE_URL").is_ok_and(|url| !url.trim().is_empty()));
     let boot = boot_test::<App>().await.unwrap();
-    boot.app_context
-        .db
-        .execute_unprepared("TRUNCATE precision_speed_admissions, miniapp_sessions, miniapp_identities, miniapp_applications")
-        .await
-        .unwrap();
+    crate::common::truncate_platform_fixtures(&boot.app_context.db).await;
     drop(boot);
 
     let mut collector = Collector::start().await;

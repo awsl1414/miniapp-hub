@@ -1,0 +1,32 @@
+meta {
+  name: get-context-disabled
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/text-disabled/community/me/context
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-get-context-disabled
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-get-context-disabled");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("校验文字社区契约", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("not_found");
+  });
+}

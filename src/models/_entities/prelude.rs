@@ -3,3 +3,7 @@
 pub use super::miniapp_applications::Entity as MiniappApplications;
 pub use super::miniapp_identities::Entity as MiniappIdentities;
 pub use super::miniapp_sessions::Entity as MiniappSessions;
+pub use super::precision_speed_community_text_posts::Entity as PrecisionSpeedCommunityTextPosts;
+pub use super::precision_speed_community_text_profiles::Entity as PrecisionSpeedCommunityTextProfiles;
+pub use super::precision_speed_community_text_receipts::Entity as PrecisionSpeedCommunityTextReceipts;
+pub use super::precision_speed_community_text_replies::Entity as PrecisionSpeedCommunityTextReplies;

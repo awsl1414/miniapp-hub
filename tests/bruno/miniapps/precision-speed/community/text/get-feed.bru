@@ -1,0 +1,34 @@
+meta {
+  name: get-feed
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/community/posts?category=networkExperience
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-get-feed
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-get-feed");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("校验文字社区契约", function () {
+    const body = res.getBody();
+    expect(body.items.map(p=>p.postId)).to.deep.equal([bru.getVar("textPost")]);
+    expect(body.items[0]).not.to.have.property("mine");
+    expect(body.nextCursor).to.equal(null);
+  });
+}

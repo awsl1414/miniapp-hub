@@ -15,7 +15,7 @@ use crate::{
         miniapp_sessions::{CurrentUser, LoginRequest, LoginResponse, SessionUser, TokenType},
     },
     integrations::wechat::ExchangeError,
-    platform::auth::{AuthError, Sessions},
+    platform::auth::{AuthError, Sessions, bearer},
 };
 
 pub(crate) const LOGIN_PATH: &str = "/api/v1/apps/{app}/sessions";
@@ -142,22 +142,6 @@ async fn parse_login(request: Request, ctx: &AppContext) -> Result<LoginRequest,
     } else {
         Err(StatusCode::UNPROCESSABLE_ENTITY)
     }
-}
-
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    let mut values = headers.get_all(header::AUTHORIZATION).iter();
-    let (scheme, token) = values.next()?.to_str().ok()?.split_once(' ')?;
-    let token = token.trim_start_matches(' ');
-    if values.next().is_some()
-        || !scheme.eq_ignore_ascii_case("Bearer")
-        || token.len() != 43
-        || !token
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
-        return None;
-    }
-    Some(token)
 }
 
 fn error_response(error: AuthError) -> Response {

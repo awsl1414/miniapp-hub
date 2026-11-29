@@ -1,0 +1,40 @@
+meta {
+  name: post-replay-current
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/community/posts
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-post-replay-current
+  Authorization: Bearer {{textTokenA}}
+  Idempotency-Key: first
+  X-Mutation-Started-At-Ms: 1800000000000
+}
+
+body:json {
+  {"draftId":"bruno-draft","title":"拒绝样本","body":"正文","imageIds":[],"category":"networkExperience"}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-post-replay-current");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("校验文字社区契约", function () {
+    const body = res.getBody();
+    expect(body.postId).to.equal(bru.getVar("textPost"));
+    expect(body.revision).to.equal(2);
+  });
+}

@@ -101,11 +101,7 @@ fn settings() -> Value {
 async fn clean_database() {
     assert!(std::env::var("TEST_DATABASE_URL").is_ok_and(|url| !url.trim().is_empty()));
     let boot = boot_test::<App>().await.unwrap();
-    boot.app_context
-        .db
-        .execute_unprepared("TRUNCATE precision_speed_admissions, miniapp_sessions, miniapp_identities, miniapp_applications")
-        .await
-        .unwrap();
+    crate::common::truncate_platform_fixtures(&boot.app_context.db).await;
 }
 
 async fn start(settings: Value, fake: Arc<Fake>) -> loco_rs::Result<boot::BootResult> {
