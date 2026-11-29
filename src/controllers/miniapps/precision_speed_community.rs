@@ -1,4 +1,5 @@
 mod http;
+pub(crate) mod moderation;
 pub(crate) use http::ReviewUnavailable;
 
 use axum::{
@@ -34,6 +35,16 @@ pub fn routes() -> Routes {
         .add("/me/posts/{postId}", get(owner_post))
         .add("/me/drafts/{draftId}/submission", get(draft_status))
         .add("/me/context", get(context))
+        .add("/reports", post(moderation::report))
+        .add("/moderation/reports", get(moderation::reports))
+        .add(
+            "/moderation/reports/{reportId}",
+            get(moderation::report_detail),
+        )
+        .add(
+            "/moderation/reports/{reportId}/resolution",
+            post(moderation::resolve_report),
+        )
         .layer(from_fn(no_store))
 }
 
@@ -356,6 +367,11 @@ pub(crate) async fn context(
     query::<NoQuery>(&ctx, &mut parts).await?;
     Ok(ok(Context {
         nickname: nickname(&ctx.db, access.author()?).await?,
-        can_moderate: false,
+        can_moderate:
+            crate::miniapps::precision_speed::community::moderation::Maintainer::can_moderate(
+                &ctx.db,
+                access.author()?,
+            )
+            .await?,
     }))
 }

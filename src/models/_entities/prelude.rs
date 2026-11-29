@@ -3,6 +3,10 @@
 pub use super::miniapp_applications::Entity as MiniappApplications;
 pub use super::miniapp_identities::Entity as MiniappIdentities;
 pub use super::miniapp_sessions::Entity as MiniappSessions;
+pub use super::precision_speed_community_moderation_actions::Entity as PrecisionSpeedCommunityModerationActions;
+pub use super::precision_speed_community_moderation_cases::Entity as PrecisionSpeedCommunityModerationCases;
+pub use super::precision_speed_community_moderation_maintainers::Entity as PrecisionSpeedCommunityModerationMaintainers;
+pub use super::precision_speed_community_moderation_reports::Entity as PrecisionSpeedCommunityModerationReports;
 pub use super::precision_speed_community_text_posts::Entity as PrecisionSpeedCommunityTextPosts;
 pub use super::precision_speed_community_text_profiles::Entity as PrecisionSpeedCommunityTextProfiles;
 pub use super::precision_speed_community_text_receipts::Entity as PrecisionSpeedCommunityTextReceipts;

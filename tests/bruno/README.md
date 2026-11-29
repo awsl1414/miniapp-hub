@@ -60,6 +60,16 @@ npx --yes --package=@usebruno/cli@latest bru run miniapps/precision-speed/commun
 
 预期 24 个请求、48 个测试、24 个状态断言通过，无跳过。套件覆盖游客、作者、同应用他人和跨应用会话，验证三种作者视图、审核失败、版本重提、回复及删除。退出入口后清理本轮 schema；重跑前重启入口。并发和回执回滚由 `cargo test --locked --test precision_speed_community_text` 验证。
 
+## Precision Speed 社区举报与维护回归
+
+沿用社区文字回归的独享 PostgreSQL，在仓库根目录单独启动带合成维护角色的入口：
+
+```sh
+BRUNO_COMMUNITY_SUITE=moderation cargo run --locked --example bruno_precision_speed_community
+```
+
+在 `tests/bruno/` 中沿用上节的回环地址、环境和脱敏报告参数，将套件改为 `miniapps/precision-speed/community/moderation`，报告名改为 `community-moderation.json`。预期 19 个请求、38 个测试、19 个状态断言通过，无跳过。套件自行登录和创建数据；合成角色只在本轮隔离 schema 中预置。角色撤销、作者删除与下架竞态、事务回滚及到期拒读由 `cargo test --locked --test precision_speed_community_moderation` 验证。
+
 ## 目录与维护
 
 - `bruno.json` 定义集合。`environments/` 存放可共享的环境配置，请求通过 `{{baseUrl}}` 读取目标地址。

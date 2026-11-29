@@ -1,0 +1,32 @@
+meta {
+  name: get-other-context
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/text-other/community/me/context
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-mod-get-other-context
+  Authorization: Bearer {{modOther}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("响应不可缓存且可以关联请求", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-mod-get-other-context");
+  });
+
+  test("举报与维护契约", function () {
+    const body = res.getBody();
+    expect(body.canModerate).to.equal(false);
+  });
+}

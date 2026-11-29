@@ -1,0 +1,35 @@
+meta {
+  name: login-other
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/text-other/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-mod-login-other
+}
+
+body:json {
+  {"code":"text-login-other"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("响应不可缓存且可以关联请求", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-mod-login-other");
+  });
+
+  test("举报与维护契约", function () {
+    const body = res.getBody();
+    bru.setVar("modOther", body.token);
+  });
+}

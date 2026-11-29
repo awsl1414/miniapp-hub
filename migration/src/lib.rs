@@ -15,6 +15,10 @@ mod m20261129_044511_precision_speed_community_text_profiles;
 mod m20261129_044515_precision_speed_community_text_posts;
 mod m20261129_044518_precision_speed_community_text_replies;
 mod m20261129_044520_precision_speed_community_text_receipts;
+mod m20261129_051142_precision_speed_community_moderation_cases;
+mod m20261129_051142_precision_speed_community_moderation_maintainers;
+mod m20261129_051142_precision_speed_community_moderation_reports;
+mod m20261129_051143_precision_speed_community_moderation_actions;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -31,6 +35,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20261129_044515_precision_speed_community_text_posts::Migration),
             Box::new(m20261129_044518_precision_speed_community_text_replies::Migration),
             Box::new(m20261129_044520_precision_speed_community_text_receipts::Migration),
+            Box::new(m20261129_051142_precision_speed_community_moderation_maintainers::Migration),
+            Box::new(m20261129_051142_precision_speed_community_moderation_cases::Migration),
+            Box::new(m20261129_051142_precision_speed_community_moderation_reports::Migration),
+            Box::new(m20261129_051143_precision_speed_community_moderation_actions::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

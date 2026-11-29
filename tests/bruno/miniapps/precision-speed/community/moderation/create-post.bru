@@ -1,0 +1,38 @@
+meta {
+  name: create-post
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/community/posts
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-mod-create-post
+  Authorization: Bearer {{modA}}
+  Idempotency-Key: post
+  X-Mutation-Started-At-Ms: 1800000000000
+}
+
+body:json {
+  {"draftId":"mod-post","title":"合成主题","body":"合成证据","category":"networkExperience","imageIds":[]}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("响应不可缓存且可以关联请求", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-mod-create-post");
+  });
+
+  test("举报与维护契约", function () {
+    const body = res.getBody();
+    bru.setVar("modPost", body.postId);
+  });
+}

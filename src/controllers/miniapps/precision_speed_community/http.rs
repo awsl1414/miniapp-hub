@@ -225,6 +225,7 @@ fn error_response(error: Error) -> Response {
         }
         Error::NotFound => return StatusCode::NOT_FOUND.into_response(),
         Error::Conflict => return StatusCode::CONFLICT.into_response(),
+        Error::Forbidden => return StatusCode::FORBIDDEN.into_response(),
         Error::Storage | Error::RetryTransaction => {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }

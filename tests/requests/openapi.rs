@@ -87,7 +87,17 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     let submit = &paths[path("/posts")]["post"];
     let revoke = &paths[path("/posts/{postId}")]["delete"];
     let context = &paths[path("/me/context")]["get"];
-    for operation in [submit, revoke, context] {
+    let report = &paths[path("/reports")]["post"];
+    let queue = &paths[path("/moderation/reports")]["get"];
+    let detail = &paths[path("/moderation/reports/{reportId}")]["get"];
+    let resolve = &paths[path("/moderation/reports/{reportId}/resolution")]["post"];
+    for operation in [report, queue, detail, resolve] {
+        assert_eq!(
+            operation["responses"]["403"]["headers"]["Cache-Control"]["schema"]["enum"],
+            json!(["no-store"])
+        );
+    }
+    for operation in [submit, revoke, context, report, queue, detail, resolve] {
         assert_eq!(operation["security"], json!([{"sessionBearer": []}]));
         let auth = &operation["responses"]["401"];
         assert_eq!(
@@ -95,7 +105,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
             json!(["Bearer"])
         );
     }
-    for operation in [submit, revoke] {
+    for operation in [submit, revoke, report, resolve] {
         let parameters = operation["parameters"].as_array().unwrap();
         for name in ["Idempotency-Key", "X-Mutation-Started-At-Ms"] {
             assert!(

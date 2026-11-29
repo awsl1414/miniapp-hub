@@ -6,14 +6,22 @@ use sea_orm::{
 use serde::Serialize;
 
 use crate::{
+    dtos::precision_speed_community::moderation::{
+        Outcome, ReportConfirmation, ReportReason, ReportResult, Resolution,
+    },
     dtos::precision_speed_community::{CreatedReply, Removal, Submission},
     platform::auth::Authenticated,
 };
 
 use super::{
     Community,
+    moderation::{Maintainer, Report},
     policy::{Author, Error, Field, Result, ReviewFailure},
-    posts::{Post, Reply, nickname, submission::Draft},
+    posts::{
+        Post, Reply, nickname,
+        removal::{RemovalMode, Target},
+        submission::Draft,
+    },
     receipts::{Action, Operation, Receipt, Recorded, lock_key},
 };
 
@@ -192,23 +200,50 @@ impl Writes<'_> {
         revision: i64,
         unpublished_only: bool,
     ) -> Result<Removal> {
-        let author = self.author();
         let receipt = action.receipt(
-            author,
+            self.author(),
             Operation::RemovePost,
             self.community.now()?,
             &(id, revision, unpublished_only),
         )?;
+        self.remove_author_target(receipt, Target::Post(id), revision, unpublished_only)
+            .await
+    }
+
+    pub(crate) async fn remove_reply(&self, action: Action, id: Uuid) -> Result<Removal> {
+        let receipt = action.receipt(
+            self.author(),
+            Operation::RemoveReply,
+            self.community.now()?,
+            &id,
+        )?;
+        self.remove_author_target(receipt, Target::Reply(id), 1, false)
+            .await
+    }
+
+    async fn remove_author_target(
+        &self,
+        receipt: Receipt<'_>,
+        target: Target,
+        revision: i64,
+        unpublished_only: bool,
+    ) -> Result<Removal> {
+        let author = self.author();
         self.transaction(|tx| {
             let receipt = &receipt;
             Box::pin(async move {
                 let replay = receipt.lock(&tx).await?;
-                let post = Post::lock(&tx, author.app, id).await?;
-                post.require_owner(author)?;
+                let locked = target.lock_in(&tx, author.app).await?;
+                locked.require_owner(author)?;
                 if replay.is_none() {
                     let now = self.community.now()?;
-                    post.remove_in(&tx, revision, unpublished_only, now).await?;
-                    receipt.remember(&tx, now, Recorded::Target(id)).await?;
+                    locked
+                        .remove_in(&tx, revision, RemovalMode::Author { unpublished_only }, now)
+                        .await?;
+                    Report::close_author_removal_in(&tx, author, target, revision, now).await?;
+                    receipt
+                        .remember(&tx, now, Recorded::Target(target.id()))
+                        .await?;
                 }
                 Ok(Removal { removed: true })
             })
@@ -216,23 +251,145 @@ impl Writes<'_> {
         .await
     }
 
-    pub(crate) async fn remove_reply(&self, action: Action, id: Uuid) -> Result<Removal> {
+    pub(crate) async fn report(
+        &self,
+        action: Action,
+        target: Target,
+        reason: ReportReason,
+    ) -> Result<Mutation<ReportConfirmation>> {
         let author = self.author();
-        let receipt = action.receipt(author, Operation::RemoveReply, self.community.now()?, &id)?;
+        let receipt = action.receipt(
+            author,
+            Operation::Report,
+            self.community.now()?,
+            &(target, reason),
+        )?;
         self.transaction(|tx| {
             let receipt = &receipt;
             Box::pin(async move {
+                let (record, replayed) = match receipt.lock(&tx).await? {
+                    Some(record) => (record, true),
+                    None => {
+                        let locked = target.lock_in(&tx, author.app).await?;
+                        let now = self.community.now()?;
+                        let record = match Report::duplicate_in(&tx, author, target).await? {
+                            Some(id) => Recorded::ReportDuplicate(id),
+                            None => Recorded::ReportSubmitted(
+                                Report::create_in(&tx, author, target, &locked, reason, now)
+                                    .await?,
+                            ),
+                        };
+                        receipt.remember(&tx, now, record).await?;
+                        (record, matches!(record, Recorded::ReportDuplicate(_)))
+                    }
+                };
+                let (result, id) = match record {
+                    Recorded::ReportSubmitted(id) => (ReportResult::Submitted, id),
+                    Recorded::ReportDuplicate(id) => (ReportResult::Duplicate, id),
+                    _ => return Err(Error::Storage),
+                };
+                Ok(Mutation {
+                    data: ReportConfirmation {
+                        result,
+                        report_id: id.to_string(),
+                    },
+                    replayed,
+                })
+            })
+        })
+        .await
+    }
+
+    pub(crate) async fn resolve_report(
+        &self,
+        action: Action,
+        id: Uuid,
+        expected: i64,
+    ) -> Result<Resolution> {
+        let author = self.author();
+        let receipt = action.receipt(
+            author,
+            Operation::ResolveReport,
+            self.community.now()?,
+            &(id, expected),
+        )?;
+        self.transaction(|tx| {
+            let receipt = &receipt;
+            Box::pin(async move {
+                Maintainer::require_in(&tx, author).await?;
                 let replay = receipt.lock(&tx).await?;
-                let candidate = Reply::find(tx.as_ref(), author.app, id).await?;
-                candidate.require_owner(author)?;
-                if replay.is_none() {
-                    let parent = Post::lock(&tx, author.app, candidate.post_id).await?;
-                    let row = Reply::find(tx.as_ref(), author.app, id).await?;
-                    let now = self.community.now()?;
-                    row.remove_in(&tx, parent, now).await?;
-                    receipt.remember(&tx, now, Recorded::Target(id)).await?;
+                let report = Report::find(&*tx, author.app, id, self.community.now()?).await?;
+                let locked = report.target()?.lock_in(&tx, author.app).await?;
+                let now = self.community.now()?;
+                let report = Report::find(&*tx, author.app, id, now).await?;
+                if report.closed() {
+                    if replay.is_none() {
+                        receipt
+                            .remember(&tx, now, Recorded::ReportResolved(id))
+                            .await?;
+                    }
+                    return report.resolution();
                 }
-                Ok(Removal { removed: true })
+                if replay.is_some() {
+                    return Err(Error::Storage);
+                }
+                if locked.revision() != expected {
+                    return Err(Error::Conflict);
+                }
+                locked
+                    .remove_in(&tx, expected, RemovalMode::Maintainer, now)
+                    .await?;
+                let resolution = report
+                    .finish_in(&tx, author, expected, Outcome::TakenDown, now)
+                    .await?;
+                receipt
+                    .remember(&tx, now, Recorded::ReportResolved(id))
+                    .await?;
+                Ok(resolution)
+            })
+        })
+        .await
+    }
+
+    pub(crate) async fn reports(
+        &self,
+        query: crate::dtos::precision_speed_community::moderation::ReportQuery,
+    ) -> Result<
+        crate::dtos::precision_speed_community::Page<
+            crate::dtos::precision_speed_community::moderation::ReportItem,
+        >,
+    > {
+        let author = self.author();
+        self.transaction(|tx| {
+            let query = &query;
+            Box::pin(async move {
+                Maintainer::require_in(&tx, author).await?;
+                let now = self.community.now()?;
+                let scan = self.community.cursors.scan(
+                    super::posts::PageScope::Reports(query.state),
+                    author.into(),
+                    now,
+                    query.limit()?,
+                    query.cursor.as_deref(),
+                )?;
+                Report::page(&*tx, author.app, scan, query.state, now).await
+            })
+        })
+        .await
+    }
+
+    pub(crate) async fn report_detail(
+        &self,
+        id: Uuid,
+    ) -> Result<crate::dtos::precision_speed_community::moderation::ReportDetail> {
+        let author = self.author();
+        self.transaction(|tx| {
+            Box::pin(async move {
+                Maintainer::require_in(&tx, author).await?;
+                Report::find(&*tx, author.app, id, self.community.now()?)
+                    .await?
+                    .detail(&*tx, author.app)
+                    .await
             })
         })
         .await
@@ -379,5 +536,6 @@ async fn reply_replay(
                 replayed: true,
             }))
         }
+        Some(_) => Err(Error::Storage),
     }
 }

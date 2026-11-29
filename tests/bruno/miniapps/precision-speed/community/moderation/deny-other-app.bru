@@ -1,0 +1,32 @@
+meta {
+  name: deny-other-app
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/text-other/community/moderation/reports/{{modReport}}
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-mod-deny-other-app
+  Authorization: Bearer {{modOther}}
+}
+
+assert {
+  res.status: eq 403
+}
+
+tests {
+  test("响应不可缓存且可以关联请求", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-mod-deny-other-app");
+  });
+
+  test("举报与维护契约", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("forbidden");
+  });
+}

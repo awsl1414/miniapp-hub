@@ -20,14 +20,16 @@ use crate::{
         miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
-        community::owner_post, community::draft_status, community::context
+        community::owner_post, community::draft_status, community::context,
+        community::moderation::report, community::moderation::reports,
+        community::moderation::report_detail, community::moderation::resolve_report
     ),
     components(schemas(ApiError), responses(ApiError)),
     modifiers(&SessionContract, &CommunityContract),
     tags(
         (name = "platform", description = "平台公共接口"),
         (name = "precision-speed", description = "Precision Speed 接口"),
-        (name = "precision-speed-community", description = "Precision Speed 社区文字能力；仅受控环境启用")
+        (name = "precision-speed-community", description = "Precision Speed 社区文字、举报及维护能力；仅受控环境启用")
     )
 )]
 pub struct ApiDoc;
@@ -114,7 +116,8 @@ struct CommunityContract;
 
 impl Modify for CommunityContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
-        for item in api.paths.paths.values_mut() {
+        for (path, item) in &mut api.paths.paths {
+            let reports = path.contains("/reports");
             for (method, operation) in [
                 ("get", &mut item.get),
                 ("post", &mut item.post),
@@ -146,7 +149,14 @@ impl Modify for CommunityContract {
                         ("409", "conflict / request_expired"),
                         ("413", "payload_too_large"),
                         ("415", "unsupported_media_type"),
-                        ("422", "invalid_input / content_rejected"),
+                        (
+                            "422",
+                            if reports {
+                                "invalid_input"
+                            } else {
+                                "invalid_input / content_rejected"
+                            },
+                        ),
                     ]),
                     "delete" => errors.extend([
                         ("409", "conflict / request_expired"),
@@ -167,7 +177,7 @@ impl Modify for CommunityContract {
                     if status == "429" {
                         response = response.header("Retry-After", retry_after(status));
                     }
-                    if status == "503" && method == "post" {
+                    if status == "503" && method == "post" && !reports {
                         response = response.description("service_unavailable；文字审核暂不可用时 details.kind 为 review_unavailable，并附脱敏字段问题");
                     }
                     op.responses

@@ -1,0 +1,35 @@
+meta {
+  name: login-reporter
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-mod-login-reporter
+}
+
+body:json {
+  {"code":"text-login-b"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("响应不可缓存且可以关联请求", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-mod-login-reporter");
+  });
+
+  test("举报与维护契约", function () {
+    const body = res.getBody();
+    bru.setVar("modB", body.token);
+  });
+}

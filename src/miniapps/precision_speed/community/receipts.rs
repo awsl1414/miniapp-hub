@@ -23,6 +23,8 @@ pub(crate) enum Operation {
     Reply,
     RemovePost,
     RemoveReply,
+    Report,
+    ResolveReport,
 }
 
 impl Operation {
@@ -32,15 +34,20 @@ impl Operation {
             Self::Reply => "reply",
             Self::RemovePost => "removePost",
             Self::RemoveReply => "removeReply",
+            Self::Report => "report",
+            Self::ResolveReport => "resolveReport",
         }
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub(crate) enum Recorded {
     Target(Uuid),
     ReplyRejected,
     ReplyUnavailable,
+    ReportSubmitted(Uuid),
+    ReportDuplicate(Uuid),
+    ReportResolved(Uuid),
 }
 
 pub(crate) struct Receipt<'a> {

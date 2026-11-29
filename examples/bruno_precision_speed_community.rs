@@ -9,6 +9,7 @@ use std::{
 };
 
 use loco_rs::{Error, Result};
+use sea_orm::ConnectionTrait;
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -32,6 +33,13 @@ async fn serve(listener: TcpListener, isolated: &fixture::Isolation) -> Result<(
             true,
         )
         .await?;
+    if std::env::var("BRUNO_COMMUNITY_SUITE").as_deref() == Ok("moderation") {
+        isolated.db.execute_unprepared("WITH actor AS (
+            INSERT INTO miniapp_identities (app_id, open_id)
+            VALUES ('00000000-0000-0000-0000-000000000001', 'text-same-open-id') RETURNING app_id, id
+        ) INSERT INTO precision_speed_community_moderation_maintainers (app_id,user_id)
+          SELECT app_id,id FROM actor").await?;
+    }
     println!("Bruno community fixture: http://{}", listener.local_addr()?);
     axum::serve(listener, router)
         .with_graceful_shutdown(async {

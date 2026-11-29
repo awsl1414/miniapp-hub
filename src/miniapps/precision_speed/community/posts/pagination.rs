@@ -16,6 +16,7 @@ pub(crate) enum PageScope {
     Feed(Option<Category>),
     Replies(Uuid),
     Mine,
+    Reports(Option<crate::dtos::precision_speed_community::moderation::ReportState>),
 }
 
 #[derive(Clone)]

@@ -182,35 +182,6 @@ impl Post {
         row.apply_version(draft, revision, submitted, decided, failure)?;
         Ok(row.update(tx).await?)
     }
-
-    pub(crate) async fn remove_in(
-        self,
-        tx: &DatabaseTransaction,
-        expected: i64,
-        unpublished_only: bool,
-        now: i64,
-    ) -> Result<()> {
-        if self.deleted() {
-            return Err(Error::NotFound);
-        }
-        if self.revision != expected
-            || (unpublished_only
-                && !matches!(
-                    self.state.as_str(),
-                    "pending" | "rejected" | "reviewUnavailable"
-                ))
-        {
-            return Err(Error::Conflict);
-        }
-        let revision = next_revision(self.revision)?;
-        let mut row: posts::ActiveModel = self.into();
-        row.revision = Set(revision);
-        row.state = Set("deleted".into());
-        row.removed_at_ms = Set(Some(now));
-        row.reply_count = Set(0);
-        row.update(tx).await?;
-        Ok(())
-    }
 }
 
 impl posts::ActiveModel {
@@ -241,7 +212,11 @@ impl posts::ActiveModel {
         Ok(())
     }
 
-    async fn change_reply_count(tx: &DatabaseTransaction, parent: Post, delta: i64) -> Result<i64> {
+    pub(super) async fn change_reply_count(
+        tx: &DatabaseTransaction,
+        parent: Post,
+        delta: i64,
+    ) -> Result<i64> {
         let count = parent
             .reply_count
             .checked_add(delta)
@@ -298,24 +273,5 @@ impl Reply {
         .await?;
         let count = posts::ActiveModel::change_reply_count(tx, parent, 1).await?;
         Ok((row, nickname, count))
-    }
-
-    pub(crate) async fn remove_in(
-        self,
-        tx: &DatabaseTransaction,
-        parent: Post,
-        now: i64,
-    ) -> Result<()> {
-        if self.state == "deleted" {
-            return Ok(());
-        }
-        if self.public_time().is_some() && parent.public_time().is_some() {
-            posts::ActiveModel::change_reply_count(tx, parent, -1).await?;
-        }
-        let mut row: replies::ActiveModel = self.into();
-        row.state = Set("deleted".into());
-        row.removed_at_ms = Set(Some(now));
-        row.update(tx).await?;
-        Ok(())
     }
 }
