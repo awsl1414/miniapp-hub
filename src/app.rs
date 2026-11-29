@@ -16,8 +16,10 @@ use migration::Migrator;
 use std::path::Path;
 
 use crate::{
-    controllers, integrations::wechat::callback::Callbacks, platform::auth::Sessions, tasks,
-    telemetry,
+    controllers,
+    integrations::wechat::callback::Callbacks,
+    platform::{auth::Sessions, content_safety::text::TextReviewers},
+    tasks, telemetry,
 };
 #[allow(unused_imports)]
 use loco_rs::bgworker::BackgroundWorker;
@@ -60,7 +62,8 @@ impl Hooks for App {
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
         Sessions::initialize(ctx).await?;
-        Callbacks::initialize(ctx)
+        Callbacks::initialize(ctx)?;
+        TextReviewers::initialize(ctx)
     }
 
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
