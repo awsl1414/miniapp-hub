@@ -1,6 +1,6 @@
 # 平台配置与切换
 
-开发、测试和生产模板默认没有启用的小程序。普通 Loco `start` 只接受 `settings.platform`；同层 `telemetry` 仍由日志模块处理。未知键、重复 YAML 键、显式 `null` 能力块、重复应用和无效能力依赖都会阻止启动。`routes` 与 `task` 的清单不表示已经装配。
+开发、测试和生产模板默认没有启用的小程序。普通 Loco `start` 从 `settings.platform` 装配平台能力。同层的 `telemetry` 配置日志，`precision_speed_catalog` 配置[目录同步任务](miniapps/precision-speed/catalog.md#任务和恢复)，联网同步默认关闭。未知键、重复 YAML 键、显式 `null` 能力块、重复应用和无效能力依赖都会阻止启动。`routes` 与 `task` 的清单只表示入口已注册。
 
 下面是虚构的单应用配置。不要将示例的标识和声明用于现有应用。
 
