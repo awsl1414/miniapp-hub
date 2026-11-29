@@ -164,6 +164,28 @@
         "humanizer"
       ],
       "skillsPath": "."
+    },
+    "naodeng/awesome-qa-skills": {
+      "requestedRef": "v2.0",
+      "resolvedRef": "947c1f5136d5a86f7ca4c0a18026fdc876200715",
+      "resolvedAt": "2026-11-29T03:27:48.014Z",
+      "skills": {
+        "api-test-bruno": {
+          "integrity": "sha256-fea69676fd43009cec4048b41e0997317453acb968985b8c6657f58a4183ee43"
+        },
+        "api-testing": {
+          "integrity": "sha256-50abce53b36b7eed383ed374c05b2dfd6b8bbd4c7e4b3fda217300bce082d320"
+        },
+        "test-case-reviewer": {
+          "integrity": "sha256-77a0a4d1b7caee4ad6d7bb741763f9d9fc8d60bbcf06124e9c11f9b46e7a2a3c"
+        }
+      },
+      "skillSelection": [
+        "api-test-bruno",
+        "api-testing",
+        "test-case-reviewer"
+      ],
+      "skillsPath": "skills/zh/testing-types"
     }
   }
 }

@@ -76,6 +76,17 @@
       "transport": "git",
       "path": ".",
       "skills": ["humanizer"]
+    },
+    {
+      "source": "https://github.com/naodeng/awesome-qa-skills.git",
+      "skills": [
+        "api-test-bruno",
+        "api-testing",
+        "test-case-reviewer"
+      ],
+      "transport": "git",
+      "ref": "v2.0",
+      "path": "skills/zh/testing-types"
     }
   ],
   "outputRoots": ["."],

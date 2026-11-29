@@ -36,6 +36,12 @@ Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问�
 
 Rust 语言问题参考已选的 Rust 技能。数据库设计和诊断参考 Supabase PostgreSQL 技能。应用结构、队列和错误处理遵循 Loco 约定。涉及 CloudBase 集成或托管时使用对应技能。
 
+## Bruno 接口测试
+
+- Bruno 集合维护在 `tests/bruno/`，随接口代码提交。`smoke/` 存放无副作用的冒烟用例，业务用例按 `platform/<模块>/` 或 `miniapps/<应用>/` 组织。
+- 使用 `api-testing` 设计接口用例，使用 `api-test-bruno` 编写和运行集合，使用 `test-case-reviewer` 评审用例。以 OpenAPI 核对请求结构，以 OpenSpec 验收场景确定断言。接口行为变更时，同步更新并运行受影响的 Bruno 用例。事务、并发和受控依赖继续用 Rust 测试验证。
+- 请求通过 `{{baseUrl}}` 指向本地或隔离测试环境。凭据通过本机密钥或 CI secrets 注入，报告保存在 `target/bruno/` 或 CI 产物中。运行方式见 `tests/bruno/README.md`。
+
 ## Loco 开发约定
 
 1. 新增模型、控制器等框架组件时，先用 `cargo loco generate <thing>` 生成文件和注册代码，再按业务需求编辑。

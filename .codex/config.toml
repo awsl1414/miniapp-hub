@@ -1,3 +1,7 @@
+[mcp_servers.bruno]
+command = "npx"
+args = [ "-y", "@usebruno/mcp@latest" ]
+
 [mcp_servers.context7]
 url = "https://mcp.context7.com/mcp/oauth"
 

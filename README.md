@@ -40,6 +40,10 @@ cargo test --workspace --locked
 
 测试使用 `TEST_DATABASE_URL` 连接独立测试库。开发库启动后，可用 `cargo loco routes` 查看注册的路由。`/_health` 用于检查进程响应，`/_readiness` 检查 PostgreSQL 等运行时依赖。
 
+### Bruno 接口测试
+
+Bruno 集合位于 `tests/bruno/`，可用桌面端或 CLI 对运行中的服务执行健康和就绪冒烟测试。[运行命令与用例目录](tests/bruno/README.md)
+
 ### 编辑器诊断
 
 通过 rustup 使用项目 `rust-toolchain.toml` 声明的稳定工具链，其中包含 `rust-analyzer` 和标准库源码 `rust-src`。在 VS Code 中打开仓库根目录。如果编辑器诊断与下列 Cargo 检查结果不一致，可运行 `rust-analyzer: Restart server` 重新加载工作区和宏展开，再核对 Problems 面板中的诊断来源。[rust-analyzer 安装文档](https://rust-analyzer.github.io/book/installation.html)
@@ -82,6 +86,7 @@ rulesync generate
 
 - Context7 使用远程 HTTP 和 OAuth。首次使用时，在客户端完成 Context7 授权。
 - Postgres MCP 通过 `uvx` 以受限模式启动。从项目根目录运行客户端，并将 `DATABASE_URI` 放在 Git 已忽略的 `.rulesync/postgres.local.env` 中。
+- Bruno MCP 通过 `npx` 启动。使用工具时，将 `tests/bruno/` 的绝对路径作为 `collectionPath`。
 
 ### OpenSpec
 
