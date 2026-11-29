@@ -94,6 +94,15 @@
       "transport": "git",
       "ref": "v2.0",
       "path": "skills/zh/testing-types"
+    },
+    {
+      "source": "https://github.com/mblode/agent-skills.git",
+      "skills": [
+        "agents-md"
+      ],
+      "transport": "git",
+      "ref": "main",
+      "path": "skills"
     }
   ],
   "outputRoots": ["."],
