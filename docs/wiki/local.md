@@ -8,7 +8,7 @@
 
 ### 路径 A：主机 Rust + 已有开发 PostgreSQL
 
-安装 rustup 和本机编译工具（C/C++ 工具链、CMake），打开项目后 Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 选择。准备本机 PostgreSQL 开发库和有该库迁移权限的账号；不要拿生产或写入测试库来启动。
+安装 rustup、本机编译工具（C/C++ 工具链、CMake）和 Python 3。Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 选择。准备可由本项目运行迁移的专用 PostgreSQL 开发库和有迁移权限的账号；不要用生产库、共享库或写入测试库启动。
 
 1. 若没有 `.env` 就复制模板，已有则保留并编辑（只加载你信任的文件）：
 
@@ -30,19 +30,13 @@
 
    URI 格式是 `postgres://账号:密码@主机:端口/库名`，密码中的 `@`、`:` 等 URI 保留字符须百分号编码。不要把连接串贴入工单或日志。模板中的 `APP_PORT` 不会改变主机服务监听端口。
 
-3. 在子 shell 导出后启动（不会污染原终端）。可先列出路由验配置和连库；它不验证业务能力启用，也不是完整启动。`start` 会对开发库自动执行缺失迁移。
+3. 从仓库根目录预检并启动。入口读取根目录的 `.env`；当前终端已导出的值优先。也可不创建 `.env`，直接向入口注入 `DATABASE_URL`。
 
    ```sh
-   (
-     set -a
-     . ./.env
-     set +a
-     cargo loco --environment development routes &&
-     cargo loco --environment development start
-   )
+   ./scripts/dev routes && ./scripts/dev
    ```
 
-   路由列表应有 `GET /_health`、`GET /_readiness`。终端继续运行并监听 `127.0.0.1:5150`（如果配置了其他 `PORT`，用那个端口）。
+   `routes` 检查开发配置和数据库连接，成功后列出 `GET /_health`、`GET /_readiness` 等路由，不启动服务或执行迁移。默认启动会对开发库执行缺失迁移，并监听 `127.0.0.1:5150`。主机端口可在 `.env` 设置 `PORT`，也可用 `PORT=5250 ./scripts/dev` 临时覆盖；探针使用实际端口。
 
 4. 第二个终端验证：
 
@@ -75,13 +69,7 @@ if [ ! -f .env ]; then cp .env.example .env; fi
 编辑 `.env`：将 `DATABASE_URL` 填为 `postgres://loco:loco@127.0.0.1:15432/miniapp_hub_development`，`PORT=15150`。随后从仓库根目录执行：
 
 ```sh
-(
-  set -a
-  . ./.env
-  set +a
-  cargo loco --environment development routes &&
-  cargo loco --environment development start
-)
+./scripts/dev routes && ./scripts/dev
 ```
 
 第二个终端执行上面 `15150` 的两个探针。初次初始化数据卷时会建开发库及一个模板测试库；后者**不符合写入验证专库约定**。更改初始化设置不重建旧卷。
@@ -135,7 +123,8 @@ python3 tests/bruno/run.py sessions
 
 | 现象 | 怎么判断与恢复 |
 | --- | --- |
-| `routes` 或 `start` 报 `PoolTimedOut` | 先确认在正确的仓库加载了 `.env`；没导出时开发模板会连默认的 `127.0.0.1:5432`。若数据库实际映射到其他端口，表象就是连接池超时；不要先调大超时。先按下方三步检查。 |
+| `./scripts/dev` 提示缺少或无法加载 `.env` / `DATABASE_URL` | 在项目根 `.env` 填写连接串，或在当前终端导出 `DATABASE_URL`。检查是否曾导出空值或旧值；导出的值会覆盖文件。加载失败时按提示检查文件权限、编码和对应行。 |
+| `./scripts/dev routes` 或启动失败 | 入口以非零状态退出，不显示可能含凭据的底层诊断。先单独运行 `./scripts/dev routes`；核对命令参数、开发 YAML 和本机覆盖文件，再按下方三步检查数据库。若直接运行 `cargo loco` 并遇到 `PoolTimedOut`，确认已显式注入连接串，不要先调大超时。 |
 | 应用端口拒绝连接 | 核启动命令是否已经结束、端口是否被占、主机 `PORT` 还是容器 `APP_PORT`，以及监听地址和防火墙。先从实际运行环境查探针再查网关。 |
 | 健康 `200`，就绪 `503` / `{"ok":false}` | 查 PostgreSQL 和连接池；修复后重验，部署期间不要让流量进入未就绪实例。 |
 | 路由存在，请求 404 | 核应用键、开关和运行环境。受控[社区](precision-speed.md#受控文字社区与举报)不在标准启动中。 |
@@ -146,4 +135,4 @@ python3 tests/bruno/run.py sessions
 
 1. **可达性**：`pg_isready -h 127.0.0.1 -p 15432` 应显示 `accepting connections`。失败则查实例、端口映射、网络；它成功不代表账号正确。
 2. **认证**：`psql -h 127.0.0.1 -p 15432 -U wiki_dev -d postgres -W -c 'select 1'`，在提示中输入密码。使用管理员指定、该账号允许连接的已知数据库；核对密码、账号、连接规则和 URI 转义。权限拒绝请找数据库负责人。
-3. **目标库**：将 `-d postgres` 换成 `-d miniapp_hub_development`，应得到 `1`。区分库不存在、无连接/迁移权限与连错实例。修正 `DATABASE_URL`，用原来的子 shell 重验 `routes`、`start` 和探针。
+3. **目标库**：将 `-d postgres` 换成 `-d miniapp_hub_development`，应得到 `1`。区分库不存在、无连接/迁移权限与连错实例。修正 `DATABASE_URL`，重新运行 `./scripts/dev routes`、`./scripts/dev` 和探针。
