@@ -19,6 +19,7 @@ const POST_KEYS: &[&str] = &[
 pub(super) struct SignedQuery {
     pub signature: [u8; 20],
     pub timestamp: String,
+    pub seconds: u64,
     pub nonce: String,
 }
 
@@ -78,6 +79,7 @@ fn signed(
     Ok(SignedQuery {
         signature,
         timestamp,
+        seconds,
         nonce,
     })
 }

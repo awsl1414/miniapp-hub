@@ -18,7 +18,10 @@ use std::path::Path;
 use crate::{
     controllers,
     integrations::wechat::callback::Callbacks,
-    platform::{auth::Sessions, content_safety::text::TextReviewers, users::privacy::Privacy},
+    platform::{
+        auth::Sessions, content_safety::text::TextReviewers, customer_service::ProgramApps,
+        users::privacy::Privacy,
+    },
     tasks, telemetry,
 };
 #[allow(unused_imports)]
@@ -62,6 +65,7 @@ impl Hooks for App {
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
         Sessions::initialize(ctx).await?;
+        ProgramApps::initialize(ctx)?;
         Callbacks::initialize(ctx)?;
         TextReviewers::initialize(ctx)?;
         Privacy::initialize(ctx).await
@@ -93,6 +97,7 @@ impl Hooks for App {
     fn register_tasks(tasks: &mut Tasks) {
         tasks.register(tasks::purge_miniapp_sessions::PurgeMiniappSessions);
         tasks.register(tasks::miniapp_privacy_purge::MiniappPrivacyPurge);
+        tasks.register(tasks::miniapp_customer_service_inbox::MiniappCustomerServiceInbox);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

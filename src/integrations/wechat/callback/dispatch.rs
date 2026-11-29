@@ -119,6 +119,18 @@ pub(crate) struct AppCallbacks {
 }
 
 impl Callbacks {
+    pub(crate) fn configured_app_keys(ctx: &AppContext) -> Result<HashSet<String>> {
+        Ok(ctx
+            .config
+            .settings::<Settings>()
+            .map_err(|_| Error::string("微信回调设置格式无效"))?
+            .wechat_callbacks
+            .apps
+            .into_iter()
+            .map(|app| app.key)
+            .collect())
+    }
+
     pub(crate) fn initialize(ctx: &AppContext) -> Result<()> {
         let settings = ctx
             .config

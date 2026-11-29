@@ -116,6 +116,7 @@ fn official_post_exact_message_and_routing_key() {
     let result = verifier.verify_post(OFFICIAL_POST, &body, NOW).unwrap();
     assert_eq!(result.app(), 1);
     assert_eq!(result.kind(), ("event", Some("debug_demo")));
+    assert_eq!(result.verified_times(), (1_714_112_445, NOW));
     assert_eq!(result.payload_json(), OFFICIAL_MESSAGE);
 }
 

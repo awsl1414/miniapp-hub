@@ -17,7 +17,7 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_QUERY_BYTES: usize = 4 * 1024;
 const MAX_ID_BYTES: usize = 128;
 const MAX_KIND_BYTES: usize = 128;
-const MAX_FUTURE_SKEW_SECONDS: u64 = 300;
+pub(crate) const MAX_FUTURE_SKEW_SECONDS: u64 = 300;
 
 pub struct CallbackVerifier<App> {
     app: App,
@@ -65,6 +65,7 @@ impl<App: Copy> CallbackVerifier<App> {
         if let Some(account) = &envelope.to_user_name {
             check_identifier(account, MAX_ID_BYTES)?;
         }
+        let signed_seconds = signed.seconds;
         self.security.verify(signed, Some(&envelope.encrypt))?;
         let payload = self
             .security
@@ -88,6 +89,8 @@ impl<App: Copy> CallbackVerifier<App> {
         }
         Ok(VerifiedCallback {
             app: self.app,
+            signed_seconds,
+            received_seconds: now_seconds,
             message_type: event.message_type,
             event_type: event.event_type,
             payload,
@@ -105,6 +108,8 @@ impl Challenge {
 
 pub struct VerifiedCallback<App> {
     app: App,
+    signed_seconds: u64,
+    received_seconds: u64,
     message_type: String,
     event_type: Option<String>,
     payload: Vec<u8>,
@@ -113,6 +118,10 @@ pub struct VerifiedCallback<App> {
 impl<App: Copy> VerifiedCallback<App> {
     pub const fn app(&self) -> App {
         self.app
+    }
+
+    pub(crate) const fn verified_times(&self) -> (u64, u64) {
+        (self.signed_seconds, self.received_seconds)
     }
 
     pub fn kind(&self) -> (&str, Option<&str>) {
