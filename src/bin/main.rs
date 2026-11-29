@@ -81,7 +81,6 @@ fn doctor_options(
     mut environment: Option<String>,
 ) -> DoctorArgs {
     let mut help = false;
-    let mut production = false;
     let mut version = false;
     let mut invalid = false;
     while let Some(arg) = args.next() {
@@ -91,8 +90,6 @@ fn doctor_options(
         match arg {
             "-h" | "--help" => help = true,
             "-V" | "--version" => version = true,
-            // 兼容锁版 Loco 的旧调用；新命令使用 --environment production。
-            "-p" | "--production" => production = true,
             _ => match environment_arg(arg, &mut args) {
                 Some(value) if !value.is_empty() => environment = Some(value),
                 _ => invalid = true,
@@ -106,11 +103,7 @@ fn doctor_options(
     } else if version {
         DoctorArgs::Other
     } else {
-        DoctorArgs::Check(if production {
-            Some("production".into())
-        } else {
-            environment
-        })
+        DoctorArgs::Check(environment)
     }
 }
 

@@ -25,7 +25,7 @@ fn assert_redacted(output: &Output, uri: &str) {
 }
 
 #[test]
-fn doctor_dump_options_fail_before_touching_a_database() {
+fn unsupported_doctor_options_fail_before_touching_a_database() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let uri = format!(
@@ -35,6 +35,8 @@ fn doctor_dump_options_fail_before_touching_a_database() {
     for args in [
         &["doctor", "--config"][..],
         &["doctor", "-c"],
+        &["doctor", "-p"],
+        &["doctor", "--production"],
         &["doctor", "-pc"],
         &["doctor", "-cp"],
         &["-eproduction", "doctor", "-c"],
