@@ -19,10 +19,20 @@ serde_json = { version = "1.0.154" }
 tokio = { version = "1.54.1", default-features = false, features = [
   "macros",
   "rt-multi-thread",
+  "time",
 ] }
 async-trait = { version = "0.1.92" }
 axum = { version = "0.8.9" }
 tracing = { version = "0.1.44" }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+tracing-opentelemetry = { version = "0.34.0", default-features = false }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["query", "rustls"] }
+getrandom = { version = "0.4.3" }
+sha2 = { version = "0.11.2" }
+base64 = { version = "0.23.1" }
 migration = { path = "migration" }
 sea-orm = { version = "2.0.4", features = [
   "sqlx-postgres",
@@ -44,7 +54,7 @@ required-features = []
 loco-rs = { workspace = true, features = ["testing-core"] }
 insta = { version = "1.49.0" }
 serial_test = { version = "4.0.1" }
-tracing-subscriber = { version = "0.3.23", features = ["json"] }
+tokio = { version = "1.54.1", default-features = false, features = ["io-util", "net"] }
 
 # Dependencies build without debug info. Your own crates keep it, so
 # breakpoints and backtraces in app code work as before; this roughly halves
