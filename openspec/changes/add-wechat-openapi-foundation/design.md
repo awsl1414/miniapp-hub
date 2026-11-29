@@ -15,6 +15,19 @@
 3. 仅 `GET/POST /webhooks/wechat/apps/{app}`；不在 `/api` 归一化错误，不接 Bearer 或云平台头。先选已登记且启用的绑定与独立 Token/EncodingAESKey。GET 用官方 `Token,timestamp,nonce` 签名并逐字节回显解码后 `echostr`，不写库。POST 用 `Token,timestamp,nonce,Encrypt` 验 `msg_signature` 后才用受维护加密原语解密；签名固定时间比较，验官方 32 字节填充、长度、尾段 AppID 和事件中有意义的绑定（`ToUserName` 是原始账号，不是 AppID）。验签不依据外层自报账号；SHA-1 仅用于微信既定协议。外层/解密体上限 64 KiB，查询上限 4 KiB，JSON 深度最多 16；拒绝重复字段、压缩/明文/XML、畸形时间及无合理容差的未来时间；不用固定过去五分钟窗口或 nonce 替代业务去重。参数与密文/明文、密钥、票据不进日志；常量指标与请求 ID 可用。
 4. 受验证类型才交窄分派表；启用无 handler 或重复登记应失败。每个域管持久去重和冲突，仅确认提交或已持久判重后回 `200 text/plain success`；明确忽略项可确认，客服流归属未定不得当作可忽略。合成持久消费者独立验收，本底座不建立信封库。采用 [官方推送与公开向量](https://developers.weixin.qq.com/miniprogram/dev/framework/server-ability/message-push.html)、[普通稳定凭证](https://developers.weixin.qq.com/miniprogram/dev/server/API/mp-access-token/api_getstableaccesstoken.html) 和 [客服转发规则](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/customer-message/trans.html)。分析报告另建议路径 `/wechat-callback/{app}`，本规划取与消息报告一致的上述唯一路径。
 
+## 稳定凭证配置
+
+默认不启用。获准启用后，在部署设置中仅引用一个已启用的 `miniapp_sessions.apps[].key`，例如：
+
+```yaml
+settings:
+  wechat:
+    stable_token_apps:
+      - example-app
+```
+
+多应用逐项列出；未知、停用或重复的键会使启动失败。仍由会话应用登记提供内部 ID、微信 AppID 与 `secret_env`；稳定凭证不接收第二份 AppID 或秘密。启动校对登记后发布同一份进程内缓存，首次有业务需求才向微信取票据。移除键或轮换密钥后重启进程；旧进程退出前仍使用旧配置，停用或泄漏处置时须同时停止旧副本。不承诺跨进程热轮换或同步失效。
+
 ## Risks / Trade-offs
 
 - 多实例各自刷新、滚动或扩容会放大用量 → 首版独立进程预算，不承诺全局失效同步；先核算所有消费者和副本，严格共享另立项。

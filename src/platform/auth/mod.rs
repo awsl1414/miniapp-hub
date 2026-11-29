@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -10,15 +10,22 @@ use loco_rs::{Error, Result, app::AppContext};
 use sea_orm::{ConnectionTrait, DatabaseConnection, prelude::Uuid};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::{
+    sync::{Semaphore, SemaphorePermit},
+    time::Instant,
+};
 
 use super::applications::{AppId, Binding, ensure_bindings, is_valid_key, validate_bindings};
 use crate::{
     integrations::wechat::{
         CodeSessionExchange, DEFAULT_EXCHANGE_TIMEOUT, EnvSecretReader, ExchangeError,
         SecretReader, WechatClient, WechatCredentials,
+        access_token::{AccessTokenLease, AppAccessTokens, TokenError},
     },
-    models::miniapp_sessions::{IssuedSession, Model as Session, UserId},
+    models::{
+        miniapp_identities::Model as Identity,
+        miniapp_sessions::{IssuedSession, Model as Session, UserId},
+    },
     telemetry::observe_dependency,
 };
 
@@ -39,6 +46,32 @@ pub struct Dependencies {
 struct Settings {
     #[serde(default)]
     miniapp_sessions: SessionSettings,
+    #[serde(default)]
+    wechat: WechatSettings,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WechatSettings {
+    #[serde(default)]
+    stable_token_apps: Vec<String>,
+}
+
+impl WechatSettings {
+    fn stable_keys<'a>(&'a self, apps: &[AppSettings]) -> Result<HashSet<&'a str>> {
+        let enabled_keys: HashSet<_> = apps
+            .iter()
+            .filter(|app| app.enabled)
+            .map(|app| app.key.as_str())
+            .collect();
+        let mut stable_keys = HashSet::new();
+        for key in &self.stable_token_apps {
+            if !stable_keys.insert(key.as_str()) || !enabled_keys.contains(key.as_str()) {
+                return Err(Error::string("稳定凭证须唯一引用已启用的小程序登记"));
+            }
+        }
+        Ok(stable_keys)
+    }
 }
 
 #[derive(Deserialize)]
@@ -67,18 +100,22 @@ struct AppSettings {
     enabled: bool,
 }
 
-pub(crate) struct Sessions {
+pub struct Sessions {
     apps: HashMap<String, EnabledApp>,
     in_flight: Semaphore,
     exchange: Arc<dyn CodeSessionExchange>,
     unix_millis: Clock,
 }
 
-pub(crate) struct EnabledApp {
+pub struct EnabledApp {
     id: AppId,
     credentials: WechatCredentials,
     quota: Mutex<Minute>,
+    stable_tokens: Option<Arc<AppAccessTokens>>,
 }
+
+// 应用登记在进程启动时固定；修改密钥或开关须重启，不能沿用旧进程的票据。
+const BOOT_GENERATION: u64 = 1;
 
 #[derive(Default)]
 struct Minute {
@@ -87,7 +124,7 @@ struct Minute {
 }
 
 #[derive(Debug)]
-pub(crate) enum AuthError {
+pub enum AuthError {
     Unauthorized,
     RateLimited(u64),
     Exchange(ExchangeError),
@@ -96,11 +133,13 @@ pub(crate) enum AuthError {
 
 impl Sessions {
     pub(crate) async fn initialize(ctx: &AppContext) -> Result<()> {
-        let settings = ctx
+        let Settings {
+            miniapp_sessions: settings,
+            wechat,
+        } = ctx
             .config
             .settings::<Settings>()
-            .map_err(|_| Error::string("小程序会话设置格式无效"))?
-            .miniapp_sessions;
+            .map_err(|_| Error::string("小程序会话设置格式无效"))?;
         let timeout = ctx
             .config
             .server
@@ -127,9 +166,17 @@ impl Sessions {
         }
         validate_bindings(&bindings).map_err(|err| Error::string(&err.to_string()))?;
 
+        let stable_keys = wechat.stable_keys(&settings.apps)?;
         if settings.apps.is_empty() {
             return Ok(());
         }
+        let stable_tokens = if stable_keys.is_empty() {
+            None
+        } else {
+            Some(Arc::new(
+                AppAccessTokens::initialize(ctx).map_err(|err| Error::string(&err.to_string()))?,
+            ))
+        };
         let deps = match ctx.shared_store.get::<Dependencies>() {
             Some(deps) => deps,
             None => Dependencies {
@@ -155,17 +202,31 @@ impl Sessions {
                     .ok()
                     .filter(|value| !value.trim().is_empty())
                     .ok_or_else(|| Error::string("已启用小程序缺少可用的微信秘密"))?;
+                let credentials = WechatCredentials::new(entry.wechat_app_id, secret);
+                let app_tokens = stable_tokens
+                    .as_ref()
+                    .filter(|_| stable_keys.contains(entry.key.as_str()))
+                    .cloned();
+                if let Some(tokens) = &app_tokens {
+                    tokens
+                        .set_binding(binding.id(), BOOT_GENERATION, Some(credentials.clone()))
+                        .map_err(|err| Error::string(&err.to_string()))?;
+                }
                 apps.insert(
                     entry.key,
                     EnabledApp {
                         id: binding.id(),
-                        credentials: WechatCredentials::new(entry.wechat_app_id, secret),
+                        credentials,
                         quota: Mutex::default(),
+                        stable_tokens: app_tokens,
                     },
                 );
             }
         }
         ensure_bindings(&ctx.db, &bindings).await?;
+        if let Some(tokens) = stable_tokens {
+            ctx.shared_store.insert(tokens);
+        }
         ctx.shared_store.insert(Arc::new(Self {
             apps,
             in_flight: Semaphore::new(MAX_IN_FLIGHT),
@@ -175,15 +236,19 @@ impl Sessions {
         Ok(())
     }
 
-    pub(crate) fn get(ctx: &AppContext) -> Option<Arc<Self>> {
+    pub fn get(ctx: &AppContext) -> Option<Arc<Self>> {
         ctx.shared_store.get::<Arc<Self>>()
     }
 
-    pub(crate) fn resolve(&self, key: &str) -> Option<&EnabledApp> {
+    pub fn resolve(&self, key: &str) -> Option<&EnabledApp> {
         if !is_valid_key(key) {
             return None;
         }
         self.apps.get(key)
+    }
+
+    pub fn resolve_id(&self, id: AppId) -> Option<&EnabledApp> {
+        self.apps.values().find(|app| app.id == id)
     }
 
     pub(crate) async fn login(
@@ -252,21 +317,21 @@ impl Sessions {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Authenticated {
+pub struct Authenticated {
     app: AppId,
     user: UserId,
     digest: [u8; 32],
 }
 
 impl Authenticated {
-    pub(crate) const fn app_id(&self) -> AppId {
+    pub const fn app_id(&self) -> AppId {
         self.app
     }
-    pub(crate) const fn user_id(&self) -> UserId {
+    pub const fn user_id(&self) -> UserId {
         self.user
     }
 
-    pub(crate) async fn revalidate(&self, db: &impl ConnectionTrait) -> Result<(), AuthError> {
+    pub async fn revalidate(&self, db: &impl ConnectionTrait) -> Result<(), AuthError> {
         (find_active(db, self.app, self.digest).await? == self.user)
             .then_some(())
             .ok_or(AuthError::Unauthorized)
@@ -274,11 +339,60 @@ impl Authenticated {
 }
 
 impl EnabledApp {
-    pub(crate) const fn id(&self) -> AppId {
+    /// 仅给当前可信操作临用；应用归属与会话存活须在查询身份的同一快照中验证。
+    pub async fn open_id_for_actor(
+        &self,
+        db: &impl ConnectionTrait,
+        actor: &Authenticated,
+    ) -> Result<WechatOpenId, AuthError> {
+        if actor.app != self.id {
+            return Err(AuthError::Unauthorized);
+        }
+        observe_dependency(
+            "postgresql.identity.open_id_for_session",
+            Identity::open_id_for_session(db, self.id, actor.user, actor.digest),
+            database_outcome,
+        )
+        .await
+        .map_err(|_| AuthError::Internal)?
+        .map(WechatOpenId)
+        .ok_or(AuthError::Unauthorized)
+    }
+
+    pub fn stable_token_enabled(&self) -> bool {
+        self.stable_tokens.is_some()
+    }
+
+    pub async fn access_token(&self, deadline: Instant) -> Result<AccessTokenLease, TokenError> {
+        self.stable_tokens
+            .as_ref()
+            .ok_or(TokenError::Disabled)?
+            .get(self.id, BOOT_GENERATION, deadline)
+            .await
+    }
+
+    /// 原串只供固定微信端点编码，不得进入日志、持久化或 HTTP 响应。
+    pub fn token_for_request<'a>(
+        &self,
+        lease: &'a AccessTokenLease,
+    ) -> Result<&'a str, TokenError> {
+        self.stable_tokens
+            .as_ref()
+            .ok_or(TokenError::Disabled)?
+            .token_for_request(self.id, lease)
+    }
+
+    pub fn reject_access_token(&self, lease: &AccessTokenLease) {
+        if let Some(tokens) = &self.stable_tokens {
+            tokens.reject(self.id, lease);
+        }
+    }
+
+    pub const fn id(&self) -> AppId {
         self.id
     }
 
-    pub(crate) async fn authenticate(
+    pub async fn authenticate(
         &self,
         db: &DatabaseConnection,
         token: &str,
@@ -319,7 +433,7 @@ impl EnabledApp {
     }
 }
 
-pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     let mut values = headers.get_all(header::AUTHORIZATION).iter();
     let (scheme, token) = values.next()?.to_str().ok()?.split_once(' ')?;
     let token = token.trim_start_matches(' ');
@@ -333,6 +447,21 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
         return None;
     }
     Some(token)
+}
+
+/// 不实现序列化；仅在构造当前微信请求时借用。
+pub struct WechatOpenId(String);
+
+impl WechatOpenId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for WechatOpenId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WechatOpenId").finish_non_exhaustive()
+    }
 }
 
 async fn find_active(
