@@ -1,33 +1,28 @@
 # 第二批通用能力派发方案
 
-微信稳定凭证和安全消息回调已验收并合入，后续批次沿用本方案的依赖和验收条件。[微信底座主规格](../openspec/specs/wechat-openapi-foundation/spec.md)
-
-规划基线为含测速目录持久化 `fd7cfd0` 的 `dev`；三份已签收报告基于 `7a83489`，会话和微信接缝仍适用，迁移与模型注册只按派发时的最新合入树。本文不派工、不宣称已经生产签收。每张卡一个可验收提交，依赖以**已合入 SHA 及通过证据**为准；代码不能从规划提交前的树接线。
+本轮派发基线为 F1 合入后的 `dev@1c712abfa2b02945cea7a4f6c2bc86704e018f25`。A1/A2/T1/P1/K1/F1 已合入，社区 B1a/B1b 仅有受控装配；全仓实测和生产启用缺口见 [F1 后质量审查](miniapp-platform-quality-review.md)。后续卡沿用下文业务验收，**接线顺序以本节新增的前置门为准**。本文不派工、不宣称已经生产签收；每张卡一个可验收提交，依赖以**已合入 SHA 及通过证据**为准，实施按派发时最新已签收基线。
 
 取证输入是已签收的 `wechat-core-report.md`、`profile-files-report.md`、`messaging-report.md`（派发材料 `/tmp/miniapp-hub-capabilities.B0f0D8pC/`）。各设计保留采用的官方来源、现场不确定项和取舍；独立实施无需本机临时报告才能执行。
 
-## DAG 与首批
+## F1 后重写与接线顺序
 
-```text
-B1a 现任作者 → 实际合入、交共享锁 ─┐
-规划合入 → A1 独占准备（可先派） ──┴→ A1 接线、回归并合入
-A1 → A2 / F1 / T1 / W1 / S1
-A1 + A2 + F1 → M1
-A1 + T1 → P1；P1 + F1 + M1 → P2；P1 + A1 → P3
-S1 + A2 → S2
-W1 + F1 → W2
-A2 → K1；K1 + A1 → K2
-社区：A1 + T1 → 后续 B1a 适配验收 / B2 文本接线；B2 + F1 + M1 + A2 → B3 → B4
-```
+R0–R11 的白名单、目标、验收和准备代码回写见 [质量审查重写卡](miniapp-platform-quality-review.md#重写卡并行和合入顺序)。下列门在已合入 A1/A2/T1/P1/K1/F1 的业务依赖之上累加：
 
-首批只有 **A1** 可准备专属协议/cache/夹具；不得同时修改 B1a 正在工作的 `platform::auth` 或任何共享接线。已确认社区 B1a 工位存在有主人的未提交实现，暂不覆盖、不暂停、不重置；其 `bearer`、`EnabledApp::id/authenticate`、`Authenticated::{app_id,user_id,revalidate}` 是候选。以 B1a 实际合入 SHA 复核签名再补所缺 OpenID/登记接缝，不重复 actor；交锁前 A1 不交半接线提交。若 B1a 合入受阻，协调者裁定如何先交接接缝，不让 A1 等待尚未交付的 T1、也不批准以旧分支完整含重复实现的版本直接发布。B1a 如已先交付文字域，后续平台适配必须纳入 B2 前签收并由社区作者/协调者指派；B1b 仍沿原依赖，B2 准备可并行但共享接线按原计划串行。P2 与 P3 可并行准备，各自改资料副本/擦除组合层前独占并以先合入者为基线。图中 `/` 表示可并行准备，不代表共享文件可并写。
+| 后续卡 | 正式接线前置 |
+| --- | --- |
+| M1 | R1 配置/票据、R2 授权、R3 文件引用和回收、R5 唯一回调、R6 审核读取边界；R8 的持久盘/恢复是实际启用门。 |
+| P3 | R1、R2、R6；与 R9 资料切割同批合入，不等 M1 或 F1 持久盘。 |
+| K2 / W1 / S1 | R1 + R4 各自的可信驱动；S1 的公开面另等 R6，实际已提交事实与出站要联测。普通 CLI 任务或默认调度器不是可信入口。W1 列表不等 A2/M1/F1，S1 不等 S2。 |
+| S2 | S1 的持久受理来源 + R5 的 A2 注册边界，复用 R4 的维护接缝。无可靠 ID 不猜配。 |
+| P2 | P3 已交资料组合锁；R2/R3/R6/R9 + M1；R8 是实际启用门。 |
+| W2 | W1 + R1/R4 及 R3 的净化端口；只做按需净化输出，不等持久盘、M1 或 P2。 |
+| B2 → B3 → B4 | R7 先以单一 T1 端口和直接切换的文字合同交社区；B3 再等 R3/M1/R5，B4 另验权威附件。实际切换另等 R10，不以受控通过批准外部迁移。 |
 
-### 社区交接门（未解除）
+首派 R0 验证护栏和脱敏诊断、R1 单一装配；R9 规格对账、R8 Linux 默认补证、R10 外部证据可并行。R1 后优先 R2；R3/R4/R5/R6 可并行准备，建议共享窗口 R2 → R5 → R3 → R4 → R6；R4 缺批准的驱动可让出窗口，不解锁其下游。R7、R9 资料组合、R11 按依赖另排。M1/P3/K2/W1/S1/S2/W2 的既有准备片段不重置，可在专属范围继续协议、夹具和数据边界准备；获签收后由原 owner 对照新接缝回写，不能直接以旧基线接入。P2/P3 不并写资料副本、擦除和 OpenAPI。共享锁仍按下节执行。
 
-现有社区五类规划文件按协调者指示保留，不能视为已经与平台合同对齐。正式交接时由有权作者一次更新 `proposal.md`、`design.md`、`specs/precision-speed-community/spec.md`、`tasks.md`、`dispatch-plan.md`，不勾未完成、不改测速规划：
+### 社区交接门
 
-- HTTP 表、回调增量、B3 任务与白名单把未实现 `/wechat-callback` 替换为唯一 `GET/POST /webhooks/wechat/apps/{app}`，删除社区供应商、回调注册、通用存储、认证抽取的重复所有权；不改 CloudBase 旧路径或客户端 20 操作。保持作者/公众/案件授权、短期领域读图凭证和逐次复验、错误映射及废弃/保留时点。
-- B1a/B2 消费 A1 与 T1，B3 消费 F1/M1，域保留草稿额度、当前版本绑定、案件证据及末图发布/计数事务。提交后重新严格验证社区变更和 B1a 现有回归，再派依赖任务；C0/C1 校对传输合同，不发第二套推送。原 V1/V2 真机、旧 HMAC、库存、附件权威登记及迁移审批仍阻塞真实切换。
+由社区 owner 在 R7 一次更新现有 `proposal.md`、`design.md`、`specs/precision-speed-community/spec.md`、`tasks.md`、`dispatch-plan.md`，不勾未交付任务、不改测速计划。A2 使用唯一 `GET/POST /webhooks/wechat/apps/{app}`；旧规划中的 `/wechat-callback` 未实现，不加重定向或兼容入口。社区只保留自己的字段约束、额度、版本绑定、案件证据及发布事务；复用平台身份、T1 及 F1/M1。实际装配和受控回归分别签收；C0/C1 校对新合同。旧客户端 V1/V2、HMAC、库存、附件权威和迁移审批仍是实际切换门，不阻塞隔离重写。
 
 ## 每张卡继承的边界、工具与验收
 
@@ -51,7 +46,7 @@ npx --yes --package=@usebruno/cli@latest bru run platform/<名称> --env local -
 
 | 卡、前置或阻塞 | 独占可写 + 确需时申请共享 | 套件及必须观察到的结果 | 真实启用门 |
 | --- | --- | --- | --- |
-| A1：规划 SHA；接线另等 B1a 合入交锁 | `src/integrations/wechat/{access_token.rs,access_token/**,http.rs,tests.rs}`；接线后 `src/platform/{applications,auth}/**`、`src/controllers/platform/miniapp_sessions.rs`；若确需仅窄只读 `src/models/{miniapp_sessions,miniapp_identities}.rs`；S(core/tests/deps) | `wechat_foundation_a1`：冷启、两应用并发、TTL、轮换、旧拒绝和三种失败语义；原会话完全回归 | 应用登记、AppSecret、权限/出口、轮换与副本预算 |
+| A1（已合入；R1 更新共享接缝） | `src/integrations/wechat/{access_token.rs,access_token/**,http.rs,tests.rs}`；接线后 `src/platform/{applications,auth}/**`、`src/controllers/platform/miniapp_sessions.rs`；若确需仅窄只读 `src/models/{miniapp_sessions,miniapp_identities}.rs`；S(core/tests/deps) | `wechat_foundation_a1`：冷启、两应用并发、TTL、轮换、旧拒绝和三种失败语义；原会话完全回归 | 应用登记、AppSecret、权限/出口、轮换与副本预算 |
 | A2：A1 | `src/integrations/wechat/callback/**`、`src/controllers/webhooks/wechat_callback.rs`、`tests/bruno/platform/wechat_callback/**`、`examples/bruno_wechat_callback.rs`；S(core/http/tests/deps) | `wechat_foundation_a2` + `wechat_callback` Bruno：官方向量、未启用和篡改、PostgreSQL 合成判重及失败不 ACK | HTTPS 域、独立秘密、后台安全 JSON、CloudBase/网页客服路由切换与回退 |
 | F1：A1 可信接缝 | `src/platform/storage/**`、`src/integrations/storage/**`、L(miniapp_private_file)、H(private_files)；S(core/db/http/jobs/tests/deps) | `miniapp_private_files_f1` + `private_files` Bruno：格式/体积、封存竞争、租约、按次读及物理回收 | 存储持久性/最小权限、容量、网关限体、对象回收与备份 |
 | T1：A1 | `src/platform/content_safety/{mod.rs,text.rs,text/**}`、`src/integrations/wechat/{text_safety.rs,text_safety/**}`；S(core/tests) | `miniapp_text_safety_t1`：V2 场景/身份、终值判定、错误隔离及脱敏 | 真实审核权限、未上架额度、访问时效 |
