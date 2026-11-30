@@ -256,7 +256,7 @@ async fn system_answers(
     port: u16,
     slots: (Arc<OwnedSemaphorePermit>, Arc<File>),
 ) -> Option<Vec<SocketAddr>> {
-    blocking_answers(slots, move || {
+    spawn_blocking_answers(slots, move || {
         Some(
             (format!("{host}."), port)
                 .to_socket_addrs()
@@ -266,20 +266,19 @@ async fn system_answers(
         )
     })
     .await
+    .ok()
+    .flatten()
 }
 
-async fn blocking_answers(
+fn spawn_blocking_answers(
     slots: (Arc<OwnedSemaphorePermit>, Arc<File>),
     lookup: impl FnOnce() -> Option<Vec<SocketAddr>> + Send + 'static,
-) -> Option<Vec<SocketAddr>> {
+) -> tokio::task::JoinHandle<Option<Vec<SocketAddr>>> {
     tokio::task::spawn_blocking(move || {
         // 系统解析不能取消；返回前保留并发名额和作业独占槽位，避免超时后另一进程叠加探测。
         let _slots = slots;
         lookup()
     })
-    .await
-    .ok()
-    .flatten()
 }
 
 fn public_endpoint(answers: impl Iterator<Item = SocketAddr>, port: u16) -> Option<SocketAddr> {

@@ -146,16 +146,18 @@ async fn timed_out_blocking_dns_keeps_all_four_permits_and_the_file_lock() {
         let file = Arc::clone(&lock);
         let (started, start) = oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel::<()>();
-        let task = tokio::spawn(blocking_answers((permit, file), move || {
+        let mut task = spawn_blocking_answers((permit, file), move || {
             let _ = started.send(());
             let _ = blocked.recv();
             None
-        }));
+        });
         start.await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::ZERO, &mut task)
+                .await
+                .is_err()
+        );
         waiting.push((task, release));
-    }
-    for (task, _) in &waiting {
-        task.abort();
     }
     drop(lock);
     assert!(Arc::clone(&permits).try_acquire_owned().is_err());
@@ -163,14 +165,18 @@ async fn timed_out_blocking_dns_keeps_all_four_permits_and_the_file_lock() {
         contender.try_lock(),
         Err(std::fs::TryLockError::WouldBlock)
     ));
+    // 信号量名额可以先于文件锁释放，必须等待真正的阻塞工作完成再检查两者。
     for (task, release) in waiting {
         drop(release);
-        let _ = task.await;
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), task)
+                .await
+                .unwrap()
+                .unwrap(),
+            None
+        );
     }
-    let _recovered = tokio::time::timeout(Duration::from_secs(2), permits.acquire_many(4))
-        .await
-        .unwrap()
-        .unwrap();
+    assert_eq!(permits.available_permits(), CONCURRENCY);
     contender.try_lock().unwrap();
 }
 
