@@ -55,6 +55,12 @@
 
 `notifications_smoke` 不接参数，默认安静成功、不发告警。只有已准备获准的独立回环传输夹具时，才在其专用配置设 `smoke_enabled: true`，在 `routes` 下新增与 `ops-maintenance` 平级的 `smoke-sink`：渠道字段同上，改用独立 `MINIAPP_NOTIFY_SMOKE_*` 引用和独立合成接收方。不要对上线配置执行。由获准的夹具在已配置 PostgreSQL 的作业环境执行 `miniapp-hub --environment production task notifications_smoke`。仅发固定样例，各启用渠道全获上游接受才成功，之后关闭样例开关。没有回环夹具时停在 `notifications_check`，不要制造真实清理错误来试投。Linux/systemd 实机、真实服务授权、证书与送达需另验。
 
+## 目录发现通知候选
+
+未合入、默认关闭，不能用于现行生产。仅在已迁移且获准的目录作业配置中，在 `settings.platform.notifications` 保留总门 `enabled`，另配置 `catalog_discovery_enabled` 和 `routes.ops-catalog-discovery`。渠道字段同上，用独立引用和实际隔离的接收端，不能借用维护或试投目标。两门开启但缺专路时，`task notifications_check` 非零退出并打印 `ops-catalog-discovery missing-route invalid`；目录任务仍可同步，不认领或读通知秘密。
+
+停用时先关目录独立门，等在途作业结束，再撤专用凭据；不影响旧维护通知或目录读取。获准恢复时重新自检，不重发已认领批次。从告警或脱敏记录取得批次 ID，在获准环境[按单批次只读核对](precision-speed.md#按批次核对发现清单)。历史无证据、认领时的 `unknown/skipped`、结果已记录但仍 `unknown` 各有不同含义；未知不能据此重发，`accepted` 不代表送达。没有 HTTP 查询入口。
+
 ## 排查、停用与恢复
 
 | 观察 | 处理 |

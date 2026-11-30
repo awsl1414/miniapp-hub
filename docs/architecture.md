@@ -2,7 +2,7 @@
 
 Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一的小程序是 Precision Speed。Rust 模块名为 `precision_speed`，接口文档和业务事件使用 `precision-speed`。
 
-标准启动注册 Loco 探针、应用会话、P1 本人资料和隐私、F1 私有上传及唯一 A2 微信回调。默认应用清单为空，各能力需显式启用或绑定。Precision Speed 社区只在受控装配中注册，标准 Hooks 不接；测试替身不等于 T1 已接通。详见[接口清单](api/README.md#接口范围)与[交付与验证覆盖](miniapp-platform-roadmap.md#交付与验证覆盖)。
+标准启动注册 Loco 探针、微信回调、应用会话、本人资料与隐私、手机号、头像、私有暂存和精准测速候选入口。按应用开启能力后才可使用；默认应用清单为空。图片审核另有仅供微信抓取的内部路由。Precision Speed 社区只在受控装配中注册，尚未接入标准启动和统一文本审核。见[接口清单](api/README.md#接口范围)和[功能状态](wiki/status.md)。
 
 ## 代码归属
 
@@ -11,7 +11,7 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 | `src/app.rs` | 注册 Loco 路由、中间件、任务和 worker。 |
 | `src/controllers/` | 按平台、小程序、管理端和回调组织接口。控制器解析请求、调用业务方法并返回 DTO。 |
 | `src/platform/` | 小程序识别及共享会话、本人资料和隐私、内容审核、程序客服收件与私有文件；目录占位不表示支付、反馈或订阅已接通。 |
-| `src/miniapps/` | 各小程序特有的业务。Precision Speed 有离线 IP 归属、节点目录及受控社区；客户端测速消费、历史和排行未据此交付。 |
+| `src/miniapps/` | 各小程序特有的业务。Precision Speed 提供离线 IP 归属、节点目录与健康、匿名候选和受控社区。客户端直连获准节点；Hub 不代理测速字节，不托管本机历史或榜单。 |
 | `src/models/` 与 `migration/` | Loco 模型和数据库迁移。数据库实体由 SeaORM 生成到 `src/models/_entities/`。 |
 | `src/integrations/` | 将微信等外部服务的协议和数据适配为项目内部类型。 |
 | `src/dtos/` 与 `src/openapi.rs` | 共享 API DTO 和 OpenAPI 注册入口。分页字段与 Loco 保持一致。 |
@@ -53,4 +53,4 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 
 普通 F1 回收任务独立解析同一设置，只装配配置根上的 Local；它不读微信秘密，不写登记或声明。K1 `read`/`clean` 需要受信单次作业绑定，普通 CLI 拒绝。P1 任务清理擦除栅栏，不是跨域或物理对象擦除。
 
-标准 HTTP 启动不加载 `config/scheduler.yaml`。该文件登记了[精准测速健康任务](wiki/precision-speed.md#节点健康检查)，默认关闭。原生启动不能证明 Linux 镜像、私有持久根重建、回收、网关体限/超时、备份恢复或断电一致性。F1 尚需 R3/R8 对账；微信、CloudBase 和真机接入由授权责任人单独签收。
+标准 HTTP 启动不加载 `config/scheduler.yaml`。该文件登记了[精准测速健康任务](wiki/precision-speed.md#节点健康检查)，默认关闭。原生启动不能证明 Linux 镜像、私有持久根重建、回收、网关体限/超时、备份恢复或断电一致性。R3 的封存引用与可靠释放已接入；Linux 私有媒体启用仍需 R8。真实微信、CloudBase 和真机接入由获准的负责人分别验收。

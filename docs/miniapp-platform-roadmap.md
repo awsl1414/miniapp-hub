@@ -1,66 +1,41 @@
-# 微信小程序通用能力实施规划
+# 微信小程序通用能力路线图
 
-本页以原 `dev@052ebd0296534fb7c88c7c86a1225091b0b5e48a` 为对账起点；实现及生成 OpenAPI 与冻结提交 `1c712abfa2b02945cea7a4f6c2bc86704e018f25` 一致，二者仅差审查和派发文档。代码归属见[架构](architecture.md)，方法和路径见[接口清单](api/README.md#接口范围)。[审查 Q21 与 R0–R11](miniapp-platform-quality-review.md)和[总体派发](miniapp-platform-dispatch-plan.md)仍是后续验收门；主规格仅记已经验证的边界。
+本页记录多个微信小程序可以复用的能力和下一步。Precision Speed 的测速、社区、榜单和退云由[精准测速需求与迁移路线](miniapps/precision-speed/README.md)维护。使用方式和生产启用限制见[使用指南](wiki/README.md)和[功能状态](wiki/status.md)。隔离候选、未验门与接管入口见[通用能力阶段交接](verification/platform-stage-handoff.md)。
 
 ## 交付与验证覆盖
 
-**冻结实测**来自同 SHA 的隔离 PostgreSQL、回环替身和原生 CLI；全仓 Rust 152 通过、1 默认忽略（固定双栈 XDB 后另验通过）。Bruno 分组为会话 24、A2 7、P1 21、F1 6、社区文字 24、维护 19：101 次，去重 99 个请求，无跳过；另有 164 项测试、103 项断言。这是历史验收，不是本次重跑。**只读对账**将路由挂载、handler/模型、生成文档和测试夹具相互核对；未重复连库、读取客户秘密或访问真实服务。**启用阻塞**不是测试失败，不以文档生成、原生 CLI、配置示例或受控夹具替代启用签收。
-
-| 切片 | 已交付行为及冻结证据 | 规格处置与启用边界 |
-| --- | --- | --- |
-| 脚手架 / 会话 | runtime 案例验探针、日志与请求 ID、埋点、demo 404；会话 Rust/Bruno 验登录、同应用身份、跨应用拒绝和撤销；OTLP 用回环接收端。 | 归档脚手架并新增[运行主规格](../openspec/specs/platform-runtime/spec.md)；[会话主规格](../openspec/specs/miniapp-sessions/spec.md)不改行为；[A1/A2 原归档](../openspec/changes/archive/2026-11-29-add-wechat-openapi-foundation/proposal.md)继续有效。真实 AppID、域名及 Collector 未签。 |
-| A1 可信主体 / 普通稳定凭证 | `access_token` 测试验同应用 actor、并发合并/刷新、晚到拒票、期限及未知请求不补发；无 HTTP/Bruno 写入口。 | [现有底座主规格](../openspec/specs/wechat-openapi-foundation/spec.md)已覆盖，不重归档。进程内缓存，应用需显式启用；生产尺度、预算和秘密引用另签。 |
-| A2 安全回调 | `wechat_foundation_a2` Rust 验官方向量、租户绑定、提交后确认和坏输入；Bruno 7（含 2 条探针），标准 start 合成 GET 实测不证明 POST 业务接通。 | 原归档与主规格保持；唯一 `GET/POST /webhooks/wechat/apps/{app}`，默认无绑定。生产微信入口、密钥与需要原生转发的部署另签。 |
-| T1 文字 V2 | `miniapp_text_safety_t1` Rust 验同应用可信主体、上游拒绝/不可用和断链不重发；仅 pass 通过。无产品 HTTP；P1 另验消费端。 | [文本主规格](../openspec/specs/miniapp-content-safety/spec.md)，拆出归档；M1 不随之交付，社区未接 T1。需实际微信资格、近期访问和额度。 |
-| P1 资料 / 声明 / 行权 | `miniapp_profile_privacy_p1` 验空态、规范昵称/审核、过版授权、撤回/重新授权、擦除和晚到；Bruno 21；头像和手机号字段是占位，不是能力。 | [P1 主规格](../openspec/specs/miniapp-profile-privacy/spec.md)，拆出归档。R2 仍需补最终会话撤销竞态；声明、留存、擦除和备份另签。P2/P3 留活动变更。 |
-| K1 客服程序文本 | `miniapp_customer_service_k1` Rust 验已验文本、精确去重、冲突/失败、期限及夹具读/清理绑定；普通 CLI 未注入绑定实测拒绝。没有客服专用 HTTP，A2 的合成消费者 Bruno 不算 K1 验收。 | [客服主规格](../openspec/specs/miniapp-customer-service/spec.md)仅收件及受控读取/清理，拆出归档。R4 驱动、降级清理、重签来信、原生接收兼容及真实回复资格未签。 |
-| F1 私有文件 | `miniapp_private_files_f1`、images/sealing Rust 验暂存、净化、不可变代次、显式授权读与已登记回收；Bruno 6。普通 CLI 仅补证指定根的暂存代次删除及重跑。 | [私有文件主规格](../openspec/specs/miniapp-private-files/spec.md)拆出归档；无消费者 HTTP 签发/完成/读图。R3 未绑定封存孤儿和绑定/释放、R8 单实例独占持久盘/调度/备份及真实网关另验。 |
-| B1a 受控文字 / 作者 | `precision_speed_community_text` Rust 与 Bruno 24：公开帖、回复、作者私有状态、重提、删除、游标、同键重放、故障回滚。 | [受控 B1 主规格](../openspec/specs/precision-speed-community/spec.md)拆出归档。标准 Hooks 无装配；fixture 审核不是 T1。生成 202 和空富字段不证明待审、话题、图片或附件。 |
-| B1b 受控举报 / 维护 | `precision_speed_community_moderation` Rust 与 Bruno 19：异主举报、去权、下架/计数、独立回复案件和竞态；保留期限标记不等于清扫。 | 同上。R7 验下架后作者删除、回执/证据清扫及状态/模式直接切换；不把已收件的真实举报 pending 当成文字帖 pending 占位。 |
-| H1/H2 内部测速基础 | 固定 XDB 双栈及候选目录发布/回退/准入持久化有测试；只读对账无 H3 HTTP。 | [测速变更](../openspec/changes/add-precision-speed-testing/proposal.md)保留，未签端到端测速、真机、节点或排行榜，不把内部候选投影视为已发布合同。 |
-
-本次新增六个归档：[脚手架](../openspec/changes/archive/2026-11-29-scaffold-miniapp-platform/proposal.md)、[T1](../openspec/changes/archive/2026-11-29-add-miniapp-text-safety/proposal.md)、[P1](../openspec/changes/archive/2026-11-29-add-miniapp-profile-privacy-core/proposal.md)、[K1](../openspec/changes/archive/2026-11-29-add-miniapp-customer-text-inbox/proposal.md)、[F1](../openspec/changes/archive/2026-11-29-add-miniapp-private-files/proposal.md)及[受控 B1](../openspec/changes/archive/2026-11-29-add-precision-speed-community-controlled/proposal.md)。归档只代表对应切片通过，不关闭下列计划。
-
-## 仍在排队
-
-| 活动变更 | 未接线与签收门 |
+| 通用能力 | 已交付边界与证据 |
 | --- | --- |
-| [图片审核](../openspec/changes/archive/2026-11-30-add-miniapp-private-content/proposal.md) | M1 运行态及合成验收已完成；P2 已接业务授权、当版撤销和发布，社区尚未接入，真实微信、网关及 R8 签收前保持关闭。 |
-| [资料与隐私](../openspec/specs/miniapp-profile-privacy/spec.md) | P3/R9b 已去占位并提供合法本人手机号副本，普通资料不回完整号；P2 已接通 F1、M1、本人读图及回收，真实图像启用另等 R8。 |
-| [反馈与客服](../openspec/changes/add-miniapp-support/proposal.md) | K2/W1 等 R1/R4 的可信作业与出站；W2 等 W1 与 R3 净化端口，不依赖私有持久盘。K2 不因收到文本自动获得回复资格，W1/W2 不新增用户 HTTP。 |
-| [一次性订阅](../openspec/changes/add-miniapp-subscriptions/proposal.md) | S1 等 R1/R4/R6 及可信已提交事实生产者；S2 复用 R5，在 S1 受理快照上凭精确同应用 ID 关联。微信资格、模板、落地页、额度及可靠 ID 另签。 |
-| [社区](../openspec/changes/add-precision-speed-community/proposal.md) | R7 等 R1/R2/R4/R6，再接 B2；B3 等 R3/M1/R5，R8 是真启用门；B4 真实附件等权威口径。C0/C1、V0 及真机 V1、库存/身份 V2 分开，R10 只取授权脱敏证据，未签不切流。 |
+| 平台运行态与应用会话 | 标准启动统一装配、应用登记、微信登录、当前会话查询和撤销。[运行主规格](../openspec/specs/platform-runtime/spec.md) · [统一装配验收](../openspec/changes/archive/2026-11-29-unify-platform-runtime/verification.md) · [会话主规格](../openspec/specs/miniapp-sessions/spec.md) |
+| 微信凭证、回调和程序客服收件 | 稳定凭证仅供内部消费；唯一安全回调按应用和事件分派。K1 支持文本收件，不授予回复权限；普通 CLI 没有可信读和清理绑定。[微信主规格](../openspec/specs/wechat-openapi-foundation/spec.md) · [回调验收](../openspec/changes/archive/2026-11-30-prepare-wechat-callback-dispatch/verification.md) · [客服主规格](../openspec/specs/miniapp-customer-service/spec.md) |
+| 资料与隐私 | 本人昵称、隐私声明与同意、本域副本及擦除已交付。P3 提供本人手机号验证和解绑，合法绑定的完整号仅出现在本人副本；P2 提供本人头像上传、异步审核和可靠释放。手机号与头像默认关闭。[资料主规格](../openspec/specs/miniapp-profile-privacy/spec.md) · [手机号主规格](../openspec/specs/miniapp-phone-verification/spec.md) · [头像验收](profile-avatar-verification.md) |
+| 内容审核和私有文件 | T1 提供文本审核，F1/R3 提供私有暂存、净化、授权读取、精确引用和回收；M1 提供图片异步审核及内部按次取图，已有头像消费者，没有通用客户端送审、下载入口。[审核主规格](../openspec/specs/miniapp-content-safety/spec.md) · [文件主规格](../openspec/specs/miniapp-private-files/spec.md) · [文件生命周期验收](private-file-lifecycle-verification.md) |
+| 运维基础能力 | Redis 是可选连接，尚无业务消费者。会话清理 SQL 失败可独立触发 SMTP、Telegram、Bark 三路告警；默认关闭，不证明实际部署的调度和送达。[运维通知规格](../openspec/specs/server-notifications/spec.md) · [告警使用指南](wiki/notifications.md) |
 
-准备分支、合成事件和试接线报告不是 HEAD 交付。1.0 前对已确认的调用方按新合同一次切换，不添加兼容层、旧 DTO/接口或双写；未知动作留原后端查证，回退用完整旧版本及获批库存策略，不重放到另一后端。
+受控证据不替代生产签收。最初的对账覆盖、问题编号和冻结基线保存在 [F1 后质量审查](archive/miniapp-platform-quality-review.md)；Precision Speed 的受控 B1 证据见[社区主规格](../openspec/specs/precision-speed-community/spec.md)及[受控社区归档](../openspec/changes/archive/2026-11-29-add-precision-speed-community-controlled/proposal.md)，不属于通用功能交付。
 
-## 重写窗口与验收边界
+## 待交付与启用门
 
-| 卡 | 依赖及交接 |
+| 工作 | 前置和验收边界 |
 | --- | --- |
-| R0 验证护栏 | 首派，给其余批次提供专用回环 guard、脱敏 runner；与 R1 串行共享示例/CI 接缝。 |
-| R1 单一装配 | [新配置与切换](platform-configuration.md)；默认关闭。正式启动共用已校验绑定、短事务和一次发布；R2、R4、R5、R6 接面及验证见 [R1 归档](../openspec/changes/archive/2026-11-29-unify-platform-runtime/verification.md)。 |
-| R2 授权 | R1 后优先；P1、社区与 F1 写权限、会话撤销竞争以实际双连接入口补验。 |
-| R3 封存与释放 | R2 交锁顺序后合入；M1/P2/B3 等同事务绑定与精确读权，W2 只接净化。 |
-| R4 可信驱动 | 在单一装配接缝上补停收仍可清理及受控输出；若驱动未获批可让窗，不解锁 K2/W1/S1。 |
-| R5 回调组合 | R1 后，复验 A2/K1 的唯一入口与持久 ACK；不与 R4 并写客服共享文件。M1/S2 等分流。 |
-| R6 HTTP 基座 | R1 后准备；单独交共享窗口。更新会话、P1/F1、社区错误/头/输入/schema，A2 文本与 F1 multipart 例外保留；M1/P3/S1/R7 消费。 |
-| R7 社区 | R1/R2/R4/R6 后，更新社区主规格与活动计划（模式、文字状态、下架与留存），同步实际 wire、OpenAPI、Rust/Bruno，仍不等于外部切换。 |
-| R8 Linux / 启用 | 默认冻结 Linux 镜像补证可首派；F1 显式启用等 R3。验证最小权限、空卷/保留卷、DB 停恢复、重建与 PG+盘备份恢复；无此证据不启用 M1/P2/B3。 |
-| R9 规格与资料 | R9a 独立对账；R9b 只在 R2/R6 后与 P3 同切 P1 资料和副本，随后 P2；届时更新主规格和受影响增量、OpenAPI 与实际 Rust/Bruno。 |
-| R10 测速及外部 | 外部只读补证可并行；H3 仅暴露获准健康且同版的候选，不泄露未准入地址，不回退旧源；真机、CloudBase 及库存须外部 owner 签收。 |
-| R11 清理及资产 | 可独立准备，接共享等 R6/R8；保留真实生成钩子和合同，确认调用方再删除，验 Rulesync 冷缓存与图像来源。 |
+| **R4 可信作业** | 准备阶段已验证停收后仍可按应用有界清理；正式入口尚未交付。接入统一启动，验证可信操作者、应用范围、期限、撤权，分开授予维护、读取和业务出站权限。普通 CLI 或默认调度器不自动获得权限。 |
+| **K2 客服回复** | 等 R4 的可信操作者与独立回复权限；核验会话窗口、额度及未知结果不补发。收件成功不代表回复资格。 |
+| **W1 反馈同步 / W2 反馈附件** | W1 等 R4，交付分页同步、受控查询及留存清理。W2 再用 W1 的父记录和 R3 净化端口，只做按需净化输出，不等 M1 或私有持久盘。均不新增小程序客户端 HTTP。 |
+| **S1 一次性订阅发送 / S2 回执** | S1 等 R4 和可靠的已提交业务事实，联验授权意向及一次发送。S2 取 S1 的持久受理快照，经 R5 唯一回调按同应用可靠 ID 关联，不做猜配。模板、落地页、额度和真实回执资格逐应用验收。 |
+| **R8 部署与私有媒体启用** | 可与 R4 并行在隔离 Linux 演练。验证非 root 独占持久盘、网关限体、空卷和保留卷、数据库停恢复、重建、回收及 PostgreSQL 与私有盘的一致恢复；通过后还要逐应用确认微信权限、真实 HTTPS 拉图和容量。未验收不启用 M1/P2 等私有媒体消费者。 |
 
-建议共享窗口：R2 → R5 → R3 → R4 → R6；R9a、R8 默认补证、R10 外部补证可并行。后续涉及调用方可见行为，先写 OpenSpec 增量，再实施并验证实际响应、生成 OpenAPI、工作区 Rust 和受影响 Bruno；完成后同步并归档。Linux 编译/链接与 CLI 帮助、原生启动、真实微信/CloudBase、跨实例与盘库恢复各有独立证据；没有授权时保持能力关闭。
+实施细节见[共用派发与验收](miniapp-platform-dispatch-plan.md)、[客服与反馈变更](../openspec/changes/add-miniapp-support/proposal.md)及[订阅变更](../openspec/changes/add-miniapp-subscriptions/proposal.md)。R6 已为匿名候选和本人资料提供所需 HTTP 接缝；社区、订阅的具体合同随各自变更验证，不能用已有切片证明全仓统一。R11 的脚手架和资产清理先核对真实调用方，再安排共享改动，不删除框架生成钩子或仍用的合同。
+
+真实 AppID 资格、费用与留存、告警收件端和 Linux/systemd 调度单独签收。共享注册点、迁移和 API 合同按项目工程规则协调；实际交付后更新 Wiki、同步主规格并归档。
 
 ## 待后续立项
 
-| 触发场景 | 可复用的交付范围 | 接入条件与验收 |
-| --- | --- | --- |
-| Precision Speed 排行榜 | 评估使用[可选 Redis](platform-configuration.md#可选-redis)的有序集合；当前无业务实现或接口。 | 先确定分数规则、持久事实源、重建与授权，再验证应用和部署隔离、写入幂等及恢复，不以 `PING` 作为榜单验收。 |
-| 需要跨域账户注销、全量副本或法定保留 | 应用内账户生命周期、各业务域数据处置及备份/恢复 | 产品及合规责任人确定账户与会话终止、重注册、逐域清单、案件/财务保全和处理期限，再验防并发复活。第二批的本人资料擦除只覆盖资料隐私域，不是账户注销。 |
-| 线下物料、邀请或站外渠道 | 小程序码生成、`scene` 解析和按场景启用 URL Link | 核对主体和发布版本。验证跳入目标应用与页面，落地资源继续按用户权限读取。[小程序码](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/qr-code/api_getunlimitedqrcode.html) · [URL Link](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/url-link/api_generateurllink.html) |
-| 开始收费 | 商品定性后选择普通小程序支付或虚拟支付，共用各自的交易、退款、核验和对账流程 | 核对商户、AppID、商品及主体资格。验证重复通知和主动查单只触发一次履约，退款和账务可复核。普通支付通知、虚拟支付事件各按对应协议实现。[普通支付](https://pay.wechatpay.cn/doc/v3/merchant/4012791911) · [虚拟支付](https://developers.weixin.qq.com/miniprogram/dev/server/API/VirtualPayment/) |
-| 外部商家授权代运营或代收款 | 开放平台第三方授权及代登录；有代收款需求时独立规划微信支付服务商能力 | 按授权应用和权限集隔离微信令牌，支付按服务商及特约商户隔离。验收授权、撤销和无权限拒绝。[开放平台授权](https://developers.weixin.qq.com/doc/oplatform/Third-party_Platforms/2.0/getting_started/how_to_read.html) · [支付服务商开发指引](https://pay.wechatpay.cn/doc/v3/partner/4012069859) |
-| 同一主体的小程序需要关联账号 | 按微信开放平台账号作用域关联 `UnionID` | 核对各 AppID 的开放平台绑定，定义账号关联、冲突和解除规则，验证应用数据访问仍受各自授权范围约束。[UnionID 机制](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/union-id.html) |
+| 触发场景 | 可复用范围与前置 |
+| --- | --- |
+| 需要跨域账户注销、全量副本或法定保留 | 先确定哪些业务域须终止处理、逐域副本范围、重注册、证据和财务保全、备份恢复及期限。P1 只覆盖资料隐私域。 |
+| 线下物料、邀请或站外渠道 | 小程序码、`scene` 解析、URL Link。先核应用主体及发布版本；落地资源仍按权限读取。[小程序码](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/qr-code/api_getunlimitedqrcode.html) · [URL Link](https://developers.weixin.qq.com/miniprogram/dev/server/API/qrcode-link/url-link/api_generateurllink.html) |
+| 开始收费 | 商品定性后分别选择普通小程序支付或虚拟支付，核对商户、AppID、商品和主体资格，另立交易、履约、退款与对账验收。[普通支付](https://pay.wechatpay.cn/doc/v3/merchant/4012791911) · [虚拟支付](https://developers.weixin.qq.com/miniprogram/dev/server/API/VirtualPayment/) |
+| 外部商家授权代运营或代收款 | 第三方授权及代登录，代收款另立服务商能力；各应用、权限集和商户分别隔离及撤销。[开放平台授权](https://developers.weixin.qq.com/doc/oplatform/Third-party_Platforms/2.0/getting_started/how_to_read.html) · [支付服务商指引](https://pay.wechatpay.cn/doc/v3/partner/4012069859) |
+| 同一主体的小程序需要关联账号 | 核对开放平台绑定，按 `UnionID` 的平台账号作用域设计关联、冲突和解除，不改变各应用的数据访问边界。[UnionID 机制](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/union-id.html) |
 
-每项能力出现实际场景后，先核实目标 AppID 的主体、类目、权限和额度，再将契约、验收条件及路径白名单写入独立的 OpenSpec 变更。共享注册点排入串行合入批次。
+出现实际场景后，先核目标 AppID 的主体、类目、权限和额度，再单独立 OpenSpec 变更；不为尚无消费者的需求增加运行时接线。

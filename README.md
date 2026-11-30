@@ -11,18 +11,29 @@
 
 ## 开发与架构
 
-[架构与运行边界](docs/architecture.md) · [平台路线图](docs/miniapp-platform-roadmap.md) · [隔离验证环境](tests/README.md)
+[架构与运行边界](docs/architecture.md) · [隔离验证环境](tests/README.md)
 
-## 开发检查
+## 需求与路线
 
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo api-docs --check
-cargo test --workspace --locked
-```
+- [微信小程序通用能力](docs/miniapp-platform-roadmap.md)：多应用共用的登录、资料、审核、文件、客服、订阅和运维。
+- [Precision Speed 需求](docs/miniapps/precision-speed/README.md)：测速、社区、成绩、榜单和微信云迁移。
 
-运行带写入的测试前，按 [验证环境](tests/README.md) 准备一次性回环专库并注入 `TEST_DATABASE_URL`。开发库启动后，可用 `cargo loco routes` 查看注册的路由。`/_health` 用于检查进程响应，`/_readiness` 检查 PostgreSQL 等运行时依赖。
+现在能否使用，查[功能状态与上线边界](docs/wiki/status.md)。冻结基线和早期调研见[历史文档](docs/archive/README.md)。
+
+## 本机快捷命令
+
+在仓库根目录运行 `make` 或 `make help` 查看入口。GNU Make 可选，不替代 [本机开发配置](docs/wiki/local.md#本地启动)。
+
+| 命令 | 用途 |
+| --- | --- |
+| `make dev` | 前台启动 Hub；沿用 `.env` 和本机开发配置，需要可用的开发 PostgreSQL。 |
+| `make routes` / `make health` | 列出开发路由 / 检查运行中服务的健康与就绪。 |
+| `make docs` | 先校验 OpenAPI，再用 Scalar 在 `http://127.0.0.1:8081` 预览；无需启动 Hub 或 PostgreSQL。 |
+| `make openapi` / `make openapi-check` | 生成 / 校验 OpenAPI JSON。 |
+| `make check` / `make verify` | 依次检查格式、Clippy 和 OpenAPI；`verify` 还运行工作区测试。 |
+| `make bruno SUITE=candidates` / `make spec-check` | 运行指定的 Bruno 回归 / 严格校验 OpenSpec。 |
+
+`make dev` 和 `make docs` 各在自己的终端运行，`Ctrl+C` 停止。运行 `make test`、`make verify` 或 `make bruno` 前，按[验证环境](tests/README.md)准备一次性回环专库并注入 `TEST_DATABASE_URL`；不要指向现有开发服务的数据库。
 
 ### Bruno 接口测试
 
@@ -39,7 +50,7 @@ cargo check --workspace --all-targets --all-features --locked
 
 ## 运维通知
 
-[服务端维护通知](docs/server-notifications.md)说明会话清理告警、三渠道配置、自检与回退。
+[三渠道告警使用指南](docs/wiki/notifications.md)说明会话清理告警、配置、自检与回退。
 
 ## API 文档
 
@@ -78,7 +89,7 @@ rulesync generate
 
 ### OpenSpec
 
-OpenSpec 管理 API 可观察行为的变更。提案、设计、规格增量和验收任务放在 `openspec/changes/`，实施并验证后归档，同步已交付的行为规格到 `openspec/specs/`。项目使用中文撰写 OpenSpec 文档，保留英文结构标题和规范关键词。
+OpenSpec 管理 API 可观察行为的变更。提案、设计、规格增量和验收任务放在 `openspec/changes/`，实施并验证后归档，同步已交付的行为规格到 `openspec/specs/`。项目使用中文撰写 OpenSpec 文档，保留英文结构标题和规范关键词。阶段通过标准及与 Precision Speed 的文档对账见[阶段验收与双仓文档收尾](docs/openspec-stage-closeout.md)。
 
 ```sh
 openspec list

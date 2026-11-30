@@ -48,6 +48,10 @@ settings:
 
 正常启动会保留基础配置中的数据库、回环绑定和日志，并登记 `example`。真实接入请换成自己负责的标识和凭据，按[登录闭环](applications.md#登录与会话)查 `/me`；本机合成值只验证登记，微信不会接受它。修改任何一份文件都要退出、重新加载环境并重启；不要打印环境变量或渲染结果。
 
+## 目录同步候选配置
+
+现行模板不增加字段或开关。合流候选的 `settings.precision_speed_catalog.sync_enabled` 默认关闭；`sync_slot` 是同一作业主机上预建、作业账号可读写的普通文件绝对路径，与健康槽不同。目录通知另用 `settings.platform.notifications.catalog_discovery_enabled` 和 `routes.ops-catalog-discovery`，不在环境模板中填真实值。参见[目录候选用法](precision-speed.md#目录调度与发现通知候选)和[通知候选用法](notifications.md#目录发现通知候选)。
+
 ## 常用项速查
 
 | 项 | 在哪里填，何时必填 |

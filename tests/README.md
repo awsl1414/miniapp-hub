@@ -1,6 +1,6 @@
 # 验证环境
 
-Rust 写入测试和五个 Bruno 示例只接受同一个专库约定：显式通过 `TEST_DATABASE_URL` 注入 `postgres://miniapp_hub_test_runner:<密码>@127.0.0.1:<端口>/miniapp_hub_test`（也支持 `[::1]`）。密码中的 URI 保留字符须百分号编码。不允许 DNS、套接字、代理、转发端点、查询参数、片段、隐式端口或 `PG*` 环境变量；运行者不要打印 URI。测试配置文件的数据库字段故意不可连接，使用正常 Loco CLI 的 `-e test` 不会走此测试护栏。
+Rust 写入测试和 Bruno 示例使用同一个专库约定：显式通过 `TEST_DATABASE_URL` 注入 `postgres://miniapp_hub_test_runner:<密码>@127.0.0.1:<端口>/miniapp_hub_test`（也支持 `[::1]`）。密码中的 URI 保留字符须百分号编码。不允许 DNS、套接字、代理、转发端点、查询参数、片段、隐式端口或 `PG*` 环境变量；运行者不要打印 URI。测试配置文件的数据库字段故意不可连接，使用正常 Loco CLI 的 `-e test` 不会走此测试护栏。
 
 专库必须由运行者明确授权，在仅监听回环的新 PostgreSQL 实例上准备。不要使用开发或生产实例，即使它们也是回环。管理员创建数据库和 `miniapp_hub_test_runner` 登录角色，通过不记录输入的本地方式赋予一次性合成密码。该角色不得拥有数据库、加入其他角色或拥有超级用户、创建角色/数据库、复制、绕过行安全等权限。在专库撤销 `public` 上公共角色的 `CREATE`，仅向测试角色授予专库的 `CONNECT, CREATE`，不向它授予其他 schema 或表的权限。实例和角色由管理员回收，测试只创建、迁移和删除自己的 schema。
 
