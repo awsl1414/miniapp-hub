@@ -17,15 +17,15 @@
 
 - 复用当前应用和会话，完整映射现有业务语义；以稳定 HTTP 资源和隔离测试支撑分批交付。
 - 不把 CloudBase 令牌、用户键、持久表或客户端运行态当作 Hub 兼容接口；不引入新认证栈、通用存储/审核框架或预测式扩展点。
-- 不引入排行写入、节点探测、测速调度或生产切换作业；不修改已有会话合同或客户端默认路径。
+- 不引入排行写入、节点探测、测速调度或生产切换作业；不修改已有会话合同。目标包与受控目标候选只消费 Hub，不实现旧信封、DTO 或业务路由兼容。
 
 ## Decisions
 
-### HTTP 合同与 RPC 映射
+### Hub HTTP 合同与历史操作对照
 
-下表均相对 `/api/v1/apps/{app}/community`；`A`=可匿名（有效应用会话才附本人标记；无效会话当游客、依赖故障不伪装成游客），`U`=当前应用用户，`O`=仅本人、外人隐藏为 `404`，`M`=当前应用维护角色。`imageGrant(report)` 如同旧实现对已登录但非维护者隐藏资源并返回 `404`，维护列表/详情/处理自身则返回 `403`。响应在保留 RPC 业务字段名（camelCase、UTC 安全整数毫秒、bps/ms）的同时去掉 RPC `ok/data` 外壳；JSON DTO 不是数据库行。`Page<T>` 指此处的 `{items,nextCursor,asOfMs}`，不是 Hub 通用 DTO 的自动复用。路径实体 ID 为不透明字符串；可选字段除明示 `null` 外省略，布尔标志限定 `true` 时不可传 `false`。拒绝未知/重复字段和隐式类型转换。JSON 写使用 `application/json`；DELETE 无请求体。应用/能力先校验。匿名页锚点与会话页不通用。下表列操作特有拒绝，所有入口另适用统一错误段。
+下表均相对 `/api/v1/apps/{app}/community`；`A`=可匿名（有效应用会话才附本人标记；无效会话当游客、依赖故障不伪装成游客），`U`=当前应用用户，`O`=仅本人、外人隐藏为 `404`，`M`=当前应用维护角色。`imageGrant(report)` 如同旧实现对已登录但非维护者隐藏资源并返回 `404`，维护列表/详情/处理自身则返回 `403`。响应使用 Hub DTO（camelCase、UTC 安全整数毫秒、bps/ms），不收发 RPC `ok/data` 外壳。第一列旧名称仅用于历史对照，不作为运行时适配依据。`Page<T>` 指此处的 `{items,nextCursor,asOfMs}`，不是 Hub 通用 DTO 的自动复用。路径实体 ID 为不透明字符串；可选字段除明示 `null` 外省略，布尔标志限定 `true` 时不可传 `false`。拒绝未知/重复字段和隐式类型转换。JSON 写使用 `application/json`；DELETE 无请求体。应用/能力先校验。匿名页锚点与会话页不通用。下表列操作特有拒绝，所有入口另适用统一错误段。
 
-| CloudBase V1 RPC | Hub 方法与路径 | 权限、输入 | 成功输出及状态 / 特有拒绝 |
+| 历史 CloudBase 操作 | Hub 方法与路径 | 权限、输入 | 成功输出及状态 / 特有拒绝 |
 | --- | --- | --- | --- |
 | `community.list` | `GET /posts` | A；`category?,cursor?,limit?` | `200 Page<PostSummary>`；仅公开；无结果为空页。 |
 | `community.post` | `GET /posts/{postId}` | A；路径帖 ID | `200 PostDetail`；非公开/不存在 `404`。 |
@@ -40,13 +40,13 @@
 | `community.draftStatus` | `GET /me/drafts/{draftId}/submission` | U；本人草稿键 | `200 {post:null\|{postId,revision,submittedAtMs,state,publishedAtMs?}}`；未提交/已删除无有效提交，同名的他人草稿不泄漏。 |
 | `community.topicSearch` | `GET /topics` | A；`query?,limit?`（1–20，默认 20），无 cursor | `200 {items:[{topicId,name,publicPostCount}],exactTopicId?}`；非法查询 `422`，扫描预算不足 `503`，不伪造空结果。 |
 | `community.topicPosts` | `GET /topics/{topicId}/posts` | A；路径 ID 与 `cursor?,limit?` | `200 Page<PostSummary> + {topic:{topicId,name,publicPostCount}}`；未知 `404`，已知零帖是 `200` 空页。 |
-| `community.reserveImages` | `POST /me/drafts/{draftId}/image-reservations` | U；`images:[{localImageId,sizeBytes,mime}]`，0–9、每草稿最多九个有效槽位 | `200 {slots:[{localImageId,imageId,expiresAtMs,uploaded,uploadUrl?,formFields?}]}`；仅未封存发受限表单，旧请求重放复核租约；跨草稿/账号不可见，限额/签名过期按错误段。 |
+| `community.reserveImages` | `POST /me/drafts/{draftId}/image-reservations` | U；`images:[{localImageId,sizeBytes,mime}]`，0–9、每草稿最多九个有效槽位 | `200 {slots:[{localImageId,imageId,expiresAtMs,uploaded,uploadUrl?,formFields?}]}`；表单仅随首次确认提交返回；原键重放只查原批次，全部已就绪才 `200` 且不发地址或表单，混合或已关闭见下方恢复规则。跨草稿／账号不可见。 |
 | `community.completeImage` | `POST /me/drafts/{draftId}/image-reservations/{imageId}/completion` | O；双路径，不传对象键；空 JSON `{}` | `200 {imageId,state:'ready',expiresAtMs}`；无权限 `404`，无效字节或租约按错误段。 |
 | `community.cancelImages` | `POST /me/drafts/{draftId}/image-cancellations` | U；`{imageIds}`，本草稿未绑定批次 | `200 {cancelledImageIds}`，仅确认实际标记可清理的槽位，跳过已绑定或无可撤销的项，不泄漏他人槽位。 |
 | `community.imageGrant` | `POST /posts/{postId}/image-grants` | `public:A` / `mine:O` / `report:M`；`imageIds`（1–9 个不同 ID）、`variant:thumb\|full`,`view:public\|mine\|report`；仅 `report` 要求 `reportId` | `201 {token,expiresAtMs,images:[{imageId,url}]}`；没有动作键，重试只另发短授权；错版、未绑定和案件无同帖证据 `404`。案件授权针对帖子举报而非其回复举报。 |
 | `community.report` | `POST /reports` | U；`{targetType:post\|reply,targetId,reason:spam\|personalInfo\|inappropriate\|other}` | `201 {result:'submitted',reportId}`，重放/重复 `200` 且区分原 `submitted` 与新动作 `duplicate`；首次对隐藏目标 `404`、对本人 `403`。 |
 | `moderation.reports` | `GET /moderation/reports` | M；`state?:pending\|processed,cursor?,limit?` | `200 Page<ReportItem>`；已到证据保留期的案件不可读。 |
-| `moderation.report` | `GET /moderation/reports/{reportId}` | M；路径 ID | `200 ReportDetail`；未知/已到期 `404`；按权限及当前证据返回 `imageIds`，并非全部关联图片。 |
+| `moderation.report` | `GET /moderation/reports/{reportId}` | M；路径 ID | `200 ReportDetail`；未知/已到期 `404`；B3 交付后按权限及当前证据返回 `imageIds`，并非全部关联图片；此前不返回该字段。 |
 | `moderation.takeDown` | `POST /moderation/reports/{reportId}/resolution` | M；`{expectedTargetRevision}` | `200 {reportId,state:'processed',outcome:'takenDown'\|'targetRemoved',processedAtMs}`；未处理且仍存在的目标变版 `409`，已处理返回原结论。 |
 | 图片字节（非 RPC） | `GET /images/{imageId}/{variant}` | 单个 `Authorization: Bearer <image grant>`，不读会话头之外的凭据 | `200 image/jpeg` 或 `image/png`，无重定向；失效或不可见 `404`，存储暂不可用 `503`；所有响应 `Cache-Control: private, no-store`。此 `404` 无 bearer 挑战。 |
 | 微信回调（非 RPC、不相对社区前缀） | `GET/POST /webhooks/wechat/apps/{app}` | 唯一 A2 安全 JSON 入口；M1 尚未注册，B3 不自建回调 | GET 挑战可回显；启用的媒体消费者在 M1 正式接线后按持久确认协议收件，不在回调发布。 |
@@ -54,21 +54,27 @@
 
 R7 文字投影仅保留已交付字段及当前受众所需状态；不返回固定空的图、话题、附件与待审投影。B2 增加按序 `topics` 及非负 `remainingTopicCount`；B3 加已授权的净化图和真实候选；B4 才增加 `attachment` 裁剪快照（不含报告原件、设备型号、IP、OpenID 或对象键）。各批按实际域投影和受影响调用方同步 OpenAPI。
 
-动作请求通过 `Idempotency-Key`（不透明 1–128 字节可打印 ASCII、无空白）和 `X-Mutation-Started-At-Ms`（十进制 Unix 毫秒）承载原 `mutation`。除授权和回调，表中所有写均必传，两者不接受于 GET。以独立 `x-request-id` 关联诊断。使用业务版本而非缓存 ETag，前置条件不满足统一为 `409`；请求缺少或前置字段格式无效 `422`。重放先鉴权，负载摘要包括开始时间、路径、前置条件及规范化有业务意义的输入；不重放曾签发的过期上传 URL，也不从失败状态透出新私有内容。公开/作者/案件投影返回 `Cache-Control: no-store`。每次分页复核当前可见性，MAC 确保不可篡改，筛选与读者用不泄漏内部用户键的指纹，扫描预算最多页长 5 倍；话题搜索用字面转义并设受控候选预算，无幻读保证之外的全局快照承诺。
+动作请求通过 `Idempotency-Key`（不透明 1–128 字节可打印 ASCII、无空白）和 `X-Mutation-Started-At-Ms`（十进制 Unix 毫秒）分别携带动作标识和用户确认开始时间。除授权和回调，表中所有写均必传，两者不接受于 GET。以独立 `x-request-id` 关联诊断。使用业务版本而非缓存 ETag，前置条件不满足统一为 `409`；请求缺少或前置字段格式无效 `422`。重放先鉴权，负载摘要包括开始时间、路径、前置条件及规范化有业务意义的输入；不重放曾签发的过期上传 URL，也不从失败状态透出新私有内容。公开/作者/案件投影返回 `Cache-Control: no-store`。每次分页复核当前可见性，MAC 确保不可篡改，筛选与读者用不泄漏内部用户键的指纹，扫描预算最多页长 5 倍；话题搜索用字面转义并设受控候选预算，无幻读保证之外的全局快照承诺。
 
-| HTTP / Hub `code` | 旧 RPC 适配与动作 |
+| HTTP / Hub `code` | 客户端处理 |
 | --- | --- |
-| `400 bad_request`，`413 payload_too_large`，`415 unsupported_media_type`，`422 invalid_input` / `cursor_invalid` / `invalid_score` / `media_invalid` | 映射 `BAD_REQUEST` / `CURSOR_INVALID` / `INVALID_SCORE` / `MEDIA_INVALID`；从首屏重查失效游标。Hub 路径版本不支持走网关 `404`，旧适配只接受 `v:1`，其他版本本地报 `UNSUPPORTED_VERSION`。 |
-| `401 unauthorized`（Bearer challenge），`403 forbidden`，`404 not_found` | 映射 `AUTH_REQUIRED` / `FORBIDDEN` / `NOT_FOUND`；公开读若发现失效不带本人标识，客户端按原规则刷新认证并从第一页重新加载，而不是重用旧游标。 |
-| `409 conflict` / `request_expired` / `upload_expired` | 映射 `CONFLICT` / `REQUEST_EXPIRED` / `UPLOAD_EXPIRED`，重新读取状态后确认，或重传受影响项。 |
-| `422 content_rejected`，`503 service_unavailable`（审核错误由 `details.kind=review_unavailable` 标记） | 映射 `CONTENT_REJECTED` / `REVIEW_UNAVAILABLE`；`details.issues=[{field,index?,reason}]` 使用原业务字段/零基序号和允许的原因枚举，拒绝返回原审核文本。平台中间件会归一化 5xx；B1 仅为显式白名单社区审核错误保留这一安全结构（其余 5xx 仍脱敏），不改会话响应。 |
-| `429 too_many_requests`，`408 request_timeout`，`500 internal_error`，`502 bad_gateway`，`503 service_unavailable`，`504 gateway_timeout` | 限流含 `Retry-After` 并映射 `RATE_LIMITED`；其余映射 `UNAVAILABLE`，保留动作或先查草稿/目标。分类由响应状态和稳定码决定，不靠文案。适配器对 `RATE_LIMITED`、`UNAVAILABLE`、`REVIEW_UNAVAILABLE` 设 `retryable:true`，其余稳定业务错误设 `false`；传输结果未知仍视为待查证。旧样式响应的 `requestId` 取 Hub `x-request-id`，时间若适配内部需要则取响应 `Date`，缺失仅用于显示的本机时间不作为服务端业务时钟，分页及版本沿用 DTO 的实际毫秒。 |
+| `400 bad_request`、`413 payload_too_large`、`415 unsupported_media_type`、`422 invalid_input` / `cursor_invalid` / `invalid_score` / `media_invalid` | 报输入或协议错误；失效游标从当前作用域首屏重查。未注册的 Hub 路径返回 `404`，不切换协议。 |
+| `401 unauthorized`（Bearer challenge）、`403 forbidden`、`404 not_found` | 分开处理认证、权限和不可见。公开读按当前读者重新加载首屏，不复用旧游标；依赖故障不降为游客。 |
+| `409 conflict` / `request_expired` / `upload_expired` | 读回当前状态再确认，或重传受影响的未封存项；不换键补发未知动作。 |
+| `422 content_rejected`、带 `details.kind=review_unavailable` 的 `503 service_unavailable` | 分开处理拒绝与审核暂不可用。`details.issues=[{field,index?,reason}]` 仅含安全字段、零基序号和允许的原因枚举。维持现行社区审核错误的安全白名单；其余 5xx 仍脱敏，不改会话响应。 |
+| `429 too_many_requests`、`408 request_timeout`、`500 internal_error`、`502 bad_gateway`、`503 service_unavailable`、`504 gateway_timeout` | 限流遵守 `Retry-After`；超时、断连或不可判定回执保留原动作并同源查证。以状态和稳定码分类，响应 `Date` 或本机时间不作服务端业务时钟，分页与版本沿用 DTO 的毫秒。 |
 
-JSON 错误沿用 `{code,message,details}`，未约定详情时 `null`。限额按应用和已认证用户/匿名应用分桶，具体受控配额在测试配置钉死，不信任客户端转发头，不等待或把匿名读当登录。无有效配置则社区默认关闭；未接入阶段的路由不注册（`404`），已注册的文字发布接口对未接入的非空图片/话题或附件返回 `422 invalid_input` 及 `unsupported` 字段问题，不承诺静默降级。客户端 Hub 模式要到完整成果联验才可选用。
+JSON 错误沿用 `{code,message,details}`，未约定详情时 `null`。限额按应用和已认证用户／匿名应用分桶，受控配额在测试配置中固定，不信任客户端转发头，不等待或把匿名读当登录。无有效配置时社区默认关闭；未交付或未装配的路由不注册（`404`）。R7 文字发布对任何未交付富字段（含空数组或 `null`）均返回 `422 invalid_input`，不静默降级。客户端只消费已签收的 Hub 能力；关闭、缺配置或故障时不改道。R7 正式装配同步生成 OpenAPI、补 Bruno 正反例及 R7-D 序列；B1 和独立 R7-D 证据不能代签。
+
+### 原动作与当前版本
+
+发帖首提和重提共用原 `submit` 键作用域；按确认路径、模式、原开始时间、版本前置条件及规范用户输入计算摘要，不能从后来版本重算原样重提的摘要。动作锁及归属核对保持既有顺序。先检查原回执，再核新重提的当前版；帖子和其实际产出版本的回执同事务提交。只保存 `postId + revision` 的有类型引用，不保留历史正文或整版响应、不增加历史表。命中同版且可见时用该版重放；隐藏、下架、删除或缺目标返回 `404`。可见升版和仅存目标的旧回执分别返回 `409 conflict` 的 `details.kind="submission_superseded"` 和 `"action_unattributed"`，不返回资源、原状态或审核数据；异常的版本或损坏记录失败关闭。不生成同草稿其他首提键的别名回执，不改摘要或键空间来绕过旧占用。
+
+同 `draftId` 或本人详情的 GET 只查当前状态，不能补证原动作。旧回执保留且不猜回填；有存量时要用原权威证据结清或保持待查，并检验关联旧窗前后、停写和同库升级。R7 的同版终态可重放；后续 B3 同版异步状态只按已签媒体合同收敛；任何改变同版含义的后续动作必须另验版本证据，不继承放宽。回复终态拒绝不重审；回复审核暂不可用允许在原窗口、原键原条件和再次确认下重审，父帖须仍公开。
 
 ### 身份、昵称和角色
 
-沿用应用键 → 内部应用 ID → Hub 用户 UUID → 有效会话的链路。提取现有 Bearer 解析和应用解析为共用入口；应用 ID 用既有类型，媒体用最窄稳定的会话引用（可查当前存活，不能伪造、泄露或存原 bearer）；微信审核如需 OpenID，从受信的应用内身份内部只按需读取，不改公开响应，不持久化 `session_key`/UnionID，不把审核 token 作为会话状态。落代码前锁定共享文件并运行旧请求/会话回归。服务不假定 Hub bearer 绑定当前微信调用者；客户端本地后端、应用、环境及账号分区存放，会话过期/换号清私人页和授权，显式 `wx.login`，登录成功返回确认态，不自动写。
+沿用应用键 → 内部应用 ID → Hub 用户 UUID → 有效会话的链路。提取现有 Bearer 解析和应用解析为共用入口；应用 ID 用既有类型，媒体用最窄稳定的会话引用（可查当前存活，不能伪造、泄露或存原 bearer）；微信审核如需 OpenID，从受信的应用内身份内部只按需读取，不改公开响应，不持久化 `session_key`/UnionID，不把审核 token 作为会话状态。落代码前锁定共享文件并运行旧请求/会话回归。服务不假定 Hub bearer 绑定当前微信调用者；客户端按原 Hub 权威、应用、环境及账号分区存放，会话过期/换号清私人页和授权，显式 `wx.login`，登录成功返回确认态，不自动写。
 
 新 Hub 用户不沿用旧昵称。社区 `profiles` 按 `(app_id,user_id)` 惰性分配「测速用户 + 随机短码」，与首次实际写帖/回复同一事务，应用内唯一约束，碰撞有限重取；公布时只取此处昵称，GET 不写。`GET /me/context` 可给 UI 显示和门控，未分配时客户端草稿绑定 UUID 而非昵称。Hub 注销后即使返回未知结果也清除本地旧凭据；收到重复撤销 `401` 等效本地已退出，不修改 Hub HTTP；同账号其他会话仍按平台规则处理。维护角色是同应用服务端 `maintainers` 记录，测试仅注入授权夹具，不提供自助提权 API、不导入旧角色；角色生效和撤销以当前库为准，写事务内重验并与角色行变更串行，图片每次读均复核。不使用通用 RBAC。
 
@@ -94,6 +100,8 @@ R7 与 B2 直接消费平台 T1，以可信同应用主体按字段审核；帖�
 
 社区草稿与证据期限按用途配置，不能延长平台写授权和未绑定代次期限；上传、净化、失败重试和物理清理由 F1/R3 实施。业务在短事务绑定/释放精确代次；有案证据独立保留，过期或撤销即时断读，后台由 R4 受信驱动处理。
 
+**图片预留恢复。** 同一应用、主体、原会话、目标草稿／版及有序规范输入锁定一次批量动作；业务槽、F1 预留与动作回执同事务提交。只存非秘密的原槽归因。当前授权下，查同键先核原动作再判状态。全批原槽均为当前可用、未绑定的精确代次才回 `200`，每项 `uploaded:true`、无表单、有服务端有效截止。若原批包含当前活跃未封存或已确认关闭项，回 `409 conflict`，`details` 仅含 `kind:"image_reservation_not_replayable"`、`slots:[{localImageId,imageId,state,expiresAtMs?}]`；按原批顺序，`state` 只取 `ready/unsealed/closed`，`expiresAtMs` 仅对 `ready` 必填。未封存包括暂存或封存未确认，不据此判断是否已上传；已知提交但不能安全判定具体状态时只返回脱敏 `503`、保持待查。错主体或会话、不可见目标不返回槽；已绑定或过版不伪装关闭或就绪。空批不产生槽，不重开原键。无论多久，已提交键都不能另开槽、重新签发或延长原截止；超过原窗走既有 `request_expired`。权威确认原动作未提交可在原窗内再次确认并原样执行。可归因且未绑定的旧槽通过现有取消动作关闭，域关闭与 F1 释放同事务；已取消或失效须由已确认取消或仍在原窗内的原键结果证明。取消亦未知时按原取消键查证。仅对确认已关闭的受影响项允许另行确认新预留，保留同批已就绪项；普通 `404`、无对象、客户端时钟或域状态缺失不视为关闭。停新写时只用获准的原地只读依据或保持待查，不发送可能首做的同键 POST。停用须另验旧实例和通用 F1 上传入口的旧表单领取及最终写均被阻断；不承诺追回已获准的对象写，以原持久回收处理。
+
 B3 以场景 3 从 M1 申请媒体审核，M1 通过唯一 A2 入口持久收件，不在回调查帖或发布。域只接受当前应用、当版、当次尝试及对应代次的明确判定；先到、晚到、冲突、清理和未知不重发遵循 M1，业务事务决定公开与否。日志不记审核 URL、内容、对象键、身份或凭据。
 
 读图授权记录 SHA 摘要和 scope、应用、帖/版、图片及变体集合；作者与案件额外绑定当前 Hub 会话引用，案件为仍有效的本应用对应帖子举报。授权与字节端共用同一判定端口；字节端在取净化对象前重新读取当前状态、会话（如需）、角色、引用及保留期，不能仅校验签名。案件证据允许查看当前仍保留的已移除目标（包括有效案件保留的证据版本），旧凭证不跟版本移动，须重新授权；原图、任意帖子或回复举报的父帖图片都不属证据。已获准的在途下载和已落设备文件不可追回；新入请求即时拒绝。使用认证响应及网关 `private, no-store`，不重定向或公有缓存。对象缺失按不可读返回，存储临时错误适用 `503`；文本/其他图片继续呈现。
@@ -106,21 +114,21 @@ B3 以场景 3 从 M1 申请媒体审核，M1 通过唯一 A2 入口持久收件
 
 1. **私有文件边界**：仅替换 F1 受控测试对象适配，复验签发、封存、净化、授权及撤销；社区代码不另建存储。F1/R3/R8 不符合真实启用条件时，B3 保持关闭。
 2. **审核边界**：用平台回环替身复跑文本及异步媒体结果、冲突和错版。只允许平台变更微信协议及回调组合；不增第二路径或社区审核提供者。
-3. **添加分类或另一个应用**：分类修改 `posts` 的准入枚举/筛选及 API DTO/OpenAPI、小程序分类文案和旧 v1 映射，无需改话题、图片或举报事务；本次用隔离的扩展兼容夹具验证未知分类 `422`、旧分类和其游标不变，旧 RPC 不能解析的新枚举不向其发送。另一应用只登记自己的配置和能力路由，复用会话，按需定义自己的社区模型策略；用两个登记应用的同 OpenID 文本及相同实体 ID 夹具验证禁止跨应用读取、角色或能力授予，不提前泛化业务。
+3. **添加分类或另一个应用**：分类修改 `posts` 的准入枚举/筛选及 API DTO/OpenAPI及小程序分类文案，无需改话题、图片或举报事务；本次用隔离的扩展兼容夹具验证未知分类 `422`、旧分类和其游标不变。另一应用只登记自己的配置和能力路由，复用会话，按需定义自己的社区模型策略；用两个登记应用的同 OpenID 文本及相同实体 ID 夹具验证禁止跨应用读取、角色或能力授予，不提前泛化业务。
 
-1.0 前按经确认的实际调用方直接切换合同，不在 Hub 增设旧 DTO、旧路径、旧信封或代理。C0/C1 按后端、应用、环境及主体隔离会话、游标、缓存与动作；待查证动作只能留在原后端，回退依赖完整旧版本和经签收的库存策略，不跨后端重发。
+1.0 前按实际调用方直接切换合同，不增加旧 DTO、路径、信封或代理。目标客户端按原 Hub 权威、应用、环境与已验证主体隔离会话、缓存、游标和动作；不使用双后端开关或跨后端重放。
 
 ## Risks / Trade-offs
 
-- 旧用户键是 AppID/OpenID 的单向带域 HMAC（`server/modules/identity/index.ts`），不可反解；昵称不证明归属。同一真实 AppID 不自动获得历史所有权。默认受控空库、不映射、不导入；如另行批准保留存量，仅允许旧密钥持有人在可信侧按**已认证同应用**身份重新推导旧键，或由权威映射证明，复核孤儿、冲突、未映射用户和撤回/清理义务。无可信映射时保留旧后端只读历史选项供后续决策，绝不把历史归于任意新用户；会话、授权、回执和审核在途凭证不迁。
+- 旧用户键是 AppID/OpenID 的单向带域 HMAC（`server/modules/identity/index.ts`），不可反解；昵称不证明归属。同一真实 AppID 不自动获得历史所有权。默认受控空库、不映射、不导入；如另行批准保留存量，仅允许旧密钥持有人在可信侧按**已认证同应用**身份重新推导旧键，或由权威映射证明，复核孤儿、冲突、未映射用户和撤回/清理义务。无可信映射时仅由另授权运维评估旧库存的只读保留，不给目标包旧云入口，绝不把历史归于任意新用户；会话、授权、回执和审核在途凭证不迁。
 - 第三方结果未知、读图下架与读取并发不可追回已发字节；以当前授权读/提交为边界，未确认结果不推断成功，通过草稿、案件和同键重放查证，净化/短 TTL 缩小暴露。
 - 代码和仓库记录不是目标云状态。没有可核验的生产库存、实际角色、出入口与上线证据；不能声称云已启用、无存量或可不停机切换。
 
 ## Migration Plan
 
-先迭代受控 Hub 和客户端，不改变默认设置；按同一批可识别合成用户/帖子运行两条独立后端路径，比较投影、权限与失败恢复，不共享一次写。集成验收覆盖未完动作、旧版客户端和新客户端关闭 Hub。失效时停止新 Hub 写入及受影响的审核推进，记录版本/挂起队列并保留有权限的 Hub 只读查证（必要时暂时将界面标为待查），不把已确认或结果未知的 Hub 写转送 CloudBase；新会话和新动作可走原路径，草稿解绑和重新确认后才作新动作。保留数据库和私有对象，不依赖破坏性回滚迁移；代码回退用完整旧版本、签收的库存策略和禁用能力，前向修复前不恢复未知审核尝试。验证旧客户端、旧路由和已有页面不受影响，保留已写数据的处理人和恢复计划。
+用合成账号、独享 PostgreSQL 和本机回环 HTTP 分批联验 Hub-only。故障时暂停受影响的新写和无法安全推进的审核，保留版本、挂起队列及待查动作；仅从仍可用的原 Hub 以原主体当前授权只读查证。恢复时先核原状态、版本与未结清动作；证据不足保持待查，获准重放也须用户再次确认且使用原键、原开始时间、原条件及原负载。验正常、关闭、缺配置或故障均零旧云调用，保留已受理数据和私有对象，不依赖破坏性回滚。
 
-目标验收与上线分开签收：需要受权证据证明应用归属/安全模式、对象权限和域名、真机、生产脱敏库存及所有权映射、挂起状态/媒体引用校验、计数对账、版本与恢复点、回退对已接受写入的处置。未满足时保留 CloudBase 默认路径；本变更不设计或执行生产写入、不许以双写掩盖证据缺口。不停机、导入或生产开关须另立决定与回退验收。
+受控通过不等于生产或真机验收。应用／审核资格、合法域名与私有对象、生产跨实例／可信作业和用户真机分别留证。旧包、权威库存、归属证明、媒体与案件、在途审核、单写切换及恢复点仅用于另授权运维，不进入目标链路。真实门未齐保持相应 Hub 能力关闭，止损按[单写切换与关停](../../../docs/miniapps/precision-speed/README.md#单写切换与关停)，不恢复旧云写入。
 
 ## Open Questions
 
