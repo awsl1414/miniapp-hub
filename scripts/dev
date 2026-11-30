@@ -6,11 +6,15 @@ import signal
 import stat
 import subprocess
 import sys
+from threading import Thread
+from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSIGNMENT = re.compile(r"(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=(.*)")
 VALUE = re.compile(r"(?:'([^']*)'|\"([^\"]*)\"|([^ \t'\"]*))(?:[ \t]+#.*)?")
+PRIVATE_ENV = re.compile(r"(?:^|_)(?:URL|URI|SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIALS?)(?:_|$)")
+CONNECTION_URI = r"(?i:\b(?:postgres(?:ql)?|rediss?)://[^\s'\"<>]+)"
 DATABASE_HINT = "请在项目根目录 .env 中填写 DATABASE_URL，或在当前终端导出 DATABASE_URL。"
 
 
@@ -46,16 +50,39 @@ def load_env(path):
     return values
 
 
+def diagnostic_redactor(env):
+    values = {value for name, value in env.items() if PRIVATE_ENV.search(name) and value}
+    for name, value in env.items():
+        if not value or not name.endswith(("_URL", "_URI")):
+            continue
+        try:
+            password = urlsplit(value).password
+        except ValueError:
+            continue
+        if password:
+            values.update((password, unquote(password)))
+    # ORM 错误可能报告 URI 或解码后的密码；保留错误上下文，但不透传这些值。
+    literals = [re.escape(value) for value in sorted(values, key=len, reverse=True)]
+    pattern = re.compile("|".join([CONNECTION_URI, *literals]))
+    return lambda line: pattern.sub("[已脱敏]", line)
+
+
+def forward_diagnostics(stream, redact):
+    for line in stream:
+        sys.stderr.write(redact(line.decode("utf-8", errors="replace")))
+        sys.stderr.flush()
+
+
 def run_loco(command, args, env):
     reading_routes = command == "routes"
     # 将环境选项放在子命令内，让 Clap 也拒绝短选项组合中的重复 -e。
     cli = [command, "--environment", "development", *args]
-    # ORM 连接错误可能包含完整 URI，不能将 CLI 原始诊断输出到终端。
+    redact = diagnostic_redactor(env)
     with subprocess.Popen(
         ["cargo", "run", "--locked", "--quiet", "--", *cli],
         cwd=ROOT,
         env=env,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         stdout=subprocess.PIPE if reading_routes else None,
         start_new_session=True,
     ) as child:
@@ -67,15 +94,15 @@ def run_loco(command, args, env):
 
         for signum in (signal.SIGINT, signal.SIGTERM):
             signal.signal(signum, forward_signal)
-        output, _ = child.communicate()
+        diagnostics = Thread(target=forward_diagnostics, args=(child.stderr, redact))
+        diagnostics.start()
+        output = child.stdout.read() if child.stdout is not None else b""
+        child.wait()
+        diagnostics.join()
     if child.returncode < 0:
         return 128 - child.returncode
     if child.returncode:
-        return fail(
-            f"Loco 命令失败（退出码 {child.returncode}，已隐藏原始诊断）。"
-            f"请检查 Rust 构建、命令参数、development YAML 配置和本机开发库连接。{DATABASE_HINT}",
-            child.returncode,
-        )
+        return fail(f"开发命令失败（退出码 {child.returncode}），请查看上方诊断。", child.returncode)
     if output:
         sys.stdout.buffer.write(output)
     return 0

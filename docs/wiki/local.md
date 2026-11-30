@@ -6,6 +6,8 @@
 
 两条路径只选一条。第一次只检查服务和 PostgreSQL：不用登记应用、启动 Redis、准备微信账号或发出微信请求。以下命令在仓库根目录执行，第二终端的探针可在任意目录执行。先检查本机覆盖没有启用外部依赖，端口未被其他程序占用。
 
+安装 GNU Make 时，可在仓库根目录用 `make routes`、`make dev` 替代下方两条 `./scripts/dev` 命令。第二终端运行 `make health` 检查两个探针；如果 Hub 使用 `5250`，运行 `make health PROBE_URL=http://127.0.0.1:5250`。探针地址默认固定为本机 `5150`，不从 `.env` 推断端口。仅浏览 OpenAPI 不用启动 Hub，见[本地文档预览](../api/README.md#生成和预览)。
+
 ### 路径 A：主机 Rust + 已有开发 PostgreSQL
 
 安装 rustup、本机编译工具（C/C++ 工具链、CMake）和 Python 3。Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 选择。准备可由本项目运行迁移的专用 PostgreSQL 开发库和有迁移权限的账号；不要用生产库、共享库或写入测试库启动。
@@ -124,7 +126,7 @@ python3 tests/bruno/run.py sessions
 | 现象 | 怎么判断与恢复 |
 | --- | --- |
 | `./scripts/dev` 提示缺少或无法加载 `.env` / `DATABASE_URL` | 在项目根 `.env` 填写连接串，或在当前终端导出 `DATABASE_URL`。检查是否曾导出空值或旧值；导出的值会覆盖文件。加载失败时按提示检查文件权限、编码和对应行。 |
-| `./scripts/dev routes` 或启动失败 | 入口以非零状态退出，不显示可能含凭据的底层诊断。先单独运行 `./scripts/dev routes`；核对命令参数、开发 YAML 和本机覆盖文件，再按下方三步检查数据库。若直接运行 `cargo loco` 并遇到 `PoolTimedOut`，确认已显式注入连接串，不要先调大超时。 |
+| `make dev`、`./scripts/dev routes` 或启动失败 | 默认实时显示脱敏的 Cargo/Loco 标准错误，并保留退出码。出现 `Address already in use` 时先检查 `lsof -nP -iTCP:5150 -sTCP:LISTEN`，不要再开一个同端口服务；确认是自己的旧实例后，在原终端按 `Ctrl+C` 再启动。出现 `PoolTimedOut` 时先核对开发库和连接配置，不要先调大超时。分享输出前仍须检查是否含业务数据或本机路径。 |
 | 应用端口拒绝连接 | 核启动命令是否已经结束、端口是否被占、主机 `PORT` 还是容器 `APP_PORT`，以及监听地址和防火墙。先从实际运行环境查探针再查网关。 |
 | 健康 `200`，就绪 `503` / `{"ok":false}` | 查 PostgreSQL 和连接池；修复后重验，部署期间不要让流量进入未就绪实例。 |
 | 路由存在，请求 404 | 核应用键、开关和运行环境。受控[社区](precision-speed.md#受控文字社区与举报)不在标准启动中。 |

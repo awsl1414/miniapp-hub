@@ -3,17 +3,18 @@
 ## 生成和预览
 
 ```sh
-cargo api-docs
-npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch
+make docs
 ```
 
-`cargo api-docs` 从 Rust 源码导出 OpenAPI 3.1 JSON。导出和浏览文档均无需启动 Loco 或连接 PostgreSQL。接口变更时，将生成的 [`openapi.json`](openapi.json) 随 Rust 源码一起提交。[Scalar CLI 文档](https://scalar.com/tools/cli/getting-started)
+`make docs` 先运行 `cargo api-docs --check`，校验通过后用 [Scalar CLI](https://scalar.com/tools/cli/getting-started) 预览现有 JSON 并监听文件变动，不会自动重写文件。打开 `http://127.0.0.1:8081`。不启动 Hub 或连接 PostgreSQL；需要 Node.js 和 `npx`，首次运行或更新 CLI 可能需要联网。Scalar CLI 的预览命令不提供绑定地址参数，仅在可信开发环境使用，不要把文档端口加到 FRP 或公网反代。端口占用时可运行 `make docs DOCS_PORT=8082`；以 `Ctrl+C` 停止。没有 Make 时可运行 `cargo api-docs --check && npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port 8081 --no-input`。
+
+`make openapi` 封装 `cargo api-docs`，从 Rust 源码导出 OpenAPI 3.1 JSON，不需要数据库。接口变更时，将生成的 [`openapi.json`](openapi.json) 随 Rust 源码一起提交。只核对是否同步用 `make openapi-check`，不会重写文件。
 
 ## 接口范围
 
-冻结导出有 24 个路径、31 个显式操作；不计框架隐式 HEAD 或不导出的 Loco 探针。
+下文按标准启动和受控装配区分入口。[OpenAPI JSON](openapi.json)是导出的请求契约；不包含 Loco 探针、框架隐式 HEAD 或仅供微信抓取审核图片的内部路由。
 
-### 标准启动注册：11 路径、15 操作
+### 标准启动注册
 
 除回调外，路径相对 `/api/v1/apps/{app}`。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
 
@@ -26,6 +27,9 @@ npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch
 | `/me/privacy-consents` | GET, POST |
 | `/me/privacy-consents/{purpose}` | DELETE |
 | `/me/profile` | GET, PATCH |
+| `/me/profile/avatar` | DELETE, GET, HEAD |
+| `/me/profile/avatar-uploads` | POST |
+| `/me/profile/avatar-uploads/{id}/completion` | POST |
 | `/privacy-notice` | GET |
 | `/private-file-uploads/{upload}` | POST |
 | `/sessions` | POST |
@@ -34,11 +38,11 @@ npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch
 | `/webhooks/wechat/apps/{app}` | GET, POST |
 
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。
-- P1 要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。普通资料只返回昵称和修订。手机号验证与解绑按应用配置、默认关闭；完整手机号只在有合法绑定的本人副本中返回。
+- 资料功能要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。普通资料返回昵称和修订；启用头像时，`avatar` 分别表达当前有效图和在途候选。手机号验证与解绑、头像默认关闭；完整手机号只在有合法绑定的本人副本中返回。[本人资料用法](../wiki/privacy.md)
 - F1 默认关闭，启用要求独占私有 Local 根。上传使用先 grant 后 file 的 multipart，无额外 Bearer；204 仅表示暂存。没有通用签发、完成、下载或列表 HTTP。
-- `GET/POST /webhooks/wechat/apps/{app}` 是唯一绝对微信回调路径，按应用显式绑定、默认关闭；启动要求该应用至少有一个持久消费者（标准启动当前只有 K1 文本可用）。GET 原样回显挑战；POST 对已注册消费者只在提交或持久等价后回 `text/plain success`；被明确忽略的已验类型不等于业务收件，未注册且未标记忽略的类型不确认。A2 不使用 Bearer 或 JSON 错误信封。K1 复用 A2，不新增客服 HTTP；A1/T1 是内部端口。
-- `precision-speed` 仅含匿名候选 GET，且按应用显式启用。`precision-speed-community` 仍独立展示受控社区操作。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
-- `/_ping`、`/_health`、`/_readiness` 为 Loco 探针。P2 头像、K2、W1/W2、S1/S2 尚未正式接线；M1 媒体不属于小程序客户端路由。
+- `GET/POST /webhooks/wechat/apps/{app}` 是唯一微信消息回调路径，按应用显式绑定、默认关闭；可为该应用挂载客服文本或媒体审核回执等实际持久消费者。GET 原样回显挑战；POST 对已注册消费者只在提交或持久等价后回 `text/plain success`；被明确忽略的已验类型不等于业务收件，未注册且未标记忽略的类型不确认。A2 不使用 Bearer 或 JSON 错误信封；K1 不新增客服 HTTP。[回调用法](../wiki/wechat.md#安全回调)
+- `precision-speed` 仅含匿名候选 GET，且按应用显式启用。`precision-speed-community` 独立展示受控社区操作。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
+- K2 客服回复、W1/W2 反馈、S1/S2 订阅尚未正式接线。M1 的审核图字节入口只供微信，不属于小程序客户端路由。
 
 ### 仅受控注册：13 路径、16 操作
 
@@ -64,7 +68,7 @@ npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch
 
 ## 新增接口
 
-1. 用 Loco 注册 `/api` 下的接口。在 handler 上使用 `#[utoipa::path]` 声明 HTTP 方法、完整路径、参数和响应。平台能力使用 `platform` 标签，Precision Speed 接口使用 `precision-speed` 标签。
+1. 用 Loco 注册 `/api` 下的接口。在 handler 上使用 `#[utoipa::path]` 声明 HTTP 方法、完整路径、参数和响应。平台能力使用 `platform` 标签；精准测速候选与受控社区分别使用 `precision-speed` 和 `precision-speed-community` 标签。
 2. 请求和响应 DTO 从 `utoipa::ToSchema` 生成 schema。分页响应引用具体的 `Page<T>` 类型。错误响应可用 `(status = 404, response = ApiError)` 引用共享定义，其中 `x-request-id` 是响应头。
 3. 将标注后的 handler 放入 [`ApiDoc` 的 `paths(...)`](../../src/openapi.rs) 清单，再运行 `cargo api-docs` 更新 JSON。接口行为和验收场景继续记录在 OpenSpec。
 

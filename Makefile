@@ -1,0 +1,72 @@
+.DEFAULT_GOAL := help
+
+DOCS_PORT ?= 8081
+PROBE_URL ?= http://127.0.0.1:5150
+SUITE ?= sessions
+export DOCS_PORT PROBE_URL SUITE
+
+.PHONY: help dev routes health openapi openapi-check docs fmt fmt-check lint check test verify bruno spec-check
+
+help:
+	@printf '%s\n' \
+	  '开发服务（前台运行，Ctrl+C 停止）' \
+	  '  make dev              启动本机 Hub，沿用 .env 和开发配置' \
+	  '  make routes           检查开发配置并列出路由，不启动服务' \
+	  '  make health           检查健康和就绪，可设置 PROBE_URL' \
+	  'API 文档' \
+	  '  make docs             校验 OpenAPI 后启动 Scalar，可设置 DOCS_PORT（默认 8081）' \
+	  '  make openapi          从 Rust 源码更新 docs/api/openapi.json' \
+	  '  make openapi-check    检查 OpenAPI 是否与源码同步' \
+	  '代码与接口验证' \
+	  '  make fmt              格式化 Rust 源码' \
+	  '  make check            依次检查格式、Clippy 和 OpenAPI' \
+	  '  make test             运行工作区测试；先准备 TEST_DATABASE_URL' \
+	  '  make verify           依次执行 check 和 test' \
+	  '  make bruno SUITE=candidates  运行指定 Bruno 套件，默认 sessions' \
+	  '  make spec-check       严格校验 OpenSpec'
+
+dev:
+	./scripts/dev
+
+routes:
+	./scripts/dev routes
+
+health:
+	curl --noproxy '*' --fail --silent --show-error --max-time 5 "$${PROBE_URL%/}/_health"
+	@printf '\n'
+	curl --noproxy '*' --fail --silent --show-error --max-time 5 "$${PROBE_URL%/}/_readiness"
+	@printf '\n'
+
+openapi:
+	cargo api-docs
+
+openapi-check:
+	cargo api-docs --check
+
+docs: openapi-check
+	npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port "$$DOCS_PORT" --no-input
+
+fmt:
+	cargo fmt --all
+
+fmt-check:
+	cargo fmt --all -- --check
+
+lint:
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+
+check: fmt-check
+	$(MAKE) lint
+	$(MAKE) openapi-check
+
+test:
+	cargo test --workspace --locked
+
+verify: check
+	$(MAKE) test
+
+bruno:
+	python3 tests/bruno/run.py "$$SUITE"
+
+spec-check:
+	OPENSPEC_TELEMETRY=0 openspec validate --all --strict --no-interactive
