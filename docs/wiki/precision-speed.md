@@ -44,7 +44,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public
 以下为当前 `dev@f045c4d` 的操作，不适用于新版候选。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中，与 `wechat` 同级加入 `capabilities.speed_test_candidates: true`；已有 `capabilities` 就在其下新增该键。重启后可请求（把 `precision-speed` 换成部署的应用键）：
 
 ```sh
-curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-test-candidates
+curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates
 ```
 
 有获准且健康的节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `snapshot_version` 和 1–3 条 `candidates`。客户端从同站的 `ping_url`、`download_url`、`upload_url` 直接测速，Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。想离线看到 `200`，用[隔离专库](local.md#postgresql-与隔离验证)执行 `python3 tests/bruno/run.py candidates`；它准备合成目录、审批和健康结果，再发[匿名请求](../../tests/bruno/miniapps/precision-speed/candidates/get-candidates-a.bru)，其中的 `.invalid` 节点不能访问。

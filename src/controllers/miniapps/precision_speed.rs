@@ -8,13 +8,24 @@ use axum::{
 use loco_rs::prelude::*;
 
 use crate::{
-    dtos::common::ApiError,
+    dtos::common::{ApiError, RoutePolicies, RoutePolicy},
     miniapps::precision_speed::{candidates::CandidateError, catalog::CandidateSnapshot},
     platform::runtime::PlatformRuntime,
 };
 
-pub const CANDIDATES_PATH: &str = "/api/v1/apps/{app}/speed-test-candidates";
+pub const CANDIDATES_PATH: &str = "/api/v1/apps/{app}/precision-speed/speed-tests/candidates";
 const TAG: &str = "precision-speed";
+
+/// 本路由对平台中间件的声明：匿名公开入口，不继承调用方请求 ID，响应不缓存，超时按不可用返回，错误统一信封化。
+pub(crate) const ROUTE_POLICIES: RoutePolicies = &[(
+    CANDIDATES_PATH,
+    RoutePolicy {
+        no_store: true,
+        force_request_id: true,
+        timeout_as_unavailable: true,
+        normalize_errors: true,
+    },
+)];
 
 pub fn routes() -> Routes {
     Routes::new().add(CANDIDATES_PATH, get(candidates))

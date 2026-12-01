@@ -42,7 +42,7 @@ make docs
 | `/private-file-uploads/{upload}` | POST |
 | `/sessions` | POST |
 | `/sessions/current` | DELETE |
-| `/speed-test-candidates` | GET |
+| `/precision-speed/speed-tests/candidates` | GET |
 | `/webhooks/wechat/apps/{app}` | GET, POST |
 
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。

@@ -63,10 +63,10 @@ async fn standard_loco_start_keeps_closed_default_and_opens_configured_applicati
                 }
                 let (request_id, result) = client.expect(Method::GET, "candidate-a?use_ip_hint=true", 200, None).await;
                 assert!(!request_id.is_empty());
-                let anonymous = client.http.get(format!("{}/api/v1/apps/candidate-a/speed-test-candidates", client.base)).send().await.unwrap();
+                let anonymous = client.http.get(format!("{}/api/v1/apps/candidate-a/precision-speed/speed-tests/candidates", client.base)).send().await.unwrap();
                 assert_eq!(anonymous.status(), 200);
                 assert_eq!(serde_json::from_slice::<serde_json::Value>(&anonymous.bytes().await.unwrap()).unwrap(), result);
-                let hinted = client.http.get(format!("{}/api/v1/apps/candidate-a/speed-test-candidates?use_ip_hint=true", client.base))
+                let hinted = client.http.get(format!("{}/api/v1/apps/candidate-a/precision-speed/speed-tests/candidates?use_ip_hint=true", client.base))
                     .header("x-precision-speed-client-ip", "8.8.4.4")
                     .header("x-forwarded-for", "9.9.9.9")
                     .send().await.unwrap();

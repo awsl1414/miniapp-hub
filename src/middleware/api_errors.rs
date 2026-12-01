@@ -4,10 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::{
-    controllers::miniapps::precision_speed_community::ReviewUnavailable,
-    dtos::common::{ApiError, PublicApiError},
-};
+use crate::dtos::common::{ApiError, PublicApiError, SafeDetails};
 
 pub(super) fn normalize(response: Response) -> Response {
     let status = response.status();
@@ -37,11 +34,12 @@ pub(super) fn normalize(response: Response) -> Response {
     };
 
     let (mut parts, _) = response.into_parts();
+    // 领域错误只通过平台标记携带可公开详情，通用层不认识具体产品的错误类型。
     let details = if status == StatusCode::SERVICE_UNAVAILABLE {
         parts
             .extensions
-            .remove::<ReviewUnavailable>()
-            .map(|error| error.safe_details())
+            .remove::<SafeDetails>()
+            .map(|details| details.0)
     } else {
         None
     };
@@ -87,6 +85,25 @@ mod tests {
         let error: ApiError = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(error.code, "service_unavailable");
         assert_eq!(error.details, None);
+        assert!(!String::from_utf8_lossy(&bytes).contains("internal diagnostic"));
+    }
+
+    #[tokio::test]
+    async fn safe_details_marker_is_forwarded_on_service_unavailable() {
+        let mut response = (StatusCode::SERVICE_UNAVAILABLE, "internal diagnostic").into_response();
+        response.extensions_mut().insert(SafeDetails(
+            serde_json::json!({"kind": "domain_marker", "items": [1]}),
+        ));
+        let response = normalize(response);
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+        let error: ApiError = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(error.code, "service_unavailable");
+        assert_eq!(
+            error.details,
+            Some(serde_json::json!({"kind": "domain_marker", "items": [1]}))
+        );
         assert!(!String::from_utf8_lossy(&bytes).contains("internal diagnostic"));
     }
 

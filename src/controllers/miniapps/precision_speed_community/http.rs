@@ -11,7 +11,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{json, value::RawValue};
 
 use crate::{
-    dtos::common::ApiError,
+    dtos::common::{ApiError, SafeDetails},
     miniapps::precision_speed::community::{
         Community,
         policy::{Author, Error, Field, Issue, Result, ReviewFailure, Viewer},
@@ -263,14 +263,11 @@ fn error_response(error: Error) -> Response {
             Some(json!({"issues": failure.issues()})),
         ),
         Error::Review(failure @ ReviewFailure::Unavailable(_)) => {
-            let unavailable = ReviewUnavailable {
-                issues: failure.issues(),
-            };
-            let mut response = status_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                Some(unavailable.safe_details()),
-            );
-            response.extensions_mut().insert(unavailable);
+            let details =
+                SafeDetails(json!({"kind": "review_unavailable", "issues": failure.issues()}));
+            let mut response =
+                status_response(StatusCode::SERVICE_UNAVAILABLE, Some(details.0.clone()));
+            response.extensions_mut().insert(details);
             return response;
         }
         Error::Unauthorized => {
@@ -333,15 +330,4 @@ fn status_response(status: StatusCode, details: Option<serde_json::Value>) -> Re
         details,
     }
     .respond(status)
-}
-
-#[derive(Clone)]
-pub(crate) struct ReviewUnavailable {
-    issues: Vec<Issue>,
-}
-
-impl ReviewUnavailable {
-    pub(crate) fn safe_details(&self) -> serde_json::Value {
-        json!({"kind": "review_unavailable", "issues": &self.issues})
-    }
 }
