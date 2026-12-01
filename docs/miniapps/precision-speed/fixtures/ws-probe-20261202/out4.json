@@ -1,0 +1,145 @@
+[
+ {
+  "scenario": "endDownload_after_ping",
+  "status_line": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "spT8TB/9BfOYY6a0utfXbc4gSv0="
+  },
+  "steps": [
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 18,
+    "data_hex": "50494e472031373936313530333734333935",
+    "data_text": "PING 1796150374395",
+    "rtt_ms": 8.0
+   },
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 11,
+    "data_hex": "656e64446f776e6c6f6164",
+    "data_text": "endDownload",
+    "rtt_ms": 7.6
+   },
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 18,
+    "data_hex": "50494e472031373936313530333734333935",
+    "data_text": "PING 1796150374395",
+    "rtt_ms": 7.4
+   }
+  ]
+ },
+ {
+  "scenario": "PING_no_ts",
+  "status_line": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "xaPsmJbJv2DIZza6KKnQyj6DPR0="
+  },
+  "steps": [
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 4,
+    "data_hex": "50494e47",
+    "data_text": "PING",
+    "rtt_ms": 11.7
+   },
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 6,
+    "data_hex": "50494e472078",
+    "data_text": "PING x",
+    "rtt_ms": 11.0
+   },
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 6,
+    "data_hex": "70696e672031",
+    "data_text": "ping 1",
+    "rtt_ms": 10.9
+   }
+  ]
+ },
+ {
+  "scenario": "garbage_text",
+  "status_line": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "A2SIRsmIU5UTH0c7Gga9SIT4mcI="
+  },
+  "steps": [
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 5,
+    "data_hex": "68656c6c6f",
+    "data_text": "hello",
+    "rtt_ms": 9.9
+   },
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 2,
+    "data_hex": "7b7d",
+    "data_text": "{}",
+    "rtt_ms": 9.6
+   },
+   {
+    "sent": "text",
+    "opcode": 1,
+    "len": 5,
+    "data_hex": "4552524f52",
+    "data_text": "ERROR",
+    "rtt_ms": 9.2
+   }
+  ]
+ },
+ {
+  "scenario": "binary_zero_64k",
+  "status_line": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "aZoLCrCl+a+Odj8Nfk9QFFEBM88="
+  },
+  "steps": [
+   {
+    "sent": "bin",
+    "opcode": 2,
+    "len": 65536,
+    "data_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "data_text": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "rtt_ms": 51.2
+   }
+  ]
+ },
+ {
+  "scenario": "unmasked_ping",
+  "status_line": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "uYTTg2yDofVML/Y4clizlrmesSA="
+  },
+  "steps": [
+   {
+    "sent": "raw",
+    "opcode": 8,
+    "len": 10,
+    "data_hex": "03ea626164204d41534b",
+    "data_text": "\u0003êbad MASK",
+    "rtt_ms": 9.9
+   }
+  ]
+ }
+]

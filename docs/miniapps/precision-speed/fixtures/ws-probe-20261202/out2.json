@@ -1,0 +1,163 @@
+{
+  "download_plain": {
+    "status": 200,
+    "reason": "OK",
+    "ms": 40.4,
+    "headers": {
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "OPTIONS, GET, POST",
+      "access-control-allow-origin": "https://www.speedtest.cn",
+      "connection": "close",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT",
+      "content-length": "8",
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "body_len": 8,
+    "body_head_hex": "646f776e6c6f6164",
+    "body_head_text": "download"
+  },
+  "download_size64k": {
+    "status": 200,
+    "reason": "OK",
+    "ms": 55.6,
+    "headers": {
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "OPTIONS, GET, POST",
+      "access-control-allow-origin": "https://www.speedtest.cn",
+      "connection": "close",
+      "content-disposition": "attachment; filename=download",
+      "content-length": "10485760",
+      "content-type": "application/octet-stream",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT"
+    },
+    "body_len": 70000,
+    "body_head_hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "body_head_text": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+  },
+  "download_size0": {
+    "status": 200,
+    "reason": "OK",
+    "ms": 46.0,
+    "headers": {
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "OPTIONS, GET, POST",
+      "access-control-allow-origin": "https://www.speedtest.cn",
+      "connection": "close",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT",
+      "content-length": "8",
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "body_len": 8,
+    "body_head_hex": "646f776e6c6f6164",
+    "body_head_text": "download"
+  },
+  "download_size8k": {
+    "status": 200,
+    "reason": "OK",
+    "ms": 42.2,
+    "headers": {
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "OPTIONS, GET, POST",
+      "access-control-allow-origin": "https://www.speedtest.cn",
+      "connection": "close",
+      "content-disposition": "attachment; filename=download",
+      "content-length": "10485760",
+      "content-type": "application/octet-stream",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT"
+    },
+    "body_len": 9000,
+    "body_head_hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "body_head_text": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+  },
+  "upload_16k": {
+    "status": 200,
+    "reason": "OK",
+    "ms": 45.7,
+    "headers": {
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "OPTIONS, GET, POST",
+      "access-control-allow-origin": "https://www.speedtest.cn",
+      "connection": "close",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT",
+      "content-length": "17",
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "body_len": 17,
+    "body_head_hex": "75706c6f61642073697a653a3136333834",
+    "body_head_text": "upload size:16384"
+  },
+  "upload_64k": {
+    "status": 200,
+    "reason": "OK",
+    "ms": 65.3,
+    "headers": {
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "OPTIONS, GET, POST",
+      "access-control-allow-origin": "https://www.speedtest.cn",
+      "connection": "close",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT",
+      "content-length": "17",
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "body_len": 17,
+    "body_head_hex": "75706c6f61642073697a653a3635353336",
+    "body_head_text": "upload size:65536"
+  },
+  "upload_empty": {
+    "status": 200,
+    "reason": "OK",
+    "ms": 47.4,
+    "headers": {
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "OPTIONS, GET, POST",
+      "access-control-allow-origin": "https://www.speedtest.cn",
+      "connection": "close",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT",
+      "content-length": "13",
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "body_len": 13,
+    "body_head_hex": "75706c6f61642073697a653a30",
+    "body_head_text": "upload size:0"
+  },
+  "hello": {
+    "status": 200,
+    "reason": "OK",
+    "ms": 40.3,
+    "headers": {
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "content-type",
+      "access-control-allow-methods": "OPTIONS, GET, POST",
+      "access-control-allow-origin": "https://www.speedtest.cn",
+      "connection": "close",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT",
+      "content-length": "12",
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "body_len": 12,
+    "body_head_hex": "68656c6c6f2076332e352e35",
+    "body_head_text": "hello v3.5.5"
+  },
+  "root_ws_get": {
+    "status": 400,
+    "reason": "Bad Request",
+    "ms": 39.6,
+    "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "sec-websocket-version": "13",
+      "x-content-type-options": "nosniff",
+      "date": "Tue, 01 Dec 2026 18:38:41 GMT",
+      "content-length": "12"
+    },
+    "body_len": 12,
+    "body_head_hex": "42616420526571756573740a",
+    "body_head_text": "Bad Request\n"
+  }
+}

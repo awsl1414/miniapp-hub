@@ -1,0 +1,141 @@
+{
+  "host": "node-103-27-27-20.speedtest.cn:51090",
+  "ip": "103.27.27.20",
+  "ts": "2026-12-02T02:38:26+0800",
+  "ping3": {
+    "handshake": {
+      "status_line": "HTTP/1.1 101 Switching Protocols",
+      "headers": {
+        "upgrade": "websocket",
+        "connection": "Upgrade",
+        "sec-websocket-accept": "TMuT9fXbmZz2GXjDRFcHvqziD0o="
+      }
+    },
+    "key": "vaBQ9dejNbYQazgi91RUZg==",
+    "frames": [
+      {
+        "round": 0,
+        "sent_hex": "50494e472031373936313530333036393530",
+        "sent_text": "PING 1796150306950",
+        "opcode": 1,
+        "len": 18,
+        "data_hex": "50494e472031373936313530333036393530",
+        "data_text": "PING 1796150306950",
+        "rtt_ms": 11.0
+      },
+      {
+        "round": 1,
+        "sent_hex": "50494e472031373936313530333036393631",
+        "sent_text": "PING 1796150306961",
+        "opcode": 1,
+        "len": 18,
+        "data_hex": "50494e472031373936313530333036393631",
+        "data_text": "PING 1796150306961",
+        "rtt_ms": 10.9
+      },
+      {
+        "round": 2,
+        "sent_hex": "50494e472031373936313530333036393732",
+        "sent_text": "PING 1796150306972",
+        "opcode": 1,
+        "len": 18,
+        "data_hex": "50494e472031373936313530333036393732",
+        "data_text": "PING 1796150306972",
+        "rtt_ms": 10.5
+      }
+    ],
+    "leftover_after_101_hex": "",
+    "close_reply": {
+      "opcode": 8,
+      "len": 2,
+      "data_hex": "03e8"
+    }
+  },
+  "hi1": {
+    "handshake": {
+      "status_line": "HTTP/1.1 101 Switching Protocols",
+      "headers": {
+        "upgrade": "websocket",
+        "connection": "Upgrade",
+        "sec-websocket-accept": "zC5DsnaaOBzaRl6IPRKeejFll28="
+      }
+    },
+    "key": "YCLeGcedj8twrked4R5RIw==",
+    "frames": [
+      {
+        "round": 0,
+        "sent_hex": "48492031373936313530333037303334",
+        "sent_text": "HI 1796150307034",
+        "opcode": 1,
+        "len": 16,
+        "data_hex": "48492031373936313530333037303334",
+        "data_text": "HI 1796150307034",
+        "rtt_ms": 10.3
+      }
+    ],
+    "leftover_after_101_hex": "",
+    "close_reply": {
+      "opcode": 8,
+      "len": 2,
+      "data_hex": "03e8"
+    }
+  },
+  "binary": {
+    "handshake": {
+      "status_line": "HTTP/1.1 101 Switching Protocols",
+      "headers": {
+        "upgrade": "websocket",
+        "connection": "Upgrade",
+        "sec-websocket-accept": "0XifzCFX08L3jsQZ0Yd1fp9bH0I="
+      }
+    },
+    "frames": [
+      {
+        "round": 0,
+        "sent_len": 1024,
+        "opcode": 2,
+        "len": 1024,
+        "data_hex": "43106f50bbcb4378c52c747831365b35c3525925118fdb3b816e53eae42abe7a1eadf09febfe1ce4b0132eb37fa60419ef27c4affcafdf044b562031f9676856",
+        "rtt_ms": 11.3
+      }
+    ]
+  },
+  "upload64k": {
+    "handshake": {
+      "status_line": "HTTP/1.1 101 Switching Protocols",
+      "headers": {
+        "upgrade": "websocket",
+        "connection": "Upgrade",
+        "sec-websocket-accept": "+7hdm8ZNYa/ZLkLGvFsKZLaDdPo="
+      }
+    },
+    "events": [
+      {
+        "step": "ping",
+        "opcode": 1,
+        "len": 18,
+        "data_hex": "50494e472031373936313530333037313436",
+        "data_text": "PING 1796150307146"
+      },
+      {
+        "step": "binary_send",
+        "sent_len": 65536,
+        "sent_ms": 0
+      },
+      {
+        "step": "binary_reply",
+        "opcode": 2,
+        "len": 65536,
+        "data_hex": "58585858585858585858585858585858585858585858585858585858585858585858585858585858585858585858585858585858585858585858585858585858",
+        "rtt_ms": 56.9
+      },
+      {
+        "step": "ping_after",
+        "opcode": 1,
+        "len": 18,
+        "data_hex": "50494e472031373936313530333037323131",
+        "data_text": "PING 1796150307211"
+      }
+    ]
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "download_size_1": {
+    "status": 200,
+    "ms": 43.0,
+    "content_length": "10485760",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 64,
+    "body_head_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "download_size_1024": {
+    "status": 200,
+    "ms": 36.5,
+    "content_length": "10485760",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 64,
+    "body_head_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "download_size_8192": {
+    "status": 200,
+    "ms": 42.4,
+    "content_length": "10485760",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 64,
+    "body_head_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "download_size_65536": {
+    "status": 200,
+    "ms": 31.5,
+    "content_length": "10485760",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 64,
+    "body_head_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "download_size_1048576": {
+    "status": 200,
+    "ms": 41.5,
+    "content_length": "10485760",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 64,
+    "body_head_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "download_size_10485760": {
+    "status": 200,
+    "ms": 37.5,
+    "content_length": "10485760",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 64,
+    "body_head_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "download_size_20971520": {
+    "status": 200,
+    "ms": 38.5,
+    "content_length": "20971520",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 64,
+    "body_head_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "download_size_104857600": {
+    "status": 200,
+    "ms": 37.4,
+    "content_length": "104857600",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 64,
+    "body_head_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "download_size_-1": {
+    "status": 200,
+    "ms": 41.1,
+    "content_length": "8",
+    "content_type": "text/plain; charset=utf-8",
+    "content_disposition": null,
+    "body_len_read": 8,
+    "body_head_hex": "646f776e6c6f6164"
+  },
+  "download_size_abc": {
+    "status": 200,
+    "ms": 36.4,
+    "content_length": "8",
+    "content_type": "text/plain; charset=utf-8",
+    "content_disposition": null,
+    "body_len_read": 8,
+    "body_head_hex": "646f776e6c6f6164"
+  },
+  "download_head": {
+    "status": 200,
+    "ms": 48.5,
+    "content_length": "10485760",
+    "content_type": "application/octet-stream",
+    "content_disposition": "attachment; filename=download",
+    "body_len_read": 0,
+    "body_head_hex": ""
+  },
+  "download_path_slash": {
+    "status": 404,
+    "ms": 35.9,
+    "content_length": "19",
+    "content_type": "text/plain; charset=utf-8",
+    "content_disposition": null,
+    "body_len_read": 19,
+    "body_head_hex": "3430342070616765206e6f7420666f756e640a"
+  },
+  "upload_1": {
+    "status": 200,
+    "ms": 50.2,
+    "content_length": "13",
+    "content_type": "text/plain; charset=utf-8",
+    "content_disposition": null,
+    "body_len_read": 13,
+    "body_head_hex": "75706c6f61642073697a653a31"
+  },
+  "upload_1024": {
+    "status": 200,
+    "ms": 36.7,
+    "content_length": "16",
+    "content_type": "text/plain; charset=utf-8",
+    "content_disposition": null,
+    "body_len_read": 16,
+    "body_head_hex": "75706c6f61642073697a653a31303234"
+  },
+  "upload_1048576": {
+    "status": 200,
+    "ms": 125.7,
+    "content_length": "19",
+    "content_type": "text/plain; charset=utf-8",
+    "content_disposition": null,
+    "body_len_read": 19,
+    "body_head_hex": "75706c6f61642073697a653a31303438353736"
+  },
+  "upload_no_ct": {
+    "status": 200,
+    "ms": 37.4,
+    "content_length": "13",
+    "content_type": "text/plain; charset=utf-8",
+    "content_disposition": null,
+    "body_len_read": 13,
+    "body_head_hex": "75706c6f61642073697a653a33"
+  },
+  "upload_chunked_like": {
+    "status": 200,
+    "ms": 42.3,
+    "content_length": "16",
+    "content_type": "text/plain; charset=utf-8",
+    "content_disposition": null,
+    "body_len_read": 16,
+    "body_head_hex": "75706c6f61642073697a653a33303030"
+  }
+}

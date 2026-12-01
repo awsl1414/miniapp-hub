@@ -1,0 +1,14 @@
+{
+ "size_100000000": {
+  "status": 200,
+  "cl": "100000000",
+  "ct": "application/octet-stream",
+  "cd": "attachment; filename=download"
+ },
+ "size_2": {
+  "status": 200,
+  "cl": "10485760",
+  "ct": "application/octet-stream",
+  "cd": "attachment; filename=download"
+ }
+}
