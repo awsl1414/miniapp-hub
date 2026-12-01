@@ -1,8 +1,16 @@
-use std::{fmt, marker::PhantomData, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+    marker::PhantomData,
+    time::Duration,
+};
 
 use loco_rs::{Error, Result, config::Config};
 use sea_orm::prelude::Uuid;
-use serde::{Deserialize, Deserializer, de};
+use serde::{
+    Deserialize, Deserializer,
+    de::{self, DeserializeOwned},
+};
 
 use super::{
     applications::{AppId, Binding, Product, ProductBindings, validate_bindings},
@@ -20,7 +28,8 @@ use crate::{
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct Settings {
+struct Settings<P: Default> {
+    products: Object<P>,
     #[serde(deserialize_with = "object")]
     platform: PlatformSettings,
     #[serde(deserialize_with = "object")]
@@ -54,8 +63,6 @@ impl TelemetrySettings {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct PlatformSettings {
     apps: Vec<Object<AppSettings>>,
-    #[serde(deserialize_with = "present_secret_ref")]
-    community_cursor_key_env: Option<SecretRef>,
     #[serde(deserialize_with = "object")]
     private_files: FileSettings,
     #[serde(deserialize_with = "object")]
@@ -71,7 +78,6 @@ impl Default for PlatformSettings {
     fn default() -> Self {
         Self {
             apps: Vec::new(),
-            community_cursor_key_env: None,
             private_files: FileSettings::default(),
             notifications: NotificationSettings::default(),
             redis: RedisSettings::default(),
@@ -104,7 +110,7 @@ struct RedisSettings {
     uri_env: Option<SecretRef>,
 }
 
-fn present_secret_ref<'de, D: Deserializer<'de>>(
+pub(crate) fn present_secret_ref<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<SecretRef>, D::Error> {
     SecretRef::deserialize(deserializer).map(Some)
@@ -203,7 +209,7 @@ pub(crate) struct MediaReviewSettings {
 pub(crate) struct ValidatedPlatform {
     pub bindings: Vec<Binding>,
     pub products: ProductBindings,
-    pub community_cursor_key_env: Option<SecretRef>,
+    app_secret_refs: HashSet<SecretRef>,
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
     pub notifications: NotificationSettings,
@@ -222,7 +228,7 @@ pub(crate) struct EnabledSettings {
     pub capabilities: Capabilities,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, PartialEq, Eq, Hash)]
 #[serde(try_from = "String")]
 pub(crate) struct SecretRef(String);
 
@@ -257,7 +263,10 @@ impl SecretRef {
     }
 }
 
-impl Settings {
+// 平台任务不选择产品；标准启动由 App 提供具体类型并严格校验产品字段。
+type UnselectedProducts = BTreeMap<String, serde_json::Value>;
+
+impl<P: Default + DeserializeOwned> Settings<P> {
     fn parse(config: &Config) -> Result<(Self, Vec<Binding>)> {
         let settings = match config.settings.as_ref() {
             None => Settings::default(),
@@ -280,7 +289,13 @@ impl Settings {
 
 impl PlatformSettings {
     pub fn validate_reap(config: &Config) -> Result<()> {
-        let (settings, _) = Settings::parse(config)?;
+        Self::validate_reap_with_products::<UnselectedProducts>(config)
+    }
+
+    pub(crate) fn validate_reap_with_products<P: Default + DeserializeOwned>(
+        config: &Config,
+    ) -> Result<()> {
+        let (settings, _) = Settings::<P>::parse(config)?;
         if !settings.platform.private_files.enabled {
             return Err(Error::string("私有文件未启用"));
         }
@@ -288,14 +303,21 @@ impl PlatformSettings {
     }
 
     pub fn parse(config: &Config) -> Result<ValidatedPlatform> {
+        Self::parse_with_products::<UnselectedProducts>(config).map(|(platform, _)| platform)
+    }
+
+    pub(crate) fn parse_with_products<P: Default + DeserializeOwned>(
+        config: &Config,
+    ) -> Result<(ValidatedPlatform, P)> {
         let (
             Settings {
                 platform,
+                products: Object(product_settings),
                 precision_speed_catalog,
                 ..
             },
             bindings,
-        ) = Settings::parse(config)?;
+        ) = Settings::<P>::parse(config)?;
         let declarations: Vec<_> = platform
             .apps
             .iter()
@@ -304,34 +326,17 @@ impl PlatformSettings {
             .collect();
         let products = ProductBindings::register(&declarations)
             .map_err(|err| Error::string(&err.to_string()))?;
-        let community_enabled = declarations
-            .iter()
-            .any(|(_, enabled, product)| *enabled && *product == Some(Product::PrecisionSpeed));
-        let cursor = platform.community_cursor_key_env;
-        if community_enabled && cursor.is_none() {
-            return Err(Error::string(
-                "Precision Speed 社区需要独立游标签名秘密引用",
-            ));
-        }
-        if let Some(reference) = &cursor
-            && (!reference.is_uppercase()
-                || platform.apps.iter().any(|Object(app)| {
-                    let wechat = &app.wechat.0;
-                    reference == &wechat.secret_env
-                        || wechat.callback.as_ref().is_some_and(|callback| {
-                            reference == &callback.token_env
-                                || reference == &callback.encoding_aes_key_env
-                        })
-                        || app
-                            .capabilities
-                            .phone_verification
-                            .as_ref()
-                            .is_some_and(|phone| reference == &phone.claim_key_env)
-                }))
-        {
-            return Err(Error::string(
-                "Precision Speed 社区需要独立的大写游标签名秘密引用",
-            ));
+        let mut app_secret_refs = HashSet::new();
+        for Object(app) in &platform.apps {
+            let wechat = &app.wechat.0;
+            app_secret_refs.insert(wechat.secret_env.clone());
+            if let Some(callback) = &wechat.callback {
+                app_secret_refs.insert(callback.token_env.clone());
+                app_secret_refs.insert(callback.encoding_aes_key_env.clone());
+            }
+            if let Some(phone) = &app.capabilities.phone_verification {
+                app_secret_refs.insert(phone.claim_key_env.clone());
+            }
         }
         let redis = platform.redis.validate()?;
         platform.notifications.validate()?;
@@ -418,21 +423,24 @@ impl PlatformSettings {
                 });
             }
         }
-        Ok(ValidatedPlatform {
-            bindings,
-            products,
-            community_cursor_key_env: cursor.filter(|_| community_enabled),
-            enabled,
-            private_files: platform.private_files.enabled,
-            redis,
-            notifications: platform.notifications,
-            speed_test_candidates: platform.speed_test_candidates,
-            precision_speed_catalog_sync_enabled: precision_speed_catalog.sync_enabled,
-            precision_speed_catalog_health_enabled: precision_speed_catalog.health_enabled,
-            precision_speed_catalog_health_slot: precision_speed_catalog.health_slot,
-            precision_speed_catalog_health_endpoints: precision_speed_catalog.health_endpoints,
-            code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
-        })
+        Ok((
+            ValidatedPlatform {
+                bindings,
+                products,
+                app_secret_refs,
+                enabled,
+                private_files: platform.private_files.enabled,
+                redis,
+                notifications: platform.notifications,
+                speed_test_candidates: platform.speed_test_candidates,
+                precision_speed_catalog_sync_enabled: precision_speed_catalog.sync_enabled,
+                precision_speed_catalog_health_enabled: precision_speed_catalog.health_enabled,
+                precision_speed_catalog_health_slot: precision_speed_catalog.health_slot,
+                precision_speed_catalog_health_endpoints: precision_speed_catalog.health_endpoints,
+                code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
+            },
+            product_settings,
+        ))
     }
 }
 
@@ -443,6 +451,10 @@ fn validate_private_root(config: &Config) -> Result<()> {
 }
 
 impl ValidatedPlatform {
+    pub(crate) fn is_independent_app_secret(&self, reference: &SecretRef) -> bool {
+        reference.is_uppercase() && !self.app_secret_refs.contains(reference)
+    }
+
     pub fn validate_start(&self, config: &Config) -> Result<Option<Duration>> {
         let budget = self.exchange_budget(config)?;
         if self.private_files {
@@ -489,6 +501,7 @@ impl ValidatedPlatform {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Object<T>(pub T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {

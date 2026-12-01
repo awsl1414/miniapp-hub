@@ -172,17 +172,37 @@ fn product_preflight_requires_independent_cursor_reference_without_reading_it() 
         "        enabled: true",
         "        enabled: true\n        product: precision-speed",
     );
-    fixture.configure(&bound);
-    fixture.assert_failure(&["config-check"], "社区需要独立游标签名秘密引用");
-    fixture.configure(&bound.replace(
-        "    apps:",
-        &format!("    community_cursor_key_env: {APP_REF}\n    apps:"),
-    ));
-    fixture.assert_failure(&["config-check"], "独立的大写游标签名秘密引用");
-    fixture.configure(&bound.replace(
-        "    apps:",
-        "    community_cursor_key_env: SYNTHETIC_CURSOR_REF\n    apps:",
-    ));
+    let product = |reference: &str| {
+        format!(
+            "{bound}  products:\n    precision_speed:\n      community_cursor_key_env: {reference}\n"
+        )
+    };
+    for (settings, error) in [
+        (bound.clone(), "社区需要独立游标签名秘密引用"),
+        (product(APP_REF), "独立的大写游标签名秘密引用"),
+        (product("lowercase"), "独立的大写游标签名秘密引用"),
+        (product("null"), "平台设置格式无效"),
+        (
+            format!("{bound}  products: {{unknown: {{}}}}\n"),
+            "平台设置格式无效",
+        ),
+        (
+            format!("{bound}  products: {{precision_speed: []}}\n"),
+            "平台设置格式无效",
+        ),
+        (
+            bound.replace(
+                "    apps:",
+                "    community_cursor_key_env: SYNTHETIC_CURSOR_REF\n    apps:",
+            ),
+            "平台设置格式无效",
+        ),
+    ] {
+        fixture.configure(&settings);
+        fixture.assert_failure(&["config-check"], error);
+        fixture.assert_failure(&["start"], error);
+    }
+    fixture.configure(&product("SYNTHETIC_CURSOR_REF"));
     assert!(
         fixture
             .invoke(&["config-check"])

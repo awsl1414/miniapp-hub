@@ -13,13 +13,19 @@ use loco_rs::{
     task::Tasks,
 };
 use migration::Migrator;
+use serde::Deserialize;
 use std::{path::Path, sync::Arc};
 
 use crate::{
-    controllers,
+    controllers::{
+        self,
+        miniapps::precision_speed_community::{self, BindingUnavailable},
+    },
+    miniapps::precision_speed::startup::{self, CommunityStartup},
     platform::{
+        applications::{AppId, Product},
         runtime::{PlatformRuntime, StartupGate},
-        settings::{PlatformSettings, TelemetrySettings},
+        settings::{Object, PlatformSettings, TelemetrySettings, ValidatedPlatform},
     },
     tasks, telemetry,
 };
@@ -48,14 +54,40 @@ impl ConfigCheckTarget {
         TelemetrySettings::parse(config)?;
         match self {
             Self::Start => {
-                let settings = PlatformSettings::parse(config)?;
-                settings.validate_start(config)?;
-                settings.validate_standard_callbacks()
+                let (platform, _) = start_settings(config)?;
+                platform.validate_standard_callbacks()
             }
-            Self::PrivateFileReap => PlatformSettings::validate_reap(config),
+            Self::PrivateFileReap => {
+                PlatformSettings::validate_reap_with_products::<ProductSettings>(config)
+            }
         }
     }
 }
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ProductSettings {
+    precision_speed: Object<startup::Settings>,
+}
+
+fn start_settings(config: &Config) -> Result<(ValidatedPlatform, CommunityStartup)> {
+    let (platform, products) = PlatformSettings::parse_with_products::<ProductSettings>(config)?;
+    platform.validate_start(config)?;
+    let community = products.precision_speed.0.validate(&platform)?;
+    Ok((platform, community))
+}
+
+fn resolve_community(
+    ctx: &AppContext,
+    key: &str,
+) -> std::result::Result<Option<AppId>, BindingUnavailable> {
+    let runtime = PlatformRuntime::get(ctx).ok_or(BindingUnavailable)?;
+    Ok(runtime.products.resolve(key, Product::PrecisionSpeed))
+}
+
+#[cfg(test)]
+#[path = "app/startup_tests.rs"]
+mod startup_tests;
 
 pub struct App;
 #[async_trait]
@@ -103,7 +135,15 @@ impl Hooks for App {
     }
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
-        PlatformRuntime::assemble(ctx).await
+        let (platform, community) = start_settings(&ctx.config)?;
+        let community = PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review| {
+            community.prepare(secrets, clock, review)
+        })
+        .await?;
+        if let Some(community) = community {
+            ctx.shared_store.insert(community);
+        }
+        Ok(())
     }
 
     async fn after_context(ctx: AppContext) -> Result<AppContext> {
@@ -147,9 +187,7 @@ impl Hooks for App {
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes()
-            .add_route(controllers::miniapps::precision_speed_community::routes(
-                PlatformRuntime::resolve_precision_speed,
-            ))
+            .add_route(precision_speed_community::routes(resolve_community))
             .add_route(controllers::webhooks::wechat_media_read::routes())
             .add_route(controllers::miniapps::precision_speed::routes())
             .add_route(controllers::platform::miniapp_sessions::routes())

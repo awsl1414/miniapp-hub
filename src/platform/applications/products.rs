@@ -51,6 +51,10 @@ impl ProductBindings {
         Ok(registered)
     }
 
+    pub(crate) fn has_enabled(&self, product: Product) -> bool {
+        self.by_app.values().any(|&binding| binding == product)
+    }
+
     #[must_use]
     pub fn product_for(&self, app: AppId) -> Option<Product> {
         self.by_app.get(&app).copied()

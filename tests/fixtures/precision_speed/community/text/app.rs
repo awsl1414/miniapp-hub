@@ -190,5 +190,5 @@ fn app_settings(product: bool, text_safety: bool) -> serde_json::Value {
         }
         app
     }).collect();
-    json!({"platform": {"apps": apps, "community_cursor_key_env": "TEXT_FIXTURE_CURSOR"}})
+    json!({"platform": {"apps": apps}, "products": {"precision_speed": {"community_cursor_key_env": "TEXT_FIXTURE_CURSOR"}}})
 }

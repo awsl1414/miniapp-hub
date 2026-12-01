@@ -5,3 +5,4 @@ pub mod catalog;
 pub mod community;
 mod ingress;
 pub mod ip_region;
+pub(crate) mod startup;
