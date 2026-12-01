@@ -11,7 +11,7 @@ use super::{
         media::MediaReviews,
         text::{TextReviewers, TextSafety},
     },
-    customer_service::ProgramApps,
+    customer_service::register_program_consumers,
     settings::{PlatformSettings, ValidatedRedis},
     storage::PrivateFiles,
     users::{
@@ -37,7 +37,6 @@ pub(crate) struct StartupGate(Mutex<bool>);
 pub(crate) struct PlatformRuntime {
     pub sessions: Option<Arc<Sessions>>,
     pub callbacks: Arc<Callbacks>,
-    pub programs: ProgramApps,
     pub text_review: Option<Arc<dyn TextSafety>>,
     pub media_reviews: Option<Arc<MediaReviews>>,
     pub privacy: Arc<Privacy>,
@@ -169,7 +168,7 @@ impl PlatformRuntime {
             .as_ref()
             .map(|deps| deps.callbacks.clone())
             .unwrap_or_default();
-        let programs = ProgramApps::prepare(&ctx.db, &settings.enabled, &mut handlers)?;
+        register_program_consumers(&ctx.db, &settings.enabled, &mut handlers)?;
         let media_reviews = MediaReviews::prepare(
             &ctx.db,
             &settings.enabled,
@@ -229,7 +228,6 @@ impl PlatformRuntime {
         let candidate = Arc::new(Self {
             sessions,
             callbacks,
-            programs,
             text_review,
             media_reviews,
             privacy: Arc::new(Privacy::prepare(&publications)),

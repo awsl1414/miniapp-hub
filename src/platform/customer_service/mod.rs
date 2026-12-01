@@ -1,9 +1,8 @@
 pub mod inbox;
-pub mod jobs;
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
-use loco_rs::{Result, app::AppContext};
+use loco_rs::Result;
 use sea_orm::DatabaseConnection;
 
 use crate::{
@@ -11,36 +10,26 @@ use crate::{
         callback::{CallbackConsumer, CallbackHandlers, CallbackOutcome, VerifiedCallback},
         customer_service_events::{TEXT_CALLBACK_KIND, parse_text},
     },
-    platform::{applications::AppId, runtime::PlatformRuntime, settings::EnabledSettings},
+    platform::{applications::AppId, settings::EnabledSettings},
 };
 
-pub(crate) struct ProgramApps(HashSet<AppId>);
-
-impl ProgramApps {
-    pub(crate) fn prepare(
-        db: &DatabaseConnection,
-        apps: &[EnabledSettings],
-        handlers: &mut CallbackHandlers,
-    ) -> Result<Self> {
-        let mut programs = HashSet::new();
-        for app in apps
-            .iter()
-            .filter(|app| app.capabilities.customer_service_inbox)
-        {
-            handlers.register(
-                app.binding.id(),
-                TEXT_CALLBACK_KIND.0,
-                TEXT_CALLBACK_KIND.1,
-                Arc::new(InboxConsumer(db.clone())),
-            )?;
-            programs.insert(app.binding.id());
-        }
-        Ok(Self(programs))
+pub(crate) fn register_program_consumers(
+    db: &DatabaseConnection,
+    apps: &[EnabledSettings],
+    handlers: &mut CallbackHandlers,
+) -> Result<()> {
+    for app in apps
+        .iter()
+        .filter(|app| app.capabilities.customer_service_inbox)
+    {
+        handlers.register(
+            app.binding.id(),
+            TEXT_CALLBACK_KIND.0,
+            TEXT_CALLBACK_KIND.1,
+            Arc::new(InboxConsumer(db.clone())),
+        )?;
     }
-
-    pub(crate) fn enabled(ctx: &AppContext, app: AppId) -> bool {
-        PlatformRuntime::get(ctx).is_some_and(|runtime| runtime.programs.0.contains(&app))
-    }
+    Ok(())
 }
 
 struct InboxConsumer(sea_orm::DatabaseConnection);

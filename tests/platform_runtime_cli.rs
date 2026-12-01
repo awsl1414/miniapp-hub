@@ -333,9 +333,13 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
         assert_eq!(counts(scope.db()).await, (1, 0, 0));
         cli.configure(&settings.to_string(), true, None)?;
         assert!(cli.run(&["routes"]).await.status.success());
-        assert!(cli.run(&["task"]).await.status.success());
+        let tasks = cli.run(&["task"]).await;
+        assert!(tasks.status.success());
+        assert!(!String::from_utf8_lossy(&tasks.stdout).contains("miniapp_customer_service_inbox"));
         for action in ["read", "clean"] {
-            assert!(!cli.run(&["task", "miniapp_customer_service_inbox", action]).await.status.success());
+            let result = cli.run(&["task", "miniapp_customer_service_inbox", action]).await;
+            assert!(!result.status.success());
+            assert!(String::from_utf8_lossy(&result.stderr).contains("TaskNotFound"));
         }
         assert_eq!(counts(scope.db()).await, (1, 0, 0));
         let (child, url) = cli.start().await;

@@ -2,7 +2,10 @@ use std::{env, ffi::OsString, iter::Peekable, process::ExitCode};
 
 use loco_rs::{app::Hooks, boot, cli, doctor, environment::Environment};
 use migration::Migrator;
-use miniapp_hub::app::{App, ConfigCheckTarget};
+use miniapp_hub::{
+    app::{App, ConfigCheckTarget},
+    platform::trusted_jobs::fixed_trusted_clean,
+};
 
 #[tokio::main]
 async fn main() -> loco_rs::Result<ExitCode> {
@@ -44,6 +47,21 @@ async fn run_cli() -> loco_rs::Result<ExitCode> {
             eprintln!("config-check 参数无效；请使用 config-check --help。");
             Ok(ExitCode::from(2))
         }
+        CommandScope::TrustedClean => {
+            eprintln!("{}", fixed_trusted_clean());
+            Ok(ExitCode::FAILURE)
+        }
+        CommandScope::TrustedCleanHelp => {
+            println!(
+                "用法：miniapp_hub-cli trusted-clean\n\n{}",
+                fixed_trusted_clean()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        CommandScope::TrustedCleanRejected => {
+            eprintln!("trusted-clean 不接受参数；请使用 trusted-clean --help。");
+            Ok(ExitCode::from(2))
+        }
         CommandScope::Loco(target) => {
             let run = cli::main::<App, Migrator>();
             match target {
@@ -59,24 +77,41 @@ enum CommandScope {
     ConfigCheck(Option<String>, ConfigCheckTarget),
     ConfigCheckHelp,
     ConfigCheckRejected,
+    TrustedClean,
+    TrustedCleanHelp,
+    TrustedCleanRejected,
     Loco(Option<ConfigCheckTarget>),
 }
 
 const REAP_TASK: &str = "miniapp_private_file_reap";
 
-// 只定位 Loco 子命令和回收任务名；帮助、选项及错误退出仍由 Loco 的 Clap 处理。
+// 固定命令只允许出现在顶层，避免把 Loco 的环境值或任务参数解释成作业。
 fn command_scope(mut args: Peekable<impl Iterator<Item = OsString>>) -> CommandScope {
     let mut environment = None;
     while let Some(arg) = args.next() {
         let Some(arg) = arg.to_str() else { break };
         match arg {
             "config-check" => return config_check_options(args, environment),
-            "help"
-                if args.next().as_deref() == Some("config-check".as_ref())
-                    && args.next().is_none() =>
-            {
-                return CommandScope::ConfigCheckHelp;
+            "trusted-clean" => {
+                return match (environment, args.next(), args.next()) {
+                    (None, None, None) => CommandScope::TrustedClean,
+                    (None, Some(flag), None) if flag == "--help" || flag == "-h" => {
+                        CommandScope::TrustedCleanHelp
+                    }
+                    _ => CommandScope::TrustedCleanRejected,
+                };
             }
+            "help" => match (
+                args.next().as_deref().and_then(|arg| arg.to_str()),
+                args.next(),
+            ) {
+                (Some("config-check"), None) => return CommandScope::ConfigCheckHelp,
+                (Some("trusted-clean"), None) if environment.is_none() => {
+                    return CommandScope::TrustedCleanHelp;
+                }
+                (Some("trusted-clean"), _) => return CommandScope::TrustedCleanRejected,
+                _ => break,
+            },
             "start" | "s" => return CommandScope::Loco(Some(ConfigCheckTarget::Start)),
             "task" | "t" => return CommandScope::Loco(reap_target(args)),
             _ => match scoped_environment_arg(arg, &mut args) {

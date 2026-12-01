@@ -7,28 +7,20 @@ mod wire;
 #[path = "fixtures/miniapp_customer_service_k1/wire_cases.rs"]
 mod wire_cases;
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-};
-
 use fixture::{Envelope, Isolation, NOW, WEEK, app, envelope, text};
 use loco_rs::{
     app::Hooks,
     boot::{self, StartMode},
     task::Vars,
 };
-use miniapp_hub::platform::customer_service::inbox::{
-    InboxError, ReceiveOutcome, clean_expired, read_unexpired, receive,
-};
 use miniapp_hub::{
     app::App,
     platform::{
         applications::AppId,
-        customer_service::jobs::{Action, JobBinding, TrustedInboxJob},
+        customer_service::inbox::{InboxError, ReceiveOutcome, receive},
     },
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Statement};
 
 async fn deliver(
     db: &DatabaseConnection,
@@ -53,6 +45,41 @@ async fn row_id(db: &DatabaseConnection, application: u8, message: u64) -> i64 {
     .unwrap()
     .try_get("", "id")
     .unwrap()
+}
+
+#[derive(FromQueryResult)]
+struct SeenInbox {
+    message_id: String,
+    created_seconds: Option<i64>,
+    received_seconds: i64,
+    expires_seconds: i64,
+    content: Option<String>,
+}
+
+async fn persisted_inbox(db: &DatabaseConnection, app: AppId, id: i64) -> Option<SeenInbox> {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT message_id, created_seconds, received_seconds, expires_seconds, content
+         FROM miniapp_customer_service_inboxes WHERE app_id = $1 AND id = $2",
+        [app.as_uuid().into(), id.into()],
+    ))
+    .await
+    .unwrap()
+    .map(|row| SeenInbox::from_query_result(&row, "").unwrap())
+}
+
+async fn simulate_removal(db: &DatabaseConnection, app: AppId, id: i64) {
+    assert_eq!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM miniapp_customer_service_inboxes WHERE app_id = $1 AND id = $2",
+            [app.as_uuid().into(), id.into()],
+        ))
+        .await
+        .unwrap()
+        .rows_affected(),
+        1
+    );
 }
 
 async fn count(db: &DatabaseConnection, sql: &str) -> i64 {
@@ -114,24 +141,13 @@ async fn concurrent_duplicates_and_conflicts_do_not_change_first_row_or_cross_ap
     let other = envelope(2, u64::MAX, NOW, NOW, "另一个应用的正文");
     assert_eq!(deliver(db, &other, NOW).await, Ok(ReceiveOutcome::Stored));
     let id = row_id(db, 1, u64::MAX).await;
-    let read = read_unexpired(db, app(1), id, NOW + 200)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(read.local_id(), id);
-    assert_eq!(read.app(), app(1));
-    assert_eq!(read.message_id().get(), u64::MAX);
-    assert_eq!(read.created_seconds(), NOW as i64);
-    assert_eq!(read.received_seconds(), NOW as i64);
-    assert_eq!(read.expires_seconds(), (NOW + WEEK) as i64);
-    assert_eq!(read.content_for_authorized_delivery(), "合成首条正文");
-    assert_eq!(format!("{read:?}"), "InboxEntry([REDACTED])");
-    assert!(
-        read_unexpired(db, app(2), id, NOW + 200)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    let read = persisted_inbox(db, app(1), id).await.unwrap();
+    assert_eq!(read.message_id, u64::MAX.to_string());
+    assert_eq!(read.created_seconds, Some(NOW as i64));
+    assert_eq!(read.received_seconds, NOW as i64);
+    assert_eq!(read.expires_seconds, (NOW + WEEK) as i64);
+    assert!(read.content.as_deref() == Some("合成首条正文"));
+    assert!(persisted_inbox(db, app(2), id).await.is_none());
     assert_eq!(count(db, "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE conflict_seconds = 1750000010").await, 1);
     assert_eq!(count(db, "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE sender = 'synthetic-k1-sender'").await, 2);
     assert_eq!(
@@ -147,52 +163,32 @@ async fn concurrent_duplicates_and_conflicts_do_not_change_first_row_or_cross_ap
 }
 
 #[tokio::test]
-async fn exact_expiry_batches_never_restore_old_signed_delivery() {
+async fn original_envelope_expires_at_exact_source_deadline_even_after_removal() {
     crate::common::db::Scope::run(async |scope| {
         let s = Isolation::open(scope).await;
         let db = &s.db;
         let prior = NOW - 49 * 3600;
-        let message = envelope(1, 7, prior, NOW, "仍可收件但不能回复");
+        let message = envelope(1, 7, prior, NOW, "较早的持久来源");
         assert_eq!(deliver(db, &message, NOW).await, Ok(ReceiveOutcome::Stored));
         let seq = row_id(db, 1, 7).await;
-        assert!(
-            read_unexpired(db, app(1), seq, prior + WEEK - 1)
-                .await
-                .unwrap()
-                .unwrap()
-                .reply_window_deadline(NOW)
-                .is_none()
-        );
-        assert!(
-            read_unexpired(db, app(1), seq, prior + WEEK)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        let second = envelope(1, 8, prior, NOW, "第二条");
-        assert_eq!(deliver(db, &second, NOW).await, Ok(ReceiveOutcome::Stored));
-        let other = envelope(2, 7, prior, NOW, "其他应用");
-        assert_eq!(deliver(db, &other, NOW).await, Ok(ReceiveOutcome::Stored));
+        let row = persisted_inbox(db, app(1), seq).await.unwrap();
+        assert_eq!(row.created_seconds, Some(prior as i64));
+        assert_eq!(row.received_seconds, NOW as i64);
+        assert_eq!(row.expires_seconds, (prior + WEEK) as i64);
         assert_eq!(
-            clean_expired(db, app(1), prior + WEEK, 0).await,
-            Err(InboxError::InvalidBatch)
+            deliver(db, &message, prior + WEEK - 1).await,
+            Ok(ReceiveOutcome::Equivalent)
         );
-        assert_eq!(clean_expired(db, app(1), prior + WEEK - 1, 1).await, Ok(0));
-        assert_eq!(clean_expired(db, app(1), prior + WEEK, 1).await, Ok(1));
         assert_eq!(
             deliver(db, &message, prior + WEEK).await,
             Ok(ReceiveOutcome::Expired)
         );
-        assert_eq!(clean_expired(db, app(1), prior + WEEK, 1).await, Ok(1));
+        simulate_removal(db, app(1), seq).await;
         assert_eq!(
-            count(
-                db,
-                "SELECT count(*) AS n FROM miniapp_customer_service_inboxes"
-            )
-            .await,
-            1
+            deliver(db, &message, prior + WEEK).await,
+            Ok(ReceiveOutcome::Expired)
         );
-        assert_eq!(clean_expired(db, app(2), prior + WEEK, 1).await, Ok(1));
+        assert!(persisted_inbox(db, app(1), seq).await.is_none());
         Ok(())
     })
     .await
@@ -224,13 +220,12 @@ async fn future_envelope_is_not_readable_or_promoted_by_replay() {
         Ok(ReceiveOutcome::RejectedTime)
     );
     assert_eq!(count(db, "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE sender IS NULL AND content IS NULL AND created_seconds IS NULL").await, 2);
-    assert!(
-        read_unexpired(db, app(1), row_id(db, 1, 9).await, NOW)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(clean_expired(db, app(1), NOW + WEEK, 500).await, Ok(2));
+    for message in [9, 10] {
+        let id = row_id(db, 1, message).await;
+        let row = persisted_inbox(db, app(1), id).await.unwrap();
+        assert!(row.content.is_none() && row.created_seconds.is_none());
+        simulate_removal(db, app(1), id).await;
+    }
     assert_eq!(
         deliver(db, &future, NOW + 2 * WEEK).await,
         Ok(ReceiveOutcome::RejectedTime)
@@ -276,13 +271,10 @@ async fn commit_failure_and_missing_app_return_storage_error_without_success() {
     .unwrap();
     assert_eq!(deliver(db, &message, NOW).await, Ok(ReceiveOutcome::Stored));
     let id = row_id(db, 1, 81).await;
-    let entry = read_unexpired(db, app(1), id, NOW).await.unwrap().unwrap();
-    assert_eq!(entry.reply_window_deadline(NOW - 1), None);
-    assert_eq!(
-        entry.reply_window_deadline(NOW + 48 * 3600 - 1),
-        Some(NOW + 48 * 3600)
-    );
-    assert_eq!(entry.reply_window_deadline(NOW + 48 * 3600), None);
+    let entry = persisted_inbox(db, app(1), id).await.unwrap();
+    assert_eq!(entry.created_seconds, Some(NOW as i64));
+    assert_eq!(entry.received_seconds, NOW as i64);
+    assert_eq!(entry.expires_seconds, (NOW + WEEK) as i64);
     assert_eq!(
         deliver(db, &envelope(3, 81, NOW, NOW, "未登记应用"), NOW).await,
         Err(InboxError::Storage)
