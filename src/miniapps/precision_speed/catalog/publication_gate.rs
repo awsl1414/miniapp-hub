@@ -48,7 +48,7 @@ struct Candidate {
     budget: Budget,
 }
 
-#[allow(dead_code, reason = "标准装配尚无获准适配器生成控制入口")]
+#[allow(dead_code, reason = "标准装配尚无已登记适配器生成控制入口")]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum Control {
@@ -109,7 +109,7 @@ pub(crate) struct Endpoints {
 }
 
 impl Endpoints {
-    // 使用原文绑定许可和健康；规范化会丢失微信 request 栏需要的显式 :443。
+    // 使用原文绑定端点事实和健康；规范化会丢失微信 request 栏需要的显式 :443。
     pub(crate) fn fingerprint(&self) -> [u8; 32] {
         let mut hash = Sha256::new();
         let mut field = |text: &str| {
@@ -259,12 +259,14 @@ impl Domains {
     }
 }
 
-/// 许可投影须涵盖精确 URL（包括参数）、协议及端口；安全与计费不可执行时不构造此证据。
+/// 节点的端点技术事实：该节点当前登记的地址、代次、端口和额度。
+/// 投影只据此校验身份、代次、指纹、端口和截止；这里不含、也不要求任何许可或批准证据。
 #[derive(Clone)]
-pub(crate) struct Permit {
+pub(crate) struct EndpointFacts {
     pub app_id: String,
     pub node_id: String,
-    pub revision: String,
+    /// 端点/配置代次；换版后旧测量证据不能再用。
+    pub endpoint_revision: String,
     pub adapter_id: String,
     pub endpoint_fingerprint: [u8; 32],
     pub socket_port: u16,
@@ -287,7 +289,8 @@ pub(crate) struct MeasurementBinding {
     pub node_id: String,
     pub snapshot_version: String,
     pub catalog_revision: String,
-    pub permit_revision: String,
+    /// 端点/配置代次，与 `EndpointFacts::endpoint_revision` 对应。
+    pub endpoint_revision: String,
     pub domain_revision: String,
     pub endpoint_fingerprint: [u8; 32],
     pub adapter_id: String,
@@ -307,7 +310,7 @@ pub(crate) struct UploadReceipt {
     pub elapsed_ms: u64,
 }
 
-/// 由已获准的适配实现认定结束和实收；升级、发送成功或部分进度不能构造结束证据。
+/// 由已登记的适配实现认定结束和实收；升级、发送成功或部分进度不能构造结束证据。
 #[derive(Clone)]
 pub(crate) struct Completion {
     pub binding: MeasurementBinding,
@@ -380,7 +383,7 @@ pub(crate) struct Node {
     pub city: Option<String>,
     pub adapter_id: String,
     pub endpoints: Endpoints,
-    pub permit: Option<Permit>,
+    pub endpoint_facts: Option<EndpointFacts>,
     pub capacity: Capacity,
     pub health: Option<Health>,
 }
@@ -408,7 +411,7 @@ impl Snapshot {
         hub_url: &str,
         now_ms: u64,
     ) -> Result<CandidatePublication, Unavailable> {
-        // 未引入获准且实现完备的真实适配器；测试名单不得进入此入口。
+        // 未引入已登记且实现完备的真实适配器；测试名单不得进入此入口。
         self.project_with(target_app_id, hub_url, now_ms, |_| false)
     }
 
@@ -509,7 +512,7 @@ impl Snapshot {
         now_ms: u64,
         common_deadline: u64,
     ) -> Option<Candidate> {
-        let permit = node.permit.as_ref()?;
+        let endpoint_facts = node.endpoint_facts.as_ref()?;
         let health = node.health.as_ref()?;
         let fingerprint = node.endpoints.fingerprint();
         if node.capacity != Capacity::Available
@@ -520,26 +523,30 @@ impl Snapshot {
                 .into_iter()
                 .flatten()
                 .any(|s| !display_text(s))
-            || permit.app_id != self.app_id
-            || permit.node_id != node.id
-            || permit.adapter_id != node.adapter_id
-            || permit.revision.is_empty()
-            || permit.endpoint_fingerprint != fingerprint
-            || permit.socket_port != socket.effective_port()
+            || endpoint_facts.app_id != self.app_id
+            || endpoint_facts.node_id != node.id
+            || endpoint_facts.adapter_id != node.adapter_id
+            || endpoint_facts.endpoint_revision.is_empty()
+            || endpoint_facts.endpoint_fingerprint != fingerprint
+            || endpoint_facts.socket_port != socket.effective_port()
         {
             return None;
         }
         let expires_at_ms = active_deadline(
             now_ms,
-            [common_deadline, permit.expires_at_ms, health.expires_at_ms],
+            [
+                common_deadline,
+                endpoint_facts.expires_at_ms,
+                health.expires_at_ms,
+            ],
         )?;
-        let budget = permit.payload_limits.limited_by_product()?;
+        let budget = endpoint_facts.payload_limits.limited_by_product()?;
         let binding = MeasurementBinding {
             app_id: self.app_id.clone(),
             node_id: node.id.clone(),
             snapshot_version: self.snapshot_version.clone(),
             catalog_revision: self.catalog_revision.clone(),
-            permit_revision: permit.revision.clone(),
+            endpoint_revision: endpoint_facts.endpoint_revision.clone(),
             domain_revision: domains.revision.clone(),
             endpoint_fingerprint: fingerprint,
             adapter_id: node.adapter_id.clone(),
@@ -594,7 +601,7 @@ fn display_text(text: &str) -> bool {
 #[path = "publication_facts.rs"]
 pub(super) mod publication_facts;
 
-#[allow(dead_code, reason = "只读组装待许可、健康与计量权威接线后方可注册")]
+#[allow(dead_code, reason = "只读组装待端点事实、健康与计量权威接线后方可注册")]
 #[path = "publication_snapshot.rs"]
 pub(crate) mod publication_snapshot;
 

@@ -12,7 +12,7 @@ use migration::MigratorTrait;
 use miniapp_hub::platform;
 use platform::applications::{AppId, Binding};
 use publication_gate::{
-    Budget, Permit,
+    Budget, EndpointFacts,
     publication_facts::{domain_missing::*, *},
 };
 use sea_orm::{
@@ -70,11 +70,11 @@ fn member(n: usize, port: u16, request: bool, explicit_443: bool) -> Member {
     }
 }
 
-fn permit(binding: &Binding, member: &Member, port: u16) -> Permit {
-    Permit {
+fn endpoint_facts(binding: &Binding, member: &Member, port: u16) -> EndpointFacts {
+    EndpointFacts {
         app_id: binding.wechat_app_id().into(),
         node_id: member.id.clone(),
-        revision: "fixture-permit".into(),
+        endpoint_revision: "fixture-endpoint-1".into(),
         adapter_id: member.adapter_id.clone(),
         endpoint_fingerprint: member.endpoints().fingerprint(),
         socket_port: port,
@@ -123,7 +123,7 @@ async fn domains(
     expected: ExpectedHeads,
     n: i64,
     fields: &DomainColumns,
-    permits: Vec<Permit>,
+    endpoint_facts: Vec<EndpointFacts>,
 ) -> Result<Publication, StoreError> {
     publish_confirmed_domains(
         db,
@@ -132,7 +132,7 @@ async fn domains(
         &batch("d", n),
         fields,
         || Ok(300 + u64::try_from(n).unwrap()),
-        async |_, _| Ok(permits),
+        async |_, _| Ok(endpoint_facts),
     )
     .await
 }
@@ -164,15 +164,15 @@ async fn persistent_missing_restoration_and_recurrence() {
         let members = [member(1, 8443, true, true), member(2, 8443, true, false), member(3, 9443, false, false)];
         assert_eq!(catalog(db, &a, 1, &members, 150).await, Publication::Applied);
         assert_eq!(catalog(db, &b, 1, &members, 150).await, Publication::Applied);
-        let pa = || vec![permit(&ab, &members[0], 8443), permit(&ab, &members[1], 8443), permit(&ab, &members[2], 9443)];
+        let pa = || vec![endpoint_facts(&ab, &members[0], 8443), endpoint_facts(&ab, &members[1], 8443), endpoint_facts(&ab, &members[2], 9443)];
         let heads = |domains| ExpectedHeads { catalog: 1, domains };
         let empty = columns(&[], &[]);
         let restored = columns(&["https://node.example.invalid", "https://node.example.invalid:443"], &["wss://NODE.example.invalid:444"]);
         assert_eq!(domains(db, &a, heads(None), 1, &empty, pa()).await.unwrap(), Publication::Applied);
-        assert_eq!(domains(db, &b, heads(None), 1, &empty, vec![permit(&bb, &members[0], 8443)]).await.unwrap(), Publication::Applied);
+        assert_eq!(domains(db, &b, heads(None), 1, &empty, vec![endpoint_facts(&bb, &members[0], 8443)]).await.unwrap(), Publication::Applied);
         let b_missing = visible(db, &b).await;
         assert_eq!(b_missing.len(), 2);
-        assert_eq!(domains(db, &b, heads(Some(1)), 2, &restored, vec![permit(&bb, &members[0], 8443)]).await.unwrap(), Publication::Applied);
+        assert_eq!(domains(db, &b, heads(Some(1)), 2, &restored, vec![endpoint_facts(&bb, &members[0], 8443)]).await.unwrap(), Publication::Applied);
         assert!(visible(db, &b).await.is_empty());
         let initial = visible(db, &a).await;
         let mut keys = initial.iter().map(|e| (e.column, e.port, e.impact)).collect::<Vec<_>>();
@@ -189,11 +189,11 @@ async fn persistent_missing_restoration_and_recurrence() {
         assert!(serde_json::from_str::<DomainColumns>(r#"{"requestdomain":[]}"#).is_err());
         let wrong_column = columns(&["wss://node.example.invalid"], &[]);
         assert!(matches!(domains(db, &a, heads(Some(1)), 2, &wrong_column, pa()).await, Err(StoreError::InvalidInput)));
-        assert!(matches!(domains(db, &a, heads(Some(1)), 2, &restored, vec![permit(&bb, &members[0], 8443)]).await, Err(StoreError::InvalidInput)));
+        assert!(matches!(domains(db, &a, heads(Some(1)), 2, &restored, vec![endpoint_facts(&bb, &members[0], 8443)]).await, Err(StoreError::InvalidInput)));
         let wrong_authority = Authority { domain_source: "fixture-other", ..authority(&ab) };
         assert_eq!(domains(db, &wrong_authority, heads(Some(1)), 2, &restored, pa()).await.unwrap(), Publication::Conflict);
         let shared = columns(&["https://node.example.invalid"], &[]);
-        assert_eq!(domains(db, &a, heads(Some(1)), 2, &shared, vec![permit(&ab, &members[0], 8443)]).await.unwrap(), Publication::Applied);
+        assert_eq!(domains(db, &a, heads(Some(1)), 2, &shared, vec![endpoint_facts(&ab, &members[0], 8443)]).await.unwrap(), Publication::Applied);
         let ongoing = visible(db, &a).await;
         assert_eq!(ongoing.len(), 2);
         for event in &ongoing {
@@ -247,7 +247,7 @@ async fn pending_write_is_invisible_and_blocks_catalog_then_rolls_back_on_unknow
         let heads = ExpectedHeads { catalog: 1, domains: Some(1) };
         assert_eq!(catalog(writer, &a, 1, &members, 150).await, Publication::Applied);
         assert_eq!(domains(writer, &a, ExpectedHeads { catalog: 1, domains: None }, 1, &empty,
-            vec![permit(&binding, &member, 8443)]).await.unwrap(), Publication::Applied);
+            vec![endpoint_facts(&binding, &member, 8443)]).await.unwrap(), Publication::Applied);
         let original = visible(&reader, &a).await;
         assert_eq!(original.len(), 1);
         let expired = Batch { expires_at_ms: Some(399), ..batch("d", 2) };
@@ -284,13 +284,13 @@ async fn pending_write_is_invisible_and_blocks_catalog_then_rolls_back_on_unknow
                  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fixture_reject_commit();",
         ).await?;
         let failed = publish_confirmed_domains(writer, &a, ExpectedHeads { catalog: 2, domains: Some(1) }, &next, &restored, || Ok(501),
-            async |_, _| Ok(vec![permit(&binding, &member, 8443)])).await;
+            async |_, _| Ok(vec![endpoint_facts(&binding, &member, 8443)])).await;
         assert!(matches!(failed, Err(StoreError::CommitUnknown(_))));
         assert_eq!(observed_generation(&reader, &a, Stream::Domains).await.unwrap(), Some(1));
         assert_eq!(count(&reader, "restored_domain_generation IS NULL AND last_domain_generation = 1").await, 1);
         writer.execute_unprepared("DROP TRIGGER fixture_reject_commit ON precision_speed_domain_missing").await?;
         assert_eq!(publish_confirmed_domains(writer, &a, ExpectedHeads { catalog: 2, domains: Some(1) }, &next, &restored, || Ok(502),
-            async |_, _| Ok(vec![permit(&binding, &member, 8443)])).await.unwrap(), Publication::Applied);
+            async |_, _| Ok(vec![endpoint_facts(&binding, &member, 8443)])).await.unwrap(), Publication::Applied);
         assert_eq!(count(&reader, "restored_domain_generation = 2").await, 1);
 
         let next = batch("d", 3);
@@ -308,7 +308,7 @@ async fn pending_write_is_invisible_and_blocks_catalog_then_rolls_back_on_unknow
                 locked.send(()).unwrap();
                 let waiter = lock_order::wait_for_blocker(writer, txn, "INSERT INTO precision_speed_fact_heads").await;
                 eprintln!("pg_blocking_pids 确认域名发布阻塞，等待连接 {waiter}");
-                Ok(vec![permit(&binding, &member, 8443)])
+                Ok(vec![endpoint_facts(&binding, &member, 8443)])
             }), contender,
         );
         assert_eq!(reopened.unwrap(), Publication::Applied);
@@ -351,11 +351,11 @@ async fn block_deadline_case(
                         [binding.id().as_uuid().into(), stream.into()])).await?.unwrap();
             "SELECT generation FROM precision_speed_fact_heads"
         }
-        "permit" => {
+        "endpoint-facts" => {
             blocker
-                .execute_unprepared("SELECT id FROM fixture_permit FOR UPDATE")
+                .execute_unprepared("SELECT id FROM fixture_endpoint_facts FOR UPDATE")
                 .await?;
-            "SELECT id FROM fixture_permit FOR SHARE"
+            "SELECT id FROM fixture_endpoint_facts FOR SHARE"
         }
         _ => {
             blocker
@@ -371,9 +371,9 @@ async fn lock_wait_deadline_does_not_publish_or_close() {
     db::Scope::run_with::<migrations::DomainMissing, _>(async |scope| {
         let writer = scope.db();
         let reader = scope.reconnect().await?;
-        writer.execute_unprepared("CREATE TABLE fixture_permit (id integer PRIMARY KEY); INSERT INTO fixture_permit VALUES (1)").await?;
+        writer.execute_unprepared("CREATE TABLE fixture_endpoint_facts (id integer PRIMARY KEY); INSERT INTO fixture_endpoint_facts VALUES (1)").await?;
         let mut violations = Vec::new();
-        for (i, case) in ["catalog-first", "catalog-batch", "catalog-head", "domain-head", "permit", "events", "extend", "reopen"].into_iter().enumerate() {
+        for (i, case) in ["catalog-first", "catalog-batch", "catalog-head", "domain-head", "endpoint-facts", "events", "extend", "reopen"].into_iter().enumerate() {
             let binding = binding(i as u128 + 1);
             let a = authority(&binding);
             let node = member(1, 8443, false, false);
@@ -383,16 +383,16 @@ async fn lock_wait_deadline_does_not_publish_or_close() {
             let first = matches!(case, "catalog-first" | "catalog-batch");
             if !first {
                 assert_eq!(publish(writer, &a, None, &c1, ConfirmedInput::Catalog(&members), || Ok(150)).await.unwrap(), Publication::Applied);
-                assert_eq!(domains(writer, &a, ExpectedHeads { catalog: 1, domains: None }, 1, &columns(&[], &[]), vec![permit(&binding, &node, 8443)]).await.unwrap(), Publication::Applied);
+                assert_eq!(domains(writer, &a, ExpectedHeads { catalog: 1, domains: None }, 1, &columns(&[], &[]), vec![endpoint_facts(&binding, &node, 8443)]).await.unwrap(), Publication::Applied);
             }
             let mut next = batch("d", 2);
             if case == "domain-head" { next.expires_at_ms = Some(400); }
-            let mut approved = permit(&binding, &node, 8443);
-            if matches!(case, "permit" | "events" | "extend" | "reopen") { approved.expires_at_ms = 400; }
+            let mut facts = endpoint_facts(&binding, &node, 8443);
+            if matches!(case, "endpoint-facts" | "events" | "extend" | "reopen") { facts.expires_at_ms = 400; }
             let restored = columns(&[], &["wss://node.example.invalid"]);
             let empty = columns(&[], &[]);
             let expected = if case == "reopen" {
-                assert_eq!(domains(writer, &a, ExpectedHeads { catalog: 1, domains: Some(1) }, 2, &restored, vec![permit(&binding, &node, 8443)]).await.unwrap(), Publication::Applied);
+                assert_eq!(domains(writer, &a, ExpectedHeads { catalog: 1, domains: Some(1) }, 2, &restored, vec![endpoint_facts(&binding, &node, 8443)]).await.unwrap(), Publication::Applied);
                 next = batch("d", 3);
                 2
             } else { 1 };
@@ -405,10 +405,10 @@ async fn lock_wait_deadline_does_not_publish_or_close() {
                     publish(writer, &a, None, &c1, ConfirmedInput::Catalog(&members), || Ok(clock.get())).await
                 } else {
                     publish_confirmed_domains(writer, &a, ExpectedHeads { catalog: 1, domains: Some(expected) }, &next, fields, || Ok(clock.get()), async |txn, _| {
-                        if case == "permit" {
-                            txn.execute_unprepared("SELECT id FROM fixture_permit FOR SHARE").await?;
+                        if case == "endpoint-facts" {
+                            txn.execute_unprepared("SELECT id FROM fixture_endpoint_facts FOR SHARE").await?;
                         }
-                        Ok(vec![approved])
+                        Ok(vec![facts])
                     }).await
                 }
             }, async {

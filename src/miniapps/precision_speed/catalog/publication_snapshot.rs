@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 
 use super::{
-    Budget, Capacity, Domains, Health, MeasurementBinding, Node, Permit, Snapshot, Unavailable,
-    VERSION, active_deadline,
+    Budget, Capacity, Domains, EndpointFacts, Health, MeasurementBinding, Node, Snapshot,
+    Unavailable, VERSION, active_deadline,
     publication_facts::{Authority, CurrentFacts, StoreError, with_current},
     token,
 };
@@ -36,14 +36,15 @@ pub(crate) struct CertifiedView {
     pub(crate) nodes: HashMap<String, Eligibility>,
 }
 
+/// 节点是否有当前可发布的证据。端点撤销、健康失效或计量不可用都落入 `Unknown`：
+/// 投影不为这些原因保留单独分支，也不会因旧证据重新纳入。
 pub(crate) enum Eligibility {
     Unknown,
-    Revoked,
     Certified(Box<CertifiedNode>),
 }
 
 pub(crate) struct CertifiedNode {
-    pub(crate) permit: AppEvidence<Permit>,
+    pub(crate) endpoint_facts: AppEvidence<EndpointFacts>,
     pub(crate) health: AppEvidence<Health>,
     pub(crate) capacity: AppEvidence<MeteringEvidence>,
 }
@@ -62,7 +63,7 @@ pub(crate) struct MeteringEvidence {
 
 #[async_trait::async_trait]
 pub(crate) trait EvidenceReader: Send + Sync {
-    // 撤销与额度必须从入参视图读取；既往读数、占位成功和缓存不能替代当前权威记录。
+    // 端点撤销与额度必须从入参视图读取；既往读数、占位成功和缓存不能替代当前权威记录。
     async fn read(
         &self,
         txn: &DatabaseTransaction,
@@ -135,17 +136,17 @@ fn assemble(
                 return None;
             };
             let CertifiedNode {
-                permit,
+                endpoint_facts,
                 health,
                 capacity,
             } = *record;
-            if [permit.app, health.app, capacity.app]
+            if [endpoint_facts.app, health.app, capacity.app]
                 .into_iter()
                 .any(|app| app != view.scope.app)
             {
                 return None;
             }
-            let permit = permit.record;
+            let endpoint_facts = endpoint_facts.record;
             let mut health = health.record;
             let capacity = capacity.record;
             let endpoints = member.endpoints();
@@ -154,13 +155,13 @@ fn assemble(
                 node_id: member.id.clone(),
                 snapshot_version: view.version.clone(),
                 catalog_revision: view.scope.catalog_revision.clone(),
-                permit_revision: permit.revision.clone(),
+                endpoint_revision: endpoint_facts.endpoint_revision.clone(),
                 domain_revision: view.scope.domain_revision.clone(),
                 endpoint_fingerprint: endpoints.fingerprint(),
                 adapter_id: member.adapter_id.clone(),
             };
             if capacity.binding != measurement
-                || capacity.budget != permit.payload_limits
+                || capacity.budget != endpoint_facts.payload_limits
                 || capacity.state != Capacity::Available
                 || health.completion.completed_at_ms > now_ms
             {
@@ -177,7 +178,7 @@ fn assemble(
                 city: member.city,
                 adapter_id: member.adapter_id,
                 endpoints,
-                permit: Some(permit),
+                endpoint_facts: Some(endpoint_facts),
                 capacity: capacity.state,
                 health: Some(health),
             })

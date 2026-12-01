@@ -50,10 +50,10 @@ pub(crate) fn fixture() -> Snapshot {
             city: None,
             adapter_id: ADAPTER.into(),
             endpoints,
-            permit: Some(Permit {
+            endpoint_facts: Some(EndpointFacts {
                 app_id: APP.into(),
                 node_id: "fixture-site-a".into(),
-                revision: "fixture-permit".into(),
+                endpoint_revision: "fixture-endpoint-1".into(),
                 adapter_id: ADAPTER.into(),
                 endpoint_fingerprint: fingerprint,
                 socket_port: 51090,
@@ -70,7 +70,7 @@ pub(crate) fn fixture() -> Snapshot {
                         node_id: "fixture-site-a".into(),
                         snapshot_version: "fixture-release-1".into(),
                         catalog_revision: "fixture-catalog".into(),
-                        permit_revision: "fixture-permit".into(),
+                        endpoint_revision: "fixture-endpoint-1".into(),
                         domain_revision: "fixture-domains".into(),
                         endpoint_fingerprint: fingerprint,
                         adapter_id: ADAPTER.into(),
@@ -107,7 +107,7 @@ fn rejects(snapshot: &Snapshot) {
 
 fn rebind_endpoint(node: &mut Node) {
     let fingerprint = node.endpoints.fingerprint();
-    node.permit.as_mut().unwrap().endpoint_fingerprint = fingerprint;
+    node.endpoint_facts.as_mut().unwrap().endpoint_fingerprint = fingerprint;
     node.health
         .as_mut()
         .unwrap()
@@ -152,7 +152,11 @@ fn n02_rejects_wrong_version_identity_endpoint_shape_and_unknown_adapter() {
     for id in ["", "source:123", &"x".repeat(129)] {
         let mut snapshot = fixture();
         snapshot.ranked_nodes[0].id = id.into();
-        snapshot.ranked_nodes[0].permit.as_mut().unwrap().node_id = id.into();
+        snapshot.ranked_nodes[0]
+            .endpoint_facts
+            .as_mut()
+            .unwrap()
+            .node_id = id.into();
         snapshot.ranked_nodes[0]
             .health
             .as_mut()
@@ -164,7 +168,11 @@ fn n02_rejects_wrong_version_identity_endpoint_shape_and_unknown_adapter() {
     }
     let mut snapshot = fixture();
     snapshot.ranked_nodes[0].adapter_id = "fixture-unrecognized".into();
-    snapshot.ranked_nodes[0].permit.as_mut().unwrap().adapter_id = "fixture-unrecognized".into();
+    snapshot.ranked_nodes[0]
+        .endpoint_facts
+        .as_mut()
+        .unwrap()
+        .adapter_id = "fixture-unrecognized".into();
     snapshot.ranked_nodes[0]
         .health
         .as_mut()
@@ -230,7 +238,7 @@ fn n02_filters_in_order_deduplicates_wss_limits_count_and_rejects_identity_confl
         node.id = id.into();
         node.endpoints.socket_url = format!("wss://NODE-A.example.invalid:51090{path}");
         rebind_endpoint(&mut node);
-        node.permit.as_mut().unwrap().node_id = id.into();
+        node.endpoint_facts.as_mut().unwrap().node_id = id.into();
         let health = node.health.as_mut().unwrap();
         health.expires_at_ms = NOW + expires_offset;
         health.completion.binding.node_id = id.into();
@@ -249,13 +257,13 @@ fn n02_filters_in_order_deduplicates_wss_limits_count_and_rejects_identity_confl
 }
 
 #[test]
-fn n03_request_port_form_and_socket_permit_are_independent() {
+fn n03_request_port_form_and_socket_port_are_independent() {
     let mut snapshot = fixture();
     let node = &mut snapshot.ranked_nodes[0];
     node.endpoints.control = Control::HttpsRequest {
         url: "https://NODE-A.example.invalid:443/hello".into(),
     };
-    let old_fingerprint = node.permit.as_ref().unwrap().endpoint_fingerprint;
+    let old_fingerprint = node.endpoint_facts.as_ref().unwrap().endpoint_fingerprint;
     rebind_endpoint(node);
     assert_ne!(old_fingerprint, node.endpoints.fingerprint());
     snapshot.domains.as_mut().unwrap().requestdomain[1] = "https://node-a.example.invalid".into();
@@ -274,7 +282,7 @@ fn n03_request_port_form_and_socket_permit_are_independent() {
     no_hub.domains.as_mut().unwrap().requestdomain.remove(0);
     rejects(&no_hub);
     snapshot.ranked_nodes[0]
-        .permit
+        .endpoint_facts
         .as_mut()
         .unwrap()
         .socket_port = 443;
@@ -309,7 +317,13 @@ fn n04_min_of_all_deadlines_and_equal_is_expired() {
         (|s: &mut Snapshot| &mut s.catalog_expires_at_ms) as Deadline,
         |s| &mut s.publication_expires_at_ms,
         |s| &mut s.domains.as_mut().unwrap().expires_at_ms,
-        |s| &mut s.ranked_nodes[0].permit.as_mut().unwrap().expires_at_ms,
+        |s| {
+            &mut s.ranked_nodes[0]
+                .endpoint_facts
+                .as_mut()
+                .unwrap()
+                .expires_at_ms
+        },
         |s| &mut s.ranked_nodes[0].health.as_mut().unwrap().expires_at_ms,
     ] {
         let mut snapshot = fixture();
@@ -333,12 +347,12 @@ fn n04_current_scope_revocation_empty_directory_and_capacity_are_closed() {
     let changes: [fn(&mut Snapshot); 8] = [
         |s| s.ranked_nodes.clear(),
         |s| s.domains = None,
-        |s| s.ranked_nodes[0].permit = None,
+        |s| s.ranked_nodes[0].endpoint_facts = None,
         |s| s.ranked_nodes[0].health = None,
         |s| s.ranked_nodes[0].capacity = Capacity::Exhausted,
         |s| s.ranked_nodes[0].capacity = Capacity::Unknown,
         |s| s.domains.as_mut().unwrap().app_id = "wx0000000000000002".into(),
-        |s| s.ranked_nodes[0].permit.as_mut().unwrap().app_id = "wx0000000000000002".into(),
+        |s| s.ranked_nodes[0].endpoint_facts.as_mut().unwrap().app_id = "wx0000000000000002".into(),
     ];
     for change in changes {
         let mut snapshot = snapshot.clone();
@@ -348,7 +362,7 @@ fn n04_current_scope_revocation_empty_directory_and_capacity_are_closed() {
 }
 
 #[test]
-fn n04_caps_permit_budget_and_rejects_impossible_limits() {
+fn n04_caps_endpoint_budget_and_rejects_impossible_limits() {
     let mut snapshot = fixture();
     let permissive = Budget {
         selection_max_ms: u64::MAX,
@@ -360,7 +374,7 @@ fn n04_caps_permit_budget_and_rejects_impossible_limits() {
         total_max_bytes: u64::MAX,
     };
     snapshot.ranked_nodes[0]
-        .permit
+        .endpoint_facts
         .as_mut()
         .unwrap()
         .payload_limits = permissive;
@@ -378,7 +392,7 @@ fn n04_caps_permit_budget_and_rejects_impossible_limits() {
         }
     );
     snapshot.ranked_nodes[0]
-        .permit
+        .endpoint_facts
         .as_mut()
         .unwrap()
         .payload_limits
@@ -412,7 +426,7 @@ fn n05_same_round_requires_both_effective_ends_and_stays_within_budget() {
     assert!(!health.completion.is_valid(
         &health.completion.binding,
         ROUND,
-        node.permit.as_ref().unwrap().payload_limits,
+        node.endpoint_facts.as_ref().unwrap().payload_limits,
         NOW,
         NOW,
     ));
@@ -426,7 +440,13 @@ fn n05_old_binding_cannot_publish_and_endpoint_changes_need_new_evidence() {
         |s| s.snapshot_version = "fixture-release-2".into(),
         |s| s.catalog_revision = "fixture-catalog-2".into(),
         |s| s.domains.as_mut().unwrap().revision = "fixture-domains-2".into(),
-        |s| s.ranked_nodes[0].permit.as_mut().unwrap().revision = "fixture-permit-2".into(),
+        |s| {
+            s.ranked_nodes[0]
+                .endpoint_facts
+                .as_mut()
+                .unwrap()
+                .endpoint_revision = "fixture-endpoint-2".into()
+        },
         |s| {
             s.ranked_nodes[0]
                 .health
@@ -439,7 +459,8 @@ fn n05_old_binding_cannot_publish_and_endpoint_changes_need_new_evidence() {
         |s| {
             let node = &mut s.ranked_nodes[0];
             node.endpoints.socket_url.push_str("-changed");
-            node.permit.as_mut().unwrap().endpoint_fingerprint = node.endpoints.fingerprint();
+            node.endpoint_facts.as_mut().unwrap().endpoint_fingerprint =
+                node.endpoints.fingerprint();
         },
     ];
     for change in changes {
@@ -447,4 +468,56 @@ fn n05_old_binding_cannot_publish_and_endpoint_changes_need_new_evidence() {
         change(&mut snapshot);
         rejects(&snapshot);
     }
+}
+
+#[test]
+fn n06_healthy_node_publishes_without_any_permit_or_approval_record() {
+    // 用户已取消运营许可与批准书：发布前提只剩目录在册、双栏对账、当前健康、
+    // 额度和截止。端点事实里没有可填的许可字段，快照也没有可给的批准输入。
+    let publication = project(&fixture(), NOW).unwrap();
+    assert_eq!(publication.candidates.len(), 1);
+    let output = serde_json::to_value(&publication).unwrap();
+    let candidate = output["candidates"][0].as_object().unwrap();
+    let mut keys = candidate.keys().map(String::as_str).collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "adapterId",
+            "budget",
+            "city",
+            "control",
+            "expiresAtMs",
+            "id",
+            "label",
+            "operator",
+            "province",
+            "socketUrl",
+        ]
+    );
+    for forbidden in [
+        "permit",
+        "permitRevision",
+        "approval",
+        "approvalRevision",
+        "revoked",
+    ] {
+        assert!(!candidate.contains_key(forbidden), "{forbidden}");
+        assert!(
+            !output.as_object().unwrap().contains_key(forbidden),
+            "{forbidden}"
+        );
+    }
+    // 缺端点技术事实仍不可发布：拒绝依据是当前目录事实，而不是缺少许可记录。
+    let mut snapshot = fixture();
+    snapshot.ranked_nodes[0].endpoint_facts = None;
+    rejects(&snapshot);
+    // 健康失效即摘除，不需要任何撤销批准或签核动作。
+    let mut snapshot = fixture();
+    snapshot.ranked_nodes[0]
+        .health
+        .as_mut()
+        .unwrap()
+        .expires_at_ms = NOW;
+    rejects(&snapshot);
 }

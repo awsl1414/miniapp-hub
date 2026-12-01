@@ -9,8 +9,8 @@ mod publication_gate;
 use miniapp_hub::platform;
 use platform::applications::{AppId, Binding};
 use publication_gate::{
-    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, Health, MeasurementBinding, Permit,
-    UploadReceipt,
+    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, EndpointFacts, Health,
+    MeasurementBinding, UploadReceipt,
     publication_facts::{
         Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication,
         StoreError, publish, tests::stage_catalog_for_test,
@@ -195,7 +195,7 @@ impl EvidenceReader for Fixture<'_> {
             snapshot_version: version.clone(),
             catalog_revision: row.try_get("", "catalog")?,
             domain_revision: row.try_get("", "domains")?,
-            permit_revision: "permit".into(),
+            endpoint_revision: "endpoint-1".into(),
             endpoint_fingerprint,
             adapter_id: ADAPTER.into(),
         };
@@ -207,7 +207,6 @@ impl EvidenceReader for Fixture<'_> {
         };
         let eligibility = match mode.as_str() {
             "error" => return Err(StoreError::Inconsistent),
-            "revoked" => Eligibility::Revoked,
             "unknown" => Eligibility::Unknown,
             "write" => {
                 txn.execute_unprepared("UPDATE fixture_qualification SET mode='valid'")
@@ -220,10 +219,10 @@ impl EvidenceReader for Fixture<'_> {
             | "one-way"
             | "exhausted"
             | "unknown-meter"
-            | "expired-permit"
+            | "expired-endpoint-facts"
             | "expired-meter"
             | "wrong-meter-fingerprint"
-            | "wrong-permit-fingerprint"
+            | "wrong-endpoint-fingerprint"
             | "old-health"
             | "wrong-budget" => {
                 Eligibility::Certified(Box::new(certify(app, binding, &mode, now_ms)))
@@ -253,24 +252,24 @@ fn certify(app: AppId, mut binding: MeasurementBinding, mode: &str, now_ms: u64)
         metering_binding.endpoint_fingerprint = [0; 32];
     }
     CertifiedNode {
-        permit: evidence(
+        endpoint_facts: evidence(
             if mode == "wrong-app" {
                 bind(99).id()
             } else {
                 app
             },
-            Permit {
+            EndpointFacts {
                 app_id: binding.app_id.clone(),
                 node_id: binding.node_id.clone(),
-                revision: binding.permit_revision.clone(),
+                endpoint_revision: binding.endpoint_revision.clone(),
                 adapter_id: binding.adapter_id.clone(),
-                endpoint_fingerprint: if mode == "wrong-permit-fingerprint" {
+                endpoint_fingerprint: if mode == "wrong-endpoint-fingerprint" {
                     [0; 32]
                 } else {
                     binding.endpoint_fingerprint
                 },
                 socket_port: 8443,
-                expires_at_ms: if mode == "expired-permit" {
+                expires_at_ms: if mode == "expired-endpoint-facts" {
                     now_ms
                 } else {
                     DEADLINE
@@ -390,7 +389,7 @@ async fn fail_closed_without_current_qualified_evidence() {
         assert!(project(read(&a, NOW).await.unwrap(), &a, 250).is_none());
         assert!(read(&b, NOW).await.unwrap().is_none());
         persist(db, &b, "other-app", &member("old")).await?;
-        for mode in ["revoked", "unknown", "wrong-app", "late", "one-way", "exhausted", "unknown-meter", "expired-permit", "expired-meter", "wrong-meter-fingerprint", "wrong-permit-fingerprint", "old-health", "wrong-budget"] {
+        for mode in ["unknown", "wrong-app", "late", "one-way", "exhausted", "unknown-meter", "expired-endpoint-facts", "expired-meter", "wrong-meter-fingerprint", "wrong-endpoint-fingerprint", "old-health", "wrong-budget"] {
             set_mode(db, &a, mode).await?;
             assert!(project(read(&a, NOW).await.unwrap(), &a, NOW).is_none(), "{mode}");
             assert!(project(read(&b, NOW).await.unwrap(), &b, NOW).is_some(), "{mode}");
@@ -451,7 +450,7 @@ async fn old_view_never_joins_new_publication_or_revocation() {
                     pid.load(std::sync::atomic::Ordering::Relaxed)
                 );
                 if revoke {
-                    set_mode(&txn, &a, "revoked").await.unwrap();
+                    set_mode(&txn, &a, "unknown").await.unwrap();
                 } else {
                     let new = member("new");
                     assert_eq!(

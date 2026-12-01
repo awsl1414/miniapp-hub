@@ -478,7 +478,7 @@ pub(crate) struct CurrentFacts {
     pub domain_evidence: DomainEvidence,
 }
 
-// 后续许可、撤销和健康读必须使用回调的同一事务；只能用当前代、指纹和许可版组装。
+// 后续端点事实、撤销和健康读必须使用回调的同一事务；只能用当前代、指纹和端点代次组装。
 // 回调不应外呼、另起事务或缓存结果；事实和撤销以该事务的读视图为准。
 pub(crate) async fn with_current<T>(
     db: &DatabaseConnection,

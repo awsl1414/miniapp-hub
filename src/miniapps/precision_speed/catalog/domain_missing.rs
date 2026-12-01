@@ -12,7 +12,7 @@ use super::{
 };
 use crate::platform::applications::Binding;
 
-use super::super::{Domains, Endpoint, Permit, active_deadline};
+use super::super::{Domains, Endpoint, EndpointFacts, active_deadline};
 
 const IMPACT_LIMIT: u16 = 1000;
 
@@ -81,14 +81,14 @@ struct Coverage {
 fn coverage(
     binding: &Binding,
     facts: &CurrentFacts,
-    permits: Vec<Permit>,
+    endpoint_facts: Vec<EndpointFacts>,
     now_ms: u64,
 ) -> Result<Vec<Coverage>, StoreError> {
     let domains = Domains::parse(&facts.domain_evidence).ok_or(StoreError::Inconsistent)?;
-    let mut permits_by_node = BTreeMap::new();
-    for permit in permits {
-        if permits_by_node
-            .insert(permit.node_id.clone(), permit)
+    let mut facts_by_node = BTreeMap::new();
+    for endpoint in endpoint_facts {
+        if facts_by_node
+            .insert(endpoint.node_id.clone(), endpoint)
             .is_some()
         {
             return Err(StoreError::InvalidInput);
@@ -96,17 +96,17 @@ fn coverage(
     }
     let mut counts = BTreeMap::<Key, u16>::new();
     for member in &facts.members {
-        let Some(permit) = permits_by_node.remove(&member.id) else {
+        let Some(endpoint) = facts_by_node.remove(&member.id) else {
             continue;
         };
         let endpoints = member.endpoints();
         let (socket, request) = endpoints.validated().ok_or(StoreError::Inconsistent)?;
-        if permit.app_id != binding.wechat_app_id()
-            || permit.adapter_id != member.adapter_id
-            || permit.revision.is_empty()
-            || permit.endpoint_fingerprint != endpoints.fingerprint()
-            || permit.socket_port != socket.effective_port()
-            || active_deadline(now_ms, [permit.expires_at_ms]).is_none()
+        if endpoint.app_id != binding.wechat_app_id()
+            || endpoint.adapter_id != member.adapter_id
+            || endpoint.endpoint_revision.is_empty()
+            || endpoint.endpoint_fingerprint != endpoints.fingerprint()
+            || endpoint.socket_port != socket.effective_port()
+            || active_deadline(now_ms, [endpoint.expires_at_ms]).is_none()
         {
             return Err(StoreError::InvalidInput);
         }
@@ -115,7 +115,7 @@ fn coverage(
             *count = (*count + 1).min(IMPACT_LIMIT);
         }
     }
-    if !permits_by_node.is_empty() {
+    if !facts_by_node.is_empty() {
         return Err(StoreError::InvalidInput);
     }
     Ok(counts
@@ -135,10 +135,10 @@ pub(crate) struct ExpectedHeads {
     pub domains: Option<i64>,
 }
 
-/// 组合层在同一事务读当前许可，不以微信已配齐为许可前提，否则无法观察缺失。
-/// 无法确认许可范围应返回错误；已确认没有当前许可则返回空列表，不关闭历史事件。
-/// 回调不得外呼或另起事务；许可的并发撤销须由组合层在该事务中协调。
-/// 时钟须在每次调用时取可信毫秒，许可或事件写入可能在双头锁之后继续等待。
+/// 组合层在同一事务读当前端点事实，不以微信已配齐为前提，否则无法观察缺失。
+/// 无法确认端点范围应返回错误；已确认没有当前端点则返回空列表，不关闭历史事件。
+/// 回调不得外呼或另起事务；端点事实的并发撤销须由组合层在该事务中协调。
+/// 时钟须在每次调用时取可信毫秒，端点或事件写入可能在双头锁之后继续等待。
 pub(crate) async fn publish_confirmed_domains(
     db: &DatabaseConnection,
     authority: &Authority<'_>,
@@ -146,7 +146,10 @@ pub(crate) async fn publish_confirmed_domains(
     batch: &Batch,
     columns: &DomainColumns,
     now: impl Fn() -> Result<u64, StoreError>,
-    permits: impl AsyncFnOnce(&DatabaseTransaction, &CurrentFacts) -> Result<Vec<Permit>, StoreError>,
+    endpoint_facts: impl AsyncFnOnce(
+        &DatabaseTransaction,
+        &CurrentFacts,
+    ) -> Result<Vec<EndpointFacts>, StoreError>,
 ) -> Result<Publication, StoreError> {
     let (_, payload) = validated_input(authority, batch, ConfirmedInput::Domains(columns))?;
     let mut clock = WriteClock::new(now);
@@ -154,7 +157,13 @@ pub(crate) async fn publish_confirmed_domains(
         .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
         .await?;
     let outcome = stage_confirmed_domains(
-        &txn, authority, expected, batch, payload, &mut clock, permits,
+        &txn,
+        authority,
+        expected,
+        batch,
+        payload,
+        &mut clock,
+        endpoint_facts,
     )
     .await;
     finish(txn, outcome).await
@@ -167,7 +176,10 @@ async fn stage_confirmed_domains(
     batch: &Batch,
     payload: Option<serde_json::Value>,
     clock: &mut WriteClock<impl Fn() -> Result<u64, StoreError>>,
-    permits: impl AsyncFnOnce(&DatabaseTransaction, &CurrentFacts) -> Result<Vec<Permit>, StoreError>,
+    endpoint_facts: impl AsyncFnOnce(
+        &DatabaseTransaction,
+        &CurrentFacts,
+    ) -> Result<Vec<EndpointFacts>, StoreError>,
 ) -> Result<Publication, StoreError> {
     if expected.catalog <= 0 || payload.is_none() {
         return Err(StoreError::InvalidInput);
@@ -203,12 +215,15 @@ async fn stage_confirmed_domains(
     };
     let catalog_deadline = facts.catalog.batch.expires_at_ms;
     let domain_deadline = facts.domains.batch.expires_at_ms;
-    let permits = permits(txn, &facts).await?;
+    let endpoint_facts = endpoint_facts(txn, &facts).await?;
     let now_ms = clock.now()?;
     require_fresh(now_ms, catalog_deadline)?;
     require_fresh(now_ms, domain_deadline)?;
-    let permit_deadline = permits.iter().map(|permit| permit.expires_at_ms).min();
-    let observations = coverage(authority.binding, &facts, permits, now_ms)?;
+    let endpoint_deadline = endpoint_facts
+        .iter()
+        .map(|endpoint| endpoint.expires_at_ms)
+        .min();
+    let observations = coverage(authority.binding, &facts, endpoint_facts, now_ms)?;
     if !observations.is_empty() {
         txn.execute_raw(sql(
             include_str!("domain_missing_reconcile.sql"),
@@ -225,7 +240,7 @@ async fn stage_confirmed_domains(
         .await?;
     }
     let final_now = clock.now()?;
-    for deadline in [catalog_deadline, domain_deadline, permit_deadline] {
+    for deadline in [catalog_deadline, domain_deadline, endpoint_deadline] {
         require_fresh(final_now, deadline)?;
     }
     Ok(outcome)
@@ -241,7 +256,7 @@ pub(crate) struct MissingEvent {
 }
 
 /// 历史未关闭不等于当前仍有可证实的影响；每页与当前事实头使用同一读视图。
-/// 影响只代表本批确认的许可投影，不是实时许可或通知认领。空页也不能作为补齐证据。
+/// 影响只代表本批确认的端点投影，不是实时端点事实或通知认领。空页也不能作为补齐证据。
 pub(crate) async fn current_missing(
     db: &DatabaseConnection,
     authority: &Authority<'_>,
