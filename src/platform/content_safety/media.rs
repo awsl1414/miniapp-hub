@@ -1,7 +1,10 @@
 use std::{collections::HashMap, sync::Arc};
 
 use loco_rs::app::AppContext;
-use sea_orm::{DatabaseConnection, DatabaseTransaction, prelude::Uuid};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement, Value,
+    prelude::Uuid,
+};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{
@@ -12,13 +15,16 @@ use crate::{
             ReviewUrl, Submission, WechatMediaSafety,
         },
     },
-    models::miniapp_media_reviews as store,
+    models::{miniapp_media_reviews as store, miniapp_private_files::CLOCK_MS},
     platform::{
         applications::AppId,
         auth::{Authenticated, Sessions},
         runtime::PlatformRuntime,
         settings::EnabledSettings,
-        storage::{FileError, PrivateFiles, Purpose, SealedFile, Slot, images::DerivativeFormat},
+        storage::{
+            FileError, PrivateFiles, Purpose, ReadAccess, SealedFile, Slot, UNBOUND_FULL,
+            images::DerivativeFormat, objects::ObjectKind,
+        },
     },
 };
 
@@ -29,6 +35,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../../../tests/fixtures/miniapp_media_safety_m1/runtime.rs"]
 mod wire;
+
+#[allow(dead_code, reason = "社区整组领取未接标准装配")]
+pub(crate) mod forum;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ImageBinding {
@@ -56,7 +65,7 @@ pub(crate) enum ImageFormat {
 }
 
 impl ImageFormat {
-    pub(super) const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Jpeg => "jpeg",
             Self::Png => "png",
@@ -102,8 +111,12 @@ pub(crate) struct SendPermit {
 
 impl SendPermit {
     /// 只有提交发送意图的调用者能取出单次 URL。调用中止时，数据库仍禁止重新领取。
-    pub(crate) fn into_request(self) -> (ImageBinding, MediaScene, ReviewUrl) {
-        (self.binding, self.scene, self.url)
+    pub(crate) fn into_request(self) -> Option<(ImageBinding, MediaScene, ReviewUrl)> {
+        matches!(
+            (self.binding.purpose, self.scene),
+            (Purpose::Avatar, MediaScene::Profile)
+        )
+        .then_some((self.binding, self.scene, self.url))
     }
 }
 
@@ -137,25 +150,72 @@ pub(crate) async fn stage_in(
     store::stage(txn, binding, format.as_str(), bytes, scene as i16, session).await
 }
 
+pub(crate) async fn stage_forum_in(
+    tx: &DatabaseTransaction,
+    file: SealedFile,
+    session: i64,
+    version: Uuid,
+    attempt: Uuid,
+) -> Result<ReviewImage, StateError> {
+    if file.slot.purpose != Purpose::Community {
+        return Err(StateError::InvalidBinding);
+    }
+    let (object, format) = PrivateFiles::full_evidence_in(tx, file)
+        .await
+        .map_err(|error| match error {
+            FileError::Missing => StateError::InvalidBinding,
+            _ => StateError::Storage,
+        })?;
+    let binding = ImageBinding {
+        app: file.slot.app,
+        subject: file.slot.subject,
+        slot: file.slot.id,
+        purpose: file.slot.purpose,
+        generation: file.generation,
+        version,
+        attempt,
+        digest: object.sha256(),
+    };
+    let bytes = i32::try_from(object.byte_len()).map_err(|_| StateError::InvalidBinding)?;
+    let format = ImageFormat::from(format);
+    if !stage_in(tx, binding, format, bytes, MediaScene::Forum, session).await? {
+        return Err(StateError::InvalidBinding);
+    }
+    Ok(ReviewImage {
+        binding,
+        format,
+        bytes,
+    })
+}
+
+impl From<DerivativeFormat> for ImageFormat {
+    fn from(value: DerivativeFormat) -> Self {
+        match value {
+            DerivativeFormat::Jpeg => Self::Jpeg,
+            DerivativeFormat::Png => Self::Png,
+        }
+    }
+}
+
 /// 调用方负责当前业务版本的工作领取与限流。撤回或换版必须在域事务中撤销旧绑定。
 pub(crate) async fn claim_once(
     db: &DatabaseConnection,
     binding: ImageBinding,
     origin: &ReviewOrigin,
 ) -> Result<Option<SendPermit>, StateError> {
+    if binding.purpose != Purpose::Avatar {
+        return Ok(None);
+    }
     let ticket = ReviewTicket::issue(binding.app).map_err(|_| StateError::Entropy)?;
     let Some(scene) = store::claim(db, binding, ticket.digest_for_storage()).await? else {
         return Ok(None);
     };
-    let scene = match scene {
-        1 => MediaScene::Profile,
-        2 => MediaScene::Comment,
-        3 => MediaScene::Forum,
-        _ => return Err(StateError::Storage),
-    };
+    if scene != MediaScene::Profile as i16 || binding.purpose != Purpose::Avatar {
+        return Err(StateError::Storage);
+    }
     Ok(Some(SendPermit {
         binding,
-        scene,
+        scene: MediaScene::Profile,
         url: origin.url_for_ticket(ticket),
     }))
 }
@@ -257,6 +317,140 @@ pub(crate) enum Fetch {
     Unavailable,
     Range,
     Image(Vec<u8>, &'static str, OwnedSemaphorePermit),
+}
+
+/// 域内受信读图的结果：不产生图票、不重定向、不缓存。
+#[allow(dead_code, reason = "受信读图口只在域内装配与专属测试中使用")]
+pub(crate) enum ReviewVariant {
+    Missing,
+    Unavailable,
+    Bytes(Vec<u8>, &'static str),
+}
+
+/// 图组已领取后的原会话受信字节口（thumb/full）：先复核原会话、当版、精确槽/代次与
+/// 净化摘要/长度/格式，再取字节，取后复验；不跨对象 I/O 持库锁，也不发放任何票据。
+/// 失权、错版、过期或已绑定回空 `404`，依赖暂坏回 `503`。
+#[allow(dead_code, reason = "受信读图口只在域内装配与专属测试中使用")]
+pub(crate) async fn read_claimed_variant(
+    db: &DatabaseConnection,
+    files: &PrivateFiles,
+    binding: ImageBinding,
+    session: i64,
+    thumbnail: bool,
+) -> ReviewVariant {
+    if binding.purpose != Purpose::Community {
+        return ReviewVariant::Missing;
+    }
+    let expires_at_ms = match claimed_until(db, binding, session, thumbnail).await {
+        Ok(Some(until)) => until,
+        Ok(None) => return ReviewVariant::Missing,
+        Err(()) => return ReviewVariant::Unavailable,
+    };
+    let file = SealedFile {
+        slot: Slot {
+            app: binding.app,
+            subject: binding.subject,
+            id: binding.slot,
+            purpose: binding.purpose,
+        },
+        generation: binding.generation,
+    };
+    let kind = if thumbnail {
+        ObjectKind::Thumbnail
+    } else {
+        ObjectKind::Full
+    };
+    let data = files
+        .read_variant(file, ReadAccess::Evidence { expires_at_ms }, kind)
+        .await;
+    // 读盘期间不持行锁；无论成败都先按当前权威复验，已失权即回空 404。
+    let current = claimed_until(db, binding, session, thumbnail).await;
+    let data = match (data, current) {
+        (_, Ok(None)) | (_, Err(())) => return ReviewVariant::Missing,
+        (Err(FileError::Object(_) | FileError::Unavailable), _) | (Err(FileError::Missing), _) => {
+            return ReviewVariant::Unavailable;
+        }
+        (Err(_), _) => return ReviewVariant::Missing,
+        (Ok(data), Ok(Some(_))) => data,
+    };
+    let (bytes, format) = data;
+    // 长度与摘要已在上游 SQL 的对象记录里精确绑定，并再次由读取器按该记录校验。
+    ReviewVariant::Bytes(
+        bytes,
+        match format {
+            DerivativeFormat::Jpeg => "image/jpeg",
+            DerivativeFormat::Png => "image/png",
+        },
+    )
+}
+
+/// 精确复核这次已领取尝试仍在可公开前窗口内，并返回最早上界；`None` 表示不可读。
+#[allow(dead_code, reason = "受信读图口只在域内装配与专属测试中使用")]
+async fn claimed_until(
+    db: &DatabaseConnection,
+    b: ImageBinding,
+    session: i64,
+    thumbnail: bool,
+) -> Result<Option<i64>, ()> {
+    // 只有当次领取仍持有不可延长上界时才可读；缩略图必须与完整图同一封存代次成对存在。
+    let paired = if thumbnail {
+        "(g.object_b IS NOT NULL AND g.length_b BETWEEN 1 AND 1000000)"
+    } else {
+        "true"
+    };
+    let query = format!(
+        "SELECT LEAST(floor(extract(epoch FROM a.deadline_at)*1000)::bigint,
+                      a.forum_claim_until_ms, g.unbound_until) AS until_ms
+         FROM miniapp_media_review_attempts a
+         JOIN miniapp_private_files f ON f.id = a.slot_id
+         JOIN miniapp_private_file_generations g
+           ON g.slot_id = f.id AND g.id = a.image_generation
+           AND (g.app_id,g.user_id,g.purpose) = (a.app_id,a.subject_id,a.purpose)
+         WHERE (a.app_id,a.attempt_id,a.subject_id,a.business_version,a.image_generation,
+                a.image_digest,a.slot_id,a.purpose)=($1,$2,$3,$4,$5,$6,$7,$8)
+           AND a.session_id=$9 AND a.scene=3 AND a.forum_claim_until_ms IS NOT NULL
+           AND a.phase IN ('sending','accepted') AND (a.verdict IS NULL OR a.verdict='pass')
+           AND a.revoked_at IS NULL AND a.conflict_at IS NULL
+           AND f.session_id=a.session_id AND {UNBOUND_FULL}
+           AND g.object_a=a.image_digest AND g.length_a=a.image_bytes
+           AND g.format_a=CASE a.image_format WHEN 'jpeg' THEN 1 WHEN 'png' THEN 2 END
+           AND {paired}
+           AND g.unbound_until > {CLOCK_MS}
+           AND EXISTS (SELECT 1 FROM miniapp_sessions s
+               WHERE (s.id,s.app_id,s.user_id)=(a.session_id,a.app_id,a.subject_id)
+                 AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp())
+           AND LEAST(floor(extract(epoch FROM a.deadline_at)*1000)::bigint,
+                     a.forum_claim_until_ms, g.unbound_until) > {CLOCK_MS}"
+    );
+    let row = db
+        .query_one_raw(statement(
+            &query,
+            scope(b).into_iter().chain([session.into()]),
+        ))
+        .await
+        .map_err(|_| ())?;
+    row.map(|row| row.try_get::<i64>("", "until_ms"))
+        .transpose()
+        .map_err(|_| ())
+}
+
+#[allow(dead_code, reason = "受信读图口只在域内装配与专属测试中使用")]
+fn scope(b: ImageBinding) -> [Value; 8] {
+    [
+        b.app.as_uuid().into(),
+        b.attempt.into(),
+        b.subject.into(),
+        b.version.into(),
+        b.generation.into(),
+        b.digest.to_vec().into(),
+        b.slot.into(),
+        (b.purpose as i16).into(),
+    ]
+}
+
+#[allow(dead_code, reason = "受信读图口只在域内装配与专属测试中使用")]
+fn statement(text: &str, args: impl IntoIterator<Item = Value>) -> Statement {
+    Statement::from_sql_and_values(DbBackend::Postgres, text, args)
 }
 
 struct Consumer(DatabaseConnection);

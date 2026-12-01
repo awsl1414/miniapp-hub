@@ -173,20 +173,35 @@ impl Subject {
             )
             .await?;
         }
-        let app = app.as_uuid();
+        if !Self::lock_scope_in(&db, app, user).await? {
+            return Err(PrivacyError::Unauthorized);
+        }
+        Ok(Self {
+            db,
+            app: app.as_uuid(),
+            user,
+        })
+    }
+
+    pub(crate) async fn lock_scope_in(
+        db: &DatabaseTransaction,
+        app: AppId,
+        user: Uuid,
+    ) -> std::result::Result<bool, sea_orm::DbErr> {
         // 发布声明与主体事务统一先锁应用；主体锁无需持久化空资料，也不挡身份外键的键共享锁。
+        let app = app.as_uuid();
         db.query_one_raw(sql(
             "SELECT id FROM miniapp_applications WHERE id = $1 FOR SHARE",
             [app.into()],
         ))
         .await?;
-        db.query_one_raw(sql(
-            "SELECT id FROM miniapp_identities WHERE app_id = $1 AND id = $2 FOR NO KEY UPDATE",
-            [app.into(), user.into()],
-        ))
-        .await?
-        .ok_or(PrivacyError::Unauthorized)?;
-        Ok(Self { db, app, user })
+        Ok(db
+            .query_one_raw(sql(
+                "SELECT id FROM miniapp_identities WHERE app_id = $1 AND id = $2 FOR NO KEY UPDATE",
+                [app.into(), user.into()],
+            ))
+            .await?
+            .is_some())
     }
 
     pub fn binding_ids(&self) -> (Uuid, Uuid) {

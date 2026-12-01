@@ -19,7 +19,8 @@ pub enum ReferenceState {
     Released,
 }
 
-pub(in crate::platform::storage) enum ReadAccess {
+/// 调用方必须先完成业务复核：这里只区分「本次精确未绑定代次」与「已绑定的稳定引用」。
+pub(crate) enum ReadAccess {
     Evidence { expires_at_ms: i64 },
     Bound(Uuid),
 }
@@ -39,6 +40,74 @@ impl SealedFile {
 }
 
 impl PrivateFiles {
+    pub(in crate::platform::storage) async fn community_unbound_until_in(
+        &self,
+        txn: &DatabaseTransaction,
+        upload: Upload,
+        generation: Uuid,
+    ) -> Result<i64, FileError> {
+        let slot = lock_slot(txn, upload.slot).await?;
+        if get::<i64>(&slot, "session_id")? != upload.session_id
+            || get::<bool>(&slot, "released")?
+            || get::<Option<Uuid>>(&slot, "sealed")? != Some(generation)
+        {
+            return Err(FileError::Missing);
+        }
+        lock_generations(txn, upload.slot, generation, None).await?;
+        // 锁等待可能跨过会话寿命或未绑定截止；不能使用进入事务时的时钟。
+        let now = self.time(txn, Some(upload)).await?;
+        let file = SealedFile {
+            slot: upload.slot,
+            generation,
+        };
+        let mut args = file.args();
+        args.push(now.into());
+        let data = row(
+            txn,
+            &format!(
+                "SELECT g.unbound_until FROM miniapp_private_file_generations g
+                 JOIN miniapp_private_files f ON f.id=g.slot_id
+                 WHERE {EXACT} AND {UNBOUND_FULL} AND g.unbound_until > $6"
+            ),
+            args,
+        )
+        .await?
+        .ok_or(FileError::Missing)?;
+        get(&data, "unbound_until")
+    }
+
+    pub(in crate::platform::storage) async fn community_unsealed_until_in(
+        &self,
+        txn: &DatabaseTransaction,
+        upload: Upload,
+    ) -> Result<i64, FileError> {
+        let slot = lock_slot(txn, upload.slot).await?;
+        let now = self.time(txn, Some(upload)).await?;
+        let expires = get::<i64>(&slot, "expires_at")?;
+        if get::<i64>(&slot, "session_id")? != upload.session_id
+            || get::<bool>(&slot, "released")?
+            || expires <= now
+        {
+            return Err(FileError::Missing);
+        }
+        Ok(expires)
+    }
+
+    pub(in crate::platform::storage) async fn cancel_community_unbound_in(
+        txn: &DatabaseTransaction,
+        upload: Upload,
+    ) -> Result<(), FileError> {
+        let slot = lock_slot(txn, upload.slot).await?;
+        if get::<i64>(&slot, "session_id")? != upload.session_id || get::<bool>(&slot, "released")?
+        {
+            return Err(FileError::Missing);
+        }
+        if row(txn, "SELECT 1 FROM miniapp_private_file_generations WHERE slot_id=$1 AND reference_id IS NOT NULL", vec![upload.slot.id.into()]).await?.is_some() {
+            return Err(FileError::Missing);
+        }
+        Self::cancel_unbound_in(txn, upload.slot).await
+    }
+
     pub(crate) async fn cancel_unbound_in(
         txn: &DatabaseTransaction,
         slot: Slot,
@@ -53,6 +122,50 @@ impl PrivateFiles {
             unbound_until=CASE WHEN unbound_until IS NOT NULL THEN LEAST(unbound_until,$2) END
             WHERE slot_id=$1 AND reference_id IS NULL AND object_a IS NOT NULL AND NOT legacy_unknown AND NOT reap_started AND deleted_at IS NULL", vec![id.into(),now.into()]).await
             .map_err(Into::into)
+    }
+
+    #[allow(dead_code, reason = "原会话后台领取仅在隔离装配验证")]
+    pub(crate) async fn lock_community_review_evidence_in(
+        fence: &crate::platform::auth::OriginalSessionFence<'_>,
+        slot_id: Uuid,
+        generation: Uuid,
+    ) -> Result<([u8; 32], usize, DerivativeFormat, i64), FileError> {
+        let (tx, app, subject, session) = fence.parts();
+        let slot = Slot {
+            app,
+            subject,
+            id: slot_id,
+            purpose: Purpose::Community,
+        };
+        let locked = lock_slot(tx, slot).await?;
+        if get::<i64>(&locked, "session_id")? != session {
+            return Err(FileError::Missing);
+        }
+        lock_generations(tx, slot, generation, None).await?;
+        let file = SealedFile { slot, generation };
+        let data = row(
+            tx,
+            &format!(
+                "SELECT g.object_a,g.length_a,g.format_a,g.unbound_until
+             FROM miniapp_private_file_generations g JOIN miniapp_private_files f ON f.id=g.slot_id
+             WHERE {EXACT} AND {UNBOUND_FULL}"
+            ),
+            file.args(),
+        )
+        .await?
+        .ok_or(FileError::Missing)?;
+        let format = match get::<i16>(&data, "format_a")? {
+            1 => DerivativeFormat::Jpeg,
+            2 => DerivativeFormat::Png,
+            _ => return Err(DB),
+        };
+        let object = object(&data, slot, generation, ObjectKind::Full)?;
+        Ok((
+            object.sha256(),
+            object.byte_len(),
+            format,
+            get(&data, "unbound_until")?,
+        ))
     }
 
     pub(crate) async fn full_evidence_in(
@@ -87,6 +200,9 @@ impl PrivateFiles {
         bytes: usize,
         digest: [u8; 32],
     ) -> Result<Vec<u8>, FileError> {
+        if file.slot.purpose != Purpose::Avatar {
+            return Err(FileError::Missing);
+        }
         let key = ObjectKey::from_record(file.slot.scope(), file.generation, ObjectKind::Full);
         bounded_io(
             IO_TIMEOUT,
@@ -196,7 +312,7 @@ impl PrivateFiles {
         .transpose()
     }
 
-    pub(in crate::platform::storage) async fn read_variant(
+    pub(crate) async fn read_variant(
         &self,
         file: SealedFile,
         access: ReadAccess,

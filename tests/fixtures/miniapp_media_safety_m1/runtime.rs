@@ -167,7 +167,7 @@ async fn fixture_image(
         .await
         .unwrap();
     let form = files
-        .issue(ctx, "alpha", &actor, Purpose::Community, 1_000_000)
+        .issue(ctx, "alpha", &actor, Purpose::Avatar, 1_000_000)
         .await
         .unwrap();
     let mut body = format!("--b\r\nContent-Disposition: form-data; name=\"uploadGrant\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n", form.upload_grant).into_bytes();
@@ -199,7 +199,7 @@ async fn fixture_image(
             file,
             Uuid::new_v4(),
             Uuid::new_v4(),
-            MediaScene::Forum,
+            MediaScene::Profile,
         )
         .await
         .unwrap()
@@ -403,7 +403,9 @@ async fn synthetic_wechat_fetches_real_f1_and_callback_is_durable() {
             let (stream, headers, request) = upstream.request().await;
             assert!(headers.starts_with("POST /wxa/media_check_async?access_token=synthetic-stable-token HTTP/1.1"));
             assert_eq!(request["openid"], "synthetic-media-user");
-            assert_eq!(request["scene"], 3);
+            // 通用扫描只承载本人头像：Purpose::Avatar + MediaScene::Profile 序列化为 scene=1。
+            // 社区整组走 claim::LockedGroup 的独立发送路径，scene=3 不由 SweepMediaReviews 产出。
+            assert_eq!(request["scene"], MediaScene::Profile as i16);
             assert_eq!(request["version"], 2);
             assert_eq!(request["media_type"], 2);
             let url = reqwest::Url::parse(request["media_url"].as_str().unwrap()).unwrap();
@@ -445,6 +447,17 @@ async fn synthetic_wechat_fetches_real_f1_and_callback_is_durable() {
         scope.db().execute_unprepared("DROP TRIGGER reject_receipt_commit ON miniapp_media_review_receipts").await.unwrap();
         assert_eq!(callback(&client,&base,1,"alpha","unmatched-trace","pass",100).await,StatusCode::OK);
         assert_eq!(callback(&client,&base,1,"alpha",trace,"risky",20001).await,StatusCode::OK);
+        // 钉住该尝试的可观察状态，避免下次只剩发送报文里的数字差异。
+        let attempt = scope.db().query_one_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            "SELECT purpose, scene, phase::text AS phase, verdict, conflict_at IS NOT NULL AS conflicted FROM miniapp_media_review_attempts WHERE attempt_id = $1",
+            [binding.attempt.into()],
+        )).await.unwrap().unwrap();
+        assert_eq!(attempt.try_get::<i16>("", "purpose").unwrap(), Purpose::Avatar as i16);
+        assert_eq!(attempt.try_get::<i16>("", "scene").unwrap(), MediaScene::Profile as i16);
+        assert_eq!(attempt.try_get::<String>("", "phase").unwrap(), "accepted");
+        assert_eq!(attempt.try_get::<Option<String>>("", "verdict").unwrap().as_deref(), Some("pass"));
+        assert!(attempt.try_get::<bool>("", "conflicted").unwrap());
         let tx = scope.db().begin().await.unwrap();
         assert!(!confirm_publish_in(&tx,binding).await.unwrap());
         tx.rollback().await.unwrap();
@@ -497,7 +510,7 @@ async fn final_read_window_rechecks_revocation_without_holding_database_locks() 
         .await
         .unwrap()
         .unwrap();
-        let (_, _, url) = permit.into_request();
+        let (_, _, url) = permit.into_request().unwrap();
         let get = format!("{base}{PREFIX}{}", url.fixture_path_segment());
         let get_result = |get: String| {
             let call = client.get(get);

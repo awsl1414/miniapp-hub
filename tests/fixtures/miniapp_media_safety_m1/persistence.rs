@@ -36,7 +36,7 @@ fn binding(n: u128) -> ImageBinding {
         attempt: Uuid::new_v4(),
         version: Uuid::new_v4(),
         slot: Uuid::new_v4(),
-        purpose: Purpose::Community,
+        purpose: Purpose::Avatar,
         generation: Uuid::new_v4(),
         digest: [42; 32],
     }
@@ -88,7 +88,7 @@ async fn stage(db: &DatabaseConnection, b: ImageBinding) {
             b,
             ImageFormat::Jpeg,
             100,
-            MediaScene::Forum,
+            MediaScene::Profile,
             session(b)
         )
         .await
@@ -199,7 +199,7 @@ async fn migration_round_trip_and_rolled_back_domain_version_leave_no_claim() {
                 old,
                 ImageFormat::Png,
                 99,
-                MediaScene::Forum,
+                MediaScene::Profile,
                 session(old)
             )
             .await
@@ -217,7 +217,7 @@ async fn migration_round_trip_and_rolled_back_domain_version_leave_no_claim() {
                 next,
                 ImageFormat::Png,
                 100,
-                MediaScene::Forum,
+                MediaScene::Profile,
                 session(next)
             )
             .await
@@ -226,8 +226,8 @@ async fn migration_round_trip_and_rolled_back_domain_version_leave_no_claim() {
         assert!(revoke_in(&replace, old).await.unwrap());
         replace.commit().await.unwrap();
         assert!(claim_once(&db, old, &origin()).await.unwrap().is_none());
-        let (_, scene, url) = claim(&db, next).await.into_request();
-        assert!(matches!(scene, MediaScene::Forum));
+        let (_, scene, url) = claim(&db, next).await.into_request().unwrap();
+        assert!(matches!(scene, MediaScene::Profile));
         let image = authorize_review_fetch(&db, url.fixture_path_segment(), Some(next))
             .await
             .unwrap()
@@ -235,6 +235,29 @@ async fn migration_round_trip_and_rolled_back_domain_version_leave_no_claim() {
         assert!(image.format == ImageFormat::Png && image.bytes == 100);
     })
     .await;
+}
+
+#[tokio::test]
+async fn community_staged_has_no_generic_claim_or_transport_permit() {
+    isolated(|db| async move {
+        let community = ImageBinding { purpose: Purpose::Community, ..binding(1) };
+        let avatar = binding(1);
+        let tx = db.begin().await.unwrap();
+        evidence(&tx, community, ImageFormat::Jpeg, 100).await;
+        assert!(stage_in(&tx, community, ImageFormat::Jpeg, 100, MediaScene::Forum, session(community)).await.unwrap());
+        tx.commit().await.unwrap();
+        stage(&db, avatar).await;
+        assert!(store::pending(&db, community.app).await.unwrap() == vec![avatar]);
+        assert_eq!(store::claim(&db, community, [23; 32]).await, Ok(None));
+        assert!(claim_once(&db, community, &origin()).await.unwrap().is_none());
+        for scene in [MediaScene::Forum, MediaScene::Comment, MediaScene::Profile] {
+            let ticket = ReviewTicket::issue(community.app).unwrap();
+            let rejected = SendPermit { binding: community, scene, url: origin().url_for_ticket(ticket) };
+            assert!(rejected.into_request().is_none());
+        }
+        assert_eq!(read_text(&db, "SELECT count(*)::text AS value FROM miniapp_media_review_attempts WHERE purpose=1 AND scene=3 AND phase='staged' AND intent_at IS NULL AND ticket_digest IS NULL").await, "1");
+        assert!(claim(&db, avatar).await.into_request().is_some());
+    }).await;
 }
 
 #[tokio::test]
@@ -307,13 +330,13 @@ async fn ticket_is_repeatable_but_scope_revocation_and_deadline_are_enforced() {
         let a = binding(1);
         let invalid_tx = db.begin().await.unwrap();
         let foreign = ImageBinding { app: app(2), ..a };
-        assert_eq!(stage_in(&invalid_tx,foreign,ImageFormat::Png,1,MediaScene::Forum,session(foreign)).await,Err(StateError::Storage));
+        assert_eq!(stage_in(&invalid_tx,foreign,ImageFormat::Png,1,MediaScene::Profile,session(foreign)).await,Err(StateError::Storage));
         invalid_tx.rollback().await.unwrap();
         let invalid_tx = db.begin().await.unwrap();
-        assert_eq!(stage_in(&invalid_tx,a,ImageFormat::Png,10_000_001,MediaScene::Forum,session(a)).await,Err(StateError::InvalidBinding));
+        assert_eq!(stage_in(&invalid_tx,a,ImageFormat::Png,10_000_001,MediaScene::Profile,session(a)).await,Err(StateError::InvalidBinding));
         invalid_tx.rollback().await.unwrap();
         stage(&db,a).await;
-        let (scope,_,url) = claim(&db,a).await.into_request();
+        let (scope,_,url) = claim(&db,a).await.into_request().unwrap();
         assert!(scope == a);
         let ticket = url.fixture_path_segment();
         for _ in 0..2 {
@@ -337,7 +360,7 @@ async fn ticket_is_repeatable_but_scope_revocation_and_deadline_are_enforced() {
 
         let b = binding(2);
         stage(&db,b).await;
-        let (_,_,url) = claim(&db,b).await.into_request();
+        let (_,_,url) = claim(&db,b).await.into_request().unwrap();
         assert_eq!(read_text(&db,"SELECT (ticket_until - intent_at)::text AS value FROM miniapp_media_review_attempts LIMIT 1").await,"00:40:00");
         age_attempt(&db,b,36).await;
         assert!(authorize_review_fetch(&db,url.fixture_path_segment(),None).await.unwrap().is_none());
@@ -414,7 +437,7 @@ async fn concurrent_claim_and_unknown_response_cannot_send_twice() {
         let claims = [left.unwrap(), right.unwrap()];
         assert_eq!(claims.iter().flatten().count(), 1);
         let winner = claims.into_iter().flatten().next().unwrap();
-        let (scope, _, _) = winner.into_request();
+        let (scope, _, _) = winner.into_request().unwrap();
         assert!(scope == a);
         assert!(claim_once(&db, a, &origin).await.unwrap().is_none());
         assert_eq!(
@@ -436,7 +459,7 @@ async fn concurrent_claim_and_unknown_response_cannot_send_twice() {
                 },
                 ImageFormat::Jpeg,
                 1,
-                MediaScene::Forum,
+                MediaScene::Profile,
                 session(a),
             )
             .await

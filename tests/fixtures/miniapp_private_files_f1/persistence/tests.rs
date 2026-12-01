@@ -379,6 +379,8 @@ fn stage_work(claim: StageClaim) -> StageWork {
     }
 }
 
+#[path = "community.rs"]
+mod community;
 #[path = "lifecycle.rs"]
 mod lifecycle;
 #[path = "races.rs"]
