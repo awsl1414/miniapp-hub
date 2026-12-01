@@ -5,7 +5,7 @@ pub(crate) const NOW: u64 = 1_796_083_200_000;
 pub(crate) const APP: &str = "wx0000000000000001";
 pub(crate) const HUB: &str =
     "https://hub.example.invalid/api/v1/apps/ps-a/precision-speed/speed-tests/candidates";
-pub(super) const ADAPTER: &str = "fixture-completion-v1";
+pub(crate) const ADAPTER: &str = "fixture-completion-v1";
 const ROUND: &str = "fixture-round-a";
 
 pub(crate) fn fixture() -> Snapshot {
@@ -98,7 +98,7 @@ pub(crate) fn fixture() -> Snapshot {
 }
 
 fn project(snapshot: &Snapshot, now: u64) -> Result<CandidatePublication, Unavailable> {
-    snapshot.project_with(APP, HUB, now, |key| key == ADAPTER)
+    snapshot.project_fixture(APP, HUB, now)
 }
 
 fn rejects(snapshot: &Snapshot) {

@@ -590,6 +590,14 @@ fn display_text(text: &str) -> bool {
     (1..=80).contains(&text.chars().count()) && !text.chars().any(char::is_control)
 }
 
+#[allow(dead_code, reason = "写口尚无注册的权威来源，仅由专属集成测试调用")]
+#[path = "publication_facts.rs"]
+pub(super) mod publication_facts;
+
+#[allow(dead_code, reason = "只读组装待许可、健康与计量权威接线后方可注册")]
+#[path = "publication_snapshot.rs"]
+pub(crate) mod publication_snapshot;
+
 #[cfg(test)]
 #[path = "publication_gate_tests.rs"]
 pub(crate) mod tests;

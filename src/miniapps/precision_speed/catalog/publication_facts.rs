@@ -1,0 +1,552 @@
+use std::collections::HashSet;
+
+use sea_orm::{
+    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
+    IsolationLevel, QueryResult, Statement, TransactionTrait, Value,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{DomainEvidence, Domains, MAX_SAFE_INTEGER, active_deadline, display_text, token};
+use crate::platform::applications::Binding;
+
+const CATALOG: &str = "catalog";
+const DOMAINS: &str = "domains";
+const HEAD: &str = "SELECT b.*, h.payload FROM precision_speed_fact_heads h
+    JOIN precision_speed_fact_batches b USING (app_id, stream, generation)
+    WHERE h.app_id = $1";
+
+pub(crate) struct Authority<'a> {
+    // 只由组合层传入已信任的绑定和来源标识，不能从采集报文推导。
+    pub binding: &'a Binding,
+    pub catalog_source: &'a str,
+    pub domain_source: &'a str,
+}
+
+impl Authority<'_> {
+    fn source(&self, stream: &str) -> &str {
+        if stream == CATALOG {
+            self.catalog_source
+        } else {
+            self.domain_source
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Member {
+    pub id: String,
+    pub label: String,
+    pub operator: Option<String>,
+    pub province: Option<String>,
+    pub city: Option<String>,
+    pub adapter_id: String,
+    pub socket_url: String,
+    pub control: ControlFact,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub(crate) enum ControlFact {
+    HttpsRequest { url: String },
+    Socket,
+}
+
+impl Member {
+    pub(crate) fn endpoints(&self) -> super::Endpoints {
+        super::Endpoints {
+            socket_url: self.socket_url.clone(),
+            control: match &self.control {
+                ControlFact::HttpsRequest { url } => {
+                    super::Control::HttpsRequest { url: url.clone() }
+                }
+                ControlFact::Socket => super::Control::Socket,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DomainColumns {
+    pub requestdomain: Vec<String>,
+    pub wsrequestdomain: Vec<String>,
+}
+
+impl DomainColumns {
+    fn evidence(&self, app_id: &str, revision: String, expires_at_ms: u64) -> DomainEvidence {
+        DomainEvidence {
+            app_id: app_id.to_owned(),
+            revision,
+            expires_at_ms,
+            requestdomain: self.requestdomain.clone(),
+            wsrequestdomain: self.wsrequestdomain.clone(),
+        }
+    }
+}
+
+// 只有适配层确认批次完整且来自权威来源后才可构造；结构校验不能证明授权。
+pub(crate) enum ConfirmedInput<'a> {
+    Catalog(&'a [Member]),
+    Domains(&'a DomainColumns),
+    RevokeCatalog,
+    RevokeDomains,
+}
+
+impl ConfirmedInput<'_> {
+    fn encode(&self) -> Result<(&'static str, Option<serde_json::Value>), StoreError> {
+        let (stream, payload) = match self {
+            Self::Catalog(members) => {
+                let mut ids = HashSet::new();
+                for member in *members {
+                    if !ids.insert(&member.id)
+                        || !token(&member.id)
+                        || !token(&member.adapter_id)
+                        || !display_text(&member.label)
+                        || [&member.operator, &member.province, &member.city]
+                            .into_iter()
+                            .flatten()
+                            .any(|text| !display_text(text))
+                        || member.endpoints().validated().is_none()
+                    {
+                        return Err(StoreError::InvalidInput);
+                    }
+                }
+                (CATALOG, serde_json::to_value(members)?)
+            }
+            Self::Domains(columns) => {
+                if Domains::parse(&columns.evidence("", String::new(), 0)).is_none() {
+                    return Err(StoreError::InvalidInput);
+                }
+                (DOMAINS, serde_json::to_value(columns)?)
+            }
+            Self::RevokeCatalog => return Ok((CATALOG, None)),
+            Self::RevokeDomains => return Ok((DOMAINS, None)),
+        };
+        Ok((stream, Some(payload)))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Batch {
+    pub generation: i64,
+    pub batch_id: String,
+    pub observed_at_ms: u64,
+    pub expires_at_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RecordedBatch {
+    pub batch: Batch,
+    pub recorded_at_ms: u64,
+    pub fingerprint: [u8; 32],
+}
+
+impl RecordedBatch {
+    pub(crate) fn revision(&self) -> String {
+        let mut revision = self.batch.generation.to_string();
+        revision.push('-');
+        use std::fmt::Write as _;
+        for byte in self.fingerprint {
+            let _ = write!(revision, "{byte:02x}");
+        }
+        revision
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Publication {
+    Applied,
+    Replay,
+    Superseded,
+    Conflict,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum StoreError {
+    #[error("目录事实输入无效")]
+    InvalidInput,
+    #[error("目录事实存储不一致")]
+    Inconsistent,
+    #[error("目录事实写入时钟不可确认")]
+    ClockUnavailable,
+    #[error("目录事实提交未确认")]
+    CommitUnknown(#[source] DbErr),
+    #[error("目录事实数据库操作失败")]
+    Database(#[from] DbErr),
+    #[error("目录事实编码失败")]
+    Encoding(#[from] serde_json::Error),
+}
+
+struct Stored {
+    meta: RecordedBatch,
+    authority: String,
+    wechat_app_id: String,
+}
+
+impl Stored {
+    fn decode(row: &QueryResult) -> Result<Self, StoreError> {
+        Ok(Self {
+            meta: RecordedBatch {
+                batch: Batch {
+                    generation: row.try_get("", "generation")?,
+                    batch_id: row.try_get("", "batch_id")?,
+                    observed_at_ms: unsigned(row.try_get("", "observed_at_ms")?)?,
+                    expires_at_ms: row
+                        .try_get::<Option<i64>>("", "expires_at_ms")?
+                        .map(unsigned)
+                        .transpose()?,
+                },
+                recorded_at_ms: unsigned(row.try_get("", "recorded_at_ms")?)?,
+                fingerprint: row
+                    .try_get::<Vec<u8>>("", "fingerprint")?
+                    .try_into()
+                    .map_err(|_| StoreError::Inconsistent)?,
+            },
+            authority: row.try_get("", "authority")?,
+            wechat_app_id: row.try_get("", "wechat_app_id")?,
+        })
+    }
+
+    fn matches(&self, authority: &Authority<'_>, stream: &str) -> bool {
+        self.authority == authority.source(stream)
+            && self.wechat_app_id == authority.binding.wechat_app_id()
+    }
+}
+
+fn unsigned(value: i64) -> Result<u64, StoreError> {
+    value.try_into().map_err(|_| StoreError::Inconsistent)
+}
+
+fn signed(value: u64) -> Result<i64, StoreError> {
+    value.try_into().map_err(|_| StoreError::InvalidInput)
+}
+
+fn sql(text: &str, values: impl IntoIterator<Item = Value>) -> Statement {
+    Statement::from_sql_and_values(DbBackend::Postgres, text, values)
+}
+
+fn fingerprint(payload: &Option<serde_json::Value>) -> Result<[u8; 32], StoreError> {
+    Ok(Sha256::digest(serde_json::to_vec(payload)?).into())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Stream {
+    Catalog,
+    Domains,
+}
+
+impl Stream {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Catalog => CATALOG,
+            Self::Domains => DOMAINS,
+        }
+    }
+}
+
+// 采集前记录所见世代。未确认提交时只重放原批，不能改用读回的世代重试旧内容。
+pub(crate) async fn observed_generation(
+    db: &DatabaseConnection,
+    authority: &Authority<'_>,
+    stream: Stream,
+) -> Result<Option<i64>, StoreError> {
+    let stream = stream.name();
+    let row = db
+        .query_one_raw(sql(
+            &format!("{HEAD} AND h.stream = $2"),
+            [authority.binding.id().as_uuid().into(), stream.into()],
+        ))
+        .await?;
+    row.map(|row| {
+        let stored = Stored::decode(&row)?;
+        if !stored.matches(authority, stream) {
+            return Err(StoreError::Inconsistent);
+        }
+        Ok(stored.meta.batch.generation)
+    })
+    .transpose()
+}
+
+struct WriteClock<F> {
+    source: F,
+    last: u64,
+}
+
+impl<F: Fn() -> Result<u64, StoreError>> WriteClock<F> {
+    fn new(source: F) -> Self {
+        Self { source, last: 0 }
+    }
+
+    fn now(&mut self) -> Result<u64, StoreError> {
+        let now = (self.source)()?;
+        if now > MAX_SAFE_INTEGER || now < self.last {
+            return Err(StoreError::ClockUnavailable);
+        }
+        self.last = now;
+        Ok(now)
+    }
+}
+
+fn require_fresh(now: u64, deadline: Option<u64>) -> Result<(), StoreError> {
+    if deadline.is_some_and(|end| active_deadline(now, [end]).is_none()) {
+        return Err(StoreError::InvalidInput);
+    }
+    Ok(())
+}
+
+// 采集时间和截止属于成功证据，重放不改写；确认未知时，Replay 不表示该批仍是当前代。
+// 时钟须在每次调用时取可信毫秒，不能传入采集前的快照。
+pub(crate) async fn publish(
+    db: &DatabaseConnection,
+    authority: &Authority<'_>,
+    expected_generation: Option<i64>,
+    batch: &Batch,
+    input: ConfirmedInput<'_>,
+    now: impl Fn() -> Result<u64, StoreError>,
+) -> Result<Publication, StoreError> {
+    let (stream, payload) = validated_input(authority, batch, input)?;
+    let mut clock = WriteClock::new(now);
+    let txn = db
+        .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+        .await?;
+    let outcome = stage(
+        &txn,
+        authority,
+        stream,
+        expected_generation,
+        batch,
+        payload,
+        &mut clock,
+    )
+    .await
+    .and_then(|outcome| {
+        if outcome == Publication::Applied {
+            require_fresh(clock.now()?, batch.expires_at_ms)?;
+        }
+        Ok(outcome)
+    });
+    finish(txn, outcome).await
+}
+
+fn validated_input(
+    authority: &Authority<'_>,
+    batch: &Batch,
+    input: ConfirmedInput<'_>,
+) -> Result<(&'static str, Option<serde_json::Value>), StoreError> {
+    let (stream, payload) = input.encode()?;
+    if batch.generation <= 0
+        || !token(&batch.batch_id)
+        || authority.source(stream).is_empty()
+        || batch.observed_at_ms > MAX_SAFE_INTEGER
+        || payload.is_some() != batch.expires_at_ms.is_some()
+        || batch
+            .expires_at_ms
+            .is_some_and(|t| t > MAX_SAFE_INTEGER || t <= batch.observed_at_ms)
+    {
+        return Err(StoreError::InvalidInput);
+    }
+    Ok((stream, payload))
+}
+
+async fn finish(
+    txn: DatabaseTransaction,
+    outcome: Result<Publication, StoreError>,
+) -> Result<Publication, StoreError> {
+    if matches!(outcome, Ok(Publication::Applied)) {
+        txn.commit().await.map_err(StoreError::CommitUnknown)?;
+    } else {
+        txn.rollback().await?;
+    }
+    outcome
+}
+
+async fn stage(
+    txn: &DatabaseTransaction,
+    authority: &Authority<'_>,
+    stream: &str,
+    expected_generation: Option<i64>,
+    batch: &Batch,
+    payload: Option<serde_json::Value>,
+    clock: &mut WriteClock<impl Fn() -> Result<u64, StoreError>>,
+) -> Result<Publication, StoreError> {
+    let digest = fingerprint(&payload)?;
+    let app = authority.binding.id().as_uuid();
+    let scope = [app.into(), stream.into()];
+    txn.execute_raw(sql(
+        "INSERT INTO precision_speed_fact_heads (app_id, stream) VALUES ($1, $2)
+         ON CONFLICT (app_id, stream) DO NOTHING",
+        scope.clone(),
+    ))
+    .await?;
+    // 串行化同一应用同一栏的推进；读者不加锁，只看已提交版本。
+    let head = txn.query_one_raw(sql(
+        "SELECT generation FROM precision_speed_fact_heads WHERE app_id = $1 AND stream = $2 FOR UPDATE",
+        scope.clone(),
+    )).await?.ok_or(StoreError::Inconsistent)?;
+    let current: Option<i64> = head.try_get("", "generation")?;
+    let identities = txn
+        .query_all_raw(sql(
+            "SELECT * FROM precision_speed_fact_batches WHERE app_id = $1 AND stream = $2
+         AND (generation = $3 OR batch_id = $4)",
+            [
+                app.into(),
+                stream.into(),
+                batch.generation.into(),
+                batch.batch_id.clone().into(),
+            ],
+        ))
+        .await?;
+    if let [row] = identities.as_slice() {
+        let stored = Stored::decode(row)?;
+        if stored.matches(authority, stream)
+            && stored.meta.batch == *batch
+            && stored.meta.fingerprint == digest
+        {
+            return Ok(Publication::Replay);
+        }
+    }
+    if current.is_some_and(|g| g > batch.generation) {
+        return Ok(Publication::Superseded);
+    }
+    if !identities.is_empty() || current == Some(batch.generation) {
+        return Ok(Publication::Conflict);
+    }
+    if current != expected_generation {
+        return Ok(Publication::Superseded);
+    }
+    let previous = if let Some(generation) = current {
+        let row = txn.query_one_raw(sql(
+            "SELECT * FROM precision_speed_fact_batches WHERE app_id = $1 AND stream = $2 AND generation = $3",
+            [app.into(), stream.into(), generation.into()],
+        )).await?.ok_or(StoreError::Inconsistent)?;
+        Some(Stored::decode(&row)?)
+    } else {
+        None
+    };
+    let now_ms = clock.now()?;
+    if batch.observed_at_ms > now_ms {
+        return Err(StoreError::InvalidInput);
+    }
+    require_fresh(now_ms, batch.expires_at_ms)?;
+    if let Some(stored) = previous
+        && (!stored.matches(authority, stream)
+            || now_ms < stored.meta.recorded_at_ms
+            || batch.observed_at_ms < stored.meta.batch.observed_at_ms
+            || (payload.is_some() && batch.observed_at_ms == stored.meta.batch.observed_at_ms))
+    {
+        return Ok(Publication::Conflict);
+    }
+    txn.execute_raw(sql(
+        "INSERT INTO precision_speed_fact_batches
+         (app_id, stream, authority, wechat_app_id, generation, batch_id, fingerprint,
+          observed_at_ms, recorded_at_ms, expires_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        [
+            app.into(),
+            stream.into(),
+            authority.source(stream).into(),
+            authority.binding.wechat_app_id().into(),
+            batch.generation.into(),
+            batch.batch_id.clone().into(),
+            digest.to_vec().into(),
+            signed(batch.observed_at_ms)?.into(),
+            signed(now_ms)?.into(),
+            batch.expires_at_ms.map(signed).transpose()?.into(),
+        ],
+    ))
+    .await?;
+    txn.execute_raw(sql(
+        "UPDATE precision_speed_fact_heads SET generation = $3, payload = $4 WHERE app_id = $1 AND stream = $2",
+        [app.into(), stream.into(), batch.generation.into(), payload.into()],
+    )).await?;
+    Ok(Publication::Applied)
+}
+
+#[allow(dead_code, reason = "缺失事实端口在应用组合接线前仅由专属集成测试调用")]
+#[path = "domain_missing.rs"]
+pub(crate) mod domain_missing;
+
+#[cfg(test)]
+#[path = "publication_facts_tests.rs"]
+pub(crate) mod tests;
+
+pub(crate) struct CurrentFacts {
+    pub catalog: RecordedBatch,
+    pub members: Vec<Member>,
+    pub domains: RecordedBatch,
+    pub domain_evidence: DomainEvidence,
+}
+
+// 后续许可、撤销和健康读必须使用回调的同一事务；只能用当前代、指纹和许可版组装。
+// 回调不应外呼、另起事务或缓存结果；事实和撤销以该事务的读视图为准。
+pub(crate) async fn with_current<T>(
+    db: &DatabaseConnection,
+    authority: &Authority<'_>,
+    now_ms: u64,
+    assemble: impl AsyncFnOnce(&DatabaseTransaction, CurrentFacts) -> Result<T, StoreError>,
+) -> Result<Option<T>, StoreError> {
+    let txn = db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    let result = match read_current(&txn, authority, now_ms).await? {
+        Some(facts) => Some(assemble(&txn, facts).await?),
+        None => None,
+    };
+    txn.commit().await?;
+    Ok(result)
+}
+
+async fn read_current(
+    txn: &DatabaseTransaction,
+    authority: &Authority<'_>,
+    now_ms: u64,
+) -> Result<Option<CurrentFacts>, StoreError> {
+    let mut catalog = None;
+    let mut domains = None;
+    for row in txn
+        .query_all_raw(sql(HEAD, [authority.binding.id().as_uuid().into()]))
+        .await?
+    {
+        let stream: String = row.try_get("", "stream")?;
+        let stored = Stored::decode(&row)?;
+        let Some(deadline) = stored.meta.batch.expires_at_ms else {
+            return Ok(None);
+        };
+        if !stored.matches(authority, &stream)
+            || stored.meta.recorded_at_ms > now_ms
+            || active_deadline(now_ms, [deadline]).is_none()
+        {
+            return Ok(None);
+        }
+        let payload: Option<serde_json::Value> = row.try_get("", "payload")?;
+        if fingerprint(&payload)? != stored.meta.fingerprint {
+            return Err(StoreError::Inconsistent);
+        }
+        let payload = payload.ok_or(StoreError::Inconsistent)?;
+        match stream.as_str() {
+            CATALOG => catalog = Some((stored.meta, serde_json::from_value(payload)?)),
+            DOMAINS => {
+                let columns: DomainColumns = serde_json::from_value(payload)?;
+                let evidence = columns.evidence(
+                    authority.binding.wechat_app_id(),
+                    stored.meta.revision(),
+                    deadline,
+                );
+                domains = Some((stored.meta, evidence));
+            }
+            _ => return Err(StoreError::Inconsistent),
+        }
+    }
+    Ok(catalog.zip(domains).map(
+        |((catalog, members), (domains, domain_evidence))| CurrentFacts {
+            catalog,
+            members,
+            domains,
+            domain_evidence,
+        },
+    ))
+}

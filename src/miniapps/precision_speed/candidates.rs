@@ -9,10 +9,14 @@ use std::{
 
 use axum::http::HeaderMap;
 use loco_rs::{Error, Result, app::AppContext};
+use sea_orm::DatabaseConnection;
 use tokio::time::{Instant, timeout_at};
 
 use super::{
-    catalog::publication_gate::{CandidatePublication, Snapshot, Unavailable},
+    catalog::publication_gate::{
+        CandidatePublication, Unavailable,
+        publication_snapshot::{self, CurrentPublication, EvidenceReader, TrustedSource},
+    },
     ingress::{Ingress, IngressMode},
     ip_region::{COMMUNITY_V3_19_0, OfflineRegionLookup, RegionHint, RegionLookup},
 };
@@ -70,12 +74,6 @@ impl CandidateSettings {
     }
 }
 
-pub(crate) struct CurrentPublication {
-    pub(crate) snapshot: Snapshot,
-    pub(crate) hub_url: String,
-}
-
-// 真实读侧应在 with_current 的同一只读视图组装目录、双栏、许可、健康和计量，不在请求中探测或缓存旧代。
 #[async_trait::async_trait]
 pub(crate) trait PublicationReader: Send + Sync {
     async fn current(
@@ -84,6 +82,28 @@ pub(crate) trait PublicationReader: Send + Sync {
         hint: Option<&RegionHint>,
         now_ms: u64,
     ) -> std::result::Result<Option<CurrentPublication>, Unavailable>;
+}
+
+#[allow(dead_code, reason = "标准装配不注册未获准的权威来源")]
+pub(crate) struct SnapshotReader {
+    pub(crate) db: DatabaseConnection,
+    pub(crate) sources: HashMap<AppId, TrustedSource>,
+    pub(crate) evidence: Arc<dyn EvidenceReader>,
+}
+
+#[async_trait::async_trait]
+impl PublicationReader for SnapshotReader {
+    async fn current(
+        &self,
+        app: &Binding,
+        _hint: Option<&RegionHint>,
+        now_ms: u64,
+    ) -> std::result::Result<Option<CurrentPublication>, Unavailable> {
+        let Some(source) = self.sources.get(&app.id()) else {
+            return Ok(None);
+        };
+        publication_snapshot::current(&self.db, source, self.evidence.as_ref(), app, now_ms).await
+    }
 }
 
 pub(crate) struct CandidateRuntime {
@@ -255,19 +275,25 @@ impl CandidateRuntime {
             .map_err(CandidateError::Limited)?;
         let source = self.source.as_ref().ok_or(CandidateError::Unavailable)?;
         let deadline = Instant::now() + self.budget;
-        let publication = timeout_at(deadline, async {
+        let (publication, started_at_ms) = timeout_at(deadline, async {
             let hint = selection
                 .hint(&self.ingress, &self.region, peer, headers)
                 .await;
-            source
-                .current(binding, hint.as_ref(), self.now_ms()?)
+            let started_at_ms = self.now_ms()?;
+            let publication = source
+                .current(binding, hint.as_ref(), started_at_ms)
                 .await
                 .map_err(|_| CandidateError::Unavailable)?
-                .ok_or(CandidateError::Unavailable)
+                .ok_or(CandidateError::Unavailable)?;
+            Ok((publication, started_at_ms))
         })
         .await
         .map_err(|_| CandidateError::Unavailable)??;
-        let result = self.project(binding, publication);
+        let now_ms = self.now_ms()?;
+        if now_ms < started_at_ms {
+            return Err(CandidateError::Unavailable);
+        }
+        let result = self.project(binding, publication, now_ms);
         if Instant::now() >= deadline {
             return Err(CandidateError::Unavailable);
         }
@@ -278,8 +304,8 @@ impl CandidateRuntime {
         &self,
         binding: &Binding,
         publication: CurrentPublication,
+        now: u64,
     ) -> std::result::Result<CandidatePublication, CandidateError> {
-        let now = self.now_ms()?;
         let wechat_app = binding.wechat_app_id();
         #[cfg(test)]
         if self.fixture_now.is_some() {
