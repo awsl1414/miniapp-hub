@@ -1,6 +1,6 @@
 # Precision Speed 节点目录持久化
 
-目录的内部来源键为 `speedtest-cn/CN.csv`，上游是 `spiritLHLS/speedtest.cn-CN-ID` 仓库中的 `CN.csv`。`miniapps::precision_speed::catalog::Catalog` 是目录读写入口；任务和控制器不直接访问表。不随代码发布节点、授权或健康种子。现有应用登记 UUID 由调用方传入，应用键解析、能力开关和候选排序不在本模块。
+> **本页描述的是已退役的固定 CSV 目录实现。** `cd1afba` 已用网页接口采集作业（`catalog/web_job/`）替代旧目录同步，来源键改为 `speedtest.cn/nodes-api`，四张旧表（`precision_speed_catalogs`、`_admissions`、`_snapshots`、`_probe_budgets`）由 `m20261201_121600_retire_precision_speed_catalog_legacy` 撤除。现行采集与探测见[候选入口与部署约束](ingress.md)与 `src/miniapps/precision_speed/catalog/web_job/`。本页其余内容保留为历史设计与微信域名配置参考。
 
 ## 微信域名配置参考
 

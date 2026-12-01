@@ -104,11 +104,13 @@ make docs
 - OpenAPI 的空富字段不证明待审帖子、图片或附件已交付；提交 DTO 不接受 `imageIds`，携带即 `422`。
 - 举报与维护不在两册之内：`/reports`、`/moderation/reports`、`/moderation/reports/{reportId}`、`/moderation/reports/{reportId}/resolution` 只注册在仅测试环境可用的 `/api/v1/apps/{app}/test-community-cases` 夹具上，`/me/context` 固定返回 `can_moderate: false`。
 
-### 未合入的候选
+### 候选契约现状
 
-以下内容不在上述两册的标准契约内，只用于独享环境的候选核对：
+候选响应已随 `377594e` 切换为目标契约，与上表一致，**不在「未合入」之列**：
 
-- **选站契约改造（`add-precision-speed-testing`）：** 把候选响应换成 `version`/`snapshotVersion`/`asOfMs`/`expiresAtMs` 与 `socketUrl`/`control`/`budget`，改用 WSS 传输并去掉 `network_type`。该变更的任务仍未勾选，现行契约仍以本页表格为准，见[变更提案](../../openspec/changes/add-precision-speed-testing/proposal.md)。
+`version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 与 `candidates[]`，每项含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`control`、`budget`。查询参数只有 `has_system_proxy`、`use_ip_hint`；`network_type` 已移除，携带即 `422`。
+
+[`add-precision-speed-testing`](../../openspec/changes/add-precision-speed-testing/proposal.md) 的任务勾选状态反映的是**真实适配器、真实外呼与生产签收**，不反映契约形状——契约本身已实施。
 
 [交付与验证覆盖](../miniapp-platform-roadmap.md#交付与验证覆盖)区分冻结实测、静态对照和生产签收。
 

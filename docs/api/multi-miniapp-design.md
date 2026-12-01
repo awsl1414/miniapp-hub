@@ -35,7 +35,7 @@
 - **资源命名对应实际作用域。** `/me/profile-data`（旧名 `/me/personal-data`，已返回 `404`）只处理资料隐私域，不注销账户，也不删除成绩或社区记录。跨域副本或注销须单独定义数据范围、留存和完成条件，不扩大现有删除行为。[现行擦除规格](../../openspec/specs/miniapp-profile-privacy/spec.md#requirement-本域副本和擦除)
 - **公开读区分匿名、可选会话与必须登录。** 候选保持纯匿名。对会按身份返回本人标记的读接口，建议未带凭据才按游客处理；显式带了无效凭据应明确拒绝，依赖故障也不能降为游客。角色是否允许和资源是否需要隐藏各自定义；不要把资源所有权交给通用中间件。
 - **统一分页和重放语义，不统一业务状态机。** 社区、榜单等流式列表可共享 `items`、`nextCursor`，游标绑定应用、查询及对应的匿名或本人作用域，排序和可见性仍由本域决定。已知稳定资源标识的写入可用 `PUT`，由版本或内容约束防止覆盖；发帖等服务端分配资源的创建动作使用 `Idempotency-Key`。约定作用域、有效期、异值冲突及回执未知时的同源查证，不在换号后重放。
-- **候选参数应有实际语义，响应应可兼容演进。** `network_type` 目前只校验、不参与服务端选站；目标契约无消费者时移除，不描述为排序依据。`snapshot_version` 若保留，只是不透明目录版本，不代表准入或成绩资格。请求继续拒绝未知、重复和无效参数；新客户端允许兼容新增的响应字段，同时严格验证必填字段、候选上限、字节预算、同源 HTTPS 和节点协议。旧客户端检查精确字段数，不能直接给旧响应加字段。[现行候选解析](../../src/miniapps/precision_speed/candidates.rs#L94) · 客户端仓 `src/platform/speed-test/hub-candidates.ts:35`
+- **候选参数应有实际语义，响应应可兼容演进。** `network_type` 已移除，携带即 `422`；不描述为排序依据。`snapshotVersion` 是不透明目录版本，不代表准入或成绩资格。请求继续拒绝未知、重复和无效参数；新客户端允许兼容新增的响应字段，同时严格验证必填字段、候选上限、字节预算、同源 HTTPS 和节点协议。旧客户端检查精确字段数，不能直接给旧响应加字段。[现行候选契约](../../src/miniapps/precision_speed/catalog/publication_gate.rs#L13) · 客户端仓 `src/platform/speed-test/candidate-dto-v1.ts`
 - **文档按真实装配导出。** 共享 `{code,message,details}`、`x-request-id` 及常用状态码定义；不给服务间回调套客户端 JSON 信封。显式声明带领域语义的稳定 `operationId`，如 `createSession`、`listSpeedTestCandidates`、`listPrecisionSpeedCommunityPosts`。分别核对标准与受控装配的方法和路径，并为客户端文档验证鉴权、缓存、响应 schema 及可选能力说明。
 
 ## 四、实施顺序与通过标准

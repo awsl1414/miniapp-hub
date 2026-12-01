@@ -41,13 +41,13 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public
 
 ## 匿名选站
 
-以下为当前 `dev` 的操作，不适用于新版候选。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中，与 `wechat` 同级加入 `capabilities.speed_test_candidates: true`；已有 `capabilities` 就在其下新增该键。重启后可请求（把 `precision-speed` 换成部署的应用键）。可选查询参数只有 `network_type`、`has_system_proxy` 和 `use_ip_hint` 三个，每键最多一次，不接收其他键：
+以下为当前 `dev` 的操作。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中声明 `product: precision-speed` 并启用该应用；候选与社区共用这一产品门，旧的能力键 `capabilities.speed_test_candidates` 已退役，写入即被配置预检拒绝。重启后可请求（把 `precision-speed` 换成部署的应用键）。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint` 两个，每键最多一次，不接收其他键（`network_type` 已移除，携带即 `422`）：
 
 ```sh
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
 ```
 
-有获准且健康的节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `snapshot_version` 和 1–3 条 `candidates`。客户端从同站的 `ping_url`、`download_url`、`upload_url` 直接测速，Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。想离线看到 `200`，用[隔离专库](local.md#postgresql-与隔离验证)执行 `python3 tests/bruno/run.py candidates`；它准备合成目录、审批和健康结果，再发[匿名请求](../../tests/bruno/miniapps/precision-speed/candidates/get-candidates-a.bru)，其中的 `.invalid` 节点不能访问。
+有获准且健康的节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和 1–3 条 `candidates`。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`control` 与 `budget`；客户端按 `control` 与 `socketUrl` 直连同站测速，Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。想离线看到 `200`，用[隔离专库](local.md#postgresql-与隔离验证)执行 `python3 tests/bruno/run.py candidates`；它准备合成目录、审批和健康结果，再发[匿名请求](../../tests/bruno/miniapps/precision-speed/candidates/get-candidates-a.bru)，其中的 `.invalid` 节点不能访问。
 
 - `404` 查应用与开关；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 查当前目录版本、节点准入和健康、数据库；不改用硬编码地址或向旧云补站。
 - 暂停整个应用的选站时关闭这个开关并重启。只撤一个节点由授权维护者通过内部端口停用或撤销当前端点的准入；没有普通 CLI。无合格节点时应保留 `503`。恢复先验证节点批准仍有效，再重验。
@@ -158,7 +158,7 @@ miniapp-hub --environment production task precision_speed_health
 
 列表应含 `precision_speed_health`、`0 */10 * * * *`（UTC 每 10 分钟）和 `run_on_start` 值 `false`；关闭时任务打印「未启用」并退出，不向节点发起 DNS 或 HTTP。只执行列表不会启动调度；要本机离线查看候选成功与失败响应，走[匿名选站](#匿名选站)。
 
-**获准后才启用。** 先完成 V1 节点真机验收、境内出口与 DNS、应用和 PostgreSQL 的时间同步验证；确认库已迁移到健康预算版本。节点必须已在当前目录得到[准入](../miniapps/precision-speed/catalog.md#h2c批准停用和健康)，且所属应用已启用 `capabilities.speed_test_candidates`。当前健康可用的节点直接发布，不要求运营者书面确认。健康作业的本地预算按精确 URL 记账：同一主机名大小写或默认端口写法不同的 URL 共用一份预算；不同域名或端口即便解析到同一 IP，也各自记账，不自动共享。失败同样消耗已保留额度，回退和重启不退回。
+**获准后才启用。** 先完成 V1 节点真机验收、境内出口与 DNS、应用和 PostgreSQL 的时间同步验证；确认库已迁移到健康预算版本。节点必须已在当前目录得到[准入](../miniapps/precision-speed/catalog.md#h2c批准停用和健康)，且所属应用已声明并启用 `product: precision-speed`（旧能力键 `capabilities.speed_test_candidates` 已退役）。当前健康可用的节点直接发布，不要求运营者书面确认。健康作业的本地预算按精确 URL 记账：同一主机名大小写或默认端口写法不同的 URL 共用一份预算；不同域名或端口即便解析到同一 IP，也各自记账，不自动共享。失败同样消耗已保留额度，回退和重启不退回。
 
 在专用健康作业主机，预建作业账号可读写的普通文件，目录仅由管理员管理。以下路径和域名是占位值，替换为受保护的实际路径和已核准的入口；把这些键合入选定环境的 `config/<环境>.yaml`，保留已有 `sync_enabled` 和平台配置：
 
