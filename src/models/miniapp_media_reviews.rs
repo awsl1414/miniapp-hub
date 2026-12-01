@@ -169,6 +169,8 @@ pub(crate) mod forum {
     pub(crate) struct LockedAttempt {
         pub image: ReviewImage,
         pub staged: bool,
+        /// 末图收敛专用：该尝试已有可公开的持久判定，且仍持有不可延长的领取上界。
+        pub publishable: bool,
         pub until: Option<i64>,
     }
 
@@ -180,7 +182,10 @@ pub(crate) mod forum {
     ) -> Result<LockedAttempt, LockError> {
         let row = tx.query_one_raw(sql(
             "SELECT *, phase='staged' AS staged,
-                floor(extract(epoch FROM LEAST(deadline_at,ticket_until))*1000)::bigint AS until_ms
+                COALESCE(phase='accepted' AND verdict='pass' AND forum_claim_until_ms IS NOT NULL, false) AS publishable,
+                CASE WHEN phase='staged' THEN NULL ELSE LEAST(
+                    floor(extract(epoch FROM LEAST(deadline_at,ticket_until))*1000)::bigint,
+                    forum_claim_until_ms) END AS until_ms
              FROM miniapp_media_review_attempts
              WHERE (app_id,attempt_id,session_id)=($1,$2,$3) AND purpose=1 AND scene=3
                AND revoked_at IS NULL AND conflict_at IS NULL AND published_at IS NULL
@@ -192,8 +197,38 @@ pub(crate) mod forum {
         Ok(LockedAttempt {
             image: image(&row).map_err(|_| LockError::Storage)?,
             staged: row.try_get("", "staged")?,
+            publishable: row.try_get("", "publishable")?,
             until: row.try_get("", "until_ms")?,
         })
+    }
+
+    /// 所有可等待锁都就位后由末图收敛调用：用库钟复核原会话仍有效且全组最早截止未到。
+    /// 严格 `<` 上界，等号即拒绝；返回最终门的业务毫秒。
+    pub(crate) async fn publication_gate_in(
+        tx: &DatabaseTransaction,
+        app: AppId,
+        user: sea_orm::prelude::Uuid,
+        session: i64,
+        until: i64,
+    ) -> Result<Option<i64>, LockError> {
+        let row = tx
+            .query_one_raw(sql(
+                "WITH sample AS MATERIALIZED (SELECT clock_timestamp() AS at)
+             SELECT floor(extract(epoch FROM sample.at)*1000)::bigint AS ms FROM sample
+             JOIN miniapp_sessions s ON (s.app_id,s.user_id,s.id)=($1,$2,$3)
+             WHERE s.revoked_at IS NULL AND s.expires_at > sample.at
+               AND $4::bigint > floor(extract(epoch FROM sample.at)*1000)::bigint",
+                [
+                    app.as_uuid().into(),
+                    user.into(),
+                    session.into(),
+                    until.into(),
+                ],
+            ))
+            .await?;
+        row.map(|row| row.try_get::<i64>("", "ms"))
+            .transpose()
+            .map_err(Into::into)
     }
 
     pub(crate) async fn mark_in(

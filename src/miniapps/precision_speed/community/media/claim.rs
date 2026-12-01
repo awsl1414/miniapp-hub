@@ -11,9 +11,11 @@ use crate::{
         applications::AppId,
         auth::{AuthError, OriginalSessionFence},
         content_safety::media::{
-            ReviewImage, StateError,
+            ReviewImage, ReviewVariant, StateError,
             forum::{LockError, LockedGroup, Member, RecordedIntent},
+            read_claimed_variant,
         },
+        storage::PrivateFiles,
     },
 };
 
@@ -59,28 +61,48 @@ impl ClaimedForumImage {
     pub(crate) fn until_ms(&self) -> i64 {
         self.pending.intent.until_ms()
     }
+
+    /// 取本图净化变体字节。只在本窗已领取的内部能力内复用平台受信口：
+    /// 读取前复核原会话、当版、精确槽/代次与净化摘要，读取后再次复验，不跨 I/O 持锁。
+    pub(crate) async fn read_variant(
+        &self,
+        db: &DatabaseConnection,
+        files: &PrivateFiles,
+        thumbnail: bool,
+    ) -> ReviewVariant {
+        read_claimed_variant(
+            db,
+            files,
+            *self.binding(),
+            self.original_session(),
+            thumbnail,
+        )
+        .await
+    }
 }
 
 #[cfg(test)]
 #[path = "../../../../../tests/fixtures/precision_speed/community/media/forum_claim.rs"]
 pub(super) mod tests;
 
+/// 受理事务冻结的原会话、当版与整组出处；领取和末图收敛只从它取锁键。
 #[derive(FromQueryResult, PartialEq, Eq)]
-struct Origin {
-    user_id: Uuid,
-    draft_id: String,
-    session_id: i64,
-    work_id: Uuid,
-    deadline_ms: i64,
-    last_position: i16,
-    forum_group_seal: Vec<u8>,
+pub(super) struct Origin {
+    pub(super) user_id: Uuid,
+    pub(super) draft_id: String,
+    pub(super) session_id: i64,
+    pub(super) work_id: Uuid,
+    pub(super) deadline_ms: i64,
+    pub(super) last_position: i16,
+    pub(super) forum_group_seal: Vec<u8>,
 }
 
 impl Origin {
-    async fn load(
+    pub(super) async fn load(
         db: &impl ConnectionTrait,
         app: AppId,
-        key: ClaimKey,
+        post: Uuid,
+        revision: i64,
         lock: bool,
     ) -> Result<Self> {
         let lock = if lock { "FOR SHARE" } else { "" };
@@ -88,7 +110,7 @@ impl Origin {
             "SELECT user_id,draft_id,session_id,work_id,deadline_ms,last_position,forum_group_seal
              FROM precision_speed_community_media_admissions
              WHERE (app_id,post_id,revision)=($1,$2,$3) AND approved AND forum_group_seal IS NOT NULL {lock}"
-        ), [app.as_uuid().into(),key.post.into(),key.revision.into()]))
+        ), [app.as_uuid().into(),post.into(),revision.into()]))
             .one(db).await?.ok_or(Error::NotFound)
     }
 }
@@ -102,7 +124,11 @@ struct Item {
     expires_at_ms: i64,
 }
 
-async fn members(tx: &DatabaseTransaction, app: AppId, origin: &Origin) -> Result<Vec<Member>> {
+pub(super) async fn members(
+    tx: &DatabaseTransaction,
+    app: AppId,
+    origin: &Origin,
+) -> Result<Vec<Member>> {
     let rows = Item::find_by_statement(sql(
         "SELECT i.position,i.attempt_id,i.slot_id,i.generation,r.expires_at_ms
          FROM precision_speed_community_media_private_images i
@@ -170,7 +196,7 @@ pub(crate) async fn claim(
         return Err(ClaimError::Rejected);
     }
     // 无锁快照只决定取锁键；过版或换会话不能继承它的权限。
-    let origin = Origin::load(db, app.id(), key, false)
+    let origin = Origin::load(db, app.id(), key.post, key.revision, false)
         .await
         .map_err(domain_error)?;
     let tx = db
@@ -225,7 +251,7 @@ async fn record_in(
     if post.revision != key.revision
         || post.draft_id != origin.draft_id
         || post.state != "media_pending_v1"
-        || Origin::load(tx, author.app, key, true)
+        || Origin::load(tx, author.app, key.post, key.revision, true)
             .await
             .map_err(domain_error)?
             != *origin

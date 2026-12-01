@@ -297,7 +297,9 @@ async fn rollback_and_unknown(
     ));
     assert!(is_staged(observer, target.attempt).await);
     observer.execute_unprepared("DROP TRIGGER fail_forum_claim ON miniapp_media_review_attempts; DROP FUNCTION fail_forum_claim()").await.unwrap();
-    let origin = Origin::load(db, app.id(), target, false).await.unwrap();
+    let origin = Origin::load(db, app.id(), target.post, target.revision, false)
+        .await
+        .unwrap();
     let tx = db.begin().await.unwrap();
     let pending = record_in(&tx, app, target, &origin).await.unwrap();
     tx.rollback().await.unwrap();

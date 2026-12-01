@@ -14,7 +14,62 @@ pub(crate) struct LockedGroup<'a> {
     attempts: Vec<store::forum::LockedAttempt>,
 }
 
+/// 末图收敛取得的整组公开资格：全组attempt已同时锁住且均已确定通过。
+pub(crate) struct Publication<'a> {
+    fence: &'a OriginalSessionFence<'a>,
+    until: i64,
+    images: Vec<ReviewImage>,
+}
+
+impl Publication<'_> {
+    /// 按原序的已锁整组；调用方另按slot排序取F1锁。
+    pub(crate) fn images(&self) -> &[ReviewImage] {
+        &self.images
+    }
+
+    /// 本组所有M1权威上界的最小值；域与F1上界由调用方再取最小。
+    pub(crate) fn until_ms(&self) -> i64 {
+        self.until
+    }
+
+    /// 所有可等待锁（含 B2 目录）之后用库钟复核原会话与整组最早截止（域/M1/F1 取最小），
+    /// 返回最终业务毫秒；等号即拒绝。
+    pub(crate) async fn gate(&self, until: i64) -> Result<i64, StateError> {
+        let (tx, app, user, session) = self.fence.parts();
+        store::forum::publication_gate_in(tx, app, user, session, until.min(self.until))
+            .await
+            .map_err(|_| StateError::Storage)?
+            .ok_or(StateError::InvalidBinding)
+    }
+}
+
 impl<'a> LockedGroup<'a> {
+    /// 末图收敛入口：全组按 attempt 顺序同时锁住，任一忙、非明确通过或不再可公开即整笔退。
+    /// 调用方必须先持有原会话写栅栏与当版业务锁，并已复验域组封存。
+    pub(crate) async fn lock_to_publish(
+        fence: &'a OriginalSessionFence<'a>,
+        work: Uuid,
+        members: &[Member],
+    ) -> Result<Publication<'a>, LockError> {
+        let group = Self::lock(fence, work, members).await?;
+        let mut until = i64::MAX;
+        for attempt in &group.attempts {
+            if !attempt.publishable {
+                return Err(LockError::Invalid);
+            }
+            until = until.min(attempt.until.ok_or(LockError::Invalid)?);
+        }
+        Ok(Publication {
+            fence: group.fence,
+            until,
+            images: group
+                .attempts
+                .into_iter()
+                .map(|attempt| attempt.image)
+                .collect(),
+        })
+    }
+
     pub(crate) async fn lock(
         fence: &'a OriginalSessionFence<'a>,
         work: Uuid,

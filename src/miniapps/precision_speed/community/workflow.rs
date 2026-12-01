@@ -12,6 +12,14 @@ pub(crate) mod admission;
 #[path = "media/claim.rs"]
 pub(crate) mod claim;
 
+#[allow(dead_code, reason = "末图收敛与撤旧候选不注册生产装配")]
+#[path = "media/convergence.rs"]
+pub(crate) mod convergence;
+
+#[allow(dead_code, reason = "最低 S1 事实只随收敛事务写入")]
+#[path = "media/publication_fact.rs"]
+pub(crate) mod publication_fact;
+
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use sea_orm::{

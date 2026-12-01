@@ -19,7 +19,8 @@ pub enum ReferenceState {
     Released,
 }
 
-pub(in crate::platform::storage) enum ReadAccess {
+/// 调用方必须先完成业务复核：这里只区分「本次精确未绑定代次」与「已绑定的稳定引用」。
+pub(crate) enum ReadAccess {
     Evidence { expires_at_ms: i64 },
     Bound(Uuid),
 }
@@ -311,7 +312,7 @@ impl PrivateFiles {
         .transpose()
     }
 
-    pub(in crate::platform::storage) async fn read_variant(
+    pub(crate) async fn read_variant(
         &self,
         file: SealedFile,
         access: ReadAccess,

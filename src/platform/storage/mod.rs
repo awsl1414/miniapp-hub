@@ -23,14 +23,14 @@ use crate::{
     },
 };
 use objects::ObjectKind;
-use sealing::{Completion, Upload, references::ReadAccess};
+use sealing::{Completion, Upload};
 
 pub mod images;
 pub(crate) mod objects;
 mod sealing;
 
 pub use objects::ObjectError;
-pub(crate) use sealing::references::UNBOUND_FULL;
+pub(crate) use sealing::references::{ReadAccess, UNBOUND_FULL};
 pub use sealing::{
     FileError, FileReference, PrivateFiles, Purpose, ReferenceState, SealedFile, Slot,
 };
