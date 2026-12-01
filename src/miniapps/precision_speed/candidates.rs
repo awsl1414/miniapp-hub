@@ -3,23 +3,20 @@ use std::{
     net::{IpAddr, SocketAddr},
     num::NonZeroU32,
     path::PathBuf,
-    sync::Mutex,
-    time::{Duration, SystemTime},
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use axum::http::HeaderMap;
-use loco_rs::{Error, Result};
-use sea_orm::prelude::DateTimeUtc;
-use tokio::time::{Instant, timeout};
+use loco_rs::{Error, Result, app::AppContext};
+use tokio::time::{Instant, timeout_at};
 
 use super::{
-    catalog::{CandidateSnapshot, Catalog},
+    catalog::publication_gate::{CandidatePublication, Snapshot, Unavailable},
     ingress::{Ingress, IngressMode},
     ip_region::{COMMUNITY_V3_19_0, OfflineRegionLookup, RegionHint, RegionLookup},
 };
-use crate::platform::applications::{AppId, Binding, is_valid_key};
-
-pub(crate) const NETWORK_TYPES: [&str; 7] = ["wifi", "2g", "3g", "4g", "5g", "unknown", "none"];
+use crate::platform::applications::{AppId, Binding};
 
 const WINDOW: Duration = Duration::from_secs(60);
 
@@ -73,12 +70,31 @@ impl CandidateSettings {
     }
 }
 
+pub(crate) struct CurrentPublication {
+    pub(crate) snapshot: Snapshot,
+    pub(crate) hub_url: String,
+}
+
+// 真实读侧应在 with_current 的同一只读视图组装目录、双栏、许可、健康和计量，不在请求中探测或缓存旧代。
+#[async_trait::async_trait]
+pub(crate) trait PublicationReader: Send + Sync {
+    async fn current(
+        &self,
+        app: &Binding,
+        hint: Option<&RegionHint>,
+        now_ms: u64,
+    ) -> std::result::Result<Option<CurrentPublication>, Unavailable>;
+}
+
 pub(crate) struct CandidateRuntime {
-    apps: HashMap<String, (AppId, Quota)>,
+    apps: HashMap<AppId, (Binding, Quota)>,
     budget: Duration,
     limit: NonZeroU32,
     ingress: Ingress,
     region: OfflineRegionLookup,
+    source: Option<Arc<dyn PublicationReader>>,
+    #[cfg(test)]
+    fixture_now: Option<u64>,
 }
 
 #[derive(Default)]
@@ -108,59 +124,45 @@ impl Quota {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CandidateError {
     NotFound,
+    BadRequest,
     InvalidInput,
     Limited(u64),
     Unavailable,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Selection {
     has_system_proxy: Option<bool>,
     use_ip_hint: bool,
 }
 
 impl Selection {
-    fn parse(raw: Option<&str>) -> Option<Self> {
-        let mut query = Self::default();
+    fn parse(raw: Option<&str>) -> std::result::Result<Self, CandidateError> {
         let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
-            return Some(query);
+            return Ok(Self::default());
         };
-        if raw.len() > 512
-            || raw.as_bytes().iter().enumerate().any(|(i, &b)| {
-                b == b'%'
-                    && !raw
-                        .as_bytes()
-                        .get(i + 1..i + 3)
-                        .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
-            })
-        {
-            return None;
-        }
-        for item in raw.split('&') {
-            if !item.contains('=') {
-                return None;
-            }
-        }
-        let mut seen = 0;
-        for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
-            let bit = match (key.as_ref(), value.as_ref()) {
-                ("network_type", network) if NETWORK_TYPES.contains(&network) => 1,
+        let (mut proxy, mut hint, mut invalid) = (None, None, false);
+        for part in raw.split('&') {
+            let (key, value) = part.split_once('=').ok_or(CandidateError::BadRequest)?;
+            let key = decode(key)?;
+            let value = decode(value)?;
+            match (key.as_str(), value.as_str()) {
                 ("has_system_proxy", "true" | "false") => {
-                    query.has_system_proxy = Some(value == "true");
-                    2
+                    invalid |= proxy.replace(value == "true").is_some();
                 }
                 ("use_ip_hint", "true" | "false") => {
-                    query.use_ip_hint = value == "true";
-                    4
+                    invalid |= hint.replace(value == "true").is_some();
                 }
-                _ => return None,
-            };
-            if seen & bit != 0 {
-                return None;
+                _ => invalid = true,
             }
-            seen |= bit;
         }
-        Some(query)
+        if invalid {
+            return Err(CandidateError::InvalidInput);
+        }
+        Ok(Self {
+            has_system_proxy: proxy,
+            use_ip_hint: hint.unwrap_or(false),
+        })
     }
 
     async fn hint(
@@ -173,29 +175,39 @@ impl Selection {
         if !self.use_ip_hint || self.has_system_proxy == Some(true) {
             return None;
         }
-        let Some(ip) = ingress.source(peer, headers) else {
-            tracing::debug!(reason = "source_unavailable", "精准测速使用通用候选");
-            return None;
-        };
-        let hint = lookup.lookup(ip).await;
-        if hint.is_none() {
-            tracing::debug!(reason = "region_unavailable", "精准测速使用通用候选");
-        }
-        hint
+        lookup.lookup(ingress.source(peer, headers)?).await
     }
 }
 
+fn decode(raw: &str) -> std::result::Result<String, CandidateError> {
+    let mut bytes = raw.bytes();
+    let mut decoded = Vec::with_capacity(raw.len());
+    let hex = |byte: Option<u8>| {
+        byte.and_then(|b| char::from(b).to_digit(16))
+            .ok_or(CandidateError::BadRequest)
+    };
+    while let Some(byte) = bytes.next() {
+        decoded.push(match byte {
+            b'%' => ((hex(bytes.next())? << 4) | hex(bytes.next())?) as u8,
+            b'+' => b' ',
+            _ => byte,
+        });
+    }
+    String::from_utf8(decoded).map_err(|_| CandidateError::BadRequest)
+}
+
 impl CandidateRuntime {
-    pub(crate) async fn prepare(
+    pub(crate) async fn prepare<'a>(
         settings: CandidateSettings,
-        apps: impl Iterator<Item = &Binding>,
+        apps: impl Iterator<Item = &'a Binding>,
+        source: Option<Arc<dyn PublicationReader>>,
     ) -> Result<Self> {
         let apps: HashMap<_, _> = apps
-            .map(|app| (app.key().to_owned(), (app.id(), Quota::default())))
+            .map(|app| (app.id(), (app.clone(), Quota::default())))
             .collect();
         let ingress = settings.validated_ingress()?;
         let region = OfflineRegionLookup::default();
-        if !apps.is_empty()
+        if !matches!(ingress, Ingress::Unknown)
             && let Some(directory) = settings.xdb_directory
             && region.reload(directory, COMMUNITY_V3_19_0).await.is_err()
         {
@@ -207,160 +219,82 @@ impl CandidateRuntime {
             limit: settings.requests_per_minute,
             ingress,
             region,
+            source,
+            #[cfg(test)]
+            fixture_now: None,
         })
+    }
+
+    pub(crate) fn get(ctx: &AppContext) -> Option<Arc<Self>> {
+        ctx.shared_store.get()
+    }
+
+    fn now_ms(&self) -> std::result::Result<u64, CandidateError> {
+        #[cfg(test)]
+        if let Some(now) = self.fixture_now {
+            return Ok(now);
+        }
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| duration.as_millis().try_into().ok())
+            .ok_or(CandidateError::Unavailable)
     }
 
     pub(crate) async fn read(
         &self,
-        db: &sea_orm::DatabaseConnection,
-        app: &str,
+        app: AppId,
         raw: Option<&str>,
         peer: Option<SocketAddr>,
         headers: &HeaderMap,
-    ) -> std::result::Result<CandidateSnapshot, CandidateError> {
-        let (app, quota) = is_valid_key(app)
-            .then(|| self.apps.get(app))
-            .flatten()
-            .ok_or(CandidateError::NotFound)?;
-        let selection = Selection::parse(raw).ok_or(CandidateError::InvalidInput)?;
+    ) -> std::result::Result<CandidatePublication, CandidateError> {
+        let (binding, quota) = self.apps.get(&app).ok_or(CandidateError::NotFound)?;
+        let selection = Selection::parse(raw)?;
         quota
             .take(Instant::now(), self.limit)
             .map_err(CandidateError::Limited)?;
-        let hint = selection
-            .hint(&self.ingress, &self.region, peer, headers)
-            .await;
-        match timeout(
-            self.budget,
-            Catalog::read_candidates(
-                db,
-                *app,
-                DateTimeUtc::from(SystemTime::now()).fixed_offset(),
-                hint.as_ref(),
-            ),
-        )
+        let source = self.source.as_ref().ok_or(CandidateError::Unavailable)?;
+        let deadline = Instant::now() + self.budget;
+        let publication = timeout_at(deadline, async {
+            let hint = selection
+                .hint(&self.ingress, &self.region, peer, headers)
+                .await;
+            source
+                .current(binding, hint.as_ref(), self.now_ms()?)
+                .await
+                .map_err(|_| CandidateError::Unavailable)?
+                .ok_or(CandidateError::Unavailable)
+        })
         .await
-        {
-            Ok(Ok(Some(snapshot))) => Ok(snapshot),
-            outcome => {
-                let reason = match outcome {
-                    Ok(Ok(None)) => "no_candidates",
-                    Ok(Err(_)) => "catalog_unavailable",
-                    Err(_) => "catalog_timeout",
-                    Ok(Ok(Some(_))) => unreachable!(),
-                };
-                tracing::debug!(reason, "精准测速候选不可用");
-                Err(CandidateError::Unavailable)
-            }
+        .map_err(|_| CandidateError::Unavailable)??;
+        let result = self.project(binding, publication);
+        if Instant::now() >= deadline {
+            return Err(CandidateError::Unavailable);
         }
+        result
+    }
+
+    fn project(
+        &self,
+        binding: &Binding,
+        publication: CurrentPublication,
+    ) -> std::result::Result<CandidatePublication, CandidateError> {
+        let now = self.now_ms()?;
+        let wechat_app = binding.wechat_app_id();
+        #[cfg(test)]
+        if self.fixture_now.is_some() {
+            return publication
+                .snapshot
+                .project_fixture(wechat_app, &publication.hub_url, now)
+                .map_err(|_| CandidateError::Unavailable);
+        }
+        publication
+            .snapshot
+            .project(wechat_app, &publication.hub_url, now)
+            .map_err(|_| CandidateError::Unavailable)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn query_is_closed_and_decoded_before_duplicate_check() {
-        for good in [
-            "",
-            "network_type=none",
-            "network_type=%32g&has_system_proxy=false&use_ip_hint=true",
-        ] {
-            assert!(Selection::parse(Some(good)).is_some(), "{good}");
-        }
-        for bad in [
-            "ip=8.8.8.8",
-            "network_type=WIFI",
-            "use_ip_hint=1",
-            "has_system_proxy=False",
-            "has_system_proxy",
-            "network_type=%",
-            "network_type=%FF",
-            "network_type=%XZ",
-            "use_ip_hint=true&use%5fip_hint=true",
-            "&use_ip_hint=true",
-            "use_ip_hint=true&",
-        ] {
-            assert!(Selection::parse(Some(bad)).is_none(), "{bad}");
-        }
-        assert_eq!(Selection::parse(None).unwrap().has_system_proxy, None);
-    }
-
-    #[tokio::test]
-    async fn consent_and_transport_gate_both_address_families_before_offline_lookup() {
-        struct Regions(Mutex<Vec<IpAddr>>);
-        #[async_trait::async_trait]
-        impl RegionLookup for Regions {
-            async fn lookup(&self, ip: IpAddr) -> Option<RegionHint> {
-                self.0.lock().unwrap().push(ip);
-                Some(RegionHint {
-                    province: Some(if ip.is_ipv4() { "广东" } else { "上海" }.into()),
-                    ..RegionHint::default()
-                })
-            }
-        }
-        let regions = Regions(Mutex::new(Vec::new()));
-        let peer = Some("127.0.0.1:123".parse().unwrap());
-        let proxy = Ingress::Proxy(vec!["127.0.0.1".parse().unwrap()]);
-        let mut headers = HeaderMap::new();
-        headers.insert("x-forwarded-for", "9.9.9.9".parse().unwrap());
-        let consent = Selection::parse(Some("use_ip_hint=true")).unwrap();
-        assert_eq!(consent.hint(&proxy, &regions, peer, &headers).await, None);
-        for (ip, province) in [("8.8.4.4", "广东"), ("2400:3200::1", "上海")] {
-            headers.insert("x-precision-speed-client-ip", ip.parse().unwrap());
-            for raw in [
-                None,
-                Some("use_ip_hint=false"),
-                Some("use_ip_hint=true&has_system_proxy=true"),
-            ] {
-                assert_eq!(
-                    Selection::parse(raw)
-                        .unwrap()
-                        .hint(&proxy, &regions, peer, &headers)
-                        .await,
-                    None
-                );
-            }
-            assert_eq!(
-                consent
-                    .hint(&proxy, &regions, peer, &headers)
-                    .await
-                    .unwrap()
-                    .province
-                    .as_deref(),
-                Some(province)
-            );
-            assert_eq!(
-                consent
-                    .hint(&proxy, &OfflineRegionLookup::default(), peer, &headers)
-                    .await,
-                None
-            );
-        }
-        assert_eq!(
-            *regions.0.lock().unwrap(),
-            ["8.8.4.4", "2400:3200::1"].map(|ip| ip.parse::<IpAddr>().unwrap())
-        );
-    }
-
-    #[test]
-    fn application_quota_is_atomic_and_uses_ceiling_seconds() {
-        let a = Quota::default();
-        let b = Quota::default();
-        let now = Instant::now();
-        let limit = NonZeroU32::new(4).unwrap();
-        let winners = std::thread::scope(|scope| {
-            (0..16)
-                .map(|_| scope.spawn(|| a.take(now, limit)))
-                .collect::<Vec<_>>()
-                .into_iter()
-                .filter_map(|thread| thread.join().unwrap().ok())
-                .count()
-        });
-        assert_eq!(winners, 4);
-        assert_eq!(a.take(now, limit), Err(60));
-        assert_eq!(a.take(now + Duration::from_millis(59100), limit), Err(1));
-        assert_eq!(b.take(now, limit), Ok(()));
-        assert_eq!(a.take(now + WINDOW, limit), Ok(()));
-    }
-}
+#[path = "candidate_tests.rs"]
+mod tests;

@@ -1,0 +1,450 @@
+use super::*;
+use serde_json::json;
+
+pub(crate) const NOW: u64 = 1_796_083_200_000;
+pub(crate) const APP: &str = "wx0000000000000001";
+pub(crate) const HUB: &str =
+    "https://hub.example.invalid/api/v1/apps/ps-a/precision-speed/speed-tests/candidates";
+pub(super) const ADAPTER: &str = "fixture-completion-v1";
+const ROUND: &str = "fixture-round-a";
+
+pub(crate) fn fixture() -> Snapshot {
+    let endpoints = Endpoints {
+        socket_url: "wss://node-a.example.invalid:51090/ws".into(),
+        control: Control::HttpsRequest {
+            url: "https://node-a.example.invalid:51090/hello".into(),
+        },
+    };
+    let fingerprint = endpoints.fingerprint();
+    let limits = Budget {
+        selection_max_ms: 1200,
+        selection_max_requests: 1,
+        download_max_ms: 6000,
+        upload_max_ms: 6000,
+        download_max_bytes: 65536,
+        upload_max_bytes: 65536,
+        total_max_bytes: 131072,
+    };
+    Snapshot {
+        version: 1,
+        snapshot_version: "fixture-release-1".into(),
+        app_id: APP.into(),
+        catalog_revision: "fixture-catalog".into(),
+        catalog_expires_at_ms: NOW + 120_000,
+        publication_expires_at_ms: NOW + 180_000,
+        domains: Some(DomainEvidence {
+            app_id: APP.into(),
+            revision: "fixture-domains".into(),
+            expires_at_ms: NOW + 90_000,
+            requestdomain: vec![
+                "https://hub.example.invalid".into(),
+                "https://node-a.example.invalid:51090".into(),
+            ],
+            wsrequestdomain: vec!["wss://node-a.example.invalid".into()],
+        }),
+        ranked_nodes: vec![Node {
+            id: "fixture-site-a".into(),
+            label: "合成站 A".into(),
+            operator: None,
+            province: None,
+            city: None,
+            adapter_id: ADAPTER.into(),
+            endpoints,
+            permit: Some(Permit {
+                app_id: APP.into(),
+                node_id: "fixture-site-a".into(),
+                revision: "fixture-permit".into(),
+                adapter_id: ADAPTER.into(),
+                endpoint_fingerprint: fingerprint,
+                socket_port: 51090,
+                expires_at_ms: NOW + 100_000,
+                payload_limits: limits,
+            }),
+            capacity: Capacity::Available,
+            health: Some(Health {
+                expires_at_ms: NOW + 60_000,
+                current_round: ROUND.into(),
+                completion: Completion {
+                    binding: MeasurementBinding {
+                        app_id: APP.into(),
+                        node_id: "fixture-site-a".into(),
+                        snapshot_version: "fixture-release-1".into(),
+                        catalog_revision: "fixture-catalog".into(),
+                        permit_revision: "fixture-permit".into(),
+                        domain_revision: "fixture-domains".into(),
+                        endpoint_fingerprint: fingerprint,
+                        adapter_id: ADAPTER.into(),
+                    },
+                    round: ROUND.into(),
+                    completed_at_ms: NOW - 10,
+                    download_end: Some(DownloadEnd {
+                        round: ROUND.into(),
+                        effective_bytes: 65536,
+                        elapsed_ms: 1024,
+                    }),
+                    upload_end_receipt: Some(UploadReceipt {
+                        ack_round: ROUND.into(),
+                        server_received_bytes: 65536,
+                        elapsed_ms: 512,
+                    }),
+                    consumed_payload: ConsumedPayload {
+                        download_bytes: 65536,
+                        upload_bytes: 65536,
+                    },
+                },
+            }),
+        }],
+    }
+}
+
+fn project(snapshot: &Snapshot, now: u64) -> Result<CandidatePublication, Unavailable> {
+    snapshot.project_with(APP, HUB, now, |key| key == ADAPTER)
+}
+
+fn rejects(snapshot: &Snapshot) {
+    assert_eq!(project(snapshot, NOW), Err(Unavailable));
+}
+
+fn rebind_endpoint(node: &mut Node) {
+    let fingerprint = node.endpoints.fingerprint();
+    node.permit.as_mut().unwrap().endpoint_fingerprint = fingerprint;
+    node.health
+        .as_mut()
+        .unwrap()
+        .completion
+        .binding
+        .endpoint_fingerprint = fingerprint;
+}
+
+#[test]
+fn n02_fixture_projection_matches_v1_and_default_path_accepts_no_fixture_adapter() {
+    let snapshot = fixture();
+    assert_eq!(snapshot.project(APP, HUB, NOW), Err(Unavailable));
+    let actual = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
+    let expected = json!({
+        "version": 1,
+        "snapshotVersion": "fixture-release-1",
+        "asOfMs": NOW,
+        "expiresAtMs": NOW + 60_000,
+        "candidates": [{
+            "id": "fixture-site-a",
+            "label": "合成站 A",
+            "operator": null,
+            "province": null,
+            "city": null,
+            "adapterId": "fixture-completion-v1",
+            "expiresAtMs": NOW + 60_000,
+            "socketUrl": "wss://node-a.example.invalid:51090/ws",
+            "control": {"kind": "https-request", "url": "https://node-a.example.invalid:51090/hello"},
+            "budget": {"selectionMaxMs": 1200, "selectionMaxRequests": 1,
+                       "downloadMaxMs": 6000, "uploadMaxMs": 6000,
+                       "downloadMaxBytes": 65536, "uploadMaxBytes": 65536, "totalMaxBytes": 131072}
+        }]
+    });
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn n02_rejects_wrong_version_identity_endpoint_shape_and_unknown_adapter() {
+    let mut snapshot = fixture();
+    snapshot.version = 2;
+    rejects(&snapshot);
+    for id in ["", "source:123", &"x".repeat(129)] {
+        let mut snapshot = fixture();
+        snapshot.ranked_nodes[0].id = id.into();
+        snapshot.ranked_nodes[0].permit.as_mut().unwrap().node_id = id.into();
+        snapshot.ranked_nodes[0]
+            .health
+            .as_mut()
+            .unwrap()
+            .completion
+            .binding
+            .node_id = id.into();
+        rejects(&snapshot);
+    }
+    let mut snapshot = fixture();
+    snapshot.ranked_nodes[0].adapter_id = "fixture-unrecognized".into();
+    snapshot.ranked_nodes[0].permit.as_mut().unwrap().adapter_id = "fixture-unrecognized".into();
+    snapshot.ranked_nodes[0]
+        .health
+        .as_mut()
+        .unwrap()
+        .completion
+        .binding
+        .adapter_id = "fixture-unrecognized".into();
+    rejects(&snapshot);
+    for raw in [
+        &fixture().ranked_nodes[0]
+            .endpoints
+            .socket_url
+            .replacen("wss", "ws", 1),
+        "wss:///node-a.example.invalid:51090/ws",
+        "wss://node-a.example.invalid.:51090/ws",
+        "wss://*.example.invalid:51090/ws",
+        "wss://-a.example.invalid:51090/ws",
+        "wss://a..example.invalid:51090/ws",
+        "wss://127.0.0.1:51090/ws",
+        "wss://[::1]:51090/ws",
+        "wss://localhost:51090/ws",
+        "wss://n%6fde-a.example.invalid:51090/ws",
+        "wss://@node-a.example.invalid:51090/ws",
+        "wss://node-a.example.invalid:0/ws",
+        "wss://node-a.example.invalid:65536/ws",
+        "wss://node-a.example.invalid:/ws",
+        "wss://node-a.example.invalid:51090/ws#",
+        "wss://node-a.example.invalid:51090/ws?fixture=%q0",
+        "wss://node-a.example.invalid:51090/w\ns",
+        "wss://node-a.example.invalid:51090\\ws",
+    ] {
+        assert!(Endpoint::parse(raw, "wss").is_none(), "{raw:?}");
+    }
+    let mut snapshot = fixture();
+    let node = &mut snapshot.ranked_nodes[0];
+    node.endpoints.control = Control::HttpsRequest {
+        url: "https://other.example.invalid:51090/hello".into(),
+    };
+    rebind_endpoint(node);
+    snapshot
+        .domains
+        .as_mut()
+        .unwrap()
+        .requestdomain
+        .push("https://other.example.invalid:51090".into());
+    rejects(&snapshot);
+}
+
+#[test]
+fn n02_filters_in_order_deduplicates_wss_limits_count_and_rejects_identity_conflict() {
+    let mut snapshot = fixture();
+    let original = snapshot.ranked_nodes[0].clone();
+    snapshot.ranked_nodes.push(original.clone());
+    rejects(&snapshot);
+    snapshot.ranked_nodes.pop();
+    for (id, path, expires_offset) in [
+        ("fixture-duplicate", "/ws", 2_000),
+        ("fixture-two", "/ws2", 20_000),
+        ("fixture-three", "/ws3", 30_000),
+        ("fixture-four", "/ws4", 1_000),
+    ] {
+        let mut node = original.clone();
+        node.id = id.into();
+        node.endpoints.socket_url = format!("wss://NODE-A.example.invalid:51090{path}");
+        rebind_endpoint(&mut node);
+        node.permit.as_mut().unwrap().node_id = id.into();
+        let health = node.health.as_mut().unwrap();
+        health.expires_at_ms = NOW + expires_offset;
+        health.completion.binding.node_id = id.into();
+        snapshot.ranked_nodes.push(node);
+    }
+    let publication = project(&snapshot, NOW).unwrap();
+    assert_eq!(publication.expires_at_ms, NOW + 20_000);
+    assert_eq!(
+        publication
+            .candidates
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture-site-a", "fixture-two", "fixture-three"]
+    );
+}
+
+#[test]
+fn n03_request_port_form_and_socket_permit_are_independent() {
+    let mut snapshot = fixture();
+    let node = &mut snapshot.ranked_nodes[0];
+    node.endpoints.control = Control::HttpsRequest {
+        url: "https://NODE-A.example.invalid:443/hello".into(),
+    };
+    let old_fingerprint = node.permit.as_ref().unwrap().endpoint_fingerprint;
+    rebind_endpoint(node);
+    assert_ne!(old_fingerprint, node.endpoints.fingerprint());
+    snapshot.domains.as_mut().unwrap().requestdomain[1] = "https://node-a.example.invalid".into();
+    rejects(&snapshot);
+    snapshot.domains.as_mut().unwrap().requestdomain[1] =
+        "https://node-a.example.invalid:443".into();
+    assert!(project(&snapshot, NOW).is_ok());
+    let mut swapped = snapshot.clone();
+    let domains = swapped.domains.as_mut().unwrap();
+    std::mem::swap(&mut domains.requestdomain, &mut domains.wsrequestdomain);
+    rejects(&swapped);
+    let mut no_wss = snapshot.clone();
+    no_wss.domains.as_mut().unwrap().wsrequestdomain.clear();
+    rejects(&no_wss);
+    let mut no_hub = snapshot.clone();
+    no_hub.domains.as_mut().unwrap().requestdomain.remove(0);
+    rejects(&no_hub);
+    snapshot.ranked_nodes[0]
+        .permit
+        .as_mut()
+        .unwrap()
+        .socket_port = 443;
+    rejects(&snapshot);
+}
+
+#[test]
+fn n03_socket_control_does_not_require_node_in_request_and_query_is_exactly_bound() {
+    let mut snapshot = fixture();
+    let node = &mut snapshot.ranked_nodes[0];
+    node.endpoints.control = Control::Socket;
+    node.endpoints.socket_url.push_str("?fixture=one");
+    rebind_endpoint(node);
+    snapshot.domains.as_mut().unwrap().requestdomain.pop();
+    let output = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
+    assert_eq!(output["candidates"][0]["control"], json!({"kind":"socket"}));
+    assert_eq!(
+        output["candidates"][0]["socketUrl"],
+        "wss://node-a.example.invalid:51090/ws?fixture=one"
+    );
+    snapshot.ranked_nodes[0]
+        .endpoints
+        .socket_url
+        .push_str("&unapproved=two");
+    rejects(&snapshot);
+}
+
+#[test]
+fn n04_min_of_all_deadlines_and_equal_is_expired() {
+    type Deadline = fn(&mut Snapshot) -> &mut u64;
+    for deadline in [
+        (|s: &mut Snapshot| &mut s.catalog_expires_at_ms) as Deadline,
+        |s| &mut s.publication_expires_at_ms,
+        |s| &mut s.domains.as_mut().unwrap().expires_at_ms,
+        |s| &mut s.ranked_nodes[0].permit.as_mut().unwrap().expires_at_ms,
+        |s| &mut s.ranked_nodes[0].health.as_mut().unwrap().expires_at_ms,
+    ] {
+        let mut snapshot = fixture();
+        *deadline(&mut snapshot) = NOW + 1;
+        let result = project(&snapshot, NOW).unwrap();
+        assert_eq!(result.expires_at_ms, NOW + 1);
+        assert_eq!(result.candidates[0].expires_at_ms, NOW + 1);
+        assert_eq!(project(&snapshot, NOW + 1), Err(Unavailable));
+        *deadline(&mut snapshot) = MAX_SAFE_INTEGER + 1;
+        rejects(&snapshot);
+    }
+}
+
+#[test]
+fn n04_current_scope_revocation_empty_directory_and_capacity_are_closed() {
+    let snapshot = fixture();
+    assert_eq!(
+        snapshot.project_with("wx0000000000000002", HUB, NOW, |_| true),
+        Err(Unavailable)
+    );
+    let changes: [fn(&mut Snapshot); 8] = [
+        |s| s.ranked_nodes.clear(),
+        |s| s.domains = None,
+        |s| s.ranked_nodes[0].permit = None,
+        |s| s.ranked_nodes[0].health = None,
+        |s| s.ranked_nodes[0].capacity = Capacity::Exhausted,
+        |s| s.ranked_nodes[0].capacity = Capacity::Unknown,
+        |s| s.domains.as_mut().unwrap().app_id = "wx0000000000000002".into(),
+        |s| s.ranked_nodes[0].permit.as_mut().unwrap().app_id = "wx0000000000000002".into(),
+    ];
+    for change in changes {
+        let mut snapshot = snapshot.clone();
+        change(&mut snapshot);
+        rejects(&snapshot);
+    }
+}
+
+#[test]
+fn n04_caps_permit_budget_and_rejects_impossible_limits() {
+    let mut snapshot = fixture();
+    let permissive = Budget {
+        selection_max_ms: u64::MAX,
+        selection_max_requests: u64::MAX,
+        download_max_ms: u64::MAX,
+        upload_max_ms: u64::MAX,
+        download_max_bytes: u64::MAX,
+        upload_max_bytes: u64::MAX,
+        total_max_bytes: u64::MAX,
+    };
+    snapshot.ranked_nodes[0]
+        .permit
+        .as_mut()
+        .unwrap()
+        .payload_limits = permissive;
+    let limited = project(&snapshot, NOW).unwrap().candidates[0].budget;
+    assert_eq!(
+        limited,
+        Budget {
+            selection_max_ms: 2000,
+            selection_max_requests: 1,
+            download_max_ms: 6000,
+            upload_max_ms: 6000,
+            download_max_bytes: WIFI_PAYLOAD_MAX,
+            upload_max_bytes: WIFI_PAYLOAD_MAX,
+            total_max_bytes: WIFI_PAYLOAD_MAX,
+        }
+    );
+    snapshot.ranked_nodes[0]
+        .permit
+        .as_mut()
+        .unwrap()
+        .payload_limits
+        .total_max_bytes = 131071;
+    rejects(&snapshot);
+}
+
+#[test]
+fn n05_same_round_requires_both_effective_ends_and_stays_within_budget() {
+    let changes: [fn(&mut Completion); 11] = [
+        |c| c.download_end = None,
+        |c| c.upload_end_receipt = None,
+        |c| c.download_end.as_mut().unwrap().effective_bytes = 0,
+        |c| c.upload_end_receipt.as_mut().unwrap().server_received_bytes = 0,
+        |c| c.upload_end_receipt.as_mut().unwrap().ack_round = "other-round".into(),
+        |c| c.download_end.as_mut().unwrap().round = "other-round".into(),
+        |c| c.round = "other-round".into(),
+        |c| c.download_end.as_mut().unwrap().elapsed_ms = 0,
+        |c| c.upload_end_receipt.as_mut().unwrap().elapsed_ms = 6001,
+        |c| c.consumed_payload.upload_bytes += 1,
+        |c| c.completed_at_ms = NOW + 1,
+    ];
+    for change in changes {
+        let mut snapshot = fixture();
+        change(&mut snapshot.ranked_nodes[0].health.as_mut().unwrap().completion);
+        rejects(&snapshot);
+    }
+    let mut snapshot = fixture();
+    let node = &mut snapshot.ranked_nodes[0];
+    let health = node.health.as_mut().unwrap();
+    assert!(!health.completion.is_valid(
+        &health.completion.binding,
+        ROUND,
+        node.permit.as_ref().unwrap().payload_limits,
+        NOW,
+        NOW,
+    ));
+    health.current_round = "new-round".into();
+    rejects(&snapshot);
+}
+
+#[test]
+fn n05_old_binding_cannot_publish_and_endpoint_changes_need_new_evidence() {
+    let changes: [fn(&mut Snapshot); 6] = [
+        |s| s.snapshot_version = "fixture-release-2".into(),
+        |s| s.catalog_revision = "fixture-catalog-2".into(),
+        |s| s.domains.as_mut().unwrap().revision = "fixture-domains-2".into(),
+        |s| s.ranked_nodes[0].permit.as_mut().unwrap().revision = "fixture-permit-2".into(),
+        |s| {
+            s.ranked_nodes[0]
+                .health
+                .as_mut()
+                .unwrap()
+                .completion
+                .binding
+                .app_id = "other-app".into()
+        },
+        |s| {
+            let node = &mut s.ranked_nodes[0];
+            node.endpoints.socket_url.push_str("-changed");
+            node.permit.as_mut().unwrap().endpoint_fingerprint = node.endpoints.fingerprint();
+        },
+    ];
+    for change in changes {
+        let mut snapshot = fixture();
+        change(&mut snapshot);
+        rejects(&snapshot);
+    }
+}

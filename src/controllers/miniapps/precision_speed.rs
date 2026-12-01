@@ -9,8 +9,11 @@ use loco_rs::prelude::*;
 
 use crate::{
     dtos::common::{ApiError, RoutePolicies, RoutePolicy},
-    miniapps::precision_speed::{candidates::CandidateError, catalog::CandidateSnapshot},
-    platform::runtime::PlatformRuntime,
+    miniapps::precision_speed::{
+        candidates::{CandidateError, CandidateRuntime},
+        catalog::publication_gate::CandidatePublication,
+    },
+    platform::{applications::Product, runtime::PlatformRuntime},
 };
 
 pub const CANDIDATES_PATH: &str = "/api/v1/apps/{app}/precision-speed/speed-tests/candidates";
@@ -28,26 +31,26 @@ pub(crate) const ROUTE_POLICIES: RoutePolicies = &[(
 )];
 
 pub fn routes() -> Routes {
-    Routes::new().add(CANDIDATES_PATH, get(candidates))
+    Routes::new().get(CANDIDATES_PATH, candidates)
 }
 
 #[utoipa::path(
-    get, path = CANDIDATES_PATH, tag = TAG,
+    get, path = CANDIDATES_PATH, tag = TAG, operation_id = "listPrecisionSpeedCandidates",
     summary = "读取当次测速候选（无需登录）",
-    description = "只接受文档中的三个查询键，各键至多一次。Hub 不代理客户端测速流量。",
+    description = "只接受文档中的两个查询键，各键至多一次。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
     security(()),
     params(
-        ("app" = String, Path, description = "已启用候选能力的小程序键"),
-        ("network_type" = Option<String>, Query, description = "网络类型，默认为 unknown"),
+        ("app" = String, Path, description = "显式绑定 Precision Speed 的启用应用键"),
         ("has_system_proxy" = Option<bool>, Query, description = "已知系统代理时为 true；缺省表示未知"),
         ("use_ip_hint" = Option<bool>, Query, description = "获得用户同意时为 true；缺省为 false")
     ),
     responses(
-        (status = 200, description = "同一批准健康快照中有序且去重的 1 至 3 个候选", body = CandidateSnapshot),
-        (status = 404, description = "应用未知、停用或未开放此能力", body = ApiError),
-        (status = 422, description = "查询键、值、编码或重复项无效", body = ApiError),
-        (status = 429, description = "请求超出应用级配额", body = ApiError, headers(("Retry-After" = u64, description = "等待秒数，正整数"))),
-        (status = 503, description = "无可用节点或目录读取不可用；无已知恢复时间", body = ApiError)
+        (status = 200, description = "同一有效发布代中有序且去重的 1 至 3 个候选。仅下发已获准且受支持的适配器。", body = CandidatePublication),
+        (status = 400, description = "bad_request：查询语法或编码损坏", body = ApiError),
+        (status = 404, description = "not_found：应用未知、停用或未绑定本产品", body = ApiError),
+        (status = 422, description = "invalid_input：未知键、非字面布尔值或重复项", body = ApiError),
+        (status = 429, description = "too_many_requests：请求超出应用级配额", body = ApiError),
+        (status = 503, description = "service_unavailable：无有效发布或合格节点；无已知恢复时间", body = ApiError)
     )
 )]
 #[debug_handler]
@@ -58,17 +61,20 @@ pub async fn candidates(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Response {
-    let Ok(Path(app)) = app else {
+    let Ok(Path(key)) = app else {
         return error(CandidateError::NotFound);
     };
-    let Some(runtime) = PlatformRuntime::get(&ctx) else {
+    let Some(app) = PlatformRuntime::get(&ctx)
+        .and_then(|runtime| runtime.products.resolve(&key, Product::PrecisionSpeed))
+    else {
         return error(CandidateError::NotFound);
+    };
+    let Some(runtime) = CandidateRuntime::get(&ctx) else {
+        return error(CandidateError::Unavailable);
     };
     match runtime
-        .speed_test_candidates
         .read(
-            &ctx.db,
-            &app,
+            app,
             query.as_deref(),
             peer.map(|Extension(ConnectInfo(peer))| peer),
             &headers,
@@ -83,6 +89,7 @@ pub async fn candidates(
 fn error(cause: CandidateError) -> Response {
     match cause {
         CandidateError::NotFound => StatusCode::NOT_FOUND.into_response(),
+        CandidateError::BadRequest => StatusCode::BAD_REQUEST.into_response(),
         CandidateError::InvalidInput => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
         CandidateError::Unavailable => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         CandidateError::Limited(seconds) => {

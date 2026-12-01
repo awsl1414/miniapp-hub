@@ -230,7 +230,23 @@ fn documents_candidates_as_anonymous_with_conditional_retry_headers() {
     assert!(path.get("head").is_none());
     assert_eq!(get["security"], json!([{}]));
     assert_eq!(get["tags"], json!(["precision-speed"]));
-    for status in ["200", "404", "422", "429", "503"] {
+    assert_eq!(get["operationId"], "listPrecisionSpeedCandidates");
+    assert!(
+        value["paths"]
+            .get("/api/v1/apps/{app}/speed-test-candidates")
+            .is_none()
+    );
+    let names: BTreeSet<_> = get["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        BTreeSet::from(["app", "has_system_proxy", "use_ip_hint"])
+    );
+    for status in ["200", "400", "404", "422", "429", "503"] {
         let headers = &get["responses"][status]["headers"];
         assert!(headers.get("Cache-Control").is_some());
         assert!(headers.get("x-request-id").is_some());

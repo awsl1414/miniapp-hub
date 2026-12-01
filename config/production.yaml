@@ -41,16 +41,10 @@ database:
   dangerously_recreate: false
 
 settings:
-  precision_speed_catalog:
-    sync_enabled: false
-    health_enabled: false
-    health_endpoints: []
   telemetry:
     otlp_traces_endpoint: >-
       <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>
   platform:
-    apps: [] # 未声明 capabilities.speed_test_candidates 的应用默认关闭候选。
-    speed_test_candidates:
-      ingress: unknown
+    apps: []
     code_exchange_timeout_ms:
       <%= get_env(name="WECHAT_TIMEOUT_MS", default="2000") %>

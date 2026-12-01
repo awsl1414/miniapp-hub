@@ -27,6 +27,16 @@ impl SecretReader for Reader {
     }
 }
 
+pub(crate) fn stage_synthetic_auth(ctx: &AppContext) {
+    ControlledDependencies::new(Dependencies {
+        secrets: Arc::new(Reader::default()),
+        exchange: Arc::new(WechatClient::new(std::time::Duration::from_secs(1)).unwrap()),
+        unix_millis: Arc::new(|| 0),
+    })
+    .stage(ctx)
+    .unwrap();
+}
+
 async fn context(settings: Value, reader: Arc<Reader>) -> AppContext {
     let mut config = App::load_config(&Environment::Test).await.unwrap();
     config.settings = Some(settings);

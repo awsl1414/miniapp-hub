@@ -8,7 +8,7 @@ use loco_rs::{Error, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::community::Community;
+use super::{candidates::CandidateSettings, community::Community};
 use crate::{
     integrations::wechat::SecretReader,
     platform::{
@@ -24,12 +24,19 @@ use crate::{
 pub(crate) struct Settings {
     #[serde(deserialize_with = "crate::platform::settings::present_secret_ref")]
     community_cursor_key_env: Option<SecretRef>,
+    candidates: crate::platform::settings::Object<CandidateSettings>,
+}
+
+pub(crate) struct Startup {
+    pub(crate) community: CommunityStartup,
+    pub(crate) candidates: CandidateSettings,
 }
 
 pub(crate) struct CommunityStartup(Option<SecretRef>);
 
 impl Settings {
-    pub(crate) fn validate(self, platform: &ValidatedPlatform) -> Result<CommunityStartup> {
+    pub(crate) fn validate(self, platform: &ValidatedPlatform) -> Result<Startup> {
+        self.candidates.0.validate()?;
         if self
             .community_cursor_key_env
             .as_ref()
@@ -39,12 +46,18 @@ impl Settings {
                 "Precision Speed 社区需要独立的大写游标签名秘密引用",
             ));
         }
-        if !platform.products.has_enabled(Product::PrecisionSpeed) {
-            return Ok(CommunityStartup(None));
-        }
-        self.community_cursor_key_env
-            .map(|reference| CommunityStartup(Some(reference)))
-            .ok_or_else(|| Error::string("Precision Speed 社区需要独立游标签名秘密引用"))
+        let community = if platform.products.has_enabled(Product::PrecisionSpeed) {
+            Some(
+                self.community_cursor_key_env
+                    .ok_or_else(|| Error::string("Precision Speed 社区需要独立游标签名秘密引用"))?,
+            )
+        } else {
+            None
+        };
+        Ok(Startup {
+            community: CommunityStartup(community),
+            candidates: self.candidates.0,
+        })
     }
 }
 

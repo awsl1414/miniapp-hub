@@ -35,7 +35,7 @@ use crate::{
     modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract),
     tags(
         (name = "platform", description = "平台公共接口"),
-        (name = "precision-speed", description = "Precision Speed 匿名候选；按应用启用，默认关闭"),
+        (name = "precision-speed", description = "Precision Speed 匿名候选；仅显式绑定且启用的应用"),
         (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用")
     )
 )]
@@ -62,21 +62,6 @@ impl Modify for CandidateContract {
             .and_then(|item| item.get.as_mut())
             .expect("测速候选已登记");
         response_headers(operation);
-        for parameter in operation.parameters.iter_mut().flatten() {
-            if let utoipa::openapi::RefOr::T(parameter) = parameter
-                && parameter.name == "network_type"
-            {
-                parameter.schema = Some(
-                    ObjectBuilder::new()
-                        .schema_type(Type::String)
-                        .enum_values(Some(
-                            crate::miniapps::precision_speed::candidates::NETWORK_TYPES,
-                        ))
-                        .default(Some(serde_json::json!("unknown")))
-                        .into(),
-                );
-            }
-        }
         if let Some(utoipa::openapi::RefOr::T(response)) =
             operation.responses.responses.get_mut("429")
         {

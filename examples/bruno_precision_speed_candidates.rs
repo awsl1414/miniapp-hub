@@ -9,8 +9,7 @@ mod fixture;
 async fn main() -> loco_rs::Result<()> {
     let listener = bruno::Server::bind().await?;
     common::db::Scope::run(async move |scope| {
-        let (router, wechat) = fixture::router(scope.db().clone(), true, 1, 1000).await?;
-        fixture::seed(scope.db()).await?;
+        let (router, wechat) = fixture::router(scope.db().clone(), 2).await?;
         println!("Bruno fixture: http://{}", listener.addr()?);
         listener.serve(router).await?;
         if wechat.exchanges() != 0 {

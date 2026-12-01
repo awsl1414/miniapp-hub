@@ -1,11 +1,11 @@
 meta {
-  name: get-capability-off
+  name: get-invalid-encoding
   type: http
-  seq: 5
+  seq: 9
 }
 
 get {
-  url: {{baseUrl}}/api/v1/apps/candidate-off/precision-speed/speed-tests/candidates
+  url: {{baseUrl}}/api/v1/apps/candidate-b/precision-speed/speed-tests/candidates?use_ip_hint=%FF
   body: none
   auth: none
 }
@@ -15,25 +15,20 @@ headers {
 }
 
 assert {
-  res.status: eq 404
+  res.status: eq 400
 }
 
 tests {
-  test("仅返回安全的响应头", function () {
+  test("响应不泄露私有输入", function () {
     expect(res.getHeader("cache-control")).to.equal("no-store");
-    expect(res.getHeader("content-type")).to.match(/^application\/json(?:;|$)/);
     expect(res.getHeader("x-request-id")).to.be.a("string").and.not.be.empty;
     expect(res.getHeader("x-request-id")).not.to.equal("bruno-synthetic-request");
     expect(res.getHeader("www-authenticate") == null).to.equal(true);
     expect(res.getHeader("retry-after") == null).to.equal(true);
-  });
-
-  test("错误信封不回显私有输入", function () {
     const body = res.getBody();
     expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
-    expect(body.code).to.equal("not_found");
+    expect(body.code).to.equal("bad_request");
     expect(body.message).to.be.a("string").and.not.be.empty;
     expect(body.details).to.equal(null);
-    expect(JSON.stringify(body)).not.to.match(/sentinel|198.51.100.77|example.invalid/);
   });
 }

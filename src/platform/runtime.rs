@@ -27,7 +27,6 @@ use crate::{
             callback::{CallbackHandlers, Callbacks},
         },
     },
-    miniapps::precision_speed::candidates::CandidateRuntime,
     models::miniapp_applications::ensure_bindings_in,
 };
 
@@ -43,7 +42,6 @@ pub(crate) struct PlatformRuntime {
     pub privacy: Arc<Privacy>,
     pub phones: Arc<Phones>,
     pub private_files: Option<Arc<PrivateFiles>>,
-    pub speed_test_candidates: CandidateRuntime,
     _redis: Option<Redis>,
 }
 
@@ -140,7 +138,7 @@ impl PlatformRuntime {
     }
 
     #[cfg(test)]
-    async fn assemble_with(
+    pub(crate) async fn assemble_with(
         ctx: &AppContext,
         persist_candidate: impl AsyncFnOnce(
             &DatabaseConnection,
@@ -245,15 +243,6 @@ impl PlatformRuntime {
             }
         };
         let redis_status = if redis.is_some() { "ready" } else { "disabled" };
-        let speed_test_candidates = CandidateRuntime::prepare(
-            settings.speed_test_candidates,
-            settings
-                .enabled
-                .iter()
-                .filter(|app| app.capabilities.speed_test_candidates)
-                .map(|app| &app.binding),
-        )
-        .await?;
         let phones = Arc::new(Phones::prepare(
             &settings.enabled,
             secrets,
@@ -278,7 +267,6 @@ impl PlatformRuntime {
             privacy: Arc::new(Privacy::prepare(&publications)),
             phones: Arc::clone(&phones),
             private_files,
-            speed_test_candidates,
             _redis: redis,
         });
         persist_candidate(&ctx.db, &settings.bindings, &publications, &phones).await?;

@@ -1,0 +1,26 @@
+meta {
+  name: get-retired-path
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/candidate-a/speed-test-candidates
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("响应不泄露私有输入", function () {
+    expect(res.getHeader("retry-after") == null).to.equal(true);
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("not_found");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(body.details).to.equal(null);
+  });
+}

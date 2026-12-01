@@ -7053,35 +7053,16 @@
           "precision-speed"
         ],
         "summary": "读取当次测速候选（无需登录）",
-        "description": "只接受文档中的三个查询键，各键至多一次。Hub 不代理客户端测速流量。",
-        "operationId": "candidates",
+        "description": "只接受文档中的两个查询键，各键至多一次。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
+        "operationId": "listPrecisionSpeedCandidates",
         "parameters": [
           {
             "name": "app",
             "in": "path",
-            "description": "已启用候选能力的小程序键",
+            "description": "显式绑定 Precision Speed 的启用应用键",
             "required": true,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "network_type",
-            "in": "query",
-            "description": "网络类型，默认为 unknown",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "unknown",
-              "enum": [
-                "wifi",
-                "2g",
-                "3g",
-                "4g",
-                "5g",
-                "unknown",
-                "none"
-              ]
             }
           },
           {
@@ -7105,7 +7086,7 @@
         ],
         "responses": {
           "200": {
-            "description": "同一批准健康快照中有序且去重的 1 至 3 个候选",
+            "description": "同一有效发布代中有序且去重的 1 至 3 个候选。仅下发已获准且受支持的适配器。",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7126,13 +7107,40 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CandidateSnapshot"
+                  "$ref": "#/components/schemas/CandidatePublication"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request：查询语法或编码损坏",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
           },
           "404": {
-            "description": "应用未知、停用或未开放此能力",
+            "description": "not_found：应用未知、停用或未绑定本产品",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7159,7 +7167,7 @@
             }
           },
           "422": {
-            "description": "查询键、值、编码或重复项无效",
+            "description": "invalid_input：未知键、非字面布尔值或重复项",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7186,7 +7194,7 @@
             }
           },
           "429": {
-            "description": "请求超出应用级配额",
+            "description": "too_many_requests：请求超出应用级配额",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7220,7 +7228,7 @@
             }
           },
           "503": {
-            "description": "无可用节点或目录读取不可用；无已知恢复时间",
+            "description": "service_unavailable：无有效发布或合格节点；无已知恢复时间",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -8359,58 +8367,149 @@
           }
         }
       },
+      "Budget": {
+        "type": "object",
+        "required": [
+          "selectionMaxMs",
+          "selectionMaxRequests",
+          "downloadMaxMs",
+          "uploadMaxMs",
+          "downloadMaxBytes",
+          "uploadMaxBytes",
+          "totalMaxBytes"
+        ],
+        "properties": {
+          "downloadMaxBytes": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 12681216,
+            "minimum": 1
+          },
+          "downloadMaxMs": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 6000,
+            "minimum": 1
+          },
+          "selectionMaxMs": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 2000,
+            "minimum": 1
+          },
+          "selectionMaxRequests": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 1,
+            "minimum": 1
+          },
+          "totalMaxBytes": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 12681216,
+            "minimum": 2
+          },
+          "uploadMaxBytes": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 12681216,
+            "minimum": 1
+          },
+          "uploadMaxMs": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 6000,
+            "minimum": 1
+          }
+        }
+      },
       "Candidate": {
         "type": "object",
         "required": [
           "id",
+          "label",
           "operator",
           "province",
           "city",
-          "ping_url",
-          "download_url",
-          "upload_url"
+          "adapterId",
+          "expiresAtMs",
+          "socketUrl",
+          "control",
+          "budget"
         ],
         "properties": {
+          "adapterId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
           "city": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 80,
+            "minLength": 1
           },
-          "download_url": {
-            "type": "string"
+          "control": {
+            "$ref": "#/components/schemas/Control"
+          },
+          "expiresAtMs": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
           },
           "id": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1
           },
           "operator": {
             "type": [
               "string",
               "null"
-            ]
-          },
-          "ping_url": {
-            "type": "string"
+            ],
+            "maxLength": 80,
+            "minLength": 1
           },
           "province": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 80,
+            "minLength": 1
           },
-          "upload_url": {
-            "type": "string"
+          "socketUrl": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^wss://"
           }
-        },
-        "additionalProperties": false
+        }
       },
-      "CandidateSnapshot": {
+      "CandidatePublication": {
         "type": "object",
         "required": [
-          "snapshot_version",
+          "version",
+          "snapshotVersion",
+          "asOfMs",
+          "expiresAtMs",
           "candidates"
         ],
         "properties": {
+          "asOfMs": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
           "candidates": {
             "type": "array",
             "items": {
@@ -8419,11 +8518,23 @@
             "maxItems": 3,
             "minItems": 1
           },
-          "snapshot_version": {
-            "type": "string"
+          "expiresAtMs": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "snapshotVersion": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 1,
+            "minimum": 1
           }
-        },
-        "additionalProperties": false
+        }
       },
       "Category": {
         "type": "string",
@@ -8481,6 +8592,44 @@
             ]
           }
         }
+      },
+      "Control": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "url",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "https-request"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^https://"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "socket"
+                ]
+              }
+            }
+          }
+        ]
       },
       "CreatePost": {
         "type": "object",
@@ -9291,7 +9440,7 @@
     },
     {
       "name": "precision-speed",
-      "description": "Precision Speed 匿名候选；按应用启用，默认关闭"
+      "description": "Precision Speed 匿名候选；仅显式绑定且启用的应用"
     },
     {
       "name": "precision-speed-community",

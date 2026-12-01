@@ -21,7 +21,7 @@ use crate::{
         self,
         miniapps::precision_speed_community::{self, BindingUnavailable},
     },
-    miniapps::precision_speed::startup::{self, CommunityStartup},
+    miniapps::precision_speed::{candidates::CandidateRuntime, startup},
     platform::{
         applications::{AppId, Product},
         runtime::{PlatformRuntime, StartupGate},
@@ -70,11 +70,11 @@ struct ProductSettings {
     precision_speed: Object<startup::Settings>,
 }
 
-fn start_settings(config: &Config) -> Result<(ValidatedPlatform, CommunityStartup)> {
+fn start_settings(config: &Config) -> Result<(ValidatedPlatform, startup::Startup)> {
     let (platform, products) = PlatformSettings::parse_with_products::<ProductSettings>(config)?;
     platform.validate_start(config)?;
-    let community = products.precision_speed.0.validate(&platform)?;
-    Ok((platform, community))
+    let precision_speed = products.precision_speed.0.validate(&platform)?;
+    Ok((platform, precision_speed))
 }
 
 fn resolve_community(
@@ -87,7 +87,7 @@ fn resolve_community(
 
 #[cfg(test)]
 #[path = "app/startup_tests.rs"]
-mod startup_tests;
+pub(crate) mod startup_tests;
 
 pub struct App;
 #[async_trait]
@@ -135,13 +135,30 @@ impl Hooks for App {
     }
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
-        let (platform, community) = start_settings(&ctx.config)?;
+        let (platform, product) = start_settings(&ctx.config)?;
+        let candidates = if platform.products.has_enabled(Product::PrecisionSpeed) {
+            Some(
+                CandidateRuntime::prepare(
+                    product.candidates,
+                    platform.bindings.iter().filter(|binding| {
+                        platform.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
+                    }),
+                    None,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let community = PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review| {
-            community.prepare(secrets, clock, review)
+            product.community.prepare(secrets, clock, review)
         })
         .await?;
         if let Some(community) = community {
             ctx.shared_store.insert(community);
+        }
+        if let Some(candidates) = candidates {
+            ctx.shared_store.insert(Arc::new(candidates));
         }
         Ok(())
     }
@@ -209,13 +226,9 @@ impl Hooks for App {
         tasks.register(tasks::miniapp_privacy_purge::MiniappPrivacyPurge);
         tasks.register(tasks::miniapp_phone_purge::MiniappPhonePurge);
         tasks.register(tasks::miniapp_private_file_reap::MiniappPrivateFileReap);
-        tasks.register(tasks::precision_speed_sync::PrecisionSpeedSync);
-        tasks.register(tasks::precision_speed_import::PrecisionSpeedImport);
-        tasks.register(tasks::precision_speed_rollback::PrecisionSpeedRollback);
         tasks.register(tasks::notifications_check::NotificationsCheck);
         tasks.register(tasks::notifications_smoke::NotificationsSmoke);
         tasks.register(tasks::sweep_media_reviews::SweepMediaReviews);
-        tasks.register(tasks::precision_speed_health::PrecisionSpeedHealth);
         tasks.register(tasks::reconcile_profile_avatars::ReconcileProfileAvatars);
         // tasks-inject：Loco 生成器在此注册任务。
     }

@@ -20,9 +20,10 @@ const VALID: &str = "settings:
         id: 11111111-1111-4111-8111-111111111111
         enabled: true
         wechat: {app_id: synthetic-preflight-app-id, secret_env: SYNTHETIC_PREFLIGHT_APP_REF}
-        capabilities: {speed_test_candidates: true}
-    speed_test_candidates:
-      xdb_directory: '/synthetic-preflight-xdb'
+  products:
+    precision_speed:
+      candidates:
+        xdb_directory: '/synthetic-preflight-xdb'
 ";
 
 struct Fixture {
@@ -172,22 +173,24 @@ fn product_preflight_requires_independent_cursor_reference_without_reading_it() 
         "        enabled: true",
         "        enabled: true\n        product: precision-speed",
     );
-    let product = |reference: &str| {
-        format!(
-            "{bound}  products:\n    precision_speed:\n      community_cursor_key_env: {reference}\n"
-        )
-    };
+    let product = |reference: &str| format!("{bound}      community_cursor_key_env: {reference}\n");
     for (settings, error) in [
         (bound.clone(), "社区需要独立游标签名秘密引用"),
         (product(APP_REF), "独立的大写游标签名秘密引用"),
         (product("lowercase"), "独立的大写游标签名秘密引用"),
         (product("null"), "平台设置格式无效"),
         (
-            format!("{bound}  products: {{unknown: {{}}}}\n"),
+            format!(
+                "{}  products: {{unknown: {{}}}}\n",
+                bound.split_once("  products:").unwrap().0
+            ),
             "平台设置格式无效",
         ),
         (
-            format!("{bound}  products: {{precision_speed: []}}\n"),
+            format!(
+                "{}  products: {{precision_speed: []}}\n",
+                bound.split_once("  products:").unwrap().0
+            ),
             "平台设置格式无效",
         ),
         (
@@ -203,6 +206,37 @@ fn product_preflight_requires_independent_cursor_reference_without_reading_it() 
         fixture.assert_failure(&["start"], error);
     }
     fixture.configure(&product("SYNTHETIC_CURSOR_REF"));
+    assert!(
+        fixture
+            .invoke(&["config-check"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fixture.assert_no_dependencies();
+}
+
+#[test]
+fn candidate_config_accepts_only_the_product_namespace() {
+    let fixture = Fixture::new();
+    for (settings, error) in [
+        (VALID.replace("    apps:", "    speed_test_candidates: {ingress: unknown}\n    apps:"), "平台设置格式无效"),
+        (VALID.replace("  products:", "  precision_speed_catalog: {sync_enabled: false}\n  products:"), "平台设置格式无效"),
+        (VALID.replace("  products:", "        capabilities: {speed_test_candidates: false}\n  products:"), "平台设置格式无效"),
+        (VALID.replace("candidates:\n        xdb_directory: '/synthetic-preflight-xdb'", "candidates: null"), "平台设置格式无效"),
+        (VALID.replace("        xdb_directory:", "        ingress: proxy\n        xdb_directory:"), "精准测速候选设置无效"),
+        (VALID.replace("        xdb_directory:", "        ingress: direct\n        trusted_proxies: [127.0.0.1]\n        xdb_directory:"), "精准测速候选设置无效"),
+        (VALID.replace("        xdb_directory:", "        requests_per_minute: 0\n        xdb_directory:"), "平台设置格式无效"),
+    ] {
+        fixture.configure(&settings);
+        fixture.assert_failure(&["config-check", "--target", "start"], error);
+        fixture.assert_failure(&["start"], error);
+    }
+    fixture.configure(&VALID.replace(
+        "        xdb_directory:",
+        "        ingress: proxy\n        trusted_proxies: [127.0.0.1]\n        xdb_directory:",
+    ));
     assert!(
         fixture
             .invoke(&["config-check"])
@@ -288,11 +322,11 @@ fn preflight_and_start_reject_static_semantics_without_reading_app_secrets() {
     let fixture = Fixture::new();
     for (settings, category) in [
         (VALID.replace("apps:", "code_exchange_timeout_ms: 5000\n    apps:"), "微信兑换预算"),
-        (VALID.replace("xdb_directory:", "query_timeout_ms: 0\n      xdb_directory:"), "精准测速候选设置无效"),
+        (VALID.replace("xdb_directory:", "query_timeout_ms: 0\n        xdb_directory:"), "精准测速候选设置无效"),
         (VALID.replace(&format!("secret_env: {APP_REF}}}"), &format!("secret_env: {APP_REF}, callback: {{token_env: FIXTURE_TOKEN, encoding_aes_key_env: FIXTURE_AES}}}}")), "缺少消费者"),
         (VALID.replace("  platform:", "  telemetry: {synthetic-preflight-unknown-key: 1}\n  platform:"), "链路追踪配置格式无效"),
-        (VALID.replace("secret_env: SYNTHETIC_PREFLIGHT_APP_REF}", "secret_env: SYNTHETIC_PREFLIGHT_APP_REF, stable_token: true}").replace("capabilities: {speed_test_candidates: true}",
-            "capabilities:\n          profile_privacy:\n            version: v1\n            purposes:\n              - {id: nickname, description: 合成昵称, dataTypes: [nickname]}\n              - {id: phone, description: 合成号码, dataTypes: [phone]}\n          phone_verification:\n            claim_key_env: FIXTURE_CLAIM_KEY\n            current_key_version: 2\n            encryption_keys: [{version: 1, key_env: FIXTURE_PHONE_KEY}]"),
+        (VALID.replace("secret_env: SYNTHETIC_PREFLIGHT_APP_REF}", "secret_env: SYNTHETIC_PREFLIGHT_APP_REF, stable_token: true}").replace("  products:",
+            "        capabilities:\n          profile_privacy:\n            version: v1\n            purposes:\n              - {id: nickname, description: 合成昵称, dataTypes: [nickname]}\n              - {id: phone, description: 合成号码, dataTypes: [phone]}\n          phone_verification:\n            claim_key_env: FIXTURE_CLAIM_KEY\n            current_key_version: 2\n            encryption_keys: [{version: 1, key_env: FIXTURE_PHONE_KEY}]\n  products:"),
             "手机号能力密钥配置无效"),
     ] {
         fixture.configure(&settings);
@@ -313,7 +347,7 @@ fn reap_checks_only_shared_structure_and_its_own_semantics() {
         .replace("apps:", "code_exchange_timeout_ms: 0\n    apps:")
         .replace(
             "xdb_directory:",
-            "query_timeout_ms: 0\n      xdb_directory:",
+            "query_timeout_ms: 0\n        xdb_directory:",
         );
     fixture.configure(&settings);
     let output = fixture

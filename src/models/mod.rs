@@ -12,8 +12,6 @@ pub(crate) mod miniapp_profile_avatars;
 pub mod miniapp_sessions;
 #[cfg(test)]
 pub(crate) mod miniapp_trusted_jobs;
-mod precision_speed_admissions;
-mod precision_speed_catalogs;
 pub mod precision_speed_community_moderation_actions;
 pub mod precision_speed_community_moderation_cases;
 pub mod precision_speed_community_moderation_maintainers;
@@ -22,4 +20,3 @@ pub mod precision_speed_community_text_posts;
 pub mod precision_speed_community_text_profiles;
 pub mod precision_speed_community_text_receipts;
 pub mod precision_speed_community_text_replies;
-mod precision_speed_snapshots;
