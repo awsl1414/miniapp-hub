@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/api/v1/apps/precision-speed/community/posts
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts
   body: json
   auth: none
 }
@@ -18,11 +18,11 @@ headers {
 }
 
 body:json {
-  {"draftId":"bruno-draft","title":"拒绝样本","body":"正文","imageIds":[],"category":"networkExperience"}
+  {"draftId":"bruno-draft","title":"拒绝样本","body":"正文","category":"networkExperience"}
 }
 
 assert {
-  res.status: eq 200
+  res.status: eq 409
 }
 
 tests {
@@ -34,7 +34,7 @@ tests {
 
   test("校验文字社区契约", function () {
     const body = res.getBody();
-    expect(body.postId).to.equal(bru.getVar("textPost"));
-    expect(body.revision).to.equal(2);
+    expect(body.code).to.equal("conflict");
+    expect(body.details).to.deep.equal({kind:"submission_superseded"});
   });
 }

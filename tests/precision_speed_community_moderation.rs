@@ -1,5 +1,8 @@
 mod common;
 
+#[path = "common/lock_order.rs"]
+mod lock_order;
+
 #[path = "fixtures/precision_speed/community/text/app.rs"]
 mod fixture;
 #[path = "fixtures/precision_speed/community/text/review.rs"]
@@ -11,11 +14,11 @@ use std::sync::{
 };
 
 use loco_rs::TestServer;
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use serde_json::{Value, json};
 
-const ROOT: &str = "/api/v1/apps/precision-speed/community";
-const OTHER: &str = "/api/v1/apps/text-other/community";
+const ROOT: &str = "/api/v1/apps/precision-speed/precision-speed/community";
+const OTHER: &str = "/api/v1/apps/text-other/precision-speed/community";
 
 macro_rules! check {
     ($response:expr, $status:expr) => {{
@@ -52,7 +55,7 @@ impl Test {
         let clock = Arc::new(AtomicU64::new(fixture::NOW));
         let reviewer = Arc::new(review::Reviewer::default());
         let router = isolated
-            .router(clock.clone(), reviewer.clone(), true)
+            .cases(clock.clone(), reviewer.clone())
             .await
             .unwrap();
         let server = TestServer::builder()
@@ -124,10 +127,32 @@ fn token(viewer: &Value) -> &str {
 }
 
 fn draft(id: &str, title: &str, body: &str) -> Value {
-    json!({ "draftId": id, "category": "networkExperience", "title": title, "body": body, "imageIds": [] })
+    json!({ "draftId": id, "category": "networkExperience", "title": title, "body": body })
 }
 
-const REPORTS: &str = "/api/v1/apps/precision-speed/community/moderation/reports";
+const CASES: &str = "/api/v1/apps/precision-speed/test-community-cases";
+const OTHER_CASES: &str = "/api/v1/apps/text-other/test-community-cases";
+const REPORTS: &str = "/api/v1/apps/precision-speed/test-community-cases/moderation/reports";
+
+async fn reply_state(t: &Test, id: &Value) -> String {
+    let id = id
+        .as_str()
+        .unwrap()
+        .parse::<sea_orm::prelude::Uuid>()
+        .unwrap();
+    t.isolated
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT state FROM precision_speed_community_text_replies WHERE id = $1",
+            [id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "state")
+        .unwrap()
+}
 
 fn report_target(kind: &str, target: &Value) -> Value {
     json!({"targetType":kind,"targetId":target,"reason":"spam"})
@@ -173,7 +198,7 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     let other = t.login("text-other", "text-login-other").await;
     let context = format!("{ROOT}/me/context");
     let posts = format!("{ROOT}/posts");
-    let report = format!("{ROOT}/reports");
+    let report = format!("{CASES}/reports");
     let post = t
         .write(
             &posts,
@@ -189,7 +214,7 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     let missing = report_target("post", &json!(sea_orm::prelude::Uuid::new_v4()));
     t.write(&report, &b, "missing", &missing, 404).await;
     t.write(
-        &format!("{OTHER}/reports"),
+        &format!("{OTHER_CASES}/reports"),
         &other,
         "cross-app",
         &payload,
@@ -226,7 +251,7 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     assert_eq!(t.read(&context, Some(&a), 200).await["canModerate"], false);
     role(&t, 1, &a).await;
     role(&t, 2, &other).await;
-    assert_eq!(t.read(&context, Some(&a), 200).await["canModerate"], true);
+    assert_eq!(t.read(&context, Some(&a), 200).await["canModerate"], false);
     let list = t
         .read(&format!("{REPORTS}?state=pending&limit=1"), Some(&a), 200)
         .await;
@@ -258,18 +283,18 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     t.read(&format!("{posts}?cursor={cursor}"), Some(&a), 422)
         .await;
     t.read(
-        &format!("{OTHER}/moderation/reports?state=pending&cursor={cursor}"),
+        &format!("{OTHER_CASES}/moderation/reports?state=pending&cursor={cursor}"),
         Some(&other),
         422,
     )
     .await;
     let detail = format!("{REPORTS}/{}", first["reportId"].as_str().unwrap());
-    t.read(&detail.replace(ROOT, OTHER), Some(&other), 404)
+    t.read(&detail.replace(CASES, OTHER_CASES), Some(&other), 404)
         .await;
     t.read(&detail, Some(&b), 403).await;
     let evidence = t.read(&detail, Some(&a), 200).await;
     assert_eq!(evidence["body"], "合成正文");
-    assert_eq!(evidence["imageIds"], json!([]));
+    assert!(evidence.get("imageIds").is_none());
     for field in [
         "userId",
         "reporterId",
@@ -328,7 +353,7 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
         .write(&replies, &b, "reply", &json!({"body":"独立回复证据"}), 201)
         .await;
     let reply_id = &reply["reply"]["replyId"];
-    let report = format!("{ROOT}/reports");
+    let report = format!("{CASES}/reports");
     let pr = t
         .write(
             &report,
@@ -351,7 +376,12 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
     let reply_case = format!("{REPORTS}/{}", rr["reportId"].as_str().unwrap());
     let resolve_post = format!("{post_case}/resolution");
     let expected = json!({"expectedTargetRevision":1});
-    sql(&t, "ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT fail_moderation_receipt CHECK (action_key <> 'fail-moderation')").await;
+    sql(&t, "ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT fail_moderation_receipt CHECK (action_key NOT IN ('fail-moderation', 'fail-author'))").await;
+    let removed = format!("{post_url}?expectedRevision=1");
+    t.remove(&removed, &a, "fail-author", 503).await;
+    assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 1);
+    assert_eq!(t.read(&post_case, Some(&a), 200).await["state"], "pending");
+    assert_eq!(count(&t, "actions").await, 0);
     t.write(&resolve_post, &a, "fail-moderation", &expected, 503)
         .await;
     assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 1);
@@ -384,11 +414,43 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
         404,
     )
     .await;
-    let owner = t
-        .read(&format!("{ROOT}/me/posts/{post_id}"), Some(&a), 200)
-        .await;
+    let owner_url = format!("{ROOT}/me/posts/{post_id}");
+    let owner = t.read(&owner_url, Some(&a), 200).await;
     assert_eq!(owner["state"], "takenDown");
+    assert_eq!(owner["revision"], 2);
     assert!(owner.get("body").is_none());
+    let post_evidence = t.read(&post_case, Some(&a), 200).await;
+    let delete = format!("{post_url}?expectedRevision=2");
+    let other = t.login("text-other", "text-login-other").await;
+    role(&t, 2, &other).await;
+    t.remove(&delete.replace(ROOT, OTHER), &other, "foreign-target", 404).await;
+    t.remove(&delete, &other, "foreign-token", 401).await;
+    t.remove(&delete, &b, "not-owner", 404).await;
+    t.remove(&removed, &a, "old-revision", 409).await;
+    t.remove(&format!("{delete}&unpublishedOnly=true"), &a, "limited", 409).await;
+    t.remove(&delete, &a, "fail-author", 503).await;
+    assert_eq!(t.read(&owner_url, Some(&a), 200).await, owner);
+    assert_eq!(count(&t, "actions").await, 1);
+    t.clock.fetch_add(1, Ordering::Release);
+    for _ in 0..2 {
+        assert_eq!(t.remove(&delete, &a, "author-delete", 200).await, json!({"removed":true}));
+    }
+    t.remove(&removed, &a, "author-delete", 409).await;
+    t.read(&owner_url, Some(&a), 404).await;
+    t.read(&post_url, None, 404).await;
+    t.read(&replies, None, 404).await;
+    assert_eq!(t.read(&format!("{ROOT}/posts"), None, 200).await["items"], json!([]));
+    assert_eq!(t.read(&format!("{ROOT}/me/posts"), Some(&a), 200).await["items"], json!([]));
+    assert_eq!(t.read(&format!("{ROOT}/me/drafts/post/submission"), Some(&a), 200).await, json!({"post":null}));
+    assert_eq!(t.read(&post_case, Some(&a), 200).await, post_evidence);
+    assert_eq!(post_evidence["targetRevision"], 1);
+    assert_eq!(post_evidence["body"], "父帖证据");
+    t.read(&post_case, Some(&b), 403).await;
+    t.read(&post_case.replace(CASES, OTHER_CASES), Some(&other), 404).await;
+    for key in ["resolve-post", "resolve-after-delete"] {
+        assert_eq!(t.write(&resolve_post, &a, key, &expected, 200).await, resolved);
+    }
+    assert_eq!(count(&t, "actions").await, 1);
     let evidence = t.read(&reply_case, Some(&a), 200).await;
     assert_eq!(evidence["body"], "独立回复证据");
     assert!(evidence.get("postId").is_none());
@@ -398,13 +460,35 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
             .await["outcome"],
         "takenDown"
     );
+    let remove_reply = format!("{ROOT}/replies/{}", reply_id.as_str().unwrap());
+    assert_eq!(t.remove(&remove_reply, &b, "delete-child", 200).await, json!({"removed":true}));
+    assert_eq!(reply_state(&t, reply_id).await, "deleted");
+    let closed_reply = t.read(&reply_case, Some(&a), 200).await;
+    assert_eq!(closed_reply["outcome"], "takenDown");
+    assert_eq!(closed_reply["body"], "独立回复证据");
+    assert!(closed_reply.get("imageIds").is_none());
+    for field in ["postId", "title", "category"] {
+        assert!(closed_reply.get(field).is_none());
+    }
+    assert_eq!(count(&t, "actions").await, 2);
+    sql(&t, "DELETE FROM precision_speed_community_moderation_maintainers WHERE app_id = '00000000-0000-0000-0000-000000000001'").await;
+    t.read(&post_case, Some(&a), 403).await;
+    t.write(&resolve_post, &a, "resolve-post", &expected, 403).await;
+    role(&t, 1, &a).await;
+    sql(&t, r#"UPDATE precision_speed_community_text_receipts
+        SET result = '"ReplyRejected"'::jsonb
+        WHERE action_key IN ('author-delete', 'resolve-post')"#).await;
+    t.remove(&delete, &a, "author-delete", 503).await;
+    t.write(&resolve_post, &a, "resolve-post", &expected, 503).await;
+    assert_eq!(t.read(&post_case, Some(&a), 200).await, post_evidence);
     assert_eq!(count(&t, "actions").await, 2);
     sql(
         &t,
-        "UPDATE precision_speed_community_moderation_cases SET purge_at_ms = 1800000000000",
+        "UPDATE precision_speed_community_moderation_cases SET purge_at_ms = 1800000000001",
     )
     .await;
     t.read(&reply_case, Some(&a), 404).await;
+    t.read(&post_case, Some(&a), 404).await;
     assert_eq!(
         t.read(&format!("{REPORTS}?state=processed"), Some(&a), 200)
             .await["items"],
@@ -412,6 +496,123 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
     );
         Ok(())
     }).await.unwrap();
+}
+
+async fn wait_for_first_removal(
+    observer: &sea_orm::DatabaseConnection,
+    barrier: &sea_orm::DatabaseTransaction,
+) -> i32 {
+    lock_order::wait_for_blocker(
+        observer,
+        barrier,
+        "UPDATE \"precision_speed_community_text_posts\"",
+    )
+    .await
+}
+
+async fn release_post_barrier(
+    observer: &sea_orm::DatabaseConnection,
+    barrier: sea_orm::DatabaseTransaction,
+    first: i32,
+) {
+    lock_order::wait_for_blocked_by(
+        observer,
+        first,
+        "SELECT \"precision_speed_community_text_posts\"",
+    )
+    .await;
+    barrier.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn post_removal_serializes_both_orders() {
+    for author_first in [true, false] {
+        common::db::Scope::run(async |scope| {
+            let t = Test::start(scope).await;
+            let author = t.login("precision-speed", "text-login-a").await;
+            let maintainer = t.login("precision-speed", "text-login-b").await;
+            role(&t, 1, &maintainer).await;
+            let post = t
+                .write(
+                    &format!("{ROOT}/posts"),
+                    &author,
+                    "post",
+                    &draft("race", "竞态标题", "竞态正文"),
+                    201,
+                )
+                .await;
+            let id = post["postId"].as_str().unwrap();
+            let delete = format!("{ROOT}/posts/{id}?expectedRevision=1");
+            let report = t
+                .write(
+                    &format!("{CASES}/reports"),
+                    &maintainer,
+                    "report",
+                    &report_target("post", &post["postId"]),
+                    201,
+                )
+                .await;
+            let detail = format!("{REPORTS}/{}", report["reportId"].as_str().unwrap());
+            let resolution = format!("{detail}/resolution");
+            sql(
+                &t,
+                include_str!(
+                    "fixtures/precision_speed/community/moderation/r7_post_removal_barrier.sql"
+                ),
+            )
+            .await;
+            let observer = scope.reconnect().await.unwrap();
+            let barrier = observer.begin().await.unwrap();
+            barrier
+                .execute_unprepared("SELECT id FROM r7_post_removal_barrier FOR UPDATE")
+                .await
+                .unwrap();
+            let expected = json!({"expectedTargetRevision":1});
+            let remove = t.remove(
+                &delete,
+                &author,
+                "delete",
+                if author_first { 200 } else { 409 },
+            );
+            let resolve = t.write(&resolution, &maintainer, "resolve", &expected, 200);
+            let decision = if author_first {
+                let (_, (decision, ())) = tokio::join!(remove, async {
+                    let first = wait_for_first_removal(&observer, &barrier).await;
+                    tokio::join!(resolve, release_post_barrier(&observer, barrier, first))
+                });
+                decision
+            } else {
+                let (decision, _) = tokio::join!(resolve, async {
+                    let first = wait_for_first_removal(&observer, &barrier).await;
+                    tokio::join!(remove, release_post_barrier(&observer, barrier, first))
+                });
+                let latest = format!("{ROOT}/posts/{id}?expectedRevision=2");
+                t.remove(&latest, &author, "delete", 200).await;
+                decision
+            };
+            assert_eq!(
+                decision["outcome"],
+                if author_first {
+                    "targetRemoved"
+                } else {
+                    "takenDown"
+                }
+            );
+            let evidence = t.read(&detail, Some(&maintainer), 200).await;
+            assert_eq!(evidence["outcome"], decision["outcome"]);
+            assert_eq!(evidence["targetRevision"], 1);
+            assert_eq!(evidence["body"], "竞态正文");
+            assert_eq!(count(&t, "actions").await, 1);
+            assert_eq!(
+                t.write(&resolution, &maintainer, "resolve", &expected, 200)
+                    .await,
+                decision
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
 }
 
 #[tokio::test]
@@ -438,7 +639,7 @@ async fn author_and_maintainer_share_one_reply_removal() {
         let id = &reply["reply"]["replyId"];
         let submitted = t
             .write(
-                &format!("{ROOT}/reports"),
+                &format!("{CASES}/reports"),
                 &a,
                 "report-reply",
                 &report_target("reply", id),
@@ -462,7 +663,7 @@ async fn author_and_maintainer_share_one_reply_removal() {
         let c = json!({"token":token,"user":{"id":third.user_id}});
         let second = t
             .write(
-                &format!("{ROOT}/reports"),
+                &format!("{CASES}/reports"),
                 &c,
                 "other-reporter",
                 &report_target("reply", id),
@@ -476,6 +677,12 @@ async fn author_and_maintainer_share_one_reply_removal() {
         let resolution = format!("{report}/resolution");
         let remove = format!("{ROOT}/replies/{}", id.as_str().unwrap());
         let expectation = json!({"expectedTargetRevision":1});
+        sql(&t, "ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT fail_reply_removal CHECK (action_key <> 'fail-reply-delete')").await;
+        t.remove(&remove, &b, "fail-reply-delete", 503).await;
+        assert_eq!(reply_state(&t, id).await, "published");
+        assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 1);
+        assert_eq!(t.read(&report, Some(&a), 200).await["state"], "pending");
+        assert_eq!(count(&t, "actions").await, 0);
         let (result, _) = tokio::join!(
             t.write(&resolution, &a, "decision", &expectation, 200),
             t.remove(&remove, &b, "delete", 200)
@@ -499,6 +706,14 @@ async fn author_and_maintainer_share_one_reply_removal() {
         );
         assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 0);
         assert_eq!(t.read(&replies, None, 200).await["items"], json!([]));
+        assert_eq!(reply_state(&t, id).await, "deleted");
+        for key in ["delete", "delete-again"] {
+            assert_eq!(
+                t.remove(&remove, &b, key, 200).await,
+                json!({"removed":true})
+            );
+        }
+        assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 0);
         assert_eq!(count(&t, "actions").await, 1);
         Ok(())
     })

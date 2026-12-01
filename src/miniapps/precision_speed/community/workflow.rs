@@ -10,17 +10,17 @@ use crate::{
         Outcome, ReportConfirmation, ReportReason, ReportResult, Resolution,
     },
     dtos::precision_speed_community::{CreatedReply, Removal, Submission},
-    platform::auth::Authenticated,
+    platform::auth::{Authenticated, EnabledApp},
 };
 
 use super::{
     Community,
     moderation::{Maintainer, Report},
-    policy::{Author, Error, Field, Result, ReviewFailure},
+    policy::{Author, Error, Field, MAX_SAFE_INTEGER, Result, ReviewFailure},
     posts::{
         Post, Reply, nickname,
         removal::{RemovalMode, Target},
-        submission::Draft,
+        submission::{Draft, RevisionMode},
     },
     receipts::{Action, Operation, Receipt, Recorded, lock_key},
 };
@@ -34,12 +34,19 @@ pub(crate) struct Mutation<T> {
 pub(crate) struct Revision {
     pub(crate) post_id: Uuid,
     pub(crate) expected: i64,
-    pub(crate) retry_unchanged: bool,
+    pub(crate) mode: RevisionMode,
+}
+
+#[derive(Serialize)]
+pub(crate) enum SubmissionInput {
+    First(Draft),
+    Revision(Revision),
 }
 
 pub(crate) struct Writes<'a> {
     pub(crate) db: &'a DatabaseConnection,
     pub(crate) community: &'a Community,
+    pub(crate) app: &'a EnabledApp,
     pub(crate) session: Authenticated,
 }
 
@@ -47,37 +54,38 @@ impl Writes<'_> {
     pub(crate) async fn submit(
         &self,
         action: Action,
-        draft: Draft,
-        revision: Option<Revision>,
+        input: SubmissionInput,
     ) -> Result<Mutation<Submission>> {
         let author = self.author();
         let submitted = self.community.now()?;
-        let receipt = action.receipt(author, Operation::Submit, submitted, &(&draft, &revision))?;
+        // 首提保持既有摘要；重提以路径、前置修订、模式和规范化编辑字段为准。
+        let receipt = match &input {
+            SubmissionInput::First(draft) => action.receipt(
+                author,
+                Operation::Submit,
+                submitted,
+                &(draft, Option::<()>::None),
+            )?,
+            SubmissionInput::Revision(_) => {
+                action.receipt(author, Operation::Submit, submitted, &input)?
+            }
+        };
         let initial = self
             .transaction(Authorization::Write, |tx| {
                 let receipt = &receipt;
-                let draft = &draft;
-                let revision = &revision;
+                let input = &input;
                 Box::pin(async move {
-                    match submission_target(
-                        &tx,
-                        author,
-                        receipt,
-                        draft,
-                        revision.as_ref(),
-                        self.community.now()?,
-                    )
-                    .await?
-                    {
-                        SubmissionTarget::Replay(post) => Ok(Some(post)),
-                        _ => Ok(None),
-                    }
+                    let target =
+                        submission_target(&tx, author, receipt, input, self.community).await?;
+                    receipt.validate_window(self.community.now()?)?;
+                    Ok(target)
                 })
             })
             .await?;
-        if let Some(post) = initial {
-            return submission_result(&post, true);
-        }
+        let draft = match initial {
+            SubmissionTarget::Replay(post) => return submission_result(&post, true),
+            SubmissionTarget::Fresh(draft) | SubmissionTarget::Revise(_, draft) => draft,
+        };
         let review = {
             let _permit = self
                 .community
@@ -86,39 +94,47 @@ impl Writes<'_> {
                 .map_err(|_| Error::RateLimited(1))?;
             self.community
                 .review
-                .post(author, &draft.text.title, &draft.text.body)
+                .post(
+                    self.db,
+                    self.app,
+                    &self.session,
+                    &draft.text.title,
+                    &draft.text.body,
+                )
                 .await
         };
         let (post, replayed) = self
             .transaction(Authorization::Write, |tx| {
                 let receipt = &receipt;
                 let draft = &draft;
-                let revision = &revision;
+                let input = &input;
                 let review = &review;
                 Box::pin(async move {
+                    let target =
+                        submission_target(&tx, author, receipt, input, self.community).await?;
                     let decided = self.community.now()?;
-                    let row = match submission_target(
-                        &tx,
-                        author,
-                        receipt,
-                        draft,
-                        revision.as_ref(),
-                        decided,
-                    )
-                    .await?
-                    {
+                    receipt.validate_window(decided)?;
+                    let row = match target {
                         SubmissionTarget::Replay(post) => return Ok((post, true)),
-                        SubmissionTarget::Fresh => {
+                        SubmissionTarget::Fresh(current) if &current == draft => {
                             Post::submit_in(&tx, author, draft, submitted, decided, review.as_ref())
                                 .await?
                         }
-                        SubmissionTarget::Revise(post) => {
+                        SubmissionTarget::Revise(post, current) if &current == draft => {
                             post.revise_in(&tx, draft, submitted, decided, review.as_ref())
                                 .await?
                         }
+                        _ => return Err(Error::Conflict),
                     };
                     receipt
-                        .remember(&tx, decided, Recorded::Target(row.id))
+                        .remember(
+                            &tx,
+                            decided,
+                            Recorded::SubmissionVersion {
+                                post_id: row.id,
+                                revision: row.revision,
+                            },
+                        )
                         .await?;
                     Ok((row, false))
                 })
@@ -144,7 +160,9 @@ impl Writes<'_> {
             .transaction(Authorization::Write, |tx| {
                 let receipt = &receipt;
                 Box::pin(async move {
-                    let (parent, recorded) = reply_target(&tx, author, receipt, post_id).await?;
+                    let (parent, recorded) =
+                        reply_target(&tx, author, receipt, post_id, self.community).await?;
+                    receipt.validate_window(self.community.now()?)?;
                     reply_replay(&tx, author, &parent, recorded).await
                 })
             })
@@ -158,7 +176,10 @@ impl Writes<'_> {
                 .reviews
                 .try_acquire()
                 .map_err(|_| Error::RateLimited(1))?;
-            self.community.review.reply(author, &body).await
+            self.community
+                .review
+                .reply(self.db, self.app, &self.session, &body)
+                .await
         };
 
         self.transaction(Authorization::Write, |tx| {
@@ -166,11 +187,13 @@ impl Writes<'_> {
             let review = &review;
             let body = &body;
             Box::pin(async move {
-                let (parent, recorded) = reply_target(&tx, author, receipt, post_id).await?;
+                let (parent, recorded) =
+                    reply_target(&tx, author, receipt, post_id, self.community).await?;
+                let now = self.community.now()?;
+                receipt.validate_window(now)?;
                 if let Some(already) = reply_replay(&tx, author, &parent, recorded).await? {
                     return Ok(Ok(already));
                 }
-                let now = self.community.now()?;
                 if let Some(failure) = review.as_ref() {
                     let record = match failure {
                         ReviewFailure::Rejected(_) => Recorded::ReplyRejected,
@@ -235,7 +258,11 @@ impl Writes<'_> {
                 let replay = receipt.lock(&tx).await?;
                 let locked = target.lock_in(&tx, author.app).await?;
                 locked.require_owner(author)?;
-                if replay.is_none() {
+                if let Some(record) = replay {
+                    if !matches!(record, Recorded::Target(id) if id == target.id()) {
+                        return Err(Error::Storage);
+                    }
+                } else {
                     let now = self.community.now()?;
                     locked
                         .remove_in(&tx, revision, RemovalMode::Author { unpublished_only }, now)
@@ -322,16 +349,17 @@ impl Writes<'_> {
                 let locked = report.target()?.lock_in(&tx, author.app).await?;
                 let now = self.community.now()?;
                 let report = Report::find(&*tx, author.app, id, now).await?;
-                if report.closed() {
-                    if replay.is_none() {
-                        receipt
-                            .remember(&tx, now, Recorded::ReportResolved(id))
-                            .await?;
+                if let Some(record) = replay {
+                    if !matches!(record, Recorded::ReportResolved(report_id) if report_id == id) {
+                        return Err(Error::Storage);
                     }
                     return report.resolution();
                 }
-                if replay.is_some() {
-                    return Err(Error::Storage);
+                if report.closed() {
+                    receipt
+                        .remember(&tx, now, Recorded::ReportResolved(id))
+                        .await?;
+                    return report.resolution();
                 }
                 if locked.revision() != expected {
                     return Err(Error::Conflict);
@@ -388,7 +416,7 @@ impl Writes<'_> {
                 Maintainer::require_in(&tx, author).await?;
                 Report::find(&*tx, author.app, id, self.community.now()?)
                     .await?
-                    .detail(&*tx, author.app)
+                    .detail(&*tx)
                     .await
             })
         })
@@ -420,7 +448,7 @@ impl Writes<'_> {
             let authorized = match authorization {
                 Authorization::Write => {
                     self.session
-                        .lock_for_write(&tx, author.app, author.user)
+                        .lock_for_write(&tx, self.app.id(), author.user)
                         .await
                 }
                 Authorization::Read => self.session.revalidate(&tx).await,
@@ -456,8 +484,8 @@ enum Authorization {
 }
 
 enum SubmissionTarget {
-    Fresh,
-    Revise(Post),
+    Fresh(Draft),
+    Revise(Post, Draft),
     Replay(Post),
 }
 
@@ -465,35 +493,76 @@ async fn submission_target(
     tx: &DatabaseTransaction,
     author: Author,
     receipt: &Receipt<'_>,
-    draft: &Draft,
-    revision: Option<&Revision>,
-    now: i64,
+    input: &SubmissionInput,
+    community: &Community,
 ) -> Result<SubmissionTarget> {
     // 先锁动作，再锁草稿或父帖。送审前不保留任何一把锁；提交时重验同一状态。
-    if let Some(Recorded::Target(id)) = receipt.lock(tx).await? {
-        let row = Post::lock(tx, author.app, id).await?;
-        row.require_owner(author)?;
-        return Ok(SubmissionTarget::Replay(row));
+    if let Some(recorded) = receipt.lock_reviewed(tx, || community.now()).await? {
+        return replay_submission(tx, author, input, recorded)
+            .await
+            .map(SubmissionTarget::Replay);
     }
-    if let Some(revision) = revision {
-        let row = Post::lock(tx, author.app, revision.post_id).await?;
-        row.require_owner(author)?;
-        row.check_revision(draft, revision.expected, revision.retry_unchanged)?;
-        return Ok(SubmissionTarget::Revise(row));
-    }
+    let draft = match input {
+        SubmissionInput::Revision(revision) => {
+            let row = Post::lock(tx, author.app, revision.post_id).await?;
+            row.require_owner(author)?;
+            let draft = row.prepare_revision(revision.expected, &revision.mode)?;
+            return Ok(SubmissionTarget::Revise(row, draft));
+        }
+        SubmissionInput::First(draft) => draft,
+    };
     lock_key(tx, author, "draft", draft.id.as_bytes()).await?;
     let Some(row) = Post::for_draft(tx, author, &draft.id).await? else {
-        return Ok(SubmissionTarget::Fresh);
+        return Ok(SubmissionTarget::Fresh(draft.clone()));
     };
     let row = Post::lock(tx, author.app, row.id).await?;
     if row.deleted() || row.state == "takenDown" {
         return Err(Error::NotFound);
     }
-    if !row.same_text(&draft.text) {
-        return Err(Error::Conflict);
+    Err(Error::Conflict)
+}
+
+async fn replay_submission(
+    tx: &DatabaseTransaction,
+    author: Author,
+    input: &SubmissionInput,
+    recorded: Recorded,
+) -> Result<Post> {
+    let (post_id, version) = match recorded {
+        Recorded::Target(id) => (id, None),
+        Recorded::SubmissionVersion { post_id, revision }
+            if (1..=MAX_SAFE_INTEGER).contains(&revision) =>
+        {
+            (post_id, Some(revision))
+        }
+        _ => return Err(Error::Storage),
+    };
+    let row = Post::lock(tx, author.app, post_id).await?;
+    row.require_owner(author)?;
+    if row.deleted() || row.state == "takenDown" {
+        return Err(Error::NotFound);
     }
-    receipt.remember(tx, now, Recorded::Target(row.id)).await?;
-    Ok(SubmissionTarget::Replay(row))
+    match input {
+        SubmissionInput::First(draft)
+            if row.draft_id != draft.id || version.is_some_and(|v| v != 1) =>
+        {
+            return Err(Error::Storage);
+        }
+        SubmissionInput::Revision(revision)
+            if revision.post_id != row.id
+                || version.is_some_and(|v| revision.expected.checked_add(1) != Some(v)) =>
+        {
+            return Err(Error::Storage);
+        }
+        _ => (),
+    }
+    row.confirmation()?;
+    match version {
+        None => Err(Error::ActionUnattributed),
+        Some(version) if version == row.revision => Ok(row),
+        Some(version) if version < row.revision => Err(Error::SubmissionSuperseded),
+        Some(_) => Err(Error::Storage),
+    }
 }
 
 fn submission_result(post: &Post, replayed: bool) -> Result<Mutation<Submission>> {
@@ -515,8 +584,9 @@ async fn reply_target(
     author: Author,
     receipt: &Receipt<'_>,
     post_id: Uuid,
+    community: &Community,
 ) -> Result<(Post, Option<Recorded>)> {
-    let recorded = receipt.lock(tx).await?;
+    let recorded = receipt.lock_reviewed(tx, || community.now()).await?;
     let parent = Post::lock(tx, author.app, post_id).await?;
     parent.require_public()?;
     Ok((parent, recorded))

@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use miniapp_hub::openapi::{ApiDoc, ControlledApiDoc, ServiceApiDoc};
+use miniapp_hub::openapi::{ApiDoc, ServiceApiDoc};
 use tempfile::NamedTempFile;
 use utoipa::OpenApi;
 
@@ -22,9 +22,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !check {
         fs::create_dir_all(&directory)?;
     }
+    if directory.join("openapi-controlled.json").try_exists()? {
+        return Err("docs/api/openapi-controlled.json 已退役，请移除该文件。".into());
+    }
     for (name, api) in [
         ("openapi.json", ApiDoc::openapi()),
-        ("openapi-controlled.json", ControlledApiDoc::openapi()),
         ("openapi-service.json", ServiceApiDoc::openapi()),
     ] {
         export(&directory, name, api, check)?;

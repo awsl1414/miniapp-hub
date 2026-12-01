@@ -14,7 +14,7 @@ use crate::platform::applications::AppId;
 use super::super::policy::{Author, Error, Field, Result, ReviewFailure};
 use super::{
     access,
-    submission::{Category, Draft, PostText, next_revision, validate_revision},
+    submission::{Category, Draft, PostText, RevisionMode, next_revision},
 };
 
 pub(crate) use posts::Model as Post;
@@ -120,31 +120,27 @@ impl Post {
         Ok(Some(constructor(issues)))
     }
 
-    pub(crate) fn same_text(&self, text: &PostText) -> bool {
-        self.category == text.category.as_str()
-            && self.title == text.title
-            && self.body == text.body
-    }
-
-    pub(crate) fn check_revision(&self, draft: &Draft, expected: i64, retry: bool) -> Result<()> {
+    pub(crate) fn prepare_revision(&self, expected: i64, mode: &RevisionMode) -> Result<Draft> {
         if self.deleted() || self.state == "takenDown" {
             return Err(Error::NotFound);
         }
-        if self.revision != expected || self.draft_id != draft.id {
+        if self.revision != expected {
             return Err(Error::Conflict);
         }
+        next_revision(self.revision)?;
         let failure = self.failure()?.ok_or(Error::Conflict)?;
-        validate_revision(
-            &PostText {
+        let text = mode.apply(
+            PostText {
                 category: self.category()?,
                 title: self.title.clone(),
                 body: self.body.clone(),
             },
-            &draft.text,
             &failure,
-            retry,
         )?;
-        next_revision(self.revision).map(|_| ())
+        Ok(Draft {
+            id: self.draft_id.clone(),
+            text,
+        })
     }
 
     pub(crate) async fn submit_in(

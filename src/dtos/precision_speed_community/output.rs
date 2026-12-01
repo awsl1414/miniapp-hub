@@ -14,18 +14,10 @@ pub(crate) struct Page<T> {
 #[derive(Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum PostState {
-    Pending,
     Published,
     Rejected,
     ReviewUnavailable,
     TakenDown,
-}
-
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TopicReference {
-    pub(crate) topic_id: String,
-    pub(crate) name: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -38,10 +30,6 @@ pub(crate) struct PostSummary {
     pub(crate) nickname: String,
     pub(crate) published_at_ms: i64,
     pub(crate) reply_count: i64,
-    pub(crate) topics: Vec<TopicReference>,
-    /// 文字阶段固定为 false。
-    pub(crate) more_topics: bool,
-    pub(crate) image_count: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) mine: Option<bool>,
 }
@@ -52,7 +40,6 @@ pub(crate) struct PostDetail {
     #[serde(flatten)]
     pub(crate) summary: PostSummary,
     pub(crate) body: String,
-    pub(crate) image_ids: Vec<String>,
     pub(crate) revision: i64,
 }
 
@@ -75,8 +62,6 @@ pub(crate) struct AuthorSummary {
     pub(crate) revision: i64,
     pub(crate) submitted_at_ms: i64,
     pub(crate) state: PostState,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) image_count: Option<u8>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -93,8 +78,6 @@ pub(crate) struct AuthorDetail {
 pub(crate) struct AuthorContent {
     pub(crate) category: Category,
     pub(crate) body: String,
-    pub(crate) image_ids: Vec<String>,
-    pub(crate) topics: Vec<TopicReference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) published_at_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

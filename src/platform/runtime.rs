@@ -1,11 +1,17 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use sha2::{Digest, Sha256};
 
 use loco_rs::{Error, Result, app::AppContext, environment::Environment};
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use tokio::sync::Mutex;
 
 use super::{
-    applications::Binding,
+    applications::{AppId, Binding, Product, ProductBindings},
     auth::{Dependencies, Sessions},
     content_safety::{
         media::MediaReviews,
@@ -20,6 +26,7 @@ use super::{
     },
 };
 use crate::{
+    controllers::miniapps::precision_speed_community::BindingUnavailable,
     integrations::{
         redis::{Redis, RedisFailure, RedisTransport},
         wechat::{
@@ -27,7 +34,7 @@ use crate::{
             callback::{CallbackHandlers, Callbacks},
         },
     },
-    miniapps::precision_speed::candidates::CandidateRuntime,
+    miniapps::precision_speed::{candidates::CandidateRuntime, community::Community},
     models::miniapp_applications::ensure_bindings_in,
 };
 
@@ -35,6 +42,7 @@ use crate::{
 pub(crate) struct StartupGate(Mutex<bool>);
 
 pub(crate) struct PlatformRuntime {
+    products: ProductBindings,
     pub sessions: Option<Arc<Sessions>>,
     pub callbacks: Arc<Callbacks>,
     pub text_review: Option<Arc<dyn TextSafety>>,
@@ -114,6 +122,14 @@ impl ControlledDependencies {
 }
 
 impl PlatformRuntime {
+    pub(crate) fn resolve_precision_speed(
+        ctx: &AppContext,
+        key: &str,
+    ) -> std::result::Result<Option<AppId>, BindingUnavailable> {
+        let runtime = Self::get(ctx).ok_or(BindingUnavailable)?;
+        Ok(runtime.products.resolve(key, Product::PrecisionSpeed))
+    }
+
     pub fn get(ctx: &AppContext) -> Option<Arc<Self>> {
         ctx.shared_store.get::<Arc<Self>>()
     }
@@ -187,6 +203,36 @@ impl PlatformRuntime {
             #[cfg(test)]
             controlled.as_ref().and_then(|deps| deps.text_review_addr),
         )?;
+        let community = settings
+            .community_cursor_key_env
+            .as_ref()
+            .map(|reference| {
+                let invalid =
+                    || Error::string("Precision Speed 社区游标签名秘密不可用或不足 32 字节");
+                let value = reference.read_value(secrets).ok_or_else(invalid)?;
+                let key = STANDARD.decode(value).map_err(|_| invalid())?;
+                if key.len() < 32 {
+                    return Err(invalid());
+                }
+                let clock = controlled
+                    .as_ref()
+                    .map(|deps| deps.auth.unix_millis.clone())
+                    .unwrap_or_else(|| {
+                        Arc::new(|| {
+                            SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis() as u64
+                        })
+                    });
+                Ok(Arc::new(Community::new(
+                    clock,
+                    Sha256::digest(key).into(),
+                    text_review.clone(),
+                    Duration::from_millis(700),
+                )))
+            })
+            .transpose()?;
         let redis = match settings.redis {
             ValidatedRedis::Disabled => None,
             ValidatedRedis::Enabled(reference) => {
@@ -226,6 +272,7 @@ impl PlatformRuntime {
             .collect();
         publications.sort_by_key(|p| p.app);
         let candidate = Arc::new(Self {
+            products: settings.products,
             sessions,
             callbacks,
             text_review,
@@ -237,6 +284,9 @@ impl PlatformRuntime {
             _redis: redis,
         });
         persist_candidate(&ctx.db, &settings.bindings, &publications, &phones).await?;
+        if let Some(community) = community {
+            ctx.shared_store.insert(community);
+        }
         ctx.shared_store.insert(candidate);
         tracing::debug!(redis_status, "平台运行态已发布");
         Ok(())

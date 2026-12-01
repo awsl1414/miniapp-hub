@@ -166,13 +166,42 @@ fn preflight_uses_loco_template_and_overlay_without_runtime_dependencies() {
 }
 
 #[test]
+fn product_preflight_requires_independent_cursor_reference_without_reading_it() {
+    let fixture = Fixture::new();
+    let bound = VALID.replace(
+        "        enabled: true",
+        "        enabled: true\n        product: precision-speed",
+    );
+    fixture.configure(&bound);
+    fixture.assert_failure(&["config-check"], "社区需要独立游标签名秘密引用");
+    fixture.configure(&bound.replace(
+        "    apps:",
+        &format!("    community_cursor_key_env: {APP_REF}\n    apps:"),
+    ));
+    fixture.assert_failure(&["config-check"], "独立的大写游标签名秘密引用");
+    fixture.configure(&bound.replace(
+        "    apps:",
+        "    community_cursor_key_env: SYNTHETIC_CURSOR_REF\n    apps:",
+    ));
+    assert!(
+        fixture
+            .invoke(&["config-check"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fixture.assert_no_dependencies();
+}
+
+#[test]
 fn common_config_errors_fail_preflight_and_real_entries_before_connections() {
     let fixture = Fixture::new();
     for (settings, category) in [
         (
             VALID.replace(
                 "        enabled: true",
-                "        enabled: true\n        product: precision-speed",
+                "        enabled: true\n        product: wrong-product",
             ),
             "平台设置格式无效",
         ),

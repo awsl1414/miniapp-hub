@@ -5,7 +5,7 @@ use sea_orm::prelude::Uuid;
 use serde::{Deserialize, Deserializer, de};
 
 use super::{
-    applications::{AppId, Binding, validate_bindings},
+    applications::{AppId, Binding, Product, ProductBindings, validate_bindings},
     notifications::settings::NotificationSettings,
     users::{phone::PhoneSettings, privacy::PrivacySettings},
 };
@@ -54,6 +54,8 @@ impl TelemetrySettings {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct PlatformSettings {
     apps: Vec<Object<AppSettings>>,
+    #[serde(deserialize_with = "present_secret_ref")]
+    community_cursor_key_env: Option<SecretRef>,
     #[serde(deserialize_with = "object")]
     private_files: FileSettings,
     #[serde(deserialize_with = "object")]
@@ -69,6 +71,7 @@ impl Default for PlatformSettings {
     fn default() -> Self {
         Self {
             apps: Vec::new(),
+            community_cursor_key_env: None,
             private_files: FileSettings::default(),
             notifications: NotificationSettings::default(),
             redis: RedisSettings::default(),
@@ -137,9 +140,19 @@ struct AppSettings {
     key: String,
     id: Uuid,
     enabled: bool,
+    #[serde(default, deserialize_with = "present_product")]
+    product: Option<Product>,
     wechat: Object<WechatDeclaration>,
     #[serde(default, deserialize_with = "object")]
     capabilities: Capabilities,
+}
+
+fn present_product<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Product>, D::Error> {
+    Product::try_from(String::deserialize(deserializer)?.as_str())
+        .map(Some)
+        .map_err(de::Error::custom)
 }
 
 #[derive(Deserialize)]
@@ -189,6 +202,8 @@ pub(crate) struct MediaReviewSettings {
 
 pub(crate) struct ValidatedPlatform {
     pub bindings: Vec<Binding>,
+    pub products: ProductBindings,
+    pub community_cursor_key_env: Option<SecretRef>,
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
     pub notifications: NotificationSettings,
@@ -281,6 +296,43 @@ impl PlatformSettings {
             },
             bindings,
         ) = Settings::parse(config)?;
+        let declarations: Vec<_> = platform
+            .apps
+            .iter()
+            .zip(&bindings)
+            .map(|(Object(app), binding)| (binding.clone(), app.enabled, app.product))
+            .collect();
+        let products = ProductBindings::register(&declarations)
+            .map_err(|err| Error::string(&err.to_string()))?;
+        let community_enabled = declarations
+            .iter()
+            .any(|(_, enabled, product)| *enabled && *product == Some(Product::PrecisionSpeed));
+        let cursor = platform.community_cursor_key_env;
+        if community_enabled && cursor.is_none() {
+            return Err(Error::string(
+                "Precision Speed 社区需要独立游标签名秘密引用",
+            ));
+        }
+        if let Some(reference) = &cursor
+            && (!reference.is_uppercase()
+                || platform.apps.iter().any(|Object(app)| {
+                    let wechat = &app.wechat.0;
+                    reference == &wechat.secret_env
+                        || wechat.callback.as_ref().is_some_and(|callback| {
+                            reference == &callback.token_env
+                                || reference == &callback.encoding_aes_key_env
+                        })
+                        || app
+                            .capabilities
+                            .phone_verification
+                            .as_ref()
+                            .is_some_and(|phone| reference == &phone.claim_key_env)
+                }))
+        {
+            return Err(Error::string(
+                "Precision Speed 社区需要独立的大写游标签名秘密引用",
+            ));
+        }
         let redis = platform.redis.validate()?;
         platform.notifications.validate()?;
         let mut enabled = Vec::new();
@@ -368,6 +420,8 @@ impl PlatformSettings {
         }
         Ok(ValidatedPlatform {
             bindings,
+            products,
+            community_cursor_key_env: cursor.filter(|_| community_enabled),
             enabled,
             private_files: platform.private_files.enabled,
             redis,

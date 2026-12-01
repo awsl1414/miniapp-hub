@@ -126,7 +126,6 @@ pub(crate) struct ReportDetail {
     #[serde(flatten)]
     pub(crate) item: ReportItem,
     pub(crate) target_revision: i64,
-    pub(crate) image_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) post_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

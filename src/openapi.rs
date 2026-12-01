@@ -26,33 +26,20 @@ use crate::{
         profile_privacy::consents, profile_privacy::grant, profile_privacy::withdraw,
         profile_privacy::copy, profile_privacy::erase, profile_privacy::verify_phone, profile_privacy::unlink_phone,
         profile_privacy::avatar_http::reserve, profile_privacy::avatar_http::complete, profile_privacy::avatar_http::read, profile_privacy::avatar_http::head, profile_privacy::avatar_http::delete,
-        candidates::candidates
+        candidates::candidates,
+        community::feed, community::show, community::replies, community::submit, community::revise,
+        community::reply, community::remove_post, community::remove_reply, community::mine,
+        community::owner_post, community::draft_status, community::context
     ),
     components(schemas(ApiError)),
-    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract),
+    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract),
     tags(
         (name = "platform", description = "平台公共接口"),
-        (name = "precision-speed", description = "Precision Speed 匿名候选；按应用启用，默认关闭")
+        (name = "precision-speed", description = "Precision Speed 匿名候选；按应用启用，默认关闭"),
+        (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用")
     )
 )]
 pub struct ApiDoc;
-
-#[derive(OpenApi)]
-#[openapi(
-    version = "3.1.0",
-    info(title = "Miniapp Hub 受控夹具 API", description = "仅供受控夹具注入社区能力后验证；标准装配未注册这些路由，不可作为生产或客户端接入契约。"),
-    paths(
-        community::feed, community::show, community::replies, community::submit, community::revise,
-        community::reply, community::remove_post, community::remove_reply, community::mine,
-        community::owner_post, community::draft_status, community::context,
-        community::moderation::report, community::moderation::reports,
-        community::moderation::report_detail, community::moderation::resolve_report
-    ),
-    components(schemas(ApiError)),
-    modifiers(&SessionBearer, &CommunityContract),
-    tags((name = "precision-speed-community", description = "Precision Speed 社区文字、举报及维护；仅受控夹具"))
-)]
-pub struct ControlledApiDoc;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -365,8 +352,7 @@ struct CommunityContract;
 
 impl Modify for CommunityContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
-        for (path, item) in &mut api.paths.paths {
-            let reports = path.contains("/reports");
+        for item in api.paths.paths.values_mut() {
             for (method, operation) in [
                 ("get", &mut item.get),
                 ("post", &mut item.post),
@@ -385,27 +371,14 @@ impl Modify for CommunityContract {
                     ("429", "too_many_requests"),
                     ("503", "service_unavailable"),
                 ];
-                let optional_bearer = op
-                    .security
-                    .as_ref()
-                    .is_some_and(|security| security.len() > 1);
-                if !optional_bearer {
-                    errors.push(("401", "unauthorized"));
-                }
+                errors.push(("401", "unauthorized"));
                 match method {
                     "post" => errors.extend([
                         ("400", "bad_request"),
                         ("409", "conflict / request_expired"),
                         ("413", "payload_too_large"),
                         ("415", "unsupported_media_type"),
-                        (
-                            "422",
-                            if reports {
-                                "invalid_input"
-                            } else {
-                                "invalid_input / content_rejected"
-                            },
-                        ),
+                        ("422", "invalid_input / content_rejected"),
                     ]),
                     "delete" => errors.extend([
                         ("409", "conflict / request_expired"),
@@ -426,7 +399,7 @@ impl Modify for CommunityContract {
                     if status == "429" {
                         response = response.header("Retry-After", retry_after(status));
                     }
-                    if status == "503" && method == "post" && !reports {
+                    if status == "503" && method == "post" {
                         response = response.description("service_unavailable；文字审核暂不可用时 details.kind 为 review_unavailable，并附脱敏字段问题");
                     }
                     op.responses

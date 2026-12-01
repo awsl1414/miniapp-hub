@@ -26,9 +26,6 @@ impl Post {
             published_at_ms: self.public_time().ok_or(Error::NotFound)?,
             nickname,
             reply_count: self.reply_count,
-            topics: vec![],
-            more_topics: false,
-            image_count: 0,
             mine: access::owned(viewer, self.app_id, self.user_id).then_some(true),
         })
     }
@@ -37,7 +34,6 @@ impl Post {
         Ok(PostDetail {
             summary: self.public_summary(viewer, nickname)?,
             body: self.body,
-            image_ids: vec![],
             revision: self.revision,
         })
     }
@@ -50,7 +46,6 @@ impl Post {
             revision: self.revision,
             submitted_at_ms: self.submitted_at_ms,
             state,
-            image_count: (!matches!(state, PostState::TakenDown)).then_some(0),
         })
     }
 
@@ -67,8 +62,6 @@ impl Post {
                 category: self.category()?,
                 published_at_ms: self.public_time(),
                 body: self.body,
-                image_ids: vec![],
-                topics: vec![],
                 issues,
                 revision_draft,
             })
@@ -79,7 +72,6 @@ impl Post {
     fn author_state(&self) -> Result<PostState> {
         match self.state.as_str() {
             "published" => Ok(PostState::Published),
-            "pending" => Ok(PostState::Pending),
             "rejected" => Ok(PostState::Rejected),
             "reviewUnavailable" => Ok(PostState::ReviewUnavailable),
             "takenDown" => Ok(PostState::TakenDown),

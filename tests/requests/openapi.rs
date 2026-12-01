@@ -9,15 +9,8 @@ use loco_rs::{
 use miniapp_hub::{
     app::App,
     controllers::webhooks::{wechat_callback, wechat_media_read},
-    miniapps::precision_speed::community::Community,
-    openapi::{ApiDoc, ControlledApiDoc, ServiceApiDoc},
-    platform::applications::AppId,
+    openapi::{ApiDoc, ServiceApiDoc},
 };
-use sea_orm::prelude::Uuid;
-use std::{sync::Arc, time::Duration};
-
-#[path = "../fixtures/precision_speed/community/text/review.rs"]
-mod review;
 use serde_json::{Value, json};
 use serial_test::serial;
 use utoipa::OpenApi;
@@ -90,7 +83,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let standard = public_contract_routes(&ctx);
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
-    assert_eq!(client.len(), 20);
+    assert_eq!(client.len(), 32);
     assert!(
         client
             .iter()
@@ -106,40 +99,26 @@ async fn each_openapi_matches_its_actual_route_scope() {
     assert!(client.is_disjoint(&service));
     assert_eq!(standard, client.union(&service).cloned().collect());
 
-    let app = AppId::new(Uuid::from_u128(1)).unwrap();
-    ctx.shared_store.insert(Arc::new(Community::controlled(
-        [app],
-        Arc::new(|| 0),
-        [1; 32],
-        Arc::new(review::Reviewer::default()),
-        Duration::from_millis(100),
-    )));
-    let controlled = public_contract_routes(&ctx);
-    let fixture = documented(&json!(ControlledApiDoc::openapi()));
-    assert_eq!(fixture.len(), 16);
-    assert!(standard.is_disjoint(&fixture));
-    assert_eq!(controlled, standard.union(&fixture).cloned().collect());
-
-    let standard_server = TestServer::builder()
+    let server = TestServer::builder()
         .mock_transport()
         .build(boot.router.unwrap())
         .unwrap();
-    let controlled_router = App::routes(&ctx)
-        .to_router::<App>(ctx, axum::Router::new())
-        .unwrap();
-    let controlled_server = TestServer::builder()
-        .mock_transport()
-        .build(controlled_router)
-        .unwrap();
-    let path = "/api/v1/apps/example/community/posts";
-    assert_eq!(
-        standard_server
-            .method(Method::OPTIONS, path)
-            .await
-            .status_code(),
-        StatusCode::NOT_FOUND
-    );
-    let routed = controlled_server.method(Method::OPTIONS, path).await;
+    for path in [
+        "/api/v1/apps/example/community/posts",
+        "/api/v1/apps/example/precision-speed/community/reports",
+        "/api/v1/apps/example/test-community-cases/reports",
+    ] {
+        assert_eq!(
+            server.method(Method::OPTIONS, path).await.status_code(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    let routed = server
+        .method(
+            Method::OPTIONS,
+            "/api/v1/apps/example/precision-speed/community/posts",
+        )
+        .await;
     assert_eq!(routed.status_code(), StatusCode::METHOD_NOT_ALLOWED);
     let allowed = routed.headers()[header::ALLOW].to_str().unwrap();
     assert!(allowed.split(',').any(|method| method.trim() == "GET"));
@@ -149,11 +128,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
 #[test]
 fn operations_tags_and_components_are_consistent_in_all_documents() {
     let mut ids = BTreeSet::new();
-    for doc in [
-        json!(ApiDoc::openapi()),
-        json!(ControlledApiDoc::openapi()),
-        json!(ServiceApiDoc::openapi()),
-    ] {
+    for doc in [json!(ApiDoc::openapi()), json!(ServiceApiDoc::openapi())] {
         let mut used_tags = BTreeSet::new();
         for (method, path, op) in operations(&doc) {
             let id = op["operationId"]
@@ -312,26 +287,19 @@ fn documents_wechat_callback_wire_contract() {
 
 #[test]
 fn documents_community_scope_mutations_and_private_confirmation() {
-    let spec = serde_json::to_value(ControlledApiDoc::openapi()).unwrap();
-    let path = |suffix: &str| format!("/api/v1/apps/{{app}}/community{suffix}");
+    let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let path = |suffix: &str| format!("/api/v1/apps/{{app}}/precision-speed/community{suffix}");
     let paths = &spec["paths"];
     let feed = &paths[path("/posts")]["get"];
     assert_eq!(feed["security"], json!([{}, {"sessionBearer": []}]));
-    assert!(feed["responses"].get("401").is_none());
+    assert_eq!(
+        feed["responses"]["401"]["headers"]["WWW-Authenticate"]["schema"]["enum"],
+        json!(["Bearer"])
+    );
     let submit = &paths[path("/posts")]["post"];
     let revoke = &paths[path("/posts/{postId}")]["delete"];
     let context = &paths[path("/me/context")]["get"];
-    let report = &paths[path("/reports")]["post"];
-    let queue = &paths[path("/moderation/reports")]["get"];
-    let detail = &paths[path("/moderation/reports/{reportId}")]["get"];
-    let resolve = &paths[path("/moderation/reports/{reportId}/resolution")]["post"];
-    for operation in [report, queue, detail, resolve] {
-        assert_eq!(
-            operation["responses"]["403"]["headers"]["Cache-Control"]["schema"]["enum"],
-            json!(["no-store"])
-        );
-    }
-    for operation in [submit, revoke, context, report, queue, detail, resolve] {
+    for operation in [submit, revoke, context] {
         assert_eq!(operation["security"], json!([{"sessionBearer": []}]));
         let auth = &operation["responses"]["401"];
         assert_eq!(
@@ -339,7 +307,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
             json!(["Bearer"])
         );
     }
-    for operation in [submit, revoke, report, resolve] {
+    for operation in [submit, revoke] {
         let parameters = operation["parameters"].as_array().unwrap();
         for name in ["Idempotency-Key", "X-Mutation-Started-At-Ms"] {
             assert!(
@@ -350,7 +318,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
         }
     }
     assert!(revoke.get("requestBody").is_none());
-    for status in ["200", "201", "202", "409", "422", "503"] {
+    for status in ["200", "201", "409", "422", "503"] {
         let response = &submit["responses"][status];
         assert_eq!(
             response["headers"]["Cache-Control"]["schema"]["enum"],
@@ -365,9 +333,11 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     );
     let schemas = &spec["components"]["schemas"];
     assert_eq!(schemas["CreatePost"]["additionalProperties"], false);
-    assert_eq!(
-        schemas["CreatePost"]["properties"]["imageIds"]["maxItems"],
-        0
+    assert!(submit["responses"].get("202").is_none());
+    assert!(
+        schemas["CreatePost"]["properties"]
+            .get("imageIds")
+            .is_none()
     );
     assert_eq!(
         schemas["Context"]["properties"]["nickname"]["type"],

@@ -160,30 +160,22 @@ impl Report {
         })
     }
 
-    pub(crate) async fn detail(
-        self,
-        db: &impl ConnectionTrait,
-        app: AppId,
-    ) -> Result<ReportDetail> {
+    pub(crate) async fn detail(self, db: &impl ConnectionTrait) -> Result<ReportDetail> {
+        let app = AppId::new(self.case.app_id).map_err(|_| Error::Storage)?;
         let evidence = self.target()?.evidence(db, app).await?;
         let item = self.item()?;
-        let target_revision = if self.closed() {
-            self.case.target_revision
-        } else {
-            evidence.revision
-        };
         let (post_id, category, title) = match evidence.post {
             Some((id, category, title)) => (Some(id.to_string()), Some(category), Some(title)),
             None => (None, None, None),
         };
         Ok(ReportDetail {
             item,
-            image_ids: Vec::new(),
             post_id,
             category,
             title,
             body: evidence.body,
-            target_revision,
+            // 移除会推进帖子行的修订，但案件对应的是被举报的公开版。
+            target_revision: self.case.target_revision,
         })
     }
 

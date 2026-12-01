@@ -145,19 +145,17 @@ impl Hooks for App {
         stack
     }
 
-    fn routes(ctx: &AppContext) -> AppRoutes {
-        let routes = AppRoutes::with_default_routes()
+    fn routes(_ctx: &AppContext) -> AppRoutes {
+        AppRoutes::with_default_routes()
+            .add_route(controllers::miniapps::precision_speed_community::routes(
+                PlatformRuntime::resolve_precision_speed,
+            ))
             .add_route(controllers::webhooks::wechat_media_read::routes())
             .add_route(controllers::miniapps::precision_speed::routes())
             .add_route(controllers::platform::miniapp_sessions::routes())
             .add_route(controllers::platform::profile_privacy::routes())
             .add_route(controllers::platform::private_files::routes())
-            .add_route(controllers::webhooks::wechat_callback::routes());
-        if crate::miniapps::precision_speed::community::Community::get(ctx).is_some() {
-            routes.add_route(controllers::miniapps::precision_speed_community::routes())
-        } else {
-            routes
-        }
+            .add_route(controllers::webhooks::wechat_callback::routes())
     }
 
     #[allow(unused_variables)]
