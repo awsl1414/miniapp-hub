@@ -169,11 +169,17 @@ async fn persistent_missing_restoration_and_recurrence() {
         let pa = || vec![endpoint_facts(&ab, &members[0], 8443), endpoint_facts(&ab, &members[1], 8443), endpoint_facts(&ab, &members[2], 9443)];
         let heads = |domains| ExpectedHeads { catalog: 1, domains };
         let empty = columns(&[], &[]);
-        let restored = columns(&["https://node.example.invalid", "https://node.example.invalid:443"], &["wss://NODE.example.invalid:444"]);
+        // 吞吐端点（download/upload）与 socket 同主机同端口，也必须登记在
+        // requestdomain：客户端用 wx.request 发起下载与上传。覆盖键因此包含
+        // 每个节点实际使用的 HTTPS 端口。
+        let restored = columns(&["https://node.example.invalid", "https://node.example.invalid:443",
+            "https://node.example.invalid:8443", "https://node.example.invalid:9443"],
+            &["wss://NODE.example.invalid:444"]);
         assert_eq!(domains(db, &a, heads(None), 1, &empty, pa()).await.unwrap(), Publication::Applied);
         assert_eq!(domains(db, &b, heads(None), 1, &empty, vec![endpoint_facts(&bb, &members[0], 8443)]).await.unwrap(), Publication::Applied);
         let b_missing = visible(db, &b).await;
-        assert_eq!(b_missing.len(), 2);
+        // 只给 m1 的端点事实：ws 8443、request :8443、request :443 三条缺失。
+        assert_eq!(b_missing.len(), 3);
         assert_eq!(domains(db, &b, heads(Some(1)), 2, &restored, vec![endpoint_facts(&bb, &members[0], 8443)]).await.unwrap(), Publication::Applied);
         assert!(visible(db, &b).await.is_empty());
         let initial = visible(db, &a).await;
@@ -181,6 +187,7 @@ async fn persistent_missing_restoration_and_recurrence() {
         keys.sort_unstable();
         assert_eq!(keys, [
             ("requestdomain", None, 1), ("requestdomain", Some(443), 1),
+            ("requestdomain", Some(8443), 2), ("requestdomain", Some(9443), 1),
             ("wsrequestdomain", Some(8443), 2), ("wsrequestdomain", Some(9443), 1),
         ]);
         assert!(initial.iter().all(|e| e.host == "node.example.invalid"));
@@ -197,13 +204,16 @@ async fn persistent_missing_restoration_and_recurrence() {
         let shared = columns(&["https://node.example.invalid"], &[]);
         assert_eq!(domains(db, &a, heads(Some(1)), 2, &shared, vec![endpoint_facts(&ab, &members[0], 8443)]).await.unwrap(), Publication::Applied);
         let ongoing = visible(db, &a).await;
-        assert_eq!(ongoing.len(), 2);
+        // shared 只登记隐含 443，且只给 m1 的端点事实：:443 与 :8443 两条
+        // request 与 ws 8443 都仍缺失；其余节点的覆盖随空双栏一并失效，按
+        // 「仍可见的开放事件」计为 3 条。
+        assert_eq!(ongoing.len(), 3);
         for event in &ongoing {
             assert!(initial.iter().any(|old| old.id == event.id && old.port == event.port));
             assert_eq!(event.impact, 1);
         }
         assert!(ongoing.iter().any(|e| e.column == "requestdomain" && e.port == Some(443)));
-        assert_eq!(count(db, "restored_domain_generation IS NULL").await, 4);
+        assert_eq!(count(db, "restored_domain_generation IS NULL").await, 6);
         assert_eq!(domains(db, &a, heads(Some(1)), 3, &restored, pa()).await.unwrap(), Publication::Superseded);
         assert_eq!(domains(db, &a, heads(Some(2)), 1, &restored, pa()).await.unwrap(), Publication::Superseded);
         assert_eq!(visible(db, &a).await, ongoing);
@@ -211,19 +221,22 @@ async fn persistent_missing_restoration_and_recurrence() {
         assert!(visible(db, &a).await.is_empty());
         assert_eq!(domains(db, &a, heads(Some(2)), 3, &restored, pa()).await.unwrap(), Publication::Superseded);
         assert_eq!(domains(db, &a, ExpectedHeads { catalog: 2, domains: Some(2) }, 3, &restored, vec![]).await.unwrap(), Publication::Applied);
-        assert_eq!(count(db, "restored_domain_generation IS NULL").await, 4);
+        // 无端点事实时没有覆盖键被观察到，6 条开放事件不关闭也不新增。
+        assert_eq!(count(db, "restored_domain_generation IS NULL").await, 6);
         assert_eq!(catalog(db, &a, 3, &members, 206).await, Publication::Applied);
         let next = |domains| ExpectedHeads { catalog: 3, domains: Some(domains) };
         assert_eq!(domains(db, &a, next(3), 4, &restored, pa()).await.unwrap(), Publication::Applied);
         assert!(visible(db, &a).await.is_empty());
-        assert_eq!(count(db, "restored_domain_generation = 4").await, 4);
-        assert_eq!(count(db, "restored_domain_generation = 2").await, 2);
+        // 第 4 代补齐关闭 a 的 6 条；第 2 代关闭 b 的 3 条（ws 8443 与 :443、:8443 两条 request）。
+        assert_eq!(count(db, "restored_domain_generation = 4").await, 6);
+        assert_eq!(count(db, "restored_domain_generation = 2").await, 3);
         assert_eq!(domains(db, &a, next(4), 5, &empty, pa()).await.unwrap(), Publication::Applied);
         let reader = scope.reconnect().await?;
         let recurrence = visible(&reader, &a).await;
         assert!(recurrence.iter().all(|e| !initial.iter().any(|old| old.id == e.id)));
-        assert_eq!(recurrence.len(), 4);
-        assert_eq!(count(&reader, "first_domain_generation = 5 AND restored_domain_generation IS NULL").await, 4);
+        // 空双栏重新打开的覆盖键：ws 8443/9443、request :8443/:443/:9443 及隐含 443。
+        assert_eq!(recurrence.len(), 6);
+        assert_eq!(count(&reader, "first_domain_generation = 5 AND restored_domain_generation IS NULL").await, 6);
         assert_eq!(count(&reader, "row_to_json(precision_speed_domain_missing)::text LIKE '%not-for-storage%' OR row_to_json(precision_speed_domain_missing)::text LIKE '%://%'").await, 0);
         reader.close().await?;
         migrations::DomainMissing::down(db, Some(1)).await?;
@@ -245,13 +258,15 @@ async fn pending_write_is_invisible_and_blocks_catalog_then_rolls_back_on_unknow
         let member = member(1, 8443, false, false);
         let members = [member.clone()];
         let empty = columns(&[], &[]);
-        let restored = columns(&[], &["wss://node.example.invalid"]);
+        // 补齐必须同时覆盖 ws 与吞吐端点，否则只关掉一半事件。
+        let restored = columns(&["https://node.example.invalid:8443"], &["wss://node.example.invalid"]);
         let heads = ExpectedHeads { catalog: 1, domains: Some(1) };
         assert_eq!(catalog(writer, &a, 1, &members, 150).await, Publication::Applied);
         assert_eq!(domains(writer, &a, ExpectedHeads { catalog: 1, domains: None }, 1, &empty,
             vec![endpoint_facts(&binding, &member, 8443)]).await.unwrap(), Publication::Applied);
         let original = visible(&reader, &a).await;
-        assert_eq!(original.len(), 1);
+        // 节点只有 WS 与吞吐端点：ws 8443 与 request :8443 各一条。
+        assert_eq!(original.len(), 2);
         let expired = Batch { expires_at_ms: Some(399), ..batch("d", 2) };
         let reject = publish_confirmed_domains(writer, &a, ExpectedHeads { catalog: 1, domains: Some(1) }, &expired, &restored, || Ok(400),
             async |_, _| panic!("过期批次不得进入许可读取")).await;
@@ -276,7 +291,7 @@ async fn pending_write_is_invisible_and_blocks_catalog_then_rolls_back_on_unknow
         assert!(matches!(failed, Err(StoreError::Inconsistent)));
         assert_eq!(switched, Publication::Applied);
         assert_eq!(observed_generation(&reader, &a, Stream::Domains).await.unwrap(), Some(1));
-        assert_eq!(count(&reader, "restored_domain_generation IS NULL AND last_domain_generation = 1").await, 1);
+        assert_eq!(count(&reader, "restored_domain_generation IS NULL AND last_domain_generation = 1").await, 2);
         assert!(visible(&reader, &a).await.is_empty());
 
         writer.execute_unprepared(
@@ -289,11 +304,11 @@ async fn pending_write_is_invisible_and_blocks_catalog_then_rolls_back_on_unknow
             async |_, _| Ok(vec![endpoint_facts(&binding, &member, 8443)])).await;
         assert!(matches!(failed, Err(StoreError::CommitUnknown(_))));
         assert_eq!(observed_generation(&reader, &a, Stream::Domains).await.unwrap(), Some(1));
-        assert_eq!(count(&reader, "restored_domain_generation IS NULL AND last_domain_generation = 1").await, 1);
+        assert_eq!(count(&reader, "restored_domain_generation IS NULL AND last_domain_generation = 1").await, 2);
         writer.execute_unprepared("DROP TRIGGER fixture_reject_commit ON precision_speed_domain_missing").await?;
         assert_eq!(publish_confirmed_domains(writer, &a, ExpectedHeads { catalog: 2, domains: Some(1) }, &next, &restored, || Ok(502),
             async |_, _| Ok(vec![endpoint_facts(&binding, &member, 8443)])).await.unwrap(), Publication::Applied);
-        assert_eq!(count(&reader, "restored_domain_generation = 2").await, 1);
+        assert_eq!(count(&reader, "restored_domain_generation = 2").await, 2);
 
         let next = batch("d", 3);
         let late = batch("d", 4);
@@ -317,7 +332,8 @@ async fn pending_write_is_invisible_and_blocks_catalog_then_rolls_back_on_unknow
         assert_eq!(superseded.unwrap(), Publication::Superseded);
         assert_eq!(observed_generation(&reader, &a, Stream::Domains).await.unwrap(), Some(3));
         let reopened = current_missing(&reader, &a, 504, 0, 20).await.unwrap().unwrap();
-        assert_eq!(reopened.len(), 1);
+        // 空双栏重新打开 ws 与 request 两条缺失。
+        assert_eq!(reopened.len(), 2);
         assert_ne!(reopened[0].id, original[0].id);
         reader.close().await?;
         Ok(())
@@ -391,7 +407,8 @@ async fn lock_wait_deadline_does_not_publish_or_close() {
             if case == "domain-head" { next.expires_at_ms = Some(400); }
             let mut facts = endpoint_facts(&binding, &node, 8443);
             if matches!(case, "endpoint-facts" | "events" | "extend" | "reopen") { facts.expires_at_ms = 400; }
-            let restored = columns(&[], &["wss://node.example.invalid"]);
+            // 吞吐端点同样要登记，reopen 用例才能在重新发布时关闭全部缺失。
+            let restored = columns(&["https://node.example.invalid:8443"], &["wss://node.example.invalid"]);
             let empty = columns(&[], &[]);
             let expected = if case == "reopen" {
                 assert_eq!(domains(writer, &a, ExpectedHeads { catalog: 1, domains: Some(1) }, 2, &restored, vec![endpoint_facts(&binding, &node, 8443)]).await.unwrap(), Publication::Applied);
@@ -429,8 +446,10 @@ async fn lock_wait_deadline_does_not_publish_or_close() {
             } else {
                 matches!(result, Err(StoreError::InvalidInput))
             };
+            // reopen 用例在重新发布前已补齐 ws 与 request 两条缺失。
+            let closed_expected = if case == "reopen" { 2 } else { 0 };
             if !rejected || generation != (!first).then_some(expected)
-                || closed != i64::from(case == "reopen") || advanced != 0 {
+                || closed != closed_expected || advanced != 0 {
                 violations.push(case);
             }
         }

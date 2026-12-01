@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait,
@@ -68,7 +68,7 @@ impl Key {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Coverage {
     #[serde(rename = "column_name")]
     column: Column,
@@ -94,7 +94,10 @@ fn coverage(
             return Err(StoreError::InvalidInput);
         }
     }
-    let mut counts = BTreeMap::<Key, u16>::new();
+    // 影响面统计的是「受影响节点数」，不是端点条数：一个节点的下载与上传
+    // 通常同主机同端口，按端点累加会把同一节点计两次。这里先按 (键, 节点)
+    // 去重，再按键聚合。
+    let mut affected = BTreeSet::<(Key, String)>::new();
     for member in &facts.members {
         let Some(endpoint) = facts_by_node.remove(&member.id) else {
             continue;
@@ -112,12 +115,16 @@ fn coverage(
         }
         for key in std::iter::once(Key::socket(socket)).chain(request.into_iter().map(Key::request))
         {
-            let count = counts.entry(key).or_default();
-            *count = (*count + 1).min(IMPACT_LIMIT);
+            affected.insert((key, member.id.clone()));
         }
     }
     if !facts_by_node.is_empty() {
         return Err(StoreError::InvalidInput);
+    }
+    let mut counts = BTreeMap::<Key, u16>::new();
+    for (key, _) in affected {
+        let count = counts.entry(key).or_default();
+        *count = (*count + 1).min(IMPACT_LIMIT);
     }
     Ok(counts
         .into_iter()
@@ -315,3 +322,7 @@ async fn read_events(
     })
     .collect()
 }
+
+#[cfg(test)]
+#[path = "domain_missing_tests.rs"]
+mod tests;
