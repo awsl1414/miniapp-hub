@@ -73,7 +73,7 @@ cargo loco config-check --environment development --target start
 | 微信 AppSecret / 回调密钥 | 每个应用分别引用，在启用对应能力的服务进程注入。`secret_env` 是变量名；回调另用 `token_env` 与 `encoding_aes_key_env`。标识和引用放 YAML，密钥值不进 YAML 或模板。 |
 | Redis / 通知 | 仅在启用后需要。`uri_env` 指向服务进程秘密；告警渠道变量只注入[告警作业](notifications.md)，不要把它们传给所有 HTTP 副本。 |
 | 验证专库 | `TEST_DATABASE_URL` 只传给 [Rust/Bruno 的隔离验证](local.md#postgresql-与隔离验证)；它不是 `DATABASE_URL`，也不是 Compose 初始化的测试库。普通 `-e test` 不会自动套用护栏。 |
-| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的网页采集与桥接作业，默认不随启动运行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
+| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的网页采集、桥接与健康测量作业，全部默认不随启动运行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)与[健康测量作业](precision-speed.md#健康测量作业)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
 
 | 场景 | 从哪里注入值 |
 | --- | --- |

@@ -1,5 +1,5 @@
 output: stdout
-# 采集与桥接只跑在独立调度进程。
+# 采集、桥接与健康测量只跑在独立调度进程。
 # HTTP 副本既不启动调度，也不在启动时外呼。
 jobs:
   precision_speed_web_job:
@@ -7,8 +7,15 @@ jobs:
     schedule: '0 */30 * * * *'
     run_on_start: false
   # 采集批次写入采集账本；本作业把完整批次推进为候选发布事实与端点技术事实。
-  # 健康与计量尚未接入，候选在此之前保持 503。排在采集之后错开一分钟。
+  # 端点事实就绪后，健康测量才有可用的当前代额度。排在采集之后错开一分钟。
   precision_speed_catalog_bridge:
     run: precision_speed_catalog_bridge
     schedule: '30 */30 * * * *'
+    run_on_start: false
+  # 对当前目录节点做真实延迟与双向吞吐测量，写健康与计量证据。
+  # 默认关闭：未显式启动调度或手动触发时不会运行，也不产生任何外部请求。
+  # 排在桥接之后，让本轮目录先具备当前代端点事实。
+  precision_speed_health_measure:
+    run: precision_speed_health_measure
+    schedule: '0 5,35 * * * *'
     run_on_start: false

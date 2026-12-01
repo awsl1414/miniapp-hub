@@ -11,7 +11,15 @@
 
 ## 现行采集与桥接
 
-现行实现已不再读取 `CN.csv`，也没有 `precision_speed_sync`、`precision_speed_import`、`precision_speed_rollback`、`precision_speed_health` 或 `precision_speed_catalog_batch` 任务。`config/scheduler.yaml` 只登记两个作业：`precision_speed_web_job`（每 30 分钟从 `nodes-api.speedtest.cn` 取并集，完整批次才推进当前目录）与 `precision_speed_catalog_bridge`（错开一分钟，把批次推进为发布事实与端点技术事实，不写健康或计量）。参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000）和 `concurrency`（1–8）。两者都 `run_on_start: false`，只在独立调度进程运行，HTTP 副本不启动调度。
+现行实现已不再读取 `CN.csv`，也没有 `precision_speed_sync`、`precision_speed_import`、`precision_speed_rollback` 或 `precision_speed_catalog_batch` 任务。`config/scheduler.yaml` 登记三个作业，全部 `run_on_start: false`，只在独立调度进程运行，HTTP 副本不启动调度：
+
+| 作业 | 排程 | 作用 |
+| --- | --- | --- |
+| `precision_speed_web_job` | 每 30 分钟 | 从 `nodes-api.speedtest.cn` 取并集，完整批次才推进当前目录。 |
+| `precision_speed_catalog_bridge` | 错开一分钟 | 把完整批次推进为发布事实与端点技术事实，不写健康或计量。 |
+| `precision_speed_health_measure` | 每 30 分钟错开五分钟 | 对当前目录节点做真实延迟与双向吞吐测量，写健康与计量证据。 |
+
+采集参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000）和 `concurrency`（1–8）；健康测量参数为同产品块下的 `health.timeout_ms`（1000–15000）、`health.max_nodes`（1–16）和 `health.ttl_ms`（60000–1800000）。旧的 `precision_speed_health` 名称已退役，不再注册也不再出现在调度列表。
 
 生产候选仍缺微信双栏读取和真实健康／计量写入口，因此保持 `503`；能拿到 `200` 的只有隔离 Rust 用例。操作与排障见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)，链路证据见[T2 验收](t2-candidate-chain-verification.md)。
 

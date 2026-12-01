@@ -46,34 +46,10 @@ impl Settings {
     /// 从产品命名空间 `settings.products.precision_speed.catalog` 读取。
     /// 这里不设产品开关：作业缺失或参数非法要能直接诊断，而不是静默跳过。
     pub(crate) fn parse(config: &Config) -> Result<Self> {
-        #[derive(Default, Deserialize)]
-        #[serde(default, deny_unknown_fields)]
-        struct Products {
-            precision_speed: PrecisionSpeed,
-        }
-
-        #[derive(Default, Deserialize)]
-        #[serde(default, deny_unknown_fields)]
-        struct PrecisionSpeed {
-            catalog: Settings,
-        }
-
-        #[derive(Deserialize)]
-        struct Wrapper {
-            #[serde(default)]
-            products: Products,
-        }
-
-        config
-            .settings::<Wrapper>()
-            .map_err(|_| Error::string("精准测速目录作业配置格式无效"))?
-            .products
-            .precision_speed
-            .catalog
-            .validated()
+        super::settings(config).map(|settings| settings.catalog)
     }
 
-    fn validated(self) -> Result<Self> {
+    pub(crate) fn validated(self) -> Result<Self> {
         if !(1_000..=15_000).contains(&self.timeout_ms) || !(1..=8).contains(&self.concurrency) {
             return Err(Error::string("精准测速目录作业配置超出允许范围"));
         }

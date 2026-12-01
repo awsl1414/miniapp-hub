@@ -35,6 +35,9 @@ pub(crate) struct Settings {
     /// 采集作业参数由采集进程自己解析；这里登记该键，产品命名空间才能继续严格校验。
     #[allow(dead_code, reason = "采集作业在独立调度进程里读取该字段")]
     catalog: crate::platform::settings::Object<super::catalog::web_job::Settings>,
+    /// 健康测量作业参数同理只在调度进程读取；启动只做结构校验。
+    #[allow(dead_code, reason = "健康测量作业在独立调度进程里读取该字段")]
+    health: crate::platform::settings::Object<super::catalog::health::Settings>,
 }
 
 pub(crate) struct Startup {

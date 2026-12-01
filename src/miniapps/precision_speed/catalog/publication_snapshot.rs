@@ -343,6 +343,38 @@ pub(crate) async fn write_metering(
     Ok(())
 }
 
+/// 删除节点当前代的健康与计量证据。
+///
+/// 测量失败时调用：只有证据属于同一端点代次才删除，切版后到达的迟到失败
+/// 不会清掉新代次刚写入的证据。删不存在的行同样成功，重跑无副作用。
+pub(crate) async fn clear_node_evidence(
+    db: &DatabaseConnection,
+    app: AppId,
+    node_id: &str,
+    endpoint_revision: &str,
+) -> Result<(), StoreError> {
+    for table in [
+        "precision_speed_node_health",
+        "precision_speed_node_metering",
+    ] {
+        db.execute_raw(evidence_sql(
+            &format!(
+                "DELETE FROM {table}
+                 WHERE app_id = $1 AND member_key = $2
+                   AND evidence->'binding'->>'endpoint_revision' = $3"
+            ),
+            [
+                app.as_uuid().into(),
+                node_id.to_owned().into(),
+                endpoint_revision.to_owned().into(),
+            ],
+        ))
+        .await
+        .map_err(StoreError::Database)?;
+    }
+    Ok(())
+}
+
 /// 生产证据读口：在 `current` 打开的同一只读事务里读端点事实、健康与计量。
 ///
 /// 目录成员在同事务内重读，为每个节点重算端点指纹。事实表里的指纹与当前

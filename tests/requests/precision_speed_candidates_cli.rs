@@ -61,18 +61,20 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
             if !bound {
                 let tasks = binary(&["task"]).output()?;
                 assert!(tasks.status.success());
+                let task_list = String::from_utf8_lossy(&tasks.stdout);
+                assert!(task_list.contains("precision_speed_health_measure"));
                 for name in [
                     "precision_speed_import",
                     "precision_speed_sync",
                     "precision_speed_rollback",
-                    "precision_speed_health",
+                    "precision_speed_catalog_batch",
                 ] {
-                    assert!(!String::from_utf8_lossy(&tasks.stdout).contains(name));
+                    assert!(!task_list.contains(name));
                     let removed = binary(&["task", name]).output()?;
                     assert!(!removed.status.success());
                     assert!(String::from_utf8_lossy(&removed.stderr).contains("TaskNotFound"));
                 }
-                // 采集与目录桥接是保留的定时入口：旧同步、导入、回退和健康作业都不在调度里。
+                // 采集、目录桥接与健康测量是保留的定时入口：旧同步、导入、回退和健康作业都不在调度里。
                 let schedule =
                     binary(&["scheduler", "--config", "config/scheduler.yaml", "--list"])
                         .output()?;
@@ -80,11 +82,16 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                 let listed = String::from_utf8_lossy(&schedule.stdout);
                 assert!(listed.contains("precision_speed_web_job"));
                 assert!(listed.contains("precision_speed_catalog_bridge"));
+                // 健康测量条目默认关闭：列出时 `run_on_start` 必须是 false。
+                let health_line = listed
+                    .lines()
+                    .find(|line| line.contains("precision_speed_health_measure"))
+                    .expect("健康测量作业应登记在调度里");
+                assert!(health_line.contains("false"), "{health_line}");
                 for name in [
                     "precision_speed_import",
                     "precision_speed_sync",
                     "precision_speed_rollback",
-                    "precision_speed_health",
                 ] {
                     assert!(!listed.contains(name));
                 }

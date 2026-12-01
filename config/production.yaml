@@ -47,6 +47,11 @@ settings:
       catalog:
         timeout_ms: <%= get_env(name="PS_CATALOG_TIMEOUT_MS", default="4000") %>
         concurrency: <%= get_env(name="PS_CATALOG_CONCURRENCY", default="3") %>
+      # 健康测量作业：单次连接超时、每轮最多测量节点数、健康证据有效期。
+      health:
+        timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
+        max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="3") %>
+        ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="1800000") %>
   telemetry:
     otlp_traces_endpoint: >-
       <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>

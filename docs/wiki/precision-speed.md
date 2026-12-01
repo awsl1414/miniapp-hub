@@ -2,10 +2,10 @@
 
 [返回使用指南](README.md)
 
-**当前开发基线：** Hub `dev@ba9ce86`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。候选生产链路还缺微信双栏读取与健康／计量写入，未接之前一律 `503`；成绩写入口缺已批准用途登记时同样 `503`。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、排行、社区文字读写、媒体与举报维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
+**当前开发基线：** Hub `dev@ba9ce86`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。候选生产链路还缺微信双栏读取，未接之前一律 `503`；健康与计量的真实测量写入口已在 T8 交付但默认关闭，且只在回环替身上验证过，未启用或未产生有效证据时同样 `503`；成绩写入口缺已批准用途登记时也 `503`。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、排行、社区文字读写、媒体与举报维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
 
-- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
-- **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[节点健康检查](#节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
+- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
+- **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[历史节点健康检查](#历史节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
 - **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由，但写入在缺已批准用途登记时返回 `503`；游客认领仍闭锁。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器与游客成绩上报仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
 
@@ -14,7 +14,7 @@
 以下为当前 `dev@ba9ce86` 的实现：目录改由网页接口采集作业维护，不再读取固定 `CN.csv`，也没有同步、补导、回退、准入或独立健康任务。采集与桥接只跑在独立调度进程，HTTP 副本只读发布结果。链路和隔离证据见[候选链路验收](../miniapps/precision-speed/t2-candidate-chain-verification.md)。
 
 - **采集**：`precision_speed_web_job` 每轮从 `https://nodes-api.speedtest.cn/` 取并集去重；只有全部参数集都拿到完整可解结果才推进当前目录，失败只追加批次、保留上一份有效目录。参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000，默认 4000）和 `concurrency`（1–8，默认 3）。
-- **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记两个作业，分别每 30 分钟运行、错开一分钟，`run_on_start: false`。
+- **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记三个作业，采集、桥接、健康测量依次错开，全部 `run_on_start: false`。
 
 按[标准文字社区候选](#标准文字社区候选)登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动；旧 `settings.precision_speed_catalog` 与 `capabilities.speed_test_candidates` 会被预检拒绝。本机可依次执行：
 
@@ -25,7 +25,7 @@ cargo loco --environment development task precision_speed_catalog_bridge
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
 ```
 
-替换为本机测试应用键和端口。当前生产链路仍缺两类写入口：微信 `getDomainInfo` 的双栏读取，以及真实测量健康与计量写入。因此即使采集和桥接成功，生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
+替换为本机测试应用键和端口。当前生产链路仍缺微信 `getDomainInfo` 的双栏读取；健康与计量的真实测量写入口由 `precision_speed_health_measure` 提供但默认关闭（见[健康测量作业](#健康测量作业)）。因此即使采集和桥接成功，缺双栏或健康证据时生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
 
 如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区与成绩路由。恢复原绑定只恢复路由，不能恢复节点资格。
 
@@ -189,18 +189,35 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 
 现行目录没有独立开关，采集作业与调度配置缺失时应直接报错，不静默跳过。停止时先停对应调度触发，等在途采集结束；采集失败只保留上一份有效目录，下一轮完整批次才会推进。撤销单节点依赖下一轮采集不再返回该节点，或端点变化让旧事实与健康一并失效；当前没有撤销单个节点的普通 CLI 或 HTTP 端口。恢复时保留批次记录，不补跑旧时点。旧固定 CSV 目录的 `sync_enabled` 开关已随上述任务退役。
 
-## 节点健康检查
+## 健康测量作业
 
-> **本节描述的 `precision_speed_health` 任务已退役，不再注册。** `cd1afba` 起旧固定目录、准入和健康任务被网页采集作业取代；现行生产链路还没有真实测量健康与计量的写入口，候选因此一律 `503`（见[新版选站与采集桥接](#新版选站与采集桥接)）。健康证据的来源口径按 T5 实测：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节；只握手、单向完成或八字节存活标记都不构成双向健康。以下历史配置仅作恢复旧候选和审查记录参考，不要施加到当前模板。
+`precision_speed_health_measure` 是新版链路唯一的健康与计量写入口，调度在 `config/scheduler.yaml`，**默认关闭**（`run_on_start: false`，排程不启动时不会运行，也不产生任何外部请求）。它只处理当前目录中同时具备微信双栏、当前代端点事实的节点，按 T5 实测协议执行三段真实测量：
 
-健康任务默认关闭，不随 HTTP 服务启动；无参数，不需要微信或 Redis 凭据。以下为冻结候选的历史操作，列在当前包中不会出现这些任务：
+| 测量 | 客户端动作 | 成功判据 | 失败时不写证据的来源 |
+| --- | --- | --- | --- |
+| 延迟 | `wss://…/ws` 发文本帧 `PING <ts>` | 101 且 `Sec-WebSocket-Accept` 匹配、回显与原字节一致、不含 `ERROR` | 握手失败、超时、回显不符 |
+| 下载 | `GET /download?size=N&r=…` | 200 且实际读到 ≥ 目标字节数，`Content-Length` 不小于目标 | 八字节存活标记、非 200、截断、超预算时长 |
+| 上传 | `POST /upload?r=…` | 200 且回执 `upload size:<N>` 的 N 等于发送字节 | 非 200、`-1`、回执不符、超预算时长 |
+
+- **预算**：单方向时长与总字节取端点事实的 `payload_limits`，再用产品上限（单方向 ≤6000ms、总字节 ≤12,681,216）收窄；下载目标先留出一字节余量再给上传，绝不超发。只有三项都在额度内且轮次一致，才构造 `Completion` 并写 `precision_speed_node_health` 与 `precision_speed_node_metering`。
+- **失败关闭**：任一测量失败或写前自检不通过，删除该网点同一 `endpoint_revision` 的旧健康与计量；切版后到达的迟到失败不会清掉新代证据。
+- **配置**：`settings.products.precision_speed.health.timeout_ms`（1000–15000，默认 4000）、`max_nodes`（1–16，默认 3）、`ttl_ms`（60000–1800000，默认 1800000）。健康截止同时受目录、双栏与端点事实截止约束，取最早。
+- **运行**：`miniapp-hub --environment <env> task precision_speed_health_measure`；无参数，无节点时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
+
+**启用条件**：真实节点、境内出口与 DNS、应用与 PostgreSQL 时钟同步、单实例调度、节点协议未变更都须单独验收；回环替身结果不证明公网节点可用。启用前先确认候选能读到 `200`，再按需要开启排程；停止时先停定时触发并等待在途作业结束。验收证据见 [T8 健康与计量写入验收](../miniapps/precision-speed/t8-health-writer-verification.md)。
+
+## 历史节点健康检查
+
+> **本节描述的旧 `precision_speed_health` 任务已退役，不再注册。** `cd1afba` 起旧固定目录、准入和健康任务被网页采集作业取代；现行写入口是上一节的 `precision_speed_health_measure`。健康证据的来源口径按 T5 实测：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节；只握手、单向完成或八字节存活标记都不构成双向健康。以下历史配置仅作恢复旧候选和审查记录参考，不要施加到当前模板。
+
+旧健康任务默认关闭，不随 HTTP 服务启动；无参数，不需要微信或 Redis 凭据。以下为历史操作，**当前包中不会出现 `precision_speed_health` 任务，执行会得到 `TaskNotFound`**；恢复旧候选请改用上一节的 `precision_speed_health_measure`：
 
 ```sh
 miniapp-hub --environment production scheduler --config config/scheduler.yaml --list
 miniapp-hub --environment production task precision_speed_health
 ```
 
-列表应含 `precision_speed_health`、`0 */10 * * * *`（UTC 每 10 分钟）和 `run_on_start` 值 `false`；关闭时任务打印「未启用」并退出，不向节点发起 DNS 或 HTTP。只执行列表不会启动调度；要本机离线查看候选成功与失败响应，走[匿名选站](#匿名选站)。
+历史列表曾含 `precision_speed_health`、`0 */10 * * * *`（UTC 每 10 分钟）和 `run_on_start` 值 `false`；现行包内该条目已由 `precision_speed_health_measure` 取代。只执行列表不会启动调度；要本机离线查看候选成功与失败响应，走[匿名选站](#匿名选站)。
 
 **获准后才启用。** 先完成 V1 节点真机验收、境内出口与 DNS、应用和 PostgreSQL 的时间同步验证；确认库已迁移到健康预算版本。节点须在当前目录且所属应用已声明并启用 `product: precision-speed`（旧能力键 `capabilities.speed_test_candidates` 已退役）。当前健康可用的节点直接发布，不要求运营者书面确认。健康作业的本地预算按精确 URL 记账：同一主机名大小写或默认端口写法不同的 URL 共用一份预算；不同域名或端口即便解析到同一 IP，也各自记账，不自动共享。失败同样消耗已保留额度，回退和重启不退回。
 
