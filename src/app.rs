@@ -241,6 +241,7 @@ impl Hooks for App {
         tasks.register(tasks::notifications_smoke::NotificationsSmoke);
         tasks.register(tasks::sweep_media_reviews::SweepMediaReviews);
         tasks.register(tasks::reconcile_profile_avatars::ReconcileProfileAvatars);
+        tasks.register(tasks::precision_speed_web_job::PrecisionSpeedWebJob);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

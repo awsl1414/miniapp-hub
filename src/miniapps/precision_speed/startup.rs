@@ -29,6 +29,9 @@ pub(crate) struct Settings {
     community_cursor_key_env: Option<SecretRef>,
     candidates: crate::platform::settings::Object<CandidateSettings>,
     public_egress: crate::platform::settings::Object<PublicEgressSettings>,
+    /// 采集作业参数由采集进程自己解析；这里登记该键，产品命名空间才能继续严格校验。
+    #[allow(dead_code, reason = "采集作业在独立调度进程里读取该字段")]
+    catalog: crate::platform::settings::Object<super::catalog::web_job::Settings>,
 }
 
 pub(crate) struct Startup {

@@ -1,2 +1,0 @@
-id,country_code,province,city,operator,pingUrl,downloadUrl,uploadUrl
-001,CN,广东,深圳,电信,https://old.example.invalid/hello,https://old.example.invalid/download,https://old.example.invalid/upload

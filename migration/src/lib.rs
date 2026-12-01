@@ -36,6 +36,8 @@ mod m20261201_021151_scope_precision_speed_private_claims;
 mod m20261201_023912_precision_speed_community_topic_submissions;
 mod m20261201_024618_store_precision_speed_public_results;
 mod m20261201_110000_scope_precision_speed_public_cohorts;
+mod m20261201_121500_precision_speed_web_job;
+mod m20261201_121600_retire_precision_speed_catalog_legacy;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -73,6 +75,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261201_021151_scope_precision_speed_private_claims::Migration),
             Box::new(m20261201_024618_store_precision_speed_public_results::Migration),
             Box::new(m20261201_110000_scope_precision_speed_public_cohorts::Migration),
+            Box::new(m20261201_121500_precision_speed_web_job::Migration),
+            // 旧目录、准入、快照与探测预算在既有账本中已执行，只能向前退役。
+            Box::new(m20261201_121600_retire_precision_speed_catalog_legacy::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

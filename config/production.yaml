@@ -41,6 +41,12 @@ database:
   dangerously_recreate: false
 
 settings:
+  products:
+    # 采集作业参数：超时与探测并发。运行周期见 scheduler.yaml。
+    precision_speed:
+      catalog:
+        timeout_ms: <%= get_env(name="PS_CATALOG_TIMEOUT_MS", default="4000") %>
+        concurrency: <%= get_env(name="PS_CATALOG_CONCURRENCY", default="3") %>
   telemetry:
     otlp_traces_endpoint: >-
       <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>

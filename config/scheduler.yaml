@@ -1,2 +1,8 @@
 output: stdout
-jobs: {}
+# 采集只跑在独立调度进程。
+# HTTP 副本既不启动调度，也不在启动时外呼。
+jobs:
+  precision_speed_web_job:
+    run: precision_speed_web_job
+    schedule: '0 */30 * * * *'
+    run_on_start: false

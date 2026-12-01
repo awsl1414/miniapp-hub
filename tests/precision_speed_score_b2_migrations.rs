@@ -40,6 +40,37 @@ const SCORE: &[&str] = &[
     "m20261201_024618_store_precision_speed_public_results",
     "m20261201_110000_scope_precision_speed_public_cohorts",
 ];
+// 目录采集账本与旧目录退役排在成绩迁移之后。
+const WEB: &[&str] = &[
+    "m20261201_121500_precision_speed_web_job",
+    "m20261201_121600_retire_precision_speed_catalog_legacy",
+];
+
+/// 已应用与待应用的迁移名必须与实际写入顺序一致。
+async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
+    let expected = [B2, applied_tail].concat();
+    let actual: Vec<String> = scalar(
+        db,
+        // 隔离测试的账本仅顺序插入，不能用时间戳或版本字典序替代写入顺序。
+        "SELECT ARRAY(SELECT version FROM seaql_migrations ORDER BY ctid)",
+    )
+    .await;
+    assert_eq!(actual, expected);
+    let applied = Migrator::get_applied_migrations(db).await.unwrap();
+    assert_eq!(
+        applied.iter().map(|m| m.name()).collect::<Vec<_>>(),
+        expected
+    );
+    let pending = Migrator::get_pending_migrations(db).await.unwrap();
+    assert_eq!(
+        pending.iter().map(|m| m.name()).collect::<Vec<_>>(),
+        pending_tail
+    );
+}
+
+fn full_tail() -> Vec<&'static str> {
+    [SCORE, WEB].concat()
+}
 
 struct Empty;
 
@@ -56,27 +87,6 @@ async fn scalar<T: sea_orm::TryGetable>(db: &DatabaseConnection, sql: &str) -> T
         .unwrap()
         .try_get_by_index(0)
         .unwrap()
-}
-
-async fn assert_ledger(db: &DatabaseConnection, score_count: usize) {
-    let expected = [B2, &SCORE[..score_count]].concat();
-    let actual: Vec<String> = scalar(
-        db,
-        // 隔离测试的账本仅顺序插入，不能用时间戳或版本字典序替代写入顺序。
-        "SELECT ARRAY(SELECT version FROM seaql_migrations ORDER BY ctid)",
-    )
-    .await;
-    assert_eq!(actual, expected);
-    let applied = Migrator::get_applied_migrations(db).await.unwrap();
-    assert_eq!(
-        applied.iter().map(|m| m.name()).collect::<Vec<_>>(),
-        expected
-    );
-    let pending = Migrator::get_pending_migrations(db).await.unwrap();
-    assert_eq!(
-        pending.iter().map(|m| m.name()).collect::<Vec<_>>(),
-        &SCORE[score_count..]
-    );
 }
 
 async fn seed_b2(db: &DatabaseConnection) {
@@ -128,7 +138,7 @@ async fn b2_rows(db: &DatabaseConnection) -> Value {
 #[tokio::test]
 async fn clean_standard_migrator_has_exact_composed_ledger() {
     Scope::run(async |scope| {
-        assert_ledger(scope.db(), SCORE.len()).await;
+        assert_ledger(scope.db(), &full_tail(), &[]).await;
         Ok(())
     })
     .await
@@ -140,7 +150,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
     Scope::run_with::<Empty, _>(async |scope| {
         let db = scope.db();
         Migrator::up(db, Some(B2.len().try_into().unwrap())).await?;
-        assert_ledger(db, 0).await;
+        assert_ledger(db, &[], &full_tail()).await;
         seed_b2(db).await;
         let original = b2_rows(db).await;
         assert_eq!(original[0]["body"], "B2 合成正文");
@@ -148,17 +158,17 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
         assert_eq!(original[4]["result"]["SubmissionVersion"]["revision"], 1);
 
         Migrator::up(db, None).await?;
-        assert_ledger(db, SCORE.len()).await;
+        assert_ledger(db, &full_tail(), &[]).await;
         assert_eq!(b2_rows(db).await, original);
         assert!(score_tables_present(db).await);
 
-        Migrator::down(db, Some(SCORE.len().try_into().unwrap())).await?;
-        assert_ledger(db, 0).await;
+        Migrator::down(db, Some(full_tail().len().try_into().unwrap())).await?;
+        assert_ledger(db, &[], &full_tail()).await;
         assert_eq!(b2_rows(db).await, original);
         assert!(!score_tables_present(db).await);
 
         Migrator::up(db, None).await?;
-        assert_ledger(db, SCORE.len()).await;
+        assert_ledger(db, &full_tail(), &[]).await;
         assert_eq!(b2_rows(db).await, original);
         assert!(score_tables_present(db).await);
         Ok(())
@@ -223,7 +233,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
         seed_b2(db).await;
         let community = b2_rows(db).await;
         Migrator::up(db, Some(3)).await?;
-        assert_ledger(db, 3).await;
+        assert_ledger(db, &SCORE[..3], &[&SCORE[3..], WEB].concat()).await;
         seed_old_score(db).await;
         for (corrupt, repair, code, constraint) in [
             (
@@ -255,7 +265,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
             };
             assert_eq!(error.code().as_deref(), Some(code));
             assert_eq!(error.constraint(), Some(constraint));
-            assert_ledger(db, 3).await;
+            assert_ledger(db, &SCORE[..3], &[&SCORE[3..], WEB].concat()).await;
             assert_eq!(score_state(db).await, before);
             assert_eq!(b2_rows(db).await, community);
             db.execute_unprepared(repair).await?;
@@ -263,7 +273,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
 
         let old_score = score_state(db).await;
         Migrator::up(db, None).await?;
-        assert_ledger(db, SCORE.len()).await;
+        assert_ledger(db, &full_tail(), &[]).await;
         let mut new_score = score_state(db).await;
         for index in 0..=1 {
             let row = new_score[index].as_object_mut().unwrap();

@@ -41,7 +41,7 @@ opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["query", "rustls"] }
 redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 thiserror = "2.0.21"
 url = "2.5.9"
 getrandom = { version = "0.4.3" }
@@ -60,6 +60,9 @@ sea-orm = { version = "2.0.4", features = [
 ] }
 ts-rs = { version = "12.0.1", features = ["chrono-impl", "serde-compat"] }
 tempfile = { version = "3.27.0" }
+# 节点探测直连 TLS：只信任内置根，不给代理或系统证书库留旁路。
+webpki-roots = "1.0.12"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 utoipa = { version = "6.0.0", features = ["axum_extras"] }
 
 [[bin]]
@@ -77,7 +80,6 @@ serial_test = { version = "4.0.1" }
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "trace"] }
 prost = { version = "0.14.6", default-features = false }
 tokio = { version = "1.54.1", default-features = false, features = ["io-util", "net", "process"] }
-tokio-rustls = { version = "0.26.6", default-features = false }
 
 # Dependencies build without debug info. Your own crates keep it, so
 # breakpoints and backtraces in app code work as before; this roughly halves
