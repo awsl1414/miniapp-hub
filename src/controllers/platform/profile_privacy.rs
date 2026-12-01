@@ -35,7 +35,7 @@ pub(crate) const NOTICE_PATH: &str = "/api/v1/apps/{app}/privacy-notice";
 pub(crate) const PROFILE_PATH: &str = "/api/v1/apps/{app}/me/profile";
 pub(crate) const CONSENTS_PATH: &str = "/api/v1/apps/{app}/me/privacy-consents";
 pub(crate) const PURPOSE_PATH: &str = "/api/v1/apps/{app}/me/privacy-consents/{purpose}";
-pub(crate) const DATA_PATH: &str = "/api/v1/apps/{app}/me/personal-data";
+pub(crate) const DATA_PATH: &str = "/api/v1/apps/{app}/me/profile-data";
 
 pub(crate) const VERIFY_PHONE_PATH: &str = "/api/v1/apps/{app}/me/phone-verifications";
 pub(crate) const PHONE_PATH: &str = "/api/v1/apps/{app}/me/phone";
@@ -258,7 +258,7 @@ async fn withdraw(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[utoipa::path(get, path = "/api/v1/apps/{app}/me/personal-data", tag = "platform",
+#[utoipa::path(get, path = "/api/v1/apps/{app}/me/profile-data", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 200, description = "同应用本人在此域的数据副本；合法绑定时才附完整手机号", body = PersonalData)))]
@@ -273,7 +273,7 @@ async fn copy(
     Ok(Json(privacy.copy(&ctx, &actor).await?))
 }
 
-#[utoipa::path(delete, path = "/api/v1/apps/{app}/me/personal-data", tag = "platform",
+#[utoipa::path(delete, path = "/api/v1/apps/{app}/me/profile-data", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("X-Confirm-Erase" = String, Header, pattern = "^profile-privacy$", description = "必须显式确认为 profile-privacy")),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "本域数据已断读，不撤销会话")))]

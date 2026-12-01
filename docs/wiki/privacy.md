@@ -34,15 +34,17 @@ curl -sSi -X PATCH "$API/me/profile" -H "Authorization: Bearer $TOKEN" \
 # 204：撤回后不能再设置非空昵称，可用当前 revision PATCH nickname:null 清空
 curl -sSi -X DELETE "$API/me/privacy-consents/nickname" -H "Authorization: Bearer $TOKEN"
 # 200：取得本域本人副本
-curl -sSi "$API/me/personal-data" -H "Authorization: Bearer $TOKEN"
+curl -sSi "$API/me/profile-data" -H "Authorization: Bearer $TOKEN"
 ```
 
-完成明确的擦除确认后，才运行以下请求。应收到 `204`，再读本人副本确认资料和同意为空。它不注销账号、不撤销会话，也不删除社区、客服、其他文件或备份。本人头像会即时断读并登记释放。声明换版要重新展示并征求同意；不自动沿用旧版本。
+副本和擦除请使用 `/me/profile-data`；旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不会重定向。
+
+完成明确的擦除确认后，才运行以下请求。缺少确认头或确认值错误会返回 `422`；确认后应收到 `204`，再读本人副本确认资料和同意为空。它不注销账号、不撤销会话，也不删除社区、客服、其他文件或备份。本人头像会即时断读并登记释放。声明换版要重新展示并征求同意；不自动沿用旧版本。
 
 ```sh
-curl -sSi -X DELETE "$API/me/personal-data" -H "Authorization: Bearer $TOKEN" \
+curl -sSi -X DELETE "$API/me/profile-data" -H "Authorization: Bearer $TOKEN" \
   -H 'X-Confirm-Erase: profile-privacy'
-curl -sSi "$API/me/personal-data" -H "Authorization: Bearer $TOKEN"
+curl -sSi "$API/me/profile-data" -H "Authorization: Bearer $TOKEN"
 ```
 
 没有实际审核或微信权限时，按[离线准备](local.md#api-契约与-bruno)运行 `python3 tests/bruno/run.py privacy`。它为本轮自动准备会话和审核结果，执行同意、昵称写入、撤回和确认擦除。[对应请求](../../tests/bruno/platform/profile_privacy/)
@@ -135,7 +137,7 @@ Content-Type: application/json
 {"code":"<用户刚取得的专用码>"}
 ```
 
-成功为 `200`，例如 `{"maskedPhone":"****0107","verifiedAtMs":1796000000000}`。`GET /me/personal-data` 仅向同应用有效本人会话附加 `"phone":{"number":"+12025550107","purpose":"phone","verifiedAtMs":1796000000000}`，未绑定时省略 `phone`。普通资料不带号码。用户可用 `DELETE /me/phone` 解绑（重复仍为 `204`）；它不撤回用途授权。要撤回用途，调用 `DELETE /me/privacy-consents/phone`；本域擦除也会解绑。随后读本人副本应无 `phone`，先前在途结果不能恢复绑定。
+成功为 `200`，例如 `{"maskedPhone":"****0107","verifiedAtMs":1796000000000}`。`GET /me/profile-data` 仅向同应用有效本人会话附加 `"phone":{"number":"+12025550107","purpose":"phone","verifiedAtMs":1796000000000}`，未绑定时省略 `phone`。普通资料不带号码。用户可用 `DELETE /me/phone` 解绑（重复仍为 `204`）；它不撤回用途授权。要撤回用途，调用 `DELETE /me/privacy-consents/phone`；本域擦除也会解绑。随后读本人副本应无 `phone`，先前在途结果不能恢复绑定。
 
 `401` 核同应用会话；`404` 核能力和当前声明；`409` 重读声明及同意。`422` 查字段或码是否无效，`503` 表示处理不可用或结果未确认，可先读本人副本核对。两者都不要自动重发旧码；如仍需操作，由用户确认后主动取新码。未获微信资格时，使用[隔离 Bruno 流程](local.md#api-契约与-bruno)验证宿主接口，不调用真实微信。
 

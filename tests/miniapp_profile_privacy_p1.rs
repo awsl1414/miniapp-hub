@@ -20,7 +20,7 @@ async fn patch_and_revoke_serialize_at_final_authorization() {
             let (observer, same_user) = login(&srv, "a", "alpha").await;
             assert_eq!(same_user, user);
             grant(&srv, "a", &actor, "v2", 204).await;
-            let before = get(&srv, "a/me/personal-data", &observer).await;
+            let before = get(&srv, "a/me/profile-data", &observer).await;
             let control = scope.reconnect().await.unwrap();
             let blocker = control.begin().await.unwrap();
             let revoke = || {
@@ -103,7 +103,7 @@ async fn patch_and_revoke_serialize_at_final_authorization() {
             )
             .await;
             erase(&srv, &actor, true, 401).await;
-            let after = get(&srv, "a/me/personal-data", &observer).await;
+            let after = get(&srv, "a/me/profile-data", &observer).await;
             if revoke_first {
                 assert_eq!(after, before);
             } else {
@@ -320,7 +320,7 @@ async fn erase(srv: &TestServer, token: &str, confirm: bool, status: u16) {
     wire(
         srv,
         Method::DELETE,
-        "a/me/personal-data",
+        "a/me/profile-data",
         Some(token),
         None,
         confirm,
@@ -400,6 +400,9 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     )
     .await;
     wire(&srv, Method::GET, "a/me/profile", None, None, false, 401).await;
+    for method in [Method::GET, Method::DELETE] {
+        wire(&srv, method, "a/me/profile-data", None, None, true, 401).await;
+    }
     wire(
         &srv,
         Method::HEAD,
@@ -413,7 +416,7 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     wire(
         &srv,
         Method::GET,
-        "b/me/personal-data",
+        "b/me/profile-data",
         Some(&a),
         None,
         false,
@@ -423,7 +426,7 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     wire(
         &srv,
         Method::DELETE,
-        "a/me/personal-data",
+        "a/me/profile-data",
         Some(&b),
         None,
         true,
@@ -485,7 +488,7 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     patch(&without_reviewer, "a", &a, 1, Some("没有审核端口"), 503).await;
     let expected = profile(1, Some("Café 👨‍👩‍👧"));
     assert_eq!(
-        get(&srv, "a/me/personal-data", &a).await,
+        get(&srv, "a/me/profile-data", &a).await,
         json!({"profile":expected, "consents":{"version":"v2","consents":[{"purpose":"nickname","granted":true}]}})
     );
     assert_eq!(get(&srv, "a/me/profile", &a_other).await, profile(0, None));
@@ -566,7 +569,7 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
         reviewer.entered().await;
         erase(&srv, &a, true, 204).await;
         assert_eq!(
-            get(&srv, "a/me/personal-data", &a).await,
+            get(&srv, "a/me/profile-data", &a).await,
             json!({"profile":profile(0,None),"consents":{"version":"v1","consents":[{"purpose":"nickname","granted":false}]}})
         );
         erase(&srv, &a, true, 204).await;
@@ -668,12 +671,30 @@ async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
         grant(&srv, app, token, "v1", 204).await;
         patch(&srv, app, token, 0, Some(nickname), 200).await;
     }
+    let copy = get(&srv, "a/me/profile-data", &a).await;
+    assert_eq!(copy["profile"], profile(1, Some("甲资料")));
+    assert_eq!(copy["consents"]["consents"][0]["granted"], true);
+    for method in [Method::GET, Method::DELETE] {
+        let retired = srv
+            .method(method, "/api/v1/apps/a/me/personal-data")
+            .add_header(header::AUTHORIZATION, format!("Bearer {a}"))
+            .add_header("X-Confirm-Erase", "profile-privacy")
+            .await;
+        assert_eq!(retired.status_code().as_u16(), 404);
+        assert!(!retired.headers().contains_key(header::LOCATION));
+        assert!(!retired.text().contains("甲资料"));
+    }
+    assert_eq!(get(&srv, "a/me/profile-data", &a).await, copy);
+    assert_eq!(
+        get(&srv, "a/me/profile-data", &other).await["profile"],
+        profile(1, Some("乙资料"))
+    );
     iso.db.execute_unprepared("INSERT INTO precision_speed_community_text_profiles(app_id, user_id, nickname)
         SELECT app_id, id, '独立社区名' FROM miniapp_identities WHERE open_id = 'shared-synthetic-openid';
         ALTER TABLE miniapp_privacy_erase_fences ADD CONSTRAINT reject_fixture CHECK (false)").await.unwrap();
     erase(&srv, &a, true, 500).await;
     assert_eq!(
-        get(&srv, "a/me/personal-data", &a).await["profile"],
+        get(&srv, "a/me/profile-data", &a).await["profile"],
         profile(1, Some("甲资料"))
     );
     assert_eq!(
@@ -706,7 +727,7 @@ async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
         App::routes(&ctx)
             .collect()
             .iter()
-            .any(|route| route.uri.ends_with("/me/personal-data"))
+            .any(|route| route.uri.ends_with("/me/profile-data"))
     );
     MiniappPrivacyPurge.run(&ctx, &vars).await.unwrap();
     assert_eq!(

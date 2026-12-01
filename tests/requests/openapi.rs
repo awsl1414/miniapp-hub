@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
-use loco_rs::app::Hooks;
+use axum::http::{Method, StatusCode, header};
+use loco_rs::{TestServer, app::Hooks};
 use miniapp_hub::{
     app::App, controllers::webhooks::wechat_callback,
     miniapps::precision_speed::community::Community, openapi::ApiDoc,
@@ -245,6 +246,38 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     assert!(schemas["PostSummary"]["properties"].get("userId").is_none());
 }
 
+#[tokio::test]
+#[serial]
+async fn profile_data_replaces_retired_path_in_standard_router() {
+    let boot = crate::common::boot(sea_orm::DatabaseConnection::default())
+        .await
+        .unwrap();
+    let current = "/api/v1/apps/{app}/me/profile-data";
+    let retired = "/api/v1/apps/{app}/me/personal-data";
+    let routes = App::routes(&boot.app_context).collect();
+    assert!(routes.iter().all(|route| route.uri != retired));
+    let server = TestServer::builder()
+        .mock_transport()
+        .build(boot.router.unwrap())
+        .unwrap();
+    for method in [Method::GET, Method::DELETE] {
+        assert!(routes.iter().any(|route| {
+            route.uri == current && route.actions.iter().any(|action| action == method.as_str())
+        }));
+        let retired = server
+            .method(method.clone(), "/api/v1/apps/example/me/personal-data")
+            .add_header("X-Confirm-Erase", "profile-privacy")
+            .await;
+        assert_eq!(retired.status_code(), StatusCode::NOT_FOUND);
+        assert!(!retired.headers().contains_key(header::LOCATION));
+        let disabled = server
+            .method(method, "/api/v1/apps/example/me/profile-data")
+            .await;
+        assert_eq!(disabled.status_code(), StatusCode::NOT_FOUND);
+        assert_eq!(disabled.headers()[header::CACHE_CONTROL], "no-store");
+    }
+}
+
 #[test]
 fn documents_profile_privacy_scope_and_erasure() {
     let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
@@ -309,7 +342,8 @@ fn documents_profile_privacy_scope_and_erasure() {
     assert!(notice["responses"].get("401").is_none());
     let profile = &paths[path("me/profile")];
     let consents = &paths[path("me/privacy-consents")];
-    let data = &paths[path("me/personal-data")];
+    assert!(paths.get(path("me/personal-data")).is_none());
+    let data = &paths[path("me/profile-data")];
     let purpose = &paths[path("me/privacy-consents/{purpose}")]["delete"];
     for op in [
         &profile["get"],
