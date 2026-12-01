@@ -10,7 +10,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use loco_rs::{Error, Result, app::AppContext};
-use sea_orm::prelude::Uuid;
+use sea_orm::{DatabaseTransaction, prelude::Uuid};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
@@ -18,7 +18,7 @@ use crate::{
     integrations::storage::local::PrivateLocalObjects,
     platform::{
         applications::AppId,
-        auth::{AuthError, Authenticated, Sessions},
+        auth::{AuthError, Authenticated, SessionReference, Sessions},
         runtime::PlatformRuntime,
     },
 };
@@ -42,6 +42,111 @@ pub struct UploadForm {
     pub expires_at_ms: i64,
 }
 
+/// 借用已持会话写栅栏的短事务；预留和期限复验不能换用另一事务。
+pub(crate) struct CommunityFiles<'a> {
+    txn: &'a DatabaseTransaction,
+    app_key: &'a str,
+    app: AppId,
+    subject: Uuid,
+    session: SessionReference,
+}
+
+impl CommunityFiles<'_> {
+    /// 只在域锁内确认首次预留后调用。表单仅留在内存，整笔事务确认提交后才可交付；
+    /// 回滚或提交未知时不得交付，已提交的原动作不得再次调用本口。
+    pub(crate) async fn issue(
+        &self,
+        files: &PrivateFiles,
+        max_bytes: i32,
+    ) -> Result<UploadForm, FileError> {
+        let slot = self.slot(Uuid::new_v4());
+        let grant = PrivateFiles::new_grant()?;
+        let expires = files
+            .reserve_in(
+                self.txn,
+                Upload {
+                    slot,
+                    session_id: self.session.row_id(),
+                },
+                max_bytes,
+                digest(grant.as_bytes()),
+            )
+            .await?;
+        Ok(PrivateFiles::form(self.app_key, slot, grant, expires))
+    }
+
+    /// 仅复验域已归因到同草稿、版和原会话的精确代次，不授权读取，也不延长域期限。
+    pub(crate) async fn unbound_until_ms(
+        &self,
+        files: &PrivateFiles,
+        slot_id: Uuid,
+        generation: Uuid,
+    ) -> Result<i64, FileError> {
+        files
+            .community_unbound_until_in(
+                self.txn,
+                Upload {
+                    slot: self.slot(slot_id),
+                    session_id: self.session.row_id(),
+                },
+                generation,
+            )
+            .await
+    }
+
+    pub(crate) async fn unsealed_until_ms(
+        &self,
+        files: &PrivateFiles,
+        id: Uuid,
+    ) -> Result<i64, FileError> {
+        files
+            .community_unsealed_until_in(
+                self.txn,
+                Upload {
+                    slot: self.slot(id),
+                    session_id: self.session.row_id(),
+                },
+            )
+            .await
+    }
+
+    pub(crate) async fn review_evidence(
+        &self,
+        files: &PrivateFiles,
+        id: Uuid,
+        generation: Uuid,
+    ) -> Result<(SealedFile, i64), FileError> {
+        let until = self.unbound_until_ms(files, id, generation).await?;
+        Ok((
+            SealedFile {
+                slot: self.slot(id),
+                generation,
+            },
+            until,
+        ))
+    }
+
+    pub(crate) async fn cancel(&self, id: Uuid) -> Result<(), FileError> {
+        PrivateFiles::cancel_community_unbound_in(
+            self.txn,
+            Upload {
+                slot: self.slot(id),
+                session_id: self.session.row_id(),
+            },
+        )
+        .await
+    }
+
+    fn slot(&self, id: Uuid) -> Slot {
+        Slot {
+            app: self.app,
+            subject: self.subject,
+            id,
+            purpose: Purpose::Community,
+        }
+    }
+}
+
 pub(crate) struct FormAdmission<'a> {
     _scoped: Permit<'a, (AppId, Uuid)>,
     upload: Upload,
@@ -60,6 +165,34 @@ impl PrivateFiles {
 
     pub fn get(ctx: &AppContext) -> Option<Arc<Self>> {
         PlatformRuntime::get(ctx)?.private_files.clone()
+    }
+
+    /// 调用域先取所需的应用、主体锁，再在同一短事务建立会话写栅栏，随后才取动作键、
+    /// 草稿、业务行与 F1 槽/代次锁。多槽按稳定顺序处理；不从 F1 反取域锁。
+    /// 如果域在最后一次 F1 复验后继续等待业务锁，提交前须再次复验会话有效期。
+    pub(crate) async fn community_in<'a>(
+        txn: &'a DatabaseTransaction,
+        sessions: &Sessions,
+        app_key: &'a str,
+        actor: &Authenticated,
+    ) -> Result<CommunityFiles<'a>, FileError> {
+        let app = sessions.resolve(app_key).ok_or(FileError::Missing)?.id();
+        if app != actor.app_id() {
+            return Err(FileError::Missing);
+        }
+        let subject = actor.user_id();
+        let session = actor.session_reference(txn).await.map_err(auth_error)?;
+        session
+            .lock_for_write(txn, app, subject)
+            .await
+            .map_err(auth_error)?;
+        Ok(CommunityFiles {
+            txn,
+            app_key,
+            app,
+            subject,
+            session,
+        })
     }
 
     /// 域先验证用途与同意；此入口只签发该用途的写入能力。

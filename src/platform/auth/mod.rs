@@ -256,6 +256,43 @@ impl SessionReference {
     }
 }
 
+pub(crate) struct OriginalSessionFence<'a> {
+    tx: &'a DatabaseTransaction,
+    app: AppId,
+    user: UserId,
+    reference: SessionReference,
+}
+
+#[allow(dead_code, reason = "原会话后台领取仅在隔离装配验证")]
+impl<'a> OriginalSessionFence<'a> {
+    pub(crate) async fn lock(
+        tx: &'a DatabaseTransaction,
+        app: &EnabledApp,
+        user: UserId,
+        locator: i64,
+    ) -> Result<Self, AuthError> {
+        let app = app.id();
+        if !crate::models::miniapp_privacy::Subject::lock_scope_in(tx, app, user)
+            .await
+            .map_err(|_| AuthError::Internal)?
+        {
+            return Err(AuthError::Unauthorized);
+        }
+        let reference = SessionReference(locator);
+        reference.lock_for_write(tx, app, user).await?;
+        Ok(Self {
+            tx,
+            app,
+            user,
+            reference,
+        })
+    }
+
+    pub(super) fn parts(&self) -> (&'a DatabaseTransaction, AppId, UserId, i64) {
+        (self.tx, self.app, self.user, self.reference.row_id())
+    }
+}
+
 impl Authenticated {
     pub(crate) async fn session_reference(
         &self,

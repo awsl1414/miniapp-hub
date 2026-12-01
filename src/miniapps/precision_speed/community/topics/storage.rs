@@ -314,11 +314,29 @@ pub(crate) async fn load_approved_snapshot(
     db: &impl ConnectionTrait,
     version: PostVersion,
 ) -> Result<Vec<Choice>, Error> {
+    load_approved(db, version, false).await
+}
+
+pub(crate) async fn load_current_approved_snapshot(
+    db: &impl ConnectionTrait,
+    version: PostVersion,
+) -> Result<Vec<Choice>, Error> {
+    load_approved(db, version, true).await
+}
+
+async fn load_approved(
+    db: &impl ConnectionTrait,
+    version: PostVersion,
+    require_input: bool,
+) -> Result<Vec<Choice>, Error> {
     let row = snapshots::Entity::find_by_id(version.key())
         .one(db)
         .await?
         .ok_or(Error::MissingSnapshot)?;
     let submitted = row.submitted_choices_v1.map(decode_submitted).transpose()?;
+    if require_input && submitted.is_none() {
+        return Err(Error::InvalidSnapshot);
+    }
     let choices: Vec<Choice> =
         serde_json::from_value(row.reviewed_choices.ok_or(Error::UnapprovedSnapshot)?)
             .map_err(|_| Error::InvalidSnapshot)?;

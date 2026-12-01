@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    admission::{Accepted, Images},
+    *,
+};
 use crate::miniapps::precision_speed::community::{
     moderation::text::{PostLocation, PostReviewFailure},
     posts::submission::{PostText, VersionReview, next_revision},
@@ -51,6 +54,10 @@ fn cleanup_topics<'a>(
     post: &'a Post,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
     Box::pin(async move {
+        // 待审整组须由媒体生命周期撤权；普通文字删除不得越过该边界。
+        if post.state == "media_pending_v1" {
+            return Err(Error::Conflict);
+        }
         let app =
             crate::platform::applications::AppId::new(post.app_id).map_err(|_| Error::Storage)?;
         let version = PostVersion {
@@ -71,6 +78,17 @@ fn review_result(post: Post, replayed: bool) -> TopicResult<Mutation<Submission>
         return Err(TopicError::Review(failure));
     }
     Ok(Mutation { data, replayed })
+}
+
+fn topic_outcome(post: Post, replayed: bool, media: bool) -> TopicResult<Accepted> {
+    if media && post.state == "media_pending_v1" {
+        return Ok(Accepted::Pending {
+            post: post.id,
+            revision: post.revision,
+            replayed,
+        });
+    }
+    review_result(post, replayed).map(Accepted::Text)
 }
 
 fn stored_review(failure: Option<&PostReviewFailure>) -> Result<VersionReview> {
@@ -161,6 +179,7 @@ async fn target(
     legacy: Option<&Receipt<'_>>,
     input: &TopicSubmission<'_>,
     community: &Community,
+    images: Option<Images<'_>>,
 ) -> Result<Target> {
     let recorded = receipt
         .lock_submission(tx, || community.now(), legacy)
@@ -175,12 +194,29 @@ async fn target(
                 post_id, expected, ..
             } => SubmissionBinding::Revision(*post_id, *expected),
         };
-        let row = replay_bound_submission(tx, author, binding, recorded).await?;
+        if matches!(recorded, Recorded::MediaSubmissionVersion { .. }) != images.is_some() {
+            return Err(Error::Storage);
+        }
+        let row = replay_bound_submission(tx, author, binding, recorded, images.is_some()).await?;
+        if let Some(images) = images {
+            images.check_replay(tx, &row).await?;
+        }
         // 旧回执只确认已记录的动作，不推断话题选择或补写快照。
         if legacy {
             return Ok(Target::Replay(row));
         }
-        if row.public_time().is_some() {
+        if images.is_some() && row.state == "media_pending_v1" {
+            storage::load_current_approved_snapshot(
+                tx,
+                PostVersion {
+                    app: author.app,
+                    post_id: row.id,
+                    revision: row.revision,
+                },
+            )
+            .await
+            .map_err(domain)?;
+        } else if row.public_time().is_some() {
             storage::load_approved_snapshot(
                 tx,
                 PostVersion {
@@ -209,6 +245,11 @@ async fn target(
         | TopicSubmission::Revise {
             post_id, expected, ..
         } => {
+            if images.is_some() {
+                let located = Post::find(tx, author.app, *post_id).await?;
+                located.require_owner(author)?;
+                lock_key(tx, author, "draft", located.draft_id.as_bytes()).await?;
+            }
             let row = Post::lock(tx, author.app, *post_id).await?;
             let source = revision_source(tx, author, &row, *expected).await?;
             Ok(Target::Revise(row, source))
@@ -279,6 +320,25 @@ impl Writes<'_> {
         action: Action,
         input: TopicSubmission<'_>,
     ) -> TopicResult<Mutation<Submission>> {
+        match self.submit_with_images(action, input, None).await? {
+            Accepted::Text(result) => Ok(result),
+            Accepted::Pending { .. } => Err(Error::Storage.into()),
+        }
+    }
+
+    #[allow(dead_code, reason = "配图受理不注册 HTTP")]
+    pub(crate) async fn submit_with_images(
+        &self,
+        action: Action,
+        input: TopicSubmission<'_>,
+        images: Option<Images<'_>>,
+    ) -> TopicResult<Accepted> {
+        if let Some(images) = images {
+            images.validate()?;
+            if images.ids.is_empty() && !matches!(input, TopicSubmission::Revise { .. }) {
+                return Err(Error::Conflict.into());
+            }
+        }
         let author = self.author();
         let submitted = self.community.now()?;
         let generic =
@@ -300,78 +360,119 @@ impl Writes<'_> {
                 .as_ref()
                 .map(|items| items.iter().map(RequestedChoice::from).collect::<Vec<_>>()),
         };
-        let receipt = match &input {
-            TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft) => action
-                .receipt(
+        let receipt = if let (
+            Some(images),
+            TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft),
+        ) = (images, &input)
+        {
+            action.receipt(
+                author,
+                Operation::Submit,
+                submitted,
+                &("mediaV1", "first", draft, &intent, images.ids),
+            )
+        } else if let Some(images) = images {
+            match &input {
+                TopicSubmission::Retry { post_id, expected } => action.receipt(
                     author,
                     Operation::Submit,
                     submitted,
-                    &("topicsV1", "first", draft, &intent),
+                    &("mediaV1", "retryUnchanged", post_id, expected, images.ids),
                 ),
-            TopicSubmission::Retry { post_id, expected } => action.receipt(
-                author,
-                Operation::Submit,
-                submitted,
-                &("topicsV1", "retryUnchanged", post_id, expected),
-            ),
-            TopicSubmission::Revise {
-                post_id,
-                expected,
-                text,
-                ..
-            } => action.receipt(
-                author,
-                Operation::Submit,
-                submitted,
-                &("topicsV1", "revise", post_id, expected, text, &intent),
-            ),
+                TopicSubmission::Revise {
+                    post_id,
+                    expected,
+                    text,
+                    ..
+                } => action.receipt(
+                    author,
+                    Operation::Submit,
+                    submitted,
+                    &(
+                        "mediaV1", "revise", post_id, expected, text, &intent, images.ids,
+                    ),
+                ),
+                _ => return Err(Error::Conflict.into()),
+            }
+        } else {
+            match &input {
+                TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft) => action
+                    .receipt(
+                        author,
+                        Operation::Submit,
+                        submitted,
+                        &("topicsV1", "first", draft, &intent),
+                    ),
+                TopicSubmission::Retry { post_id, expected } => action.receipt(
+                    author,
+                    Operation::Submit,
+                    submitted,
+                    &("topicsV1", "retryUnchanged", post_id, expected),
+                ),
+                TopicSubmission::Revise {
+                    post_id,
+                    expected,
+                    text,
+                    ..
+                } => action.receipt(
+                    author,
+                    Operation::Submit,
+                    submitted,
+                    &("topicsV1", "revise", post_id, expected, text, &intent),
+                ),
+            }
         }?;
-        let legacy = match &input {
-            TopicSubmission::FirstOmitted(draft) => Some(action.receipt(
-                author,
-                Operation::Submit,
-                submitted,
-                &(draft, Option::<()>::None),
-            )?),
-            TopicSubmission::Retry { post_id, expected } => Some(action.receipt(
-                author,
-                Operation::Submit,
-                submitted,
-                &SubmissionInput::Revision(Revision {
-                    post_id: *post_id,
-                    expected: *expected,
-                    mode: RevisionMode::RetryUnchanged,
-                }),
-            )?),
-            TopicSubmission::Revise {
-                post_id,
-                expected,
-                text: Some(text),
-                topics: None,
-            } => Some(action.receipt(
-                author,
-                Operation::Submit,
-                submitted,
-                &SubmissionInput::Revision(Revision {
-                    post_id: *post_id,
-                    expected: *expected,
-                    mode: RevisionMode::Revise(text.clone()),
-                }),
-            )?),
-            _ => None,
+        let legacy = if images.is_some() {
+            None
+        } else {
+            match &input {
+                TopicSubmission::FirstOmitted(draft) => Some(action.receipt(
+                    author,
+                    Operation::Submit,
+                    submitted,
+                    &(draft, Option::<()>::None),
+                )?),
+                TopicSubmission::Retry { post_id, expected } => Some(action.receipt(
+                    author,
+                    Operation::Submit,
+                    submitted,
+                    &SubmissionInput::Revision(Revision {
+                        post_id: *post_id,
+                        expected: *expected,
+                        mode: RevisionMode::RetryUnchanged,
+                    }),
+                )?),
+                TopicSubmission::Revise {
+                    post_id,
+                    expected,
+                    text: Some(text),
+                    topics: None,
+                } => Some(action.receipt(
+                    author,
+                    Operation::Submit,
+                    submitted,
+                    &SubmissionInput::Revision(Revision {
+                        post_id: *post_id,
+                        expected: *expected,
+                        mode: RevisionMode::Revise(text.clone()),
+                    }),
+                )?),
+                _ => None,
+            }
         };
         let initial = self
             .transaction(Authorization::Write, |tx| {
                 let (receipt, input, legacy) = (&receipt, &input, legacy.as_ref());
                 Box::pin(async move {
-                    let found = target(&tx, author, receipt, legacy, input, self.community).await?;
+                    let found =
+                        target(&tx, author, receipt, legacy, input, self.community, images).await?;
                     receipt.validate_window(self.community.now()?)?;
                     Ok(found)
                 })
             })
             .await?;
         let (version, before) = match initial {
-            Target::Replay(row) => return review_result(row, true),
+            Target::Replay(row) => return topic_outcome(row, true, images.is_some()),
             Target::Fresh => (
                 PostVersion {
                     app: author.app,
@@ -403,7 +504,12 @@ impl Writes<'_> {
                 .for_revision(version)
                 .map_err(domain)?,
         };
-        let draft = prepare_draft(&input, before.as_ref(), explicit.is_some(), &prepared)?;
+        let draft = prepare_draft(
+            &input,
+            before.as_ref(),
+            explicit.is_some() || images.is_some(),
+            &prepared,
+        )?;
         let review = {
             let _permit = self
                 .community
@@ -435,7 +541,18 @@ impl Writes<'_> {
                 );
                 Box::pin(async move {
                     let current =
-                        target(&tx, author, receipt, legacy, input, self.community).await?;
+                        target(&tx, author, receipt, legacy, input, self.community, images).await?;
+                    let has_images = images.is_some_and(|images| !images.ids.is_empty());
+                    let approved_media = has_images && review.is_none();
+                    let version_review = if approved_media {
+                        VersionReview {
+                            state: "media_pending_v1",
+                            fields: serde_json::json!([]),
+                        }
+                    } else {
+                        stored_review(review.as_ref())?
+                    };
+                    let mut reused = Vec::new();
                     let decided = self.community.now()?;
                     receipt.validate_window(decided)?;
                     let row = match current {
@@ -447,29 +564,50 @@ impl Writes<'_> {
                                 draft,
                                 version.post_id,
                                 (submitted, decided),
-                                stored_review(review.as_ref())?,
+                                version_review,
                             )
                             .await?
                         }
                         Target::Revise(row, source) if before.as_ref() == Some(&source) => {
+                            if let Some(images) = images {
+                                reused = admission::source_images(&tx, &row).await?;
+                                if matches!(input, TopicSubmission::Retry { .. })
+                                    && reused != images.ids
+                                {
+                                    return Err(Error::Conflict);
+                                }
+                                if matches!(input, TopicSubmission::Revise { topics: None, .. })
+                                    && *draft == source.before
+                                    && reused == images.ids
+                                {
+                                    return Err(Error::Conflict);
+                                }
+                                admission::retire_failed_in(&tx, &row).await?;
+                            }
                             cleanup_topics(&tx, &row).await?;
-                            row.revise_version_in(
-                                &tx,
-                                draft,
-                                (submitted, decided),
-                                stored_review(review.as_ref())?,
-                            )
-                            .await?
+                            row.revise_version_in(&tx, draft, (submitted, decided), version_review)
+                                .await?
                         }
                         _ => return Err(Error::Conflict),
+                    };
+                    let deadline = if let Some(images) = images.filter(|_| has_images) {
+                        Some(
+                            images
+                                .freeze(&tx, &self.session, &row, approved_media, &reused)
+                                .await?,
+                        )
+                    } else {
+                        None
                     };
                     if review.is_none() {
                         storage::freeze_approved_in(&tx, prepared)
                             .await
                             .map_err(domain)?;
-                        storage::link_published_in(&tx, version, decided)
-                            .await
-                            .map_err(domain)?;
+                        if !approved_media {
+                            storage::link_published_in(&tx, version, decided)
+                                .await
+                                .map_err(domain)?;
+                        }
                     } else {
                         storage::save_unapproved_in(&tx, prepared)
                             .await
@@ -479,9 +617,16 @@ impl Writes<'_> {
                         .remember(
                             &tx,
                             decided,
-                            Recorded::SubmissionVersion {
-                                post_id: row.id,
-                                revision: row.revision,
+                            if images.is_some() {
+                                Recorded::MediaSubmissionVersion {
+                                    post_id: row.id,
+                                    revision: row.revision,
+                                }
+                            } else {
+                                Recorded::SubmissionVersion {
+                                    post_id: row.id,
+                                    revision: row.revision,
+                                }
                             },
                         )
                         .await?;
@@ -493,11 +638,16 @@ impl Writes<'_> {
                             _ => Error::Storage,
                         })?;
                     receipt.validate_window(self.community.now()?)?;
+                    if let Some(deadline) = deadline
+                        && deadline <= reservation::now(&tx).await?
+                    {
+                        return Err(Error::Conflict);
+                    }
                     Ok((row, false))
                 })
             })
             .await?;
-        review_result(row, replayed)
+        topic_outcome(row, replayed, images.is_some())
     }
 
     pub(crate) async fn remove_topic_post(

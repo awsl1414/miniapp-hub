@@ -1,5 +1,5 @@
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, FromQueryResult,
     IsolationLevel, QueryResult, Statement, TransactionTrait, Value,
 };
 
@@ -32,6 +32,8 @@ fn scope(b: ImageBinding) -> [Value; 8] {
 const SCOPE: &str = "app_id = $1 AND attempt_id = $2 AND subject_id = $3
     AND business_version = $4 AND image_generation = $5 AND image_digest = $6
     AND slot_id = $7 AND purpose = $8";
+// 社区尝试须先取得同版整组和原会话授权，不能借通用领取绕过。
+const GENERIC_SEND: &str = "purpose = 2 AND scene = 1";
 const EVIDENCE_JOIN: &str = "JOIN miniapp_private_files f ON f.id = a.slot_id
     JOIN miniapp_private_file_generations g ON g.slot_id = f.id AND g.id = a.image_generation
       AND (g.app_id,g.user_id,g.purpose) = (a.app_id,a.subject_id,a.purpose)";
@@ -87,7 +89,7 @@ pub(crate) async fn claim(
         .query_one_raw(sql(
             &format!(
                 "SELECT 1 FROM miniapp_media_review_attempts WHERE {SCOPE}
-         AND phase = 'staged' AND revoked_at IS NULL FOR UPDATE SKIP LOCKED"
+         AND {GENERIC_SEND} AND phase = 'staged' AND revoked_at IS NULL FOR UPDATE SKIP LOCKED"
             ),
             scope(b),
         ))
@@ -108,7 +110,8 @@ pub(crate) async fn claim(
              ) THEN 'sending' ELSE 'not_sent' END,
              intent_at = statement_timestamp(), deadline_at = statement_timestamp() + interval '35 minutes',
              ticket_until = statement_timestamp() + interval '40 minutes', ticket_digest = $9
-         WHERE {SCOPE} RETURNING CASE WHEN phase = 'sending' THEN scene END AS scene"),
+         WHERE {SCOPE} AND {GENERIC_SEND} AND phase = 'staged' AND revoked_at IS NULL
+         RETURNING CASE WHEN phase = 'sending' THEN scene END AS scene"),
         scope(b).into_iter().chain([digest.to_vec().into()]),
     )).await.map_err(|_| StateError::Storage)?;
     let scene = row
@@ -120,6 +123,120 @@ pub(crate) async fn claim(
     Ok(scene)
 }
 
+#[allow(dead_code, reason = "社区整组领取未接标准装配")]
+pub(crate) mod forum {
+    use super::*;
+    #[derive(Debug)]
+    pub(crate) enum LockError {
+        Busy,
+        Invalid,
+        Storage,
+    }
+
+    impl From<DbErr> for LockError {
+        fn from(error: DbErr) -> Self {
+            match error {
+                DbErr::Exec(sea_orm::RuntimeErr::SqlxError(e))
+                | DbErr::Query(sea_orm::RuntimeErr::SqlxError(e))
+                    if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("55P03") =>
+                {
+                    Self::Busy
+                }
+                _ => Self::Storage,
+            }
+        }
+    }
+
+    pub(crate) async fn exact_size(
+        tx: &DatabaseTransaction,
+        app: AppId,
+        user: sea_orm::prelude::Uuid,
+        work: sea_orm::prelude::Uuid,
+        size: usize,
+    ) -> Result<bool, LockError> {
+        let n: i64 = tx
+            .query_one_raw(sql(
+                "SELECT count(*) AS n FROM (SELECT 1 FROM miniapp_media_review_attempts
+             WHERE (app_id,subject_id,business_version)=($1,$2,$3) LIMIT 10) bounded",
+                [app.as_uuid().into(), user.into(), work.into()],
+            ))
+            .await?
+            .ok_or(LockError::Storage)?
+            .try_get("", "n")?;
+        Ok(n == size as i64)
+    }
+
+    pub(crate) struct LockedAttempt {
+        pub image: ReviewImage,
+        pub staged: bool,
+        pub until: Option<i64>,
+    }
+
+    pub(crate) async fn lock_in(
+        tx: &DatabaseTransaction,
+        app: AppId,
+        attempt: sea_orm::prelude::Uuid,
+        session: i64,
+    ) -> Result<LockedAttempt, LockError> {
+        let row = tx.query_one_raw(sql(
+            "SELECT *, phase='staged' AS staged,
+                floor(extract(epoch FROM LEAST(deadline_at,ticket_until))*1000)::bigint AS until_ms
+             FROM miniapp_media_review_attempts
+             WHERE (app_id,attempt_id,session_id)=($1,$2,$3) AND purpose=1 AND scene=3
+               AND revoked_at IS NULL AND conflict_at IS NULL AND published_at IS NULL
+               AND (phase='staged' OR (forum_claim_until_ms IS NOT NULL AND
+                    (phase='sending' OR (phase='accepted' AND (verdict IS NULL OR verdict='pass')))))
+             FOR UPDATE NOWAIT",
+            [app.as_uuid().into(), attempt.into(), session.into()],
+        )).await?.ok_or(LockError::Invalid)?;
+        Ok(LockedAttempt {
+            image: image(&row).map_err(|_| LockError::Storage)?,
+            staged: row.try_get("", "staged")?,
+            until: row.try_get("", "until_ms")?,
+        })
+    }
+
+    pub(crate) async fn mark_in(
+        tx: &DatabaseTransaction,
+        proof: crate::platform::content_safety::media::forum::ForumIntentWrite,
+    ) -> Result<Option<i64>, StateError> {
+        let (binding, session, until, ticket_digest) = proof.parts();
+        // M1 回调期限仍为 35 分钟；图组领取和图票取各权威的最窄上界。
+        let found = tx
+            .query_one_raw(sql(
+                &format!(
+                    "WITH sample AS MATERIALIZED (SELECT clock_timestamp() AS at),
+             bound AS MATERIALIZED (
+                 SELECT at, LEAST($10::bigint, floor(extract(epoch FROM s.expires_at)*1000)::bigint,
+                     floor(extract(epoch FROM at+interval '35 minutes')*1000)::bigint) AS until_ms
+                 FROM sample, miniapp_sessions s WHERE (s.id,s.app_id,s.user_id)=($9,$1,$3)
+                    AND s.revoked_at IS NULL
+             )
+             UPDATE miniapp_media_review_attempts SET phase='sending', intent_at=bound.at,
+                deadline_at=bound.at+interval '35 minutes',
+                ticket_until=to_timestamp(bound.until_ms/1000.0),
+                ticket_digest=$11, forum_claim_until_ms=bound.until_ms
+             FROM bound WHERE {SCOPE} AND purpose=1 AND scene=3 AND session_id=$9
+               AND phase='staged' AND forum_claim_until_ms IS NULL AND revoked_at IS NULL
+               AND conflict_at IS NULL AND published_at IS NULL
+               AND to_timestamp(bound.until_ms/1000.0)>bound.at
+             RETURNING forum_claim_until_ms"
+                ),
+                scope(binding).into_iter().chain([
+                    session.into(),
+                    until.into(),
+                    ticket_digest.to_vec().into(),
+                ]),
+            ))
+            .await
+            .map_err(|_| StateError::Storage)?;
+        found
+            .map(|r| r.try_get("", "forum_claim_until_ms"))
+            .transpose()
+            .map_err(|_| StateError::Storage)
+    }
+}
+
 pub(crate) async fn find_fetch(
     db: &DatabaseConnection,
     digest: [u8; 32],
@@ -127,7 +244,7 @@ pub(crate) async fn find_fetch(
     let row = db.query_one_raw(sql(&format!(
         "SELECT a.* FROM miniapp_media_review_attempts a {EVIDENCE_JOIN}
          WHERE a.ticket_digest = $1 AND {UNBOUND_FULL} AND {EVIDENCE_MATCH} AND {AVATAR_ACCESS}
-         AND g.unbound_until > {CLOCK_MS}
+         AND a.purpose=2 AND a.scene=1 AND g.unbound_until > {CLOCK_MS}
          AND a.phase IN ('sending','accepted','unknown') AND a.revoked_at IS NULL AND a.conflict_at IS NULL
          AND a.verdict IS NULL AND LEAST(a.ticket_until,a.deadline_at) > clock_timestamp()"),
         [digest.to_vec().into()],
@@ -187,8 +304,10 @@ pub(crate) async fn pending(
 ) -> Result<Vec<ImageBinding>, StateError> {
     let rows = db
         .query_all_raw(sql(
-            "SELECT * FROM miniapp_media_review_attempts WHERE app_id=$1 AND phase='staged'
-         AND revoked_at IS NULL ORDER BY staged_at,attempt_id LIMIT 4",
+            &format!(
+                "SELECT * FROM miniapp_media_review_attempts WHERE app_id=$1 AND phase='staged'
+         AND {GENERIC_SEND} AND revoked_at IS NULL ORDER BY staged_at,attempt_id LIMIT 4"
+            ),
             [app.as_uuid().into()],
         ))
         .await
@@ -207,6 +326,7 @@ pub(crate) async fn open_id(
          JOIN miniapp_sessions s ON (s.id,s.app_id,s.user_id)=(a.session_id,a.app_id,a.subject_id)
          JOIN miniapp_identities i ON (i.app_id,i.id)=(a.app_id,a.subject_id)
          WHERE a.app_id=$1 AND a.attempt_id=$2 AND a.phase='sending' AND a.revoked_at IS NULL
+         AND a.purpose=2 AND a.scene=1
          AND a.deadline_at > clock_timestamp() AND a.ticket_until > clock_timestamp()
          AND {UNBOUND_FULL} AND {EVIDENCE_MATCH} AND {AVATAR_ACCESS} AND g.unbound_until > {CLOCK_MS}
          AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()"
@@ -365,6 +485,7 @@ pub(crate) async fn accept(
     trace: &str,
 ) -> Result<RecordedSubmission, StateError> {
     let txn = begin(db).await?;
+    // 收件属 A2 的唯一职责，不是发送资格；Community 结果也须持久落账，供域在同版消费。
     lock_trace(&txn, b.app, trace).await?;
     txn.query_one_raw(sql(
         &format!("SELECT 1 FROM miniapp_media_review_attempts WHERE {SCOPE} FOR UPDATE"),

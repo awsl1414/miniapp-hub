@@ -112,7 +112,9 @@ impl WechatMediaSafety {
         permit: crate::platform::content_safety::media::SendPermit,
         open_id: impl AsyncFnOnce() -> Option<String>,
     ) -> Submission {
-        let (binding, scene, url) = permit.into_request();
+        let Some((binding, scene, url)) = permit.into_request() else {
+            return Submission::NotSent(NotSent::Scope);
+        };
         if !same_app(app.id(), binding.app, &url) {
             return Submission::NotSent(NotSent::Scope);
         }

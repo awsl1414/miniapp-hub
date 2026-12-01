@@ -1,5 +1,17 @@
 pub(crate) mod topics;
 
+#[allow(dead_code, reason = "预留入口只随专属迁移在隔离装配验证")]
+#[path = "media/reservation.rs"]
+pub(crate) mod reservation;
+
+#[allow(dead_code, reason = "待审受理只随专属迁移在隔离装配验证")]
+#[path = "media/admission.rs"]
+pub(crate) mod admission;
+
+#[allow(dead_code, reason = "原会话整组领取不注册生产装配")]
+#[path = "media/claim.rs"]
+pub(crate) mod claim;
+
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use sea_orm::{
@@ -332,8 +344,9 @@ impl Writes<'_> {
                                     .await?,
                             ),
                         };
-                        receipt.remember(&tx, now, record).await?;
-                        (record, matches!(record, Recorded::ReportDuplicate(_)))
+                        receipt.remember(&tx, now, record.clone()).await?;
+                        let duplicate = matches!(record, Recorded::ReportDuplicate(_));
+                        (record, duplicate)
                     }
                 };
                 let (result, id) = match record {
@@ -580,7 +593,7 @@ async fn replay_submission(
             SubmissionBinding::Revision(revision.post_id, revision.expected)
         }
     };
-    replay_bound_submission(tx, author, binding, recorded).await
+    replay_bound_submission(tx, author, binding, recorded, false).await
 }
 
 async fn replay_bound_submission(
@@ -588,9 +601,15 @@ async fn replay_bound_submission(
     author: Author,
     binding: SubmissionBinding<'_>,
     recorded: Recorded,
+    allow_media_pending: bool,
 ) -> Result<Post> {
     let (post_id, version) = match recorded {
         Recorded::Target(id) => (id, None),
+        Recorded::MediaSubmissionVersion { post_id, revision }
+            if allow_media_pending && (1..=MAX_SAFE_INTEGER).contains(&revision) =>
+        {
+            (post_id, Some(revision))
+        }
         Recorded::SubmissionVersion { post_id, revision }
             if (1..=MAX_SAFE_INTEGER).contains(&revision) =>
         {
@@ -616,7 +635,9 @@ async fn replay_bound_submission(
         }
         _ => (),
     }
-    row.confirmation()?;
+    if !allow_media_pending || row.state != "media_pending_v1" {
+        row.confirmation()?;
+    }
     match version {
         None => Err(Error::ActionUnattributed),
         Some(version) if version == row.revision => Ok(row),

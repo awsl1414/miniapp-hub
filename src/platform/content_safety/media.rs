@@ -30,6 +30,9 @@ mod tests;
 #[path = "../../../tests/fixtures/miniapp_media_safety_m1/runtime.rs"]
 mod wire;
 
+#[allow(dead_code, reason = "社区整组领取未接标准装配")]
+pub(crate) mod forum;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ImageBinding {
     pub(crate) app: AppId,
@@ -56,7 +59,7 @@ pub(crate) enum ImageFormat {
 }
 
 impl ImageFormat {
-    pub(super) const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Jpeg => "jpeg",
             Self::Png => "png",
@@ -102,8 +105,12 @@ pub(crate) struct SendPermit {
 
 impl SendPermit {
     /// 只有提交发送意图的调用者能取出单次 URL。调用中止时，数据库仍禁止重新领取。
-    pub(crate) fn into_request(self) -> (ImageBinding, MediaScene, ReviewUrl) {
-        (self.binding, self.scene, self.url)
+    pub(crate) fn into_request(self) -> Option<(ImageBinding, MediaScene, ReviewUrl)> {
+        matches!(
+            (self.binding.purpose, self.scene),
+            (Purpose::Avatar, MediaScene::Profile)
+        )
+        .then_some((self.binding, self.scene, self.url))
     }
 }
 
@@ -137,25 +144,72 @@ pub(crate) async fn stage_in(
     store::stage(txn, binding, format.as_str(), bytes, scene as i16, session).await
 }
 
+pub(crate) async fn stage_forum_in(
+    tx: &DatabaseTransaction,
+    file: SealedFile,
+    session: i64,
+    version: Uuid,
+    attempt: Uuid,
+) -> Result<ReviewImage, StateError> {
+    if file.slot.purpose != Purpose::Community {
+        return Err(StateError::InvalidBinding);
+    }
+    let (object, format) = PrivateFiles::full_evidence_in(tx, file)
+        .await
+        .map_err(|error| match error {
+            FileError::Missing => StateError::InvalidBinding,
+            _ => StateError::Storage,
+        })?;
+    let binding = ImageBinding {
+        app: file.slot.app,
+        subject: file.slot.subject,
+        slot: file.slot.id,
+        purpose: file.slot.purpose,
+        generation: file.generation,
+        version,
+        attempt,
+        digest: object.sha256(),
+    };
+    let bytes = i32::try_from(object.byte_len()).map_err(|_| StateError::InvalidBinding)?;
+    let format = ImageFormat::from(format);
+    if !stage_in(tx, binding, format, bytes, MediaScene::Forum, session).await? {
+        return Err(StateError::InvalidBinding);
+    }
+    Ok(ReviewImage {
+        binding,
+        format,
+        bytes,
+    })
+}
+
+impl From<DerivativeFormat> for ImageFormat {
+    fn from(value: DerivativeFormat) -> Self {
+        match value {
+            DerivativeFormat::Jpeg => Self::Jpeg,
+            DerivativeFormat::Png => Self::Png,
+        }
+    }
+}
+
 /// 调用方负责当前业务版本的工作领取与限流。撤回或换版必须在域事务中撤销旧绑定。
 pub(crate) async fn claim_once(
     db: &DatabaseConnection,
     binding: ImageBinding,
     origin: &ReviewOrigin,
 ) -> Result<Option<SendPermit>, StateError> {
+    if binding.purpose != Purpose::Avatar {
+        return Ok(None);
+    }
     let ticket = ReviewTicket::issue(binding.app).map_err(|_| StateError::Entropy)?;
     let Some(scene) = store::claim(db, binding, ticket.digest_for_storage()).await? else {
         return Ok(None);
     };
-    let scene = match scene {
-        1 => MediaScene::Profile,
-        2 => MediaScene::Comment,
-        3 => MediaScene::Forum,
-        _ => return Err(StateError::Storage),
-    };
+    if scene != MediaScene::Profile as i16 || binding.purpose != Purpose::Avatar {
+        return Err(StateError::Storage);
+    }
     Ok(Some(SendPermit {
         binding,
-        scene,
+        scene: MediaScene::Profile,
         url: origin.url_for_ticket(ticket),
     }))
 }

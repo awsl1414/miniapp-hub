@@ -25,6 +25,8 @@ pub(crate) enum Operation {
     RemoveReply,
     Report,
     ResolveReport,
+    ReserveImages,
+    CancelImages,
 }
 
 impl Operation {
@@ -36,19 +38,36 @@ impl Operation {
             Self::RemoveReply => "removeReply",
             Self::Report => "report",
             Self::ResolveReport => "resolveReport",
+            Self::ReserveImages => "reserveImages",
+            Self::CancelImages => "cancelImages",
         }
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) enum Recorded {
     Target(Uuid),
-    SubmissionVersion { post_id: Uuid, revision: i64 },
+    SubmissionVersion {
+        post_id: Uuid,
+        revision: i64,
+    },
+    MediaSubmissionVersion {
+        post_id: Uuid,
+        revision: i64,
+    },
     ReplyRejected,
     ReplyUnavailable,
     ReportSubmitted(Uuid),
     ReportDuplicate(Uuid),
     ReportResolved(Uuid),
+    ReservedImages {
+        session: i64,
+        slots: Vec<(String, Uuid)>,
+    },
+    CancelledImages {
+        session: i64,
+        slots: Vec<Uuid>,
+    },
 }
 
 pub(crate) struct Receipt<'a> {

@@ -1,0 +1,141 @@
+use sea_orm::ConnectionTrait;
+
+use super::{
+    reservation::{DraftLock, FileEnv, MAX_IMAGES, now, sql},
+    *,
+};
+use crate::platform::content_safety::media::stage_forum_in;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Images<'a> {
+    pub env: &'a FileEnv<'a>,
+    pub ids: &'a [Uuid],
+}
+
+impl Images<'_> {
+    pub(super) fn validate(self) -> Result<()> {
+        let mut order = self.ids.to_vec();
+        order.sort_unstable();
+        if order.len() > MAX_IMAGES
+            || order.first().is_some_and(Uuid::is_nil)
+            || order.windows(2).any(|p| p[0] == p[1])
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn freeze(
+        self,
+        tx: &DatabaseTransaction,
+        actor: &Authenticated,
+        post: &Post,
+        approved: bool,
+        reused: &[Uuid],
+    ) -> Result<i64> {
+        let author = Author {
+            app: actor.app_id(),
+            user: actor.user_id(),
+        };
+        post.require_owner(author)?;
+        let session = actor
+            .session_reference(tx)
+            .await
+            .map_err(|_| Error::Unauthorized)?
+            .row_id();
+        let fence = self.env.fence(tx, actor).await?;
+        let draft = DraftLock::first_submission(tx, author, &post.draft_id, session);
+        let mut order: Vec<_> = self.ids.iter().copied().enumerate().collect();
+        order.sort_unstable_by_key(|&(_, id)| id);
+        let mut reservations = Vec::with_capacity(order.len());
+        for (position, id) in order {
+            let r = draft.by_id(id).await?.ok_or(Error::NotFound)?;
+            let same_source = r.occupied && reused.contains(&id);
+            let new_slot = !r.occupied
+                && r.source_revision
+                    == post
+                        .revision
+                        .checked_sub(1)
+                        .filter(|revision| *revision > 0);
+            if r.session_id != session || r.closed || !(same_source || new_slot) {
+                return Err(Error::NotFound);
+            }
+            reservations.push((position, r));
+        }
+        let mut deadline = i64::MAX;
+        let mut evidence = Vec::with_capacity(reservations.len());
+        for (position, r) in reservations {
+            let generation = r.generation.ok_or(Error::Conflict)?;
+            let (file, f1_until) = fence
+                .review_evidence(self.env.files, r.id, generation)
+                .await
+                .map_err(reservation::file_error)?;
+            deadline = deadline.min(r.expires_at_ms).min(f1_until);
+            evidence.push((position, file));
+        }
+        if deadline <= now(tx).await? {
+            return Err(Error::Conflict);
+        }
+        let work = Uuid::new_v4();
+        let count = (evidence.len() - 1) as i16;
+        tx.execute_raw(sql("INSERT INTO precision_speed_community_media_admissions (app_id,post_id,revision,user_id,draft_id,session_id,work_id,deadline_ms,last_position,approved) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [post.app_id.into(),post.id.into(),post.revision.into(),post.user_id.into(),post.draft_id.as_str().into(),session.into(),work.into(),deadline.into(),count.into(),approved.into()])).await?;
+        let mut staged = Vec::with_capacity(evidence.len());
+        evidence.sort_unstable_by_key(|(position, _)| *position);
+        for (position, file) in evidence {
+            let attempt = approved.then(Uuid::new_v4);
+            if let Some(id) = attempt {
+                staged.push(
+                    stage_forum_in(tx, file, session, work, id)
+                        .await
+                        .map_err(|_| Error::Storage)?,
+                );
+            }
+            tx.execute_raw(sql("INSERT INTO precision_speed_community_media_private_images (work_id,app_id,user_id,draft_id,session_id,last_position,position,slot_id,generation,attempt_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [work.into(),post.app_id.into(),post.user_id.into(),post.draft_id.as_str().into(),session.into(),count.into(),(position as i16).into(),file.slot.id.into(),file.generation.into(),attempt.into()])).await?;
+            tx.execute_raw(sql(
+                "UPDATE precision_speed_community_media_reservations SET occupied=true WHERE id=$1",
+                [file.slot.id.into()],
+            ))
+            .await?;
+        }
+        if approved {
+            let seal = super::claim::group_seal(post, session, work, deadline, staged.iter());
+            let changed = tx.execute_raw(sql(
+                "UPDATE precision_speed_community_media_admissions SET forum_group_seal=$2 WHERE work_id=$1 AND forum_group_seal IS NULL",
+                [work.into(), seal.to_vec().into()],
+            )).await?;
+            if changed.rows_affected() != 1 {
+                return Err(Error::Storage);
+            }
+        }
+        Ok(deadline)
+    }
+
+    pub(super) async fn check_replay(self, tx: &DatabaseTransaction, post: &Post) -> Result<()> {
+        (source_images(tx, post).await? == self.ids)
+            .then_some(())
+            .ok_or(Error::Storage)
+    }
+}
+
+pub(super) async fn source_images(tx: &DatabaseTransaction, post: &Post) -> Result<Vec<Uuid>> {
+    let rows = tx.query_all_raw(sql("SELECT i.slot_id FROM precision_speed_community_media_admissions a JOIN precision_speed_community_media_private_images i USING (work_id) WHERE (a.app_id,a.post_id,a.revision,a.user_id,a.draft_id)=($1,$2,$3,$4,$5) ORDER BY i.position", [post.app_id.into(),post.id.into(),post.revision.into(),post.user_id.into(),post.draft_id.as_str().into()])).await?;
+    rows.into_iter()
+        .map(|row| Ok(row.try_get("", "slot_id")?))
+        .collect()
+}
+
+pub(super) async fn retire_failed_in(tx: &DatabaseTransaction, post: &Post) -> Result<()> {
+    let values = [post.app_id.into(), post.id.into(), post.revision.into()];
+    tx.execute_raw(sql("DELETE FROM precision_speed_community_media_private_images WHERE work_id = (SELECT work_id FROM precision_speed_community_media_admissions WHERE (app_id,post_id,revision)=($1,$2,$3))", values.clone())).await?;
+    tx.execute_raw(sql("DELETE FROM precision_speed_community_media_admissions WHERE (app_id,post_id,revision)=($1,$2,$3)", values)).await?;
+    Ok(())
+}
+
+pub(crate) enum Accepted {
+    Text(Mutation<Submission>),
+    Pending {
+        post: Uuid,
+        revision: i64,
+        replayed: bool,
+    },
+}
