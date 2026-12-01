@@ -6,6 +6,7 @@ pub mod community;
 pub(crate) mod ingress;
 pub mod ip_region;
 pub(crate) mod public_egress;
+pub(crate) mod results;
 pub(crate) mod startup;
 
 mod public_read {
