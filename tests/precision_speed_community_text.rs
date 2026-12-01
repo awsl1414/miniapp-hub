@@ -1,4 +1,6 @@
 mod common;
+#[path = "fixtures/precision_speed/topic_storage_migrations.rs"]
+mod migrations;
 
 #[path = "common/lock_order.rs"]
 mod lock_order;
@@ -721,9 +723,9 @@ async fn review_failures_revision_and_strict_input() {
 }
 
 #[tokio::test]
-async fn clean_migration_ledger_appends_r7_after_r4() {
-    common::db::Scope::run(async |scope| {
-        use migration::{Migrator, MigratorTrait};
+async fn clean_b2_prefix_appends_r7_after_r4() {
+    common::db::Scope::run_with::<migrations::ThroughSubmissions, _>(async |scope| {
+        use migration::MigratorTrait;
         let versions = migration_ledger(scope.db()).await;
         assert_eq!(
             &versions[versions.len() - 4..],
@@ -735,7 +737,7 @@ async fn clean_migration_ledger_appends_r7_after_r4() {
             ]
         );
         assert!(
-            Migrator::get_pending_migrations(scope.db())
+            migrations::ThroughSubmissions::get_pending_migrations(scope.db())
                 .await?
                 .is_empty()
         );
@@ -759,10 +761,11 @@ async fn migration_ledger(db: &sea_orm::DatabaseConnection) -> Vec<String> {
 
 #[tokio::test]
 async fn legacy_pending_is_not_a_text_confirmation_or_silently_migrated() {
-    common::db::Scope::run(async |scope| {
+    common::db::Scope::run_with::<migrations::ThroughSubmissions, _>(async |scope| {
         let t = Test::start(scope).await;
         let db = &t.isolated.db;
-        use migration::{Migrator, MigratorTrait};
+        use migration::MigratorTrait;
+        use migrations::ThroughSubmissions as Migrator;
         let ledger = || migration_ledger(db);
         let a = t.login("precision-speed", "text-login-a").await;
         let path = format!("{ROOT}/posts");
@@ -781,7 +784,7 @@ async fn legacy_pending_is_not_a_text_confirmation_or_silently_migrated() {
                 "SELECT to_jsonb(p) AS post FROM precision_speed_community_text_posts p WHERE draft_id = 'legacy-pending'" )).await
         };
         let before = snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap();
-        let failure = Migrator::up(db, Some(1)).await.unwrap_err();
+        let failure = migrations::BeforeTopics::up(db, Some(1)).await.unwrap_err();
         assert!(failure.to_string().contains("ps_community_text_posts_no_pending"));
         assert_eq!(ledger().await, before_ledger);
         let after = snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap();
@@ -795,7 +798,7 @@ async fn legacy_pending_is_not_a_text_confirmation_or_silently_migrated() {
         assert!(t.write(&path, &a, "legacy-submit", &input, 503).await["details"].is_null());
         db.execute_unprepared("UPDATE precision_speed_community_text_posts SET state = 'rejected' WHERE draft_id = 'legacy-pending'").await.unwrap();
         let clean = snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap();
-        Migrator::up(db, Some(1)).await.unwrap();
+        migrations::BeforeTopics::up(db, Some(1)).await.unwrap();
         assert_eq!(snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap(), clean);
         let constraints = async |db: &sea_orm::DatabaseConnection| {
             db.query_one_raw(sea_orm::Statement::from_string(sea_orm::DbBackend::Postgres,

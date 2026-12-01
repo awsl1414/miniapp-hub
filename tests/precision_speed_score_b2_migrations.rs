@@ -1,0 +1,279 @@
+mod common;
+
+use common::db::Scope;
+use migration::{MigrationTrait, Migrator, MigratorTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement};
+use serde_json::{Value, json};
+
+const B2: &[&str] = &[
+    "m20261129_030556_miniapp_applications",
+    "m20261129_030601_miniapp_identities",
+    "m20261129_030606_miniapp_sessions",
+    "m20261129_042222_precision_speed_snapshots",
+    "m20261129_042326_precision_speed_catalogs",
+    "m20261129_042326_precision_speed_admissions",
+    "m20261129_044511_precision_speed_community_text_profiles",
+    "m20261129_044515_precision_speed_community_text_posts",
+    "m20261129_044518_precision_speed_community_text_replies",
+    "m20261129_044520_precision_speed_community_text_receipts",
+    "m20261129_051142_precision_speed_community_moderation_maintainers",
+    "m20261129_051142_precision_speed_community_moderation_cases",
+    "m20261129_051142_precision_speed_community_moderation_reports",
+    "m20261129_051143_precision_speed_community_moderation_actions",
+    "m20261129_062334_miniapp_profile_privacy",
+    "m20261129_065351_miniapp_customer_service_inboxes",
+    "m20261129_065352_miniapp_private_files",
+    "m20261129_154444_private_file_references",
+    "m20261129_170706_miniapp_media_reviews",
+    "m20261129_174538_precision_speed_probe_budgets",
+    "m20261129_180001_miniapp_phone_claims",
+    "m20261129_180002_miniapp_phone_bindings",
+    "m20261129_184009_miniapp_profile_avatars",
+    "m20261130_120425_miniapp_trusted_job_clean",
+    "m20261130_112725_precision_speed_community_text_no_pending",
+    "m20261201_020019_precision_speed_community_topics",
+    "m20261201_023912_precision_speed_community_topic_submissions",
+];
+const SCORE: &[&str] = &[
+    "m20261201_014642_create_precision_speed_private_results",
+    "m20261201_021151_scope_precision_speed_private_claims",
+    "m20261201_024618_store_precision_speed_public_results",
+    "m20261201_110000_scope_precision_speed_public_cohorts",
+];
+
+struct Empty;
+
+impl MigratorTrait for Empty {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![]
+    }
+}
+
+async fn scalar<T: sea_orm::TryGetable>(db: &DatabaseConnection, sql: &str) -> T {
+    db.query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
+}
+
+async fn assert_ledger(db: &DatabaseConnection, score_count: usize) {
+    let expected = [B2, &SCORE[..score_count]].concat();
+    let actual: Vec<String> = scalar(
+        db,
+        // 隔离测试的账本仅顺序插入，不能用时间戳或版本字典序替代写入顺序。
+        "SELECT ARRAY(SELECT version FROM seaql_migrations ORDER BY ctid)",
+    )
+    .await;
+    assert_eq!(actual, expected);
+    let applied = Migrator::get_applied_migrations(db).await.unwrap();
+    assert_eq!(
+        applied.iter().map(|m| m.name()).collect::<Vec<_>>(),
+        expected
+    );
+    let pending = Migrator::get_pending_migrations(db).await.unwrap();
+    assert_eq!(
+        pending.iter().map(|m| m.name()).collect::<Vec<_>>(),
+        &SCORE[score_count..]
+    );
+}
+
+async fn seed_b2(db: &DatabaseConnection) {
+    db.execute_unprepared(
+        r#"
+INSERT INTO miniapp_applications VALUES ('00000000-0000-4000-8000-000000000001', 'score-b2', 'synthetic');
+INSERT INTO miniapp_identities (app_id,id,open_id) VALUES
+    ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','synthetic');
+INSERT INTO precision_speed_community_text_profiles SELECT app_id,id,'合成昵称' FROM miniapp_identities;
+INSERT INTO precision_speed_community_text_posts
+    (app_id,id,user_id,draft_id,draft_digest,category,title,body,revision,state,submitted_at_ms,published_at_ms,reply_count,review_fields)
+    SELECT app_id,'00000000-0000-4000-8000-000000000003',id,'migration-draft',sha256(uuid_send(id)),
+        'experience','合成标题','B2 合成正文',1,'published',1000,1000,0,'[]'
+    FROM miniapp_identities;
+INSERT INTO precision_speed_community_topic_names
+    SELECT app_id,'00000000-0000-4000-8000-000000000004','migration','Migration',1,1000
+    FROM precision_speed_community_text_posts;
+INSERT INTO precision_speed_community_topic_links (app_id,post_id,topic_id,revision,position,published_at_ms)
+    SELECT p.app_id,p.id,t.id,p.revision,0,p.published_at_ms
+    FROM precision_speed_community_text_posts p JOIN precision_speed_community_topic_names t USING(app_id);
+INSERT INTO precision_speed_community_topic_snapshots (app_id,post_id,revision,reviewed_choices,submitted_choices_v1)
+    SELECT l.app_id,l.post_id,l.revision,jsonb_build_array(choice),
+        jsonb_build_array(jsonb_build_object('requested',jsonb_build_object('name',t.display_name),'resolved',choice))
+    FROM precision_speed_community_topic_links l JOIN precision_speed_community_topic_names t ON t.app_id=l.app_id AND t.id=l.topic_id
+    CROSS JOIN LATERAL (SELECT jsonb_build_object('position',l.position,'key',t.normalized_name,'display',t.display_name,'source','NewName') AS choice) c;
+INSERT INTO precision_speed_community_text_receipts (app_id,user_id,operation,action_key,payload_digest,result,purge_at_ms)
+    SELECT app_id,user_id,'submit','migration-receipt',draft_digest,
+        jsonb_build_object('SubmissionVersion',jsonb_build_object('post_id',id,'revision',revision)),5000
+    FROM precision_speed_community_text_posts;
+"#,
+    )
+    .await
+    .unwrap();
+}
+
+async fn b2_rows(db: &DatabaseConnection) -> Value {
+    scalar(
+        db,
+        "SELECT jsonb_build_array(to_jsonb(p),to_jsonb(t),to_jsonb(l),to_jsonb(s),to_jsonb(r))
+         FROM precision_speed_community_text_posts p
+         JOIN precision_speed_community_topic_links l ON l.app_id=p.app_id AND l.post_id=p.id
+         JOIN precision_speed_community_topic_names t ON t.app_id=l.app_id AND t.id=l.topic_id
+         JOIN precision_speed_community_topic_snapshots s ON s.app_id=l.app_id AND s.post_id=l.post_id
+         JOIN precision_speed_community_text_receipts r ON r.app_id=p.app_id AND r.user_id=p.user_id",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn clean_standard_migrator_has_exact_composed_ledger() {
+    Scope::run(async |scope| {
+        assert_ledger(scope.db(), SCORE.len()).await;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply() {
+    Scope::run_with::<Empty, _>(async |scope| {
+        let db = scope.db();
+        Migrator::up(db, Some(B2.len().try_into().unwrap())).await?;
+        assert_ledger(db, 0).await;
+        seed_b2(db).await;
+        let original = b2_rows(db).await;
+        assert_eq!(original[0]["body"], "B2 合成正文");
+        assert_eq!(original[1]["public_post_count"], 1);
+        assert_eq!(original[4]["result"]["SubmissionVersion"]["revision"], 1);
+
+        Migrator::up(db, None).await?;
+        assert_ledger(db, SCORE.len()).await;
+        assert_eq!(b2_rows(db).await, original);
+        assert!(score_tables_present(db).await);
+
+        Migrator::down(db, Some(SCORE.len().try_into().unwrap())).await?;
+        assert_ledger(db, 0).await;
+        assert_eq!(b2_rows(db).await, original);
+        assert!(!score_tables_present(db).await);
+
+        Migrator::up(db, None).await?;
+        assert_ledger(db, SCORE.len()).await;
+        assert_eq!(b2_rows(db).await, original);
+        assert!(score_tables_present(db).await);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn score_tables_present(db: &DatabaseConnection) -> bool {
+    let count: i64 = scalar(
+        db,
+        "SELECT count(*) FROM pg_tables WHERE schemaname=current_schema() AND tablename IN (
+            'precision_speed_reporting_subjects','precision_speed_private_rounds','precision_speed_private_actions',
+            'precision_speed_guest_credentials','precision_speed_claim_tickets','precision_speed_claim_actions',
+            'precision_speed_public_results','precision_speed_public_actions')",
+    )
+    .await;
+    assert!(matches!(count, 0 | 8), "成绩表残留或缺失：{count}");
+    count == 8
+}
+
+async fn seed_old_score(db: &DatabaseConnection) {
+    db.execute_unprepared(
+        r#"
+INSERT INTO precision_speed_reporting_subjects (deployment_id,app_id,subject_kind,subject_id)
+    SELECT '00000000-0000-4000-8000-000000000005',app_id,1,user_id FROM precision_speed_community_text_posts;
+INSERT INTO precision_speed_private_rounds
+    (origin_id,round_id,owner_id,consent_generation,consent_revision,summary_digest,summary,
+     method_revision,saved_at_ms,retained_until_ms,replay_until_ms,receipt_until_ms,deployment_id,app_id)
+    SELECT id,gen_random_uuid(),id,1,revision,sha256(uuid_send(revision)),
+        '{"nodeId":"n","methodId":"m"}','v1',1000,2000,2000,2000,deployment_id,app_id
+    FROM precision_speed_reporting_subjects;
+INSERT INTO precision_speed_public_results
+    (deployment_id,app_id,result_id,generation,publication_id,source_revision,material,completed_at_ms,published_at_ms)
+    SELECT deployment_id,app_id,result_id,gen_random_uuid(),gen_random_uuid(),private_revision,
+        jsonb_build_object('summary',summary),1000,1000
+    FROM precision_speed_private_rounds;
+"#,
+    )
+    .await
+    .unwrap();
+}
+
+async fn score_state(db: &DatabaseConnection) -> Value {
+    scalar(
+        db,
+        "SELECT jsonb_build_array((SELECT to_jsonb(r) FROM precision_speed_private_rounds r),
+            (SELECT to_jsonb(r) FROM precision_speed_public_results r),
+            ARRAY(SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN
+                ('precision_speed_private_rounds'::regclass,'precision_speed_public_results'::regclass) ORDER BY conname),
+            ARRAY(SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND tablename IN
+                ('precision_speed_private_rounds','precision_speed_public_results') ORDER BY indexname))",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
+    Scope::run_with::<Empty, _>(async |scope| {
+        let db = scope.db();
+        Migrator::up(db, Some(B2.len().try_into().unwrap())).await?;
+        seed_b2(db).await;
+        let community = b2_rows(db).await;
+        Migrator::up(db, Some(3)).await?;
+        assert_ledger(db, 3).await;
+        seed_old_score(db).await;
+        for (corrupt, repair, code, constraint) in [
+            (
+                "UPDATE precision_speed_private_rounds SET summary=summary-'methodId'",
+                "UPDATE precision_speed_private_rounds SET summary=summary || '{\"methodId\":\"m\"}'",
+                "23514", "precision_speed_private_rounds_cohort_shape",
+            ),
+            (
+                "UPDATE precision_speed_public_results SET material=material #- '{summary,nodeId}'",
+                "UPDATE precision_speed_public_results SET material=jsonb_set(material,'{summary,nodeId}','\"n\"')",
+                "23514", "precision_speed_public_results_cohort_shape",
+            ),
+            (
+                "UPDATE precision_speed_public_results SET material=jsonb_set(material,'{summary,nodeId}','\"other\"')",
+                "UPDATE precision_speed_public_results SET material=jsonb_set(material,'{summary,nodeId}','\"n\"')",
+                "23503", "precision_speed_public_results_cohort_parent",
+            ),
+        ] {
+            db.execute_unprepared(corrupt).await?;
+            let before = score_state(db).await;
+            let failure = Migrator::up(db, None).await.unwrap_err();
+            let (DbErr::Exec(sea_orm::RuntimeErr::SqlxError(driver))
+                | DbErr::Query(sea_orm::RuntimeErr::SqlxError(driver))) = failure
+            else {
+                panic!("{failure:?}");
+            };
+            let sea_orm::sqlx::Error::Database(error) = driver.as_ref() else {
+                panic!("{driver:?}");
+            };
+            assert_eq!(error.code().as_deref(), Some(code));
+            assert_eq!(error.constraint(), Some(constraint));
+            assert_ledger(db, 3).await;
+            assert_eq!(score_state(db).await, before);
+            assert_eq!(b2_rows(db).await, community);
+            db.execute_unprepared(repair).await?;
+        }
+
+        let old_score = score_state(db).await;
+        Migrator::up(db, None).await?;
+        assert_ledger(db, SCORE.len()).await;
+        let mut new_score = score_state(db).await;
+        for index in 0..=1 {
+            let row = new_score[index].as_object_mut().unwrap();
+            assert_eq!(row.remove("sample_node"), Some(json!("n")));
+            assert_eq!(row.remove("sample_method"), Some(json!("m")));
+            assert_eq!(new_score[index], old_score[index]);
+        }
+        assert_eq!(b2_rows(db).await, community);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}

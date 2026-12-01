@@ -30,8 +30,12 @@ mod m20261129_180002_miniapp_phone_bindings;
 mod m20261129_184009_miniapp_profile_avatars;
 mod m20261130_112725_precision_speed_community_text_no_pending;
 mod m20261130_120425_miniapp_trusted_job_clean;
+mod m20261201_014642_create_precision_speed_private_results;
 mod m20261201_020019_precision_speed_community_topics;
+mod m20261201_021151_scope_precision_speed_private_claims;
 mod m20261201_023912_precision_speed_community_topic_submissions;
+mod m20261201_024618_store_precision_speed_public_results;
+mod m20261201_110000_scope_precision_speed_public_cohorts;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -65,6 +69,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20261130_112725_precision_speed_community_text_no_pending::Migration),
             Box::new(m20261201_020019_precision_speed_community_topics::Migration),
             Box::new(m20261201_023912_precision_speed_community_topic_submissions::Migration),
+            Box::new(m20261201_014642_create_precision_speed_private_results::Migration),
+            Box::new(m20261201_021151_scope_precision_speed_private_claims::Migration),
+            Box::new(m20261201_024618_store_precision_speed_public_results::Migration),
+            Box::new(m20261201_110000_scope_precision_speed_public_cohorts::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

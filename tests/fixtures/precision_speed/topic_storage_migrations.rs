@@ -26,4 +26,18 @@ impl MigratorTrait for ThroughTopics {
     }
 }
 
-pub type ThroughSubmissions = Migrator;
+pub struct ThroughSubmissions;
+
+impl MigratorTrait for ThroughSubmissions {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        let mut migrations = Migrator::migrations();
+        let last = migrations
+            .iter()
+            .position(|migration| {
+                migration.name() == "m20261201_023912_precision_speed_community_topic_submissions"
+            })
+            .expect("标准迁移必须登记 B2 提交快照");
+        migrations.truncate(last + 1);
+        migrations
+    }
+}

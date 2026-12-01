@@ -29,6 +29,9 @@ pub async fn truncate_platform_fixtures(scope: &db::Scope) {
          precision_speed_community_text_profiles, precision_speed_community_text_receipts,
          precision_speed_community_moderation_actions, precision_speed_community_moderation_reports,
          precision_speed_community_moderation_cases, precision_speed_community_moderation_maintainers,
+         precision_speed_public_actions, precision_speed_public_results,
+         precision_speed_claim_actions, precision_speed_claim_tickets, precision_speed_guest_credentials,
+         precision_speed_private_actions, precision_speed_private_rounds, precision_speed_reporting_subjects,
          precision_speed_admissions, miniapp_privacy_erase_fences, miniapp_privacy_consents,
          miniapp_profiles, miniapp_privacy_notices, miniapp_customer_service_inboxes, miniapp_sessions, miniapp_identities, miniapp_applications",
     )
