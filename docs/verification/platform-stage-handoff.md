@@ -12,7 +12,7 @@ R0 的验证护栏、R1 平台统一装配和可选 Redis、R2 写入授权、R3
 
 组合单仓验收由 `plat-close-a1-verify` 工位完成，报告存于本机 `.git/plat-close-compose-verify.9cefd2a5/`（含 `SHA256SUMS` 与 `logs/`，不入库、不可直接链接）：`cargo fmt`、严格 Clippy、`api-docs --check` 通过；全工作区 308 passed / 1 failed / 8 ignored，唯一失败是并行互扰下的 408（串行 16/16 通过、基线 `1fd00c6` 可复现）；Bruno 七套件 154 请求全过；配置预检零副作用、迁移与 HTTP 分工、资料路径、应用—产品绑定、OpenAPI 两册五项专项均有实测。逐条勾选与剩余缺口见 [`align-hub-api-and-config` 任务表](../../openspec/changes/align-hub-api-and-config/tasks.md#候选验收记录)。
 
-收口边界：A／B 的代码与验证不因下文未交付项重开；前端仓 `dev@6865ea3` 仍拼旧候选路径 `/speed-test-candidates`，双仓阶段待前端跟随。外部硬门（R4 宿主、R8 SSH、K2／W1／W2／S1／S2 实现或前置）不受影响。
+收口边界：A／B 的代码与验证不因下文未交付项重开；前端仓已由 `afef8d0` 对齐候选新路径（本轮 ff 合入，11 提交），双仓阶段仍待真实宿主与真机。外部硬门（R4 宿主、R8 SSH、K2／W1／W2／S1／S2 实现或前置）不受影响。
 
 ## 未交付阶段与恢复条件
 

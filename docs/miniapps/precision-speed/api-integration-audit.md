@@ -96,7 +96,7 @@ Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径�
 | `config-check` | **成立且已合入。** [`src/bin/main.rs:94`](../../../src/bin/main.rs#L94) 提供 `config-check`，按 `--target` 的 `start` 或 `miniapp_private_file_reap` 校验生效配置，不建数据库连接、不取秘密、不联网；用例见 [`tests/config_check_cli.rs`](../../../tests/config_check_cli.rs)。 |
 | 上一版判断的复核结果 | 其余逐条仍成立：匿名选站已接且 V0 已过；会话/资料/隐私/手机号/头像 Hub 有接口、前端未接；成绩上报、榜单、比较无正式接口（`src/miniapps/precision_speed/results` 已有成绩领域、私存认领与公开投影，但没有对外 HTTP 操作）；社区配图、附件、客服回复、反馈、订阅未交付；`src/platform/wechat/cloud-runtime.ts` 仍是全部旧云端点入口。两条已不成立：话题读已随 `77bd97b`、公网出口自查已随 `f96e8a2` 进入标准册。 |
 
-**其余文档滞后（本轮未改，供后续同步）：** [`docs/wiki/precision-speed.md:5`](../../wiki/precision-speed.md#L5) 的基线停在 `dev@64a3b97`，仍写「固定 CSV 目录、独立启用门」，而目录采集已换成网页作业、候选入口用的是产品绑定；[`docs/wiki/status.md:41`](../../wiki/status.md#L41) 仍把话题写进未合入的 `a6fb957` 候选（并反向留了旧计数 9 条路径 12 个操作）；[`stage-handoff.md`](stage-handoff.md) 第三节是 2026-12-01 的冻结快照，写「仅在注入受控 B1 实例时有社区路由」，早于 `38dd283` 的标准装配，须按本文对账后再引用。
+**文档滞后已同步：** [`docs/wiki/precision-speed.md:5`](../../wiki/precision-speed.md#L5) 的基线已更新到 `Hub dev@b17444b / 小程序 dev@afef8d0`，改为网页采集作业与产品绑定门；[`docs/wiki/status.md:41`](../../wiki/status.md#L41) 的话题已改为「随 `77bd97b` 合入标准册」，不再列为未合入候选；[`stage-handoff.md`](stage-handoff.md) 第三节是 2026-12-01 的冻结快照，保持原样，引用前须按本文对账。
 
 **后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 30 路径/39 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取和文字社区三组；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
 
