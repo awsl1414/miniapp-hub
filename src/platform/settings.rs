@@ -12,6 +12,7 @@ use super::{
 use crate::{
     integrations::{
         redis::RedisFailure,
+        storage::local::private_root,
         wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader, media_safety::ReviewOrigin},
     },
     miniapps::precision_speed::candidates::CandidateSettings,
@@ -26,6 +27,27 @@ struct Settings {
     precision_speed_catalog: PrecisionSpeedCatalogSettings,
     #[serde(rename = "telemetry")]
     _telemetry: Option<de::IgnoredAny>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct TelemetrySettings {
+    pub otlp_traces_endpoint: String,
+}
+
+impl TelemetrySettings {
+    pub(crate) fn parse(config: &Config) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Settings {
+            #[serde(default)]
+            telemetry: TelemetrySettings,
+        }
+
+        config
+            .settings::<Settings>()
+            .map(|settings| settings.telemetry)
+            .map_err(|_| Error::string("链路追踪配置格式无效"))
+    }
 }
 
 #[derive(Deserialize)]
@@ -220,30 +242,55 @@ impl SecretRef {
     }
 }
 
-impl PlatformSettings {
-    pub fn parse(config: &Config) -> Result<ValidatedPlatform> {
-        let Settings {
-            platform,
-            precision_speed_catalog,
-            ..
-        } = match config.settings.as_ref() {
+impl Settings {
+    fn parse(config: &Config) -> Result<(Self, Vec<Binding>)> {
+        let settings = match config.settings.as_ref() {
             None => Settings::default(),
             Some(raw) => object(raw).map_err(|_| Error::string("平台设置格式无效"))?,
         };
+        let bindings = settings
+            .platform
+            .apps
+            .iter()
+            .map(|Object(app)| {
+                AppId::new(app.id)
+                    .and_then(|id| Binding::new(id, app.key.clone(), app.wechat.0.app_id.clone()))
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|err| Error::string(&err.to_string()))?;
+        validate_bindings(&bindings).map_err(|err| Error::string(&err.to_string()))?;
+        Ok((settings, bindings))
+    }
+}
+
+impl PlatformSettings {
+    pub fn validate_reap(config: &Config) -> Result<()> {
+        let (settings, _) = Settings::parse(config)?;
+        if !settings.platform.private_files.enabled {
+            return Err(Error::string("私有文件未启用"));
+        }
+        validate_private_root(config)
+    }
+
+    pub fn parse(config: &Config) -> Result<ValidatedPlatform> {
+        let (
+            Settings {
+                platform,
+                precision_speed_catalog,
+                ..
+            },
+            bindings,
+        ) = Settings::parse(config)?;
         let redis = platform.redis.validate()?;
         platform.notifications.validate()?;
-        let mut bindings = Vec::with_capacity(platform.apps.len());
         let mut enabled = Vec::new();
-        for Object(app) in platform.apps {
+        for (Object(app), binding) in platform.apps.into_iter().zip(&bindings) {
             let Object(WechatDeclaration {
-                app_id,
                 secret_env,
                 stable_token,
                 callback,
+                ..
             }) = app.wechat;
-            let binding = AppId::new(app.id)
-                .and_then(|id| Binding::new(id, app.key, app_id))
-                .map_err(|err| Error::string(&err.to_string()))?;
             let wechat = WechatSettings {
                 secret_env,
                 stable_token,
@@ -311,16 +358,14 @@ impl PlatformSettings {
                     "手机号能力需要同应用稳定凭证、隐私声明和独立秘密引用",
                 ));
             }
-            bindings.push(binding.clone());
             if app.enabled {
                 enabled.push(EnabledSettings {
-                    binding,
+                    binding: binding.clone(),
                     wechat,
                     capabilities,
                 });
             }
         }
-        validate_bindings(&bindings).map_err(|err| Error::string(&err.to_string()))?;
         Ok(ValidatedPlatform {
             bindings,
             enabled,
@@ -337,8 +382,39 @@ impl PlatformSettings {
     }
 }
 
+fn validate_private_root(config: &Config) -> Result<()> {
+    private_root(&config.storage)
+        .map(|_| ())
+        .map_err(|_| Error::string("私有文件需要独占绝对 Local 根目录"))
+}
+
 impl ValidatedPlatform {
-    pub fn exchange_budget(&self, config: &Config) -> Result<Option<Duration>> {
+    pub fn validate_start(&self, config: &Config) -> Result<Option<Duration>> {
+        let budget = self.exchange_budget(config)?;
+        if self.private_files {
+            validate_private_root(config)?;
+        }
+        self.speed_test_candidates.validate()?;
+        for app in &self.enabled {
+            if let Some(phone) = &app.capabilities.phone_verification {
+                phone.validate_keyring(&app.wechat)?;
+            }
+        }
+        Ok(budget)
+    }
+
+    pub fn validate_standard_callbacks(&self) -> Result<()> {
+        if self.enabled.iter().any(|app| {
+            app.wechat.callback.is_some()
+                && !app.capabilities.customer_service_inbox
+                && app.capabilities.media_review.is_none()
+        }) {
+            return Err(Error::string("已启用的微信回调应用缺少消费者"));
+        }
+        Ok(())
+    }
+
+    fn exchange_budget(&self, config: &Config) -> Result<Option<Duration>> {
         if self.enabled.is_empty() {
             return Ok(None);
         }

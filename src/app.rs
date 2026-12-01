@@ -17,13 +17,45 @@ use std::{path::Path, sync::Arc};
 
 use crate::{
     controllers,
-    platform::runtime::{PlatformRuntime, StartupGate},
+    platform::{
+        runtime::{PlatformRuntime, StartupGate},
+        settings::{PlatformSettings, TelemetrySettings},
+    },
     tasks, telemetry,
 };
 #[allow(unused_imports)]
 use loco_rs::bgworker::BackgroundWorker;
 
 use crate::middleware::access_log::AccessLog;
+
+#[derive(Clone, Copy)]
+pub enum ConfigCheckTarget {
+    Start,
+    PrivateFileReap,
+}
+
+tokio::task_local! {
+    static CONFIG_CHECK_TARGET: ConfigCheckTarget;
+}
+
+impl ConfigCheckTarget {
+    // Loco 在解析 CLI 后、连接运行依赖前加载配置，但加载钩子拿不到子命令。
+    pub async fn scope<T>(self, run: impl std::future::Future<Output = T>) -> T {
+        CONFIG_CHECK_TARGET.scope(self, run).await
+    }
+
+    fn validate(self, config: &Config) -> Result<()> {
+        TelemetrySettings::parse(config)?;
+        match self {
+            Self::Start => {
+                let settings = PlatformSettings::parse(config)?;
+                settings.validate_start(config)?;
+                settings.validate_standard_callbacks()
+            }
+            Self::PrivateFileReap => PlatformSettings::validate_reap(config),
+        }
+    }
+}
 
 pub struct App;
 #[async_trait]
@@ -52,9 +84,13 @@ impl Hooks for App {
 
     async fn load_config(environment: &Environment) -> Result<Config> {
         // 框架的 YAML 与模板错误可能带入渲染后的配置文本。
-        environment
+        let config = environment
             .load()
-            .map_err(|_| loco_rs::Error::string("无法加载应用配置，请检查 YAML、模板和重复键"))
+            .map_err(|_| loco_rs::Error::string("无法加载应用配置，请检查 YAML、模板和重复键"))?;
+        if let Ok(target) = CONFIG_CHECK_TARGET.try_with(|target| *target) {
+            target.validate(&config)?;
+        }
+        Ok(config)
     }
 
     fn init_logger(ctx: &AppContext) -> Result<bool> {

@@ -45,6 +45,34 @@ impl Default for CandidateSettings {
     }
 }
 
+impl CandidateSettings {
+    fn validated_ingress(&self) -> Result<Ingress> {
+        let invalid = || Error::string("精准测速候选设置无效");
+        let proxies: Vec<_> = self
+            .trusted_proxies
+            .iter()
+            .map(|ip| ip.to_canonical())
+            .collect();
+        if !(1..=1500).contains(&self.query_timeout_ms)
+            || proxies
+                .iter()
+                .any(|ip| ip.is_unspecified() || ip.is_multicast())
+        {
+            return Err(invalid());
+        }
+        match self.ingress {
+            IngressMode::Unknown if proxies.is_empty() => Ok(Ingress::Unknown),
+            IngressMode::Direct if proxies.is_empty() => Ok(Ingress::Direct),
+            IngressMode::Proxy if !proxies.is_empty() => Ok(Ingress::Proxy(proxies)),
+            _ => Err(invalid()),
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validated_ingress().map(|_| ())
+    }
+}
+
 pub(crate) struct CandidateRuntime {
     apps: HashMap<String, (AppId, Quota)>,
     budget: Duration,
@@ -165,25 +193,7 @@ impl CandidateRuntime {
         let apps: HashMap<_, _> = apps
             .map(|app| (app.key().to_owned(), (app.id(), Quota::default())))
             .collect();
-        let invalid = || Error::string("精准测速候选设置无效");
-        let proxies: Vec<_> = settings
-            .trusted_proxies
-            .into_iter()
-            .map(|ip| ip.to_canonical())
-            .collect();
-        if !(1..=1500).contains(&settings.query_timeout_ms)
-            || proxies
-                .iter()
-                .any(|ip| ip.is_unspecified() || ip.is_multicast())
-        {
-            return Err(invalid());
-        }
-        let ingress = match settings.ingress {
-            IngressMode::Unknown if proxies.is_empty() => Ingress::Unknown,
-            IngressMode::Direct if proxies.is_empty() => Ingress::Direct,
-            IngressMode::Proxy if !proxies.is_empty() => Ingress::Proxy(proxies),
-            _ => return Err(invalid()),
-        };
+        let ingress = settings.validated_ingress()?;
         let region = OfflineRegionLookup::default();
         if !apps.is_empty()
             && let Some(directory) = settings.xdb_directory

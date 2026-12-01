@@ -147,7 +147,7 @@ impl PlatformRuntime {
             .remove::<StagedDependencies>()
             .map(|deps| deps.0);
         let settings = PlatformSettings::parse(&ctx.config)?;
-        let budget = settings.exchange_budget(&ctx.config)?;
+        let budget = settings.validate_start(&ctx.config)?;
         let private_files = PrivateFiles::prepare(ctx, settings.private_files)?;
         let env = EnvSecretReader;
         let secrets = controlled
