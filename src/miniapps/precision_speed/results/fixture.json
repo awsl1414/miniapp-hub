@@ -1,0 +1,79 @@
+{
+  "version": "ps-speed-score-v1-reconcile.2",
+  "clockMs": 1796083200000,
+  "apps": {
+    "a": {
+      "key": "ps-a",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "wechatAppId": "wx0000000000000001",
+      "product": "precision-speed"
+    },
+    "b": {
+      "key": "ps-b",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "wechatAppId": "wx0000000000000002",
+      "product": "precision-speed"
+    }
+  },
+  "score": {
+    "summary": {
+      "nodeId": "fixture-site-a",
+      "methodId": "fixture-method-a",
+      "completedAtMs": 1796083199000,
+      "downloadBps": 10000000,
+      "uploadBps": 4000000,
+      "latencyMs": 28
+    },
+    "save": {
+      "summary": {
+        "nodeId": "fixture-site-a",
+        "methodId": "fixture-method-a",
+        "completedAtMs": 1796083199000,
+        "downloadBps": 10000000,
+        "uploadBps": 4000000,
+        "latencyMs": 28
+      },
+      "consentRevision": "fixture-consent-1"
+    },
+    "roundId": "d0000000-0000-4000-8000-000000000001",
+    "actionKey": "d0000000-0000-4000-8000-000000000002",
+    "fixturePolicy": {
+      "noticeVersion": "fixture-notice-1",
+      "grantedAtMs": 1796083195000,
+      "policyEndsAtMs": 1796169600000,
+      "retentionMs": 1209600000,
+      "maxFutureSkewMs": 3000,
+      "maxSubmitAgeMs": 60000,
+      "guestTtlMs": 604800000,
+      "claimTtlMs": 60000,
+      "receiptTtlMs": 300000,
+      "maxDownloadBps": 1000000000,
+      "maxUploadBps": 1000000000,
+      "maxLatencyMs": 6000
+    }
+  },
+  "duplicateBodyText": "{\"summary\":{\"nodeId\":\"fixture-site-a\",\"nodeId\":\"fixture-site-b\",\"methodId\":\"fixture-method-a\",\"completedAtMs\":1796083199000,\"downloadBps\":10000000,\"uploadBps\":4000000,\"latencyMs\":28},\"consentRevision\":\"fixture-consent-1\"}",
+  "attachment": {
+    "request": {
+      "attachment": {
+        "resultId": "d0000000-0000-4000-8000-000000000003",
+        "expectedRevision": "fixture-result-rev-3"
+      }
+    },
+    "fact": {
+      "resultId": "d0000000-0000-4000-8000-000000000003",
+      "revision": "fixture-result-rev-3",
+      "summary": {
+        "nodeId": "fixture-site-a",
+        "methodId": "fixture-method-a",
+        "completedAtMs": 1796083199000,
+        "downloadBps": 10000000,
+        "uploadBps": 4000000,
+        "latencyMs": 28
+      },
+      "methodRevision": "fixture-method-rev-1"
+    },
+    "publicationRevision": "fixture-publication-rev-9",
+    "postRevision": 3
+  }
+}
