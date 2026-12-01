@@ -36,6 +36,15 @@ impl Post {
         viewer: Viewer,
         id: Uuid,
     ) -> Result<PostDetail> {
+        let (post, name) = Self::public_detail_source(db, viewer, id).await?;
+        post.public_detail(viewer, name)
+    }
+
+    pub(super) async fn public_detail_source(
+        db: &impl ConnectionTrait,
+        viewer: Viewer,
+        id: Uuid,
+    ) -> Result<(Self, String)> {
         let post = Self::find(db, viewer.app, id).await?;
         post.require_public()?;
         let name = super::nickname(
@@ -47,7 +56,7 @@ impl Post {
         )
         .await?
         .ok_or(Error::Storage)?;
-        post.public_detail(viewer, name)
+        Ok((post, name))
     }
 
     pub(crate) async fn owner_post(
@@ -79,36 +88,60 @@ impl Post {
         category: Option<Category>,
         scan: Scan<'_>,
     ) -> Result<Page<PostSummary>> {
+        let page = Self::feed_rows(db, viewer, category, scan).await?;
+        let names = PostNicknames::load(db, viewer, page.items.iter()).await?;
+        let items = page
+            .items
+            .iter()
+            .map(|post| post.public_summary(viewer, names.for_post(post)?))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Page {
+            items,
+            as_of_ms: page.as_of_ms,
+            next_cursor: page.next_cursor,
+        })
+    }
+
+    pub(super) async fn feed_rows(
+        db: &impl ConnectionTrait,
+        viewer: Viewer,
+        category: Option<Category>,
+        scan: Scan<'_>,
+    ) -> Result<Page<Self>> {
+        let rows = Self::feed_candidates(db, viewer, category, &scan).await?;
+        scan.page(rows, |row| {
+            Ok((
+                row.feed_position()?,
+                row.public_time().is_some().then_some(row),
+            ))
+        })
+    }
+
+    async fn feed_candidates(
+        db: &impl ConnectionTrait,
+        viewer: Viewer,
+        category: Option<Category>,
+        scan: &Scan<'_>,
+    ) -> Result<Vec<Self>> {
         use posts::Column as C;
         let mut query = Self::scoped(viewer.app).filter(C::PublishedAtMs.lte(scan.as_of_ms));
         if let Some(category) = category {
             query = query.filter(C::Category.eq(category.as_str()));
         }
-        let rows = query
+        Ok(query
             .filter(keyset(C::PublishedAtMs, C::Id, scan.after, false))
             .order_by_desc(C::PublishedAtMs)
             .order_by_desc(C::Id)
             .limit(scan.fetch_limit())
             .all(db)
-            .await?;
-        let names = nicknames(
-            db,
-            viewer.app,
-            rows.iter()
-                .filter(|row| row.public_time().is_some())
-                .map(|row| row.user_id),
-        )
-        .await?;
-        scan.page(rows, |row| {
-            let pos = Position(row.published_at_ms.ok_or(Error::Storage)?, row.id);
-            let item = if row.public_time().is_some() {
-                let name = names.get(&row.user_id).ok_or(Error::Storage)?.clone();
-                Some(row.public_summary(viewer, name)?)
-            } else {
-                None
-            };
-            Ok((pos, item))
-        })
+            .await?)
+    }
+
+    fn feed_position(&self) -> Result<Position> {
+        Ok(Position(
+            self.published_at_ms.ok_or(Error::Storage)?,
+            self.id,
+        ))
     }
 
     pub(crate) async fn mine(
@@ -197,6 +230,31 @@ fn keyset<C: ColumnTrait>(
     } else {
         columns.lt(anchor)
     })
+}
+
+pub(super) struct PostNicknames(HashMap<Uuid, String>);
+
+impl PostNicknames {
+    pub(super) async fn load<'a>(
+        db: &impl ConnectionTrait,
+        viewer: Viewer,
+        posts: impl Iterator<Item = &'a Post>,
+    ) -> Result<Self> {
+        Ok(Self(
+            nicknames(
+                db,
+                viewer.app,
+                posts
+                    .filter(|post| post.public_time().is_some())
+                    .map(|post| post.user_id),
+            )
+            .await?,
+        ))
+    }
+
+    pub(super) fn for_post(&self, post: &Post) -> Result<String> {
+        self.0.get(&post.user_id).cloned().ok_or(Error::Storage)
+    }
 }
 
 async fn nicknames(

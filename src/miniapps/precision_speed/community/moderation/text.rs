@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use futures_util::future::join_all;
 use sea_orm::DatabaseConnection;
 use tokio::time::{Instant, timeout_at};
 
@@ -8,7 +9,20 @@ use crate::platform::{
     content_safety::text::{TextSafety, TextScene, TextVerdict},
 };
 
-use super::super::policy::{Field, ReviewFailure};
+use super::super::policy::{Error, Field, Result, ReviewFailure};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PostLocation {
+    Title,
+    Body,
+    Topic(usize),
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum PostReviewFailure {
+    Rejected(Vec<PostLocation>),
+    Unavailable(Vec<PostLocation>),
+}
 
 pub(crate) struct TextReview {
     provider: Option<Arc<dyn TextSafety>>,
@@ -56,6 +70,51 @@ impl TextReview {
         failure([(Field::Title, title), (Field::Body, body)])
     }
 
+    #[allow(dead_code, reason = "等待 B2 版本事务组合，文字入口不接收话题")]
+    pub(crate) async fn post_with_topics<'a>(
+        &self,
+        db: &DatabaseConnection,
+        app: &EnabledApp,
+        actor: &Authenticated,
+        title: &'a str,
+        body: &'a str,
+        topics: impl IntoIterator<Item = (usize, &'a str)>,
+    ) -> Result<Option<PostReviewFailure>> {
+        if app.id() != actor.app_id() {
+            return Err(Error::Unauthorized);
+        }
+        let deadline = Instant::now() + self.budget;
+        let topics = topics.into_iter().take(6).collect::<Vec<_>>();
+        if topics.len() > 5
+            || topics.iter().any(|(index, _)| *index >= 5)
+            || topics.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        {
+            return Err(Error::Storage);
+        }
+        let fields = [(PostLocation::Title, title), (PostLocation::Body, body)]
+            .into_iter()
+            .chain(
+                topics
+                    .into_iter()
+                    .map(|(position, name)| (PostLocation::Topic(position), name)),
+            );
+        let checks = join_all(fields.map(|(location, value)| async move {
+            (
+                location,
+                self.check(db, app, actor, TextScene::PostOrTopic, value, deadline)
+                    .await,
+            )
+        }))
+        .await;
+        Ok(match classify(checks) {
+            (rejected, _) if !rejected.is_empty() => Some(PostReviewFailure::Rejected(rejected)),
+            (_, unavailable) if !unavailable.is_empty() => {
+                Some(PostReviewFailure::Unavailable(unavailable))
+            }
+            _ => None,
+        })
+    }
+
     pub(crate) async fn reply(
         &self,
         db: &DatabaseConnection,
@@ -73,14 +132,7 @@ impl TextReview {
 }
 
 fn failure(checks: impl IntoIterator<Item = (Field, TextVerdict)>) -> Option<ReviewFailure> {
-    let (mut rejected, mut unavailable) = (Vec::new(), Vec::new());
-    for (field, outcome) in checks {
-        match outcome {
-            TextVerdict::Pass => (),
-            TextVerdict::Rejected => rejected.push(field),
-            TextVerdict::Unavailable => unavailable.push(field),
-        }
-    }
+    let (rejected, unavailable) = classify(checks);
     if !rejected.is_empty() {
         Some(ReviewFailure::Rejected(rejected))
     } else if !unavailable.is_empty() {
@@ -88,4 +140,20 @@ fn failure(checks: impl IntoIterator<Item = (Field, TextVerdict)>) -> Option<Rev
     } else {
         None
     }
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/fixtures/precision_speed/community/text/topic_review.rs"]
+mod topic_review_tests;
+
+fn classify<T>(checks: impl IntoIterator<Item = (T, TextVerdict)>) -> (Vec<T>, Vec<T>) {
+    let (mut rejected, mut unavailable) = (Vec::new(), Vec::new());
+    for (location, outcome) in checks {
+        match outcome {
+            TextVerdict::Pass => (),
+            TextVerdict::Rejected => rejected.push(location),
+            TextVerdict::Unavailable => unavailable.push(location),
+        }
+    }
+    (rejected, unavailable)
 }

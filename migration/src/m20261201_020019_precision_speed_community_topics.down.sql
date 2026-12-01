@@ -1,0 +1,3 @@
+DROP TABLE precision_speed_community_topic_links, precision_speed_community_topic_snapshots,
+    precision_speed_community_topic_names;
+ALTER TABLE precision_speed_community_text_posts DROP CONSTRAINT ps_topic_post_revision;

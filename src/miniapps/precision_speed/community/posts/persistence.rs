@@ -14,7 +14,7 @@ use crate::platform::applications::AppId;
 use super::super::policy::{Author, Error, Field, Result, ReviewFailure};
 use super::{
     access,
-    submission::{Category, Draft, PostText, RevisionMode, next_revision},
+    submission::{Category, Draft, PostText, RevisionMode, VersionReview, next_revision},
 };
 
 pub(crate) use posts::Model as Post;
@@ -98,7 +98,7 @@ impl Post {
         self.state == "deleted"
     }
 
-    pub(super) fn category(&self) -> Result<Category> {
+    pub(crate) fn category(&self) -> Result<Category> {
         Category::try_from(self.category.as_str()).map_err(|_| Error::Storage)
     }
 
@@ -151,9 +151,28 @@ impl Post {
         decided: i64,
         failure: Option<&ReviewFailure>,
     ) -> Result<Self> {
+        Self::insert_version_in(
+            tx,
+            author,
+            draft,
+            Uuid::new_v4(),
+            (submitted, decided),
+            VersionReview::text(failure)?,
+        )
+        .await
+    }
+
+    pub(crate) async fn insert_version_in(
+        tx: &DatabaseTransaction,
+        author: Author,
+        draft: &Draft,
+        id: Uuid,
+        (submitted, decided): (i64, i64),
+        review: VersionReview,
+    ) -> Result<Self> {
         ensure_nickname(tx, author).await?;
         let mut row = posts::ActiveModel {
-            id: Set(Uuid::new_v4()),
+            id: Set(id),
             app_id: Set(author.app.as_uuid()),
             user_id: Set(author.user),
             draft_id: Set(draft.id.clone()),
@@ -161,7 +180,7 @@ impl Post {
             removed_at_ms: Set(None),
             ..Default::default()
         };
-        row.apply_version(draft, 1, submitted, decided, failure)?;
+        row.apply_version(draft, 1, submitted, decided, review);
         Ok(row.insert(tx).await?)
     }
 
@@ -173,9 +192,25 @@ impl Post {
         decided: i64,
         failure: Option<&ReviewFailure>,
     ) -> Result<Self> {
+        self.revise_version_in(
+            tx,
+            draft,
+            (submitted, decided),
+            VersionReview::text(failure)?,
+        )
+        .await
+    }
+
+    pub(crate) async fn revise_version_in(
+        self,
+        tx: &DatabaseTransaction,
+        draft: &Draft,
+        (submitted, decided): (i64, i64),
+        review: VersionReview,
+    ) -> Result<Self> {
         let revision = next_revision(self.revision)?;
         let mut row: posts::ActiveModel = self.into();
-        row.apply_version(draft, revision, submitted, decided, failure)?;
+        row.apply_version(draft, revision, submitted, decided, review);
         Ok(row.update(tx).await?)
     }
 }
@@ -187,25 +222,17 @@ impl posts::ActiveModel {
         revision: i64,
         submitted: i64,
         decided: i64,
-        failure: Option<&ReviewFailure>,
-    ) -> Result<()> {
+        review: VersionReview,
+    ) {
         self.category = Set(draft.text.category.as_str().into());
         self.title = Set(draft.text.title.clone());
         self.body = Set(draft.text.body.clone());
         self.revision = Set(revision);
         self.submitted_at_ms = Set(submitted);
         self.reply_count = Set(0);
-        let (state, published, fields) = match failure {
-            None => ("published", Some(decided), &[][..]),
-            Some(ReviewFailure::Rejected(fields)) => ("rejected", None, fields.as_slice()),
-            Some(ReviewFailure::Unavailable(fields)) => {
-                ("reviewUnavailable", None, fields.as_slice())
-            }
-        };
-        self.state = Set(state.into());
-        self.published_at_ms = Set(published);
-        self.review_fields = Set(serde_json::to_value(fields).map_err(|_| Error::Storage)?);
-        Ok(())
+        self.state = Set(review.state.into());
+        self.published_at_ms = Set((review.state == "published").then_some(decided));
+        self.review_fields = Set(review.fields);
     }
 
     pub(super) async fn change_reply_count(

@@ -1,3 +1,5 @@
+use std::{future::Future, pin::Pin};
+
 use sea_orm::{ActiveValue::Set, DatabaseTransaction, prelude::*};
 
 use crate::{
@@ -38,6 +40,11 @@ pub(crate) enum LockedTarget {
     Post(Post),
     Reply { row: Reply, parent: Post },
 }
+
+pub(crate) type PostCleanup = for<'a> fn(
+    &'a DatabaseTransaction,
+    &'a Post,
+) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum RemovalMode {
@@ -150,6 +157,7 @@ impl LockedTarget {
         expected: i64,
         mode: RemovalMode,
         now: i64,
+        cleanup: PostCleanup,
     ) -> Result<()> {
         let author_remove = matches!(mode, RemovalMode::Author { .. });
         let new_state = if author_remove {
@@ -173,6 +181,7 @@ impl LockedTarget {
                     return Err(Error::Conflict);
                 }
                 let revision = next_revision(row.revision)?;
+                cleanup(tx, &row).await?;
                 let mut change: posts::ActiveModel = row.into();
                 change.revision = Set(revision);
                 change.state = Set(new_state.into());

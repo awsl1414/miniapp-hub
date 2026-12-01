@@ -19,7 +19,7 @@ use super::{
     policy::{Author, Error, Field, MAX_SAFE_INTEGER, Result, ReviewFailure},
     posts::{
         Post, Reply, nickname,
-        removal::{RemovalMode, Target},
+        removal::{PostCleanup, RemovalMode, Target},
         submission::{Draft, RevisionMode},
     },
     receipts::{Action, Operation, Receipt, Recorded, lock_key},
@@ -41,6 +41,13 @@ pub(crate) struct Revision {
 pub(crate) enum SubmissionInput {
     First(Draft),
     Revision(Revision),
+}
+
+fn no_post_cleanup<'a>(
+    _: &'a DatabaseTransaction,
+    _: &'a Post,
+) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+    Box::pin(async { Ok(()) })
 }
 
 pub(crate) struct Writes<'a> {
@@ -223,14 +230,32 @@ impl Writes<'_> {
         revision: i64,
         unpublished_only: bool,
     ) -> Result<Removal> {
+        self.remove_post_with(action, id, revision, unpublished_only, no_post_cleanup)
+            .await
+    }
+
+    async fn remove_post_with(
+        &self,
+        action: Action,
+        id: Uuid,
+        revision: i64,
+        unpublished_only: bool,
+        cleanup: PostCleanup,
+    ) -> Result<Removal> {
         let receipt = action.receipt(
             self.author(),
             Operation::RemovePost,
             self.community.now()?,
             &(id, revision, unpublished_only),
         )?;
-        self.remove_author_target(receipt, Target::Post(id), revision, unpublished_only)
-            .await
+        self.remove_author_target(
+            receipt,
+            Target::Post(id),
+            revision,
+            unpublished_only,
+            cleanup,
+        )
+        .await
     }
 
     pub(crate) async fn remove_reply(&self, action: Action, id: Uuid) -> Result<Removal> {
@@ -240,7 +265,7 @@ impl Writes<'_> {
             self.community.now()?,
             &id,
         )?;
-        self.remove_author_target(receipt, Target::Reply(id), 1, false)
+        self.remove_author_target(receipt, Target::Reply(id), 1, false, no_post_cleanup)
             .await
     }
 
@@ -250,12 +275,13 @@ impl Writes<'_> {
         target: Target,
         revision: i64,
         unpublished_only: bool,
+        cleanup: PostCleanup,
     ) -> Result<Removal> {
         let author = self.author();
         self.transaction(Authorization::Write, |tx| {
             let receipt = &receipt;
             Box::pin(async move {
-                let replay = receipt.lock(&tx).await?;
+                let replay = receipt.lock_reviewed(&tx, || self.community.now()).await?;
                 let locked = target.lock_in(&tx, author.app).await?;
                 locked.require_owner(author)?;
                 if let Some(record) = replay {
@@ -265,13 +291,20 @@ impl Writes<'_> {
                 } else {
                     let now = self.community.now()?;
                     locked
-                        .remove_in(&tx, revision, RemovalMode::Author { unpublished_only }, now)
+                        .remove_in(
+                            &tx,
+                            revision,
+                            RemovalMode::Author { unpublished_only },
+                            now,
+                            cleanup,
+                        )
                         .await?;
                     Report::close_author_removal_in(&tx, author, target, revision, now).await?;
                     receipt
                         .remember(&tx, now, Recorded::Target(target.id()))
                         .await?;
                 }
+                receipt.validate_window(self.community.now()?)?;
                 Ok(Removal { removed: true })
             })
         })
@@ -333,6 +366,17 @@ impl Writes<'_> {
         id: Uuid,
         expected: i64,
     ) -> Result<Resolution> {
+        self.resolve_report_with(action, id, expected, no_post_cleanup)
+            .await
+    }
+
+    async fn resolve_report_with(
+        &self,
+        action: Action,
+        id: Uuid,
+        expected: i64,
+        cleanup: PostCleanup,
+    ) -> Result<Resolution> {
         let author = self.author();
         let receipt = action.receipt(
             author,
@@ -344,10 +388,11 @@ impl Writes<'_> {
             let receipt = &receipt;
             Box::pin(async move {
                 Maintainer::require_in(&tx, author).await?;
-                let replay = receipt.lock(&tx).await?;
+                let replay = receipt.lock_reviewed(&tx, || self.community.now()).await?;
                 let report = Report::find(&*tx, author.app, id, self.community.now()?).await?;
                 let locked = report.target()?.lock_in(&tx, author.app).await?;
                 let now = self.community.now()?;
+                receipt.validate_window(now)?;
                 let report = Report::find(&*tx, author.app, id, now).await?;
                 if let Some(record) = replay {
                     if !matches!(record, Recorded::ReportResolved(report_id) if report_id == id) {
@@ -365,7 +410,7 @@ impl Writes<'_> {
                     return Err(Error::Conflict);
                 }
                 locked
-                    .remove_in(&tx, expected, RemovalMode::Maintainer, now)
+                    .remove_in(&tx, expected, RemovalMode::Maintainer, now, cleanup)
                     .await?;
                 let resolution = report
                     .finish_in(&tx, author, expected, Outcome::TakenDown, now)
@@ -373,6 +418,7 @@ impl Writes<'_> {
                 receipt
                     .remember(&tx, now, Recorded::ReportResolved(id))
                     .await?;
+                receipt.validate_window(self.community.now()?)?;
                 Ok(resolution)
             })
         })
@@ -511,9 +557,18 @@ async fn submission_target(
         }
         SubmissionInput::First(draft) => draft,
     };
+    require_unused_draft(tx, author, draft).await?;
+    Ok(SubmissionTarget::Fresh(draft.clone()))
+}
+
+async fn require_unused_draft(
+    tx: &DatabaseTransaction,
+    author: Author,
+    draft: &Draft,
+) -> Result<()> {
     lock_key(tx, author, "draft", draft.id.as_bytes()).await?;
     let Some(row) = Post::for_draft(tx, author, &draft.id).await? else {
-        return Ok(SubmissionTarget::Fresh(draft.clone()));
+        return Ok(());
     };
     let row = Post::lock(tx, author.app, row.id).await?;
     if row.deleted() || row.state == "takenDown" {
@@ -522,10 +577,30 @@ async fn submission_target(
     Err(Error::Conflict)
 }
 
+enum SubmissionBinding<'a> {
+    Draft(&'a str),
+    Revision(Uuid, i64),
+}
+
 async fn replay_submission(
     tx: &DatabaseTransaction,
     author: Author,
     input: &SubmissionInput,
+    recorded: Recorded,
+) -> Result<Post> {
+    let binding = match input {
+        SubmissionInput::First(draft) => SubmissionBinding::Draft(&draft.id),
+        SubmissionInput::Revision(revision) => {
+            SubmissionBinding::Revision(revision.post_id, revision.expected)
+        }
+    };
+    replay_bound_submission(tx, author, binding, recorded).await
+}
+
+async fn replay_bound_submission(
+    tx: &DatabaseTransaction,
+    author: Author,
+    binding: SubmissionBinding<'_>,
     recorded: Recorded,
 ) -> Result<Post> {
     let (post_id, version) = match recorded {
@@ -542,15 +617,14 @@ async fn replay_submission(
     if row.deleted() || row.state == "takenDown" {
         return Err(Error::NotFound);
     }
-    match input {
-        SubmissionInput::First(draft)
-            if row.draft_id != draft.id || version.is_some_and(|v| v != 1) =>
+    match binding {
+        SubmissionBinding::Draft(draft_id)
+            if row.draft_id != draft_id || version.is_some_and(|v| v != 1) =>
         {
             return Err(Error::Storage);
         }
-        SubmissionInput::Revision(revision)
-            if revision.post_id != row.id
-                || version.is_some_and(|v| revision.expected.checked_add(1) != Some(v)) =>
+        SubmissionBinding::Revision(post_id, expected)
+            if post_id != row.id || version.is_some_and(|v| expected.checked_add(1) != Some(v)) =>
         {
             return Err(Error::Storage);
         }

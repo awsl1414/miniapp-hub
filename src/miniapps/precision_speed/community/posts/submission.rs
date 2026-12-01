@@ -123,9 +123,9 @@ pub(crate) enum RevisionMode {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct TextPatch {
-    category: Option<Category>,
-    title: Option<String>,
-    body: Option<String>,
+    pub(crate) category: Option<Category>,
+    pub(crate) title: Option<String>,
+    pub(crate) body: Option<String>,
 }
 
 impl TextPatch {
@@ -174,6 +174,25 @@ impl RevisionMode {
             }
             _ => Err(Error::Conflict),
         }
+    }
+}
+
+pub(crate) struct VersionReview {
+    pub(crate) state: &'static str,
+    pub(crate) fields: serde_json::Value,
+}
+
+impl VersionReview {
+    pub(super) fn text(failure: Option<&ReviewFailure>) -> Result<Self> {
+        let (state, fields) = match failure {
+            None => ("published", &[][..]),
+            Some(ReviewFailure::Rejected(fields)) => ("rejected", fields.as_slice()),
+            Some(ReviewFailure::Unavailable(fields)) => ("reviewUnavailable", fields.as_slice()),
+        };
+        Ok(Self {
+            state,
+            fields: serde_json::to_value(fields).map_err(|_| Error::Storage)?,
+        })
     }
 }
 

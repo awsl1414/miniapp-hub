@@ -17,6 +17,8 @@ pub(crate) enum PageScope {
     Replies(Uuid),
     Mine,
     Reports(Option<crate::dtos::precision_speed_community::moderation::ReportState>),
+    #[allow(dead_code, reason = "等待 B2 只读入口组合")]
+    Topic(Uuid),
 }
 
 #[derive(Clone)]
@@ -113,8 +115,29 @@ impl CursorKey {
 }
 
 impl Scan<'_> {
+    pub(super) const fn limit(&self) -> usize {
+        self.limit
+    }
+
     pub(crate) fn fetch_limit(&self) -> u64 {
-        (self.limit * 5 + 1) as u64
+        (self.limit() * 5 + 1) as u64
+    }
+
+    pub(super) fn finish<T>(self, items: Vec<T>, next: Option<Position>) -> Result<Page<T>> {
+        let next_cursor = next
+            .map(|after| {
+                self.key.encode(Cursor {
+                    scope: self.scope,
+                    as_of_ms: self.as_of_ms,
+                    after,
+                })
+            })
+            .transpose()?;
+        Ok(Page {
+            items,
+            next_cursor,
+            as_of_ms: self.as_of_ms,
+        })
     }
 
     pub(crate) fn page<T, R>(
@@ -135,19 +158,8 @@ impl Scan<'_> {
                 }
             }
         }
-        let next_cursor = match (remaining.next(), last_scanned) {
-            (Some(_), Some(after)) => Some(self.key.encode(Cursor {
-                scope: self.scope,
-                as_of_ms: self.as_of_ms,
-                after,
-            })?),
-            _ => None,
-        };
-        Ok(Page {
-            items,
-            next_cursor,
-            as_of_ms: self.as_of_ms,
-        })
+        let next = remaining.next().and(last_scanned);
+        self.finish(items, next)
     }
 }
 
