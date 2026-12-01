@@ -1,10 +1,24 @@
 {
   "lockfileVersion": 1,
   "sources": {
+    "loco-rs/loco": {
+      "requestedRef": "v1.3.1",
+      "resolvedRef": "3ddc279740ebf0516403ca8f7028ce481d616a02",
+      "resolvedAt": "2026-12-01T17:11:18.542Z",
+      "skills": {
+        "loco": {
+          "integrity": "sha256-13ea0ee441e4a00f62bddaee1c262d73dc6d21cc07fde9587ccc84ab69355a2e"
+        }
+      },
+      "skillSelection": [
+        "loco"
+      ],
+      "skillsPath": "skills"
+    },
     "fission-ai/openspec": {
       "requestedRef": "v2.2.0",
       "resolvedRef": "f1cd852f4edce22b8df9548a4df889172ca8ff25",
-      "resolvedAt": "2026-11-29T00:52:14.519Z",
+      "resolvedAt": "2026-12-01T17:11:22.649Z",
       "skills": {
         "openspec": {
           "integrity": "sha256-99cd5782eeec84487cbdfe0bbaa2bc79af2bff8f3d815ab0ea44d9188882c8af"
@@ -39,24 +53,10 @@
       ],
       "skillsPath": "skills"
     },
-    "loco-rs/loco": {
-      "requestedRef": "v1.3.1",
-      "resolvedRef": "3ddc279740ebf0516403ca8f7028ce481d616a02",
-      "resolvedAt": "2026-11-29T00:57:03.829Z",
-      "skills": {
-        "loco": {
-          "integrity": "sha256-13ea0ee441e4a00f62bddaee1c262d73dc6d21cc07fde9587ccc84ab69355a2e"
-        }
-      },
-      "skillSelection": [
-        "loco"
-      ],
-      "skillsPath": "skills"
-    },
     "actionbook/rust-skills": {
       "requestedRef": "v2.0.9",
       "resolvedRef": "ac5853d230662cc26ace57af995efc52fe7b4309",
-      "resolvedAt": "2026-11-29T01:02:10.864Z",
+      "resolvedAt": "2026-12-01T17:11:27.024Z",
       "skills": {
         "m01-ownership": {
           "integrity": "sha256-6dab60381b5a59945582435f2c586ce9f6aa934dd16a8ff84d5d6dc98e622901"
@@ -82,7 +82,7 @@
     "supabase/agent-skills": {
       "requestedRef": "v0.1.9",
       "resolvedRef": "544bfc56c89afe2b87b20017a59b2c6e9502a1fb",
-      "resolvedAt": "2026-11-29T01:02:15.598Z",
+      "resolvedAt": "2026-12-01T17:11:31.671Z",
       "skills": {
         "supabase-postgres-best-practices": {
           "integrity": "sha256-382ac24032a5e7a18215bef0aef6d65fe88054ad467474bae329956422dcf80f"
@@ -96,7 +96,7 @@
     "tencentcloudbase/skills": {
       "requestedRef": "main",
       "resolvedRef": "60bdeab305d5ce3e2310672546b91ead94919087",
-      "resolvedAt": "2026-11-29T01:02:39.083Z",
+      "resolvedAt": "2026-12-01T17:11:38.169Z",
       "skills": {
         "auth-wechat-miniprogram": {
           "integrity": "sha256-393e2126d38a1873b0fcacb0d77c7aaafae5fb261b11968e18cc1f533a574b6f"
@@ -123,10 +123,24 @@
       ],
       "skillsPath": "skills"
     },
+    "wechatpay-apiv3/wechatpay-skills": {
+      "requestedRef": "main",
+      "resolvedRef": "1220a8404e3aa38d8f12f8310f9c1d292a28c4bd",
+      "resolvedAt": "2026-12-01T17:11:43.335Z",
+      "skills": {
+        "wechatpay-payment-integration": {
+          "integrity": "sha256-cccd3c791c1002dbd477f7b05132f1770484cb4450fc61e7d1be1c989efc2fca"
+        }
+      },
+      "skillSelection": [
+        "wechatpay-payment-integration"
+      ],
+      "skillsPath": "."
+    },
     "wshobson/agents": {
       "requestedRef": "main",
       "resolvedRef": "c96b5f6552dba32e4492307493ee613581430715",
-      "resolvedAt": "2026-11-29T01:03:10.931Z",
+      "resolvedAt": "2026-12-01T17:11:48.437Z",
       "skills": {
         "api-design-principles": {
           "integrity": "sha256-dbc1424a2c466264d9545b6001df39ac8087df2925a684c393112855447a4128"
@@ -140,7 +154,7 @@
     "posthog/posthog": {
       "requestedRef": "master",
       "resolvedRef": "da1deab8500b019ecc9cdf1f67bb37c61763f505",
-      "resolvedAt": "2026-11-29T01:09:14.145Z",
+      "resolvedAt": "2026-12-01T17:11:56.683Z",
       "skills": {
         "writing-code-comments": {
           "integrity": "sha256-e38c6fd6cbcb01a56b143c099d4dedf20099b8e05cb61885cf9ec3b200186d0c"
@@ -154,7 +168,7 @@
     "blader/humanizer": {
       "requestedRef": "main",
       "resolvedRef": "a32f24407364c74c812b43c15926d638bee1e072",
-      "resolvedAt": "2026-11-29T01:09:18.688Z",
+      "resolvedAt": "2026-12-01T17:12:00.663Z",
       "skills": {
         "humanizer": {
           "integrity": "sha256-6d1e6a73e27ae5841567561d98ac80b30389c8d661dc7585da7d98483a70d32f"
@@ -165,24 +179,24 @@
       ],
       "skillsPath": "."
     },
-    "wechatpay-apiv3/wechatpay-skills": {
-      "requestedRef": "main",
-      "resolvedRef": "1220a8404e3aa38d8f12f8310f9c1d292a28c4bd",
-      "resolvedAt": "2026-11-29T02:17:32.227Z",
+    "chituai/prd-writer": {
+      "requestedRef": "master",
+      "resolvedRef": "a51d7c850360fe45b1d3a6ccd716c3601d3d08e8",
+      "resolvedAt": "2026-12-01T17:12:09.084Z",
       "skills": {
-        "wechatpay-payment-integration": {
-          "integrity": "sha256-f59e3dd7459c7966b6fec11f2f0c0873580fd18262e96ff81169e225e4f4bd41"
+        "prd-writer": {
+          "integrity": "sha256-9151595fd413c2f8e1b71577a599e9fb04e5d885256b6a71d00f005b8e58911e"
         }
       },
       "skillSelection": [
-        "wechatpay-payment-integration"
+        "prd-writer"
       ],
       "skillsPath": "."
     },
     "naodeng/awesome-qa-skills": {
       "requestedRef": "v2.0",
       "resolvedRef": "947c1f5136d5a86f7ca4c0a18026fdc876200715",
-      "resolvedAt": "2026-11-29T03:27:48.014Z",
+      "resolvedAt": "2026-12-01T17:12:19.022Z",
       "skills": {
         "api-test-bruno": {
           "integrity": "sha256-fea69676fd43009cec4048b41e0997317453acb968985b8c6657f58a4183ee43"
@@ -204,7 +218,7 @@
     "mblode/agent-skills": {
       "requestedRef": "main",
       "resolvedRef": "56bf97e8f6078bfada4c91c23fcf7c14b6e84a07",
-      "resolvedAt": "2026-11-29T17:37:19.342Z",
+      "resolvedAt": "2026-12-01T17:12:29.560Z",
       "skills": {
         "agents-md": {
           "integrity": "sha256-77f78cd7de8d762a68280d16dc2191f2475782a42903c8b6e4ecaac2765743de"
@@ -218,7 +232,7 @@
     "usekaneo/kaneo": {
       "requestedRef": "main",
       "resolvedRef": "4ddaf365409f81e88df495dd081b475cb00d6c79",
-      "resolvedAt": "2026-12-01T12:22:43.597Z",
+      "resolvedAt": "2026-12-01T17:12:37.370Z",
       "skills": {
         "kaneo-cli": {
           "integrity": "sha256-1672d873243e1590c2c164338787b399889a717bc50f9f4aea7edf1116932524"

@@ -1,6 +1,6 @@
 # Precision Speed 需求与迁移路线
 
-平台负责通用登录会话、审核、私有文件和可信作业；精准测速负责节点目录、客户端测速、社区规则、成绩和榜单。配置与操作见[使用指南](../../wiki/precision-speed.md)，开工顺序见[双仓派发计划](dispatch-plan.md)，共享依赖见[通用能力路线图](../../miniapp-platform-roadmap.md)。接口是否实现及页面是否接入见[双仓接口接入报告](api-integration-audit.md)；接口重构建议见[多小程序 API 设计优化方案](../../api/multi-miniapp-design.md)。交付证据、未验范围与恢复入口见[阶段交接](stage-handoff.md)。
+平台负责通用登录会话、审核、私有文件和可信作业；精准测速负责节点目录、客户端测速、社区规则、成绩和榜单。配置与操作见[使用指南](../../wiki/precision-speed.md)，开工顺序见[双仓派发计划](dispatch-plan.md)，共享依赖见[通用能力路线图](../../miniapp-platform-roadmap.md)。接口是否实现及页面是否接入见[双仓接口接入报告](api-integration-audit.md)；接口重构建议见[多小程序 API 设计优化方案](../../api/multi-miniapp-design.md)。交付证据、未验范围与恢复入口见[阶段交接](stage-handoff.md)；一次真实公网联调的结果与全功能差距见[联调状态与差距](integration-status.md)。
 
 自维护节点、统一产品配置与成绩行为的目标见[产品、配置与自维护测速节点规划](product-and-node-plan.md)。下表仍按现行实现和验收状态记录。
 

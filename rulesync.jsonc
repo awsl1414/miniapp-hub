@@ -85,6 +85,12 @@
       "skills": ["humanizer"]
     },
     {
+      "source": "https://github.com/chituai/prd-writer.git",
+      "transport": "git",
+      "path": ".",
+      "skills": ["prd-writer"]
+    },
+    {
       "source": "https://github.com/naodeng/awesome-qa-skills.git",
       "skills": [
         "api-test-bruno",
