@@ -7631,6 +7631,234 @@
         ]
       }
     },
+    "/api/v1/apps/{app}/precision-speed/network-info/public-egress": {
+      "get": {
+        "tags": [
+          "precision-speed"
+        ],
+        "summary": "自查当次连接的公网出口（无需登录）",
+        "description": "默认关闭，不接受查询字段，不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
+        "operationId": "getPrecisionPublicEgress",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "显式绑定 Precision Speed 的启用应用键",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "可信入站观测到的规范化公网单播地址",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicEgressResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request：查询语法或编码损坏",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：应用未知、停用或未绑定本产品",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "method_not_allowed：仅支持 GET 和 HEAD",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "GET, HEAD"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input：提供了不支持的查询字段",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests：请求超出自查的独立应用级配额",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable：功能未启用、无可信公网连接来源或暂不可用",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/apps/{app}/precision-speed/speed-tests/candidates": {
       "get": {
         "tags": [
@@ -9730,6 +9958,17 @@
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0
+          }
+        }
+      },
+      "PublicEgressResponse": {
+        "type": "object",
+        "required": [
+          "ipAddress"
+        ],
+        "properties": {
+          "ipAddress": {
+            "type": "string"
           }
         }
       },

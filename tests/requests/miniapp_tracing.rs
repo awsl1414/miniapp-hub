@@ -36,6 +36,9 @@ use sha2::{Digest, Sha256};
 use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle, time::timeout};
 use tracing::instrument::WithSubscriber;
 
+#[path = "precision_speed_public_egress.rs"]
+mod precision_speed_public_egress;
+
 const LOGIN: &str = "/api/v1/apps/trace-app/sessions";
 const ME: &str = "/api/v1/apps/trace-app/me";
 const REVOKE: &str = "/api/v1/apps/trace-app/sessions/current";

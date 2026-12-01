@@ -26,13 +26,13 @@ use crate::{
         profile_privacy::consents, profile_privacy::grant, profile_privacy::withdraw,
         profile_privacy::copy, profile_privacy::erase, profile_privacy::verify_phone, profile_privacy::unlink_phone,
         profile_privacy::avatar_http::reserve, profile_privacy::avatar_http::complete, profile_privacy::avatar_http::read, profile_privacy::avatar_http::head, profile_privacy::avatar_http::delete,
-        candidates::candidates,
+        candidates::candidates, candidates::public_egress,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
         community::topics::search, community::topics::posts
     ),
-    components(schemas(ApiError)),
+    components(schemas(ApiError, candidates::PublicEgressResponse)),
     modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract),
     tags(
         (name = "platform", description = "平台公共接口"),
@@ -56,19 +56,19 @@ struct CandidateContract;
 
 impl Modify for CandidateContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
-        let operation = api
-            .paths
-            .paths
-            .get_mut(candidates::CANDIDATES_PATH)
-            .and_then(|item| item.get.as_mut())
-            .expect("测速候选已登记");
-        response_headers(operation);
-        if let Some(utoipa::openapi::RefOr::T(response)) =
-            operation.responses.responses.get_mut("429")
-        {
-            response
-                .headers
-                .insert("Retry-After".into(), retry_after("429").into());
+        for path in [candidates::CANDIDATES_PATH, candidates::PUBLIC_EGRESS_PATH] {
+            let operation = api
+                .paths
+                .paths
+                .get_mut(path)
+                .and_then(|item| item.get.as_mut())
+                .expect("精准测速公开读取接口已登记");
+            response_headers(operation);
+            if let Some(RefOr::T(response)) = operation.responses.responses.get_mut("429") {
+                response
+                    .headers
+                    .insert("Retry-After".into(), retry_after("429").into());
+            }
         }
     }
 }

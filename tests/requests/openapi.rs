@@ -83,7 +83,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let standard = public_contract_routes(&ctx);
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
-    assert_eq!(client.len(), 34);
+    assert_eq!(client.len(), 35);
     assert!(
         client
             .iter()
@@ -248,6 +248,29 @@ fn documents_candidates_as_anonymous_with_conditional_retry_headers() {
     );
     for status in ["200", "400", "404", "422", "429", "503"] {
         let headers = &get["responses"][status]["headers"];
+        assert!(headers.get("Cache-Control").is_some());
+        assert!(headers.get("x-request-id").is_some());
+        assert_eq!(headers.get("Retry-After").is_some(), status == "429");
+    }
+}
+
+#[test]
+fn documents_public_egress_as_anonymous_with_implicit_head() {
+    use miniapp_hub::controllers::miniapps::precision_speed::PUBLIC_EGRESS_PATH;
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let path = &doc["paths"][PUBLIC_EGRESS_PATH];
+    let op = &path["get"];
+    assert!(path.get("head").is_none());
+    assert_eq!(op["operationId"], "getPrecisionPublicEgress");
+    assert_eq!(op["security"], json!([{}]));
+    assert_eq!(op["parameters"].as_array().unwrap().len(), 1);
+    assert_eq!(op["parameters"][0]["name"], "app");
+    assert_eq!(
+        doc["components"]["schemas"]["PublicEgressResponse"]["properties"],
+        json!({"ipAddress": {"type": "string"}})
+    );
+    for status in ["200", "400", "404", "405", "422", "429", "503"] {
+        let headers = &op["responses"][status]["headers"];
         assert!(headers.get("Cache-Control").is_some());
         assert!(headers.get("x-request-id").is_some());
         assert_eq!(headers.get("Retry-After").is_some(), status == "429");

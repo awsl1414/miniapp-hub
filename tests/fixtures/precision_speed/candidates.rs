@@ -66,9 +66,12 @@ pub fn settings(limit: u32) -> Value {
     json!({"platform":{"apps":apps},"products":{"precision_speed":{"community_cursor_key_env":"CANDIDATE_CURSOR_KEY","candidates":{"requests_per_minute":limit}}}})
 }
 
-pub async fn router(db: DatabaseConnection, limit: u32) -> Result<(axum::Router, Arc<Wechat>)> {
+pub async fn router(
+    db: DatabaseConnection,
+    settings: Value,
+) -> Result<(axum::Router, Arc<Wechat>)> {
     let mut config = App::load_config(&Environment::Test).await?;
-    config.settings = Some(settings(limit));
+    config.settings = Some(settings);
     let ctx = crate::common::db::context::<App>(config, db).await?;
     let wechat = Arc::new(Wechat::default());
     ControlledDependencies::new(Dependencies {

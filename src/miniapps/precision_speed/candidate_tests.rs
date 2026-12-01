@@ -47,7 +47,9 @@ async fn only_consent_and_non_proxy_requests_with_trusted_sources_reach_offline_
     }
     let regions = Regions(Mutex::new(Vec::new()));
     let peer: SocketAddr = "127.0.0.1:123".parse().unwrap();
-    let ingress = Ingress::Proxy(vec![peer.ip()]);
+    let ingress = Ingress::validate(IngressMode::Proxy, &[peer.ip()])
+        .ok()
+        .unwrap();
     let mut headers = HeaderMap::new();
     headers.insert("x-forwarded-for", "8.8.4.4".parse().unwrap());
     assert!(
@@ -78,7 +80,111 @@ async fn only_consent_and_non_proxy_requests_with_trusted_sources_reach_offline_
             );
         }
     }
+    for address in [
+        "192.31.196.1",
+        "192.52.193.1",
+        "192.175.48.1",
+        "2620:4f:8000::1",
+    ] {
+        headers.insert("x-precision-speed-client-ip", address.parse().unwrap());
+        assert!(
+            Selection::parse(Some("use_ip_hint=true"))
+                .unwrap()
+                .hint(&ingress, &regions, Some(peer), &headers)
+                .await
+                .is_none()
+        );
+    }
     assert_eq!(regions.0.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn shared_ingress_never_shares_availability_or_quota_with_egress() {
+    use crate::{
+        miniapps::precision_speed::public_egress::{PublicEgress, PublicEgressError},
+        platform::applications::{Product, ProductBindings},
+    };
+    use sea_orm::prelude::Uuid;
+
+    let app = Binding::new(
+        AppId::new(Uuid::from_u128(1)).unwrap(),
+        "speed-a".into(),
+        "wx-speed-a".into(),
+    )
+    .unwrap();
+    let products =
+        ProductBindings::register(&[(app.clone(), true, Some(Product::PrecisionSpeed))]).unwrap();
+    let settings: CandidateSettings =
+        serde_json::from_str(r#"{"ingress":"direct","requests_per_minute":1}"#).unwrap();
+    let ingress = Arc::new(settings.validated_ingress().unwrap());
+    let egress = PublicEgress::new(
+        serde_json::from_str(r#"{"enabled":true,"requests_per_minute":2}"#).unwrap(),
+        Arc::clone(&ingress),
+        &products,
+        [app.id()],
+    );
+    let ip: IpAddr = "8.8.4.4".parse().unwrap();
+    let peer = Some(SocketAddr::new(ip, 123));
+    let headers = HeaderMap::new();
+    assert_eq!(egress.read(app.id(), None, peer, &headers), Ok(ip));
+
+    let candidates = CandidateRuntime::prepare_with_ingress(
+        settings,
+        Arc::clone(&ingress),
+        [&app].into_iter(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(Arc::ptr_eq(&ingress, &candidates.ingress));
+    assert!(matches!(
+        candidates.read(app.id(), None, peer, &headers).await,
+        Err(CandidateError::Unavailable)
+    ));
+    assert!(matches!(
+        candidates.read(app.id(), None, peer, &headers).await,
+        Err(CandidateError::Limited(1..=60))
+    ));
+    assert_eq!(egress.read(app.id(), None, peer, &headers), Ok(ip));
+    assert!(matches!(
+        egress.read(app.id(), None, peer, &headers),
+        Err(PublicEgressError::Limited(1..=60))
+    ));
+}
+
+#[test]
+fn candidate_settings_keep_the_existing_ingress_and_budget_contract() {
+    for raw in [
+        r#"{"ingress":"proxy"}"#,
+        r#"{"ingress":"direct","trusted_proxies":["127.0.0.1"]}"#,
+        r#"{"trusted_proxies":["127.0.0.1"]}"#,
+        r#"{"ingress":"proxy","trusted_proxies":["::ffff:0.0.0.0"]}"#,
+        r#"{"query_timeout_ms":0}"#,
+        r#"{"query_timeout_ms":1501}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<CandidateSettings>(raw)
+                .unwrap()
+                .validate()
+                .is_err(),
+            "{raw}"
+        );
+    }
+    assert!(serde_json::from_str::<CandidateSettings>(r#"{"ingress":"invalid"}"#).is_err());
+    assert!(
+        CandidateSettings::default()
+            .validated_ingress()
+            .unwrap()
+            .is_unknown()
+    );
+    assert!(
+        serde_json::from_str::<CandidateSettings>(
+            r#"{"ingress":"proxy","trusted_proxies":["127.0.0.1"],"query_timeout_ms":1500}"#,
+        )
+        .unwrap()
+        .validate()
+        .is_ok()
+    );
 }
 
 #[tokio::test]

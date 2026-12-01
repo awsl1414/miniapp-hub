@@ -19,10 +19,9 @@ use super::{
     },
     ingress::{Ingress, IngressMode},
     ip_region::{COMMUNITY_V3_19_0, OfflineRegionLookup, RegionHint, RegionLookup},
+    public_read::{QuotaWindow, decode, query_fields},
 };
 use crate::platform::applications::{AppId, Binding};
-
-const WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -47,30 +46,21 @@ impl Default for CandidateSettings {
 }
 
 impl CandidateSettings {
-    fn validated_ingress(&self) -> Result<Ingress> {
-        let invalid = || Error::string("精准测速候选设置无效");
-        let proxies: Vec<_> = self
-            .trusted_proxies
-            .iter()
-            .map(|ip| ip.to_canonical())
-            .collect();
-        if !(1..=1500).contains(&self.query_timeout_ms)
-            || proxies
-                .iter()
-                .any(|ip| ip.is_unspecified() || ip.is_multicast())
-        {
-            return Err(invalid());
-        }
-        match self.ingress {
-            IngressMode::Unknown if proxies.is_empty() => Ok(Ingress::Unknown),
-            IngressMode::Direct if proxies.is_empty() => Ok(Ingress::Direct),
-            IngressMode::Proxy if !proxies.is_empty() => Ok(Ingress::Proxy(proxies)),
-            _ => Err(invalid()),
-        }
+    pub(crate) fn validated_ingress(&self) -> Result<Ingress> {
+        Ingress::validate(self.ingress, &self.trusted_proxies)
+            .map_err(|_| Error::string("精准测速候选设置无效"))
     }
 
-    pub(crate) fn validate(&self) -> Result<()> {
-        self.validated_ingress().map(|_| ())
+    fn budget(&self) -> Result<Duration> {
+        if !(1..=1500).contains(&self.query_timeout_ms) {
+            return Err(Error::string("精准测速候选设置无效"));
+        }
+        Ok(Duration::from_millis(self.query_timeout_ms))
+    }
+
+    pub(crate) fn validate(&self) -> Result<Ingress> {
+        self.budget()?;
+        self.validated_ingress()
     }
 }
 
@@ -110,7 +100,7 @@ pub(crate) struct CandidateRuntime {
     apps: HashMap<AppId, (Binding, Quota)>,
     budget: Duration,
     limit: NonZeroU32,
-    ingress: Ingress,
+    ingress: Arc<Ingress>,
     region: OfflineRegionLookup,
     source: Option<Arc<dyn PublicationReader>>,
     #[cfg(test)]
@@ -118,26 +108,14 @@ pub(crate) struct CandidateRuntime {
 }
 
 #[derive(Default)]
-struct Quota(Mutex<Option<(Instant, u32)>>);
+struct Quota(Mutex<QuotaWindow>);
 
 impl Quota {
     fn take(&self, now: Instant, limit: NonZeroU32) -> std::result::Result<(), u64> {
-        let mut quota = self
-            .0
+        self.0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (started, count) = quota.get_or_insert((now, 0));
-        let elapsed = now.saturating_duration_since(*started);
-        if elapsed >= WINDOW {
-            *started = now;
-            *count = 0;
-        }
-        if *count == limit.get() {
-            let remaining = WINDOW - elapsed;
-            return Err(remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0));
-        }
-        *count += 1;
-        Ok(())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(now, limit)
     }
 }
 
@@ -162,10 +140,10 @@ impl Selection {
             return Ok(Self::default());
         };
         let (mut proxy, mut hint, mut invalid) = (None, None, false);
-        for part in raw.split('&') {
-            let (key, value) = part.split_once('=').ok_or(CandidateError::BadRequest)?;
-            let key = decode(key)?;
-            let value = decode(value)?;
+        for field in query_fields(raw) {
+            let (key, value) = field.map_err(|()| CandidateError::BadRequest)?;
+            let key = decode(key).map_err(|()| CandidateError::BadRequest)?;
+            let value = decode(value).map_err(|()| CandidateError::BadRequest)?;
             match (key.as_str(), value.as_str()) {
                 ("has_system_proxy", "true" | "false") => {
                     invalid |= proxy.replace(value == "true").is_some();
@@ -199,35 +177,29 @@ impl Selection {
     }
 }
 
-fn decode(raw: &str) -> std::result::Result<String, CandidateError> {
-    let mut bytes = raw.bytes();
-    let mut decoded = Vec::with_capacity(raw.len());
-    let hex = |byte: Option<u8>| {
-        byte.and_then(|b| char::from(b).to_digit(16))
-            .ok_or(CandidateError::BadRequest)
-    };
-    while let Some(byte) = bytes.next() {
-        decoded.push(match byte {
-            b'%' => ((hex(bytes.next())? << 4) | hex(bytes.next())?) as u8,
-            b'+' => b' ',
-            _ => byte,
-        });
-    }
-    String::from_utf8(decoded).map_err(|_| CandidateError::BadRequest)
-}
-
 impl CandidateRuntime {
+    #[cfg(test)]
     pub(crate) async fn prepare<'a>(
         settings: CandidateSettings,
         apps: impl Iterator<Item = &'a Binding>,
         source: Option<Arc<dyn PublicationReader>>,
     ) -> Result<Self> {
+        let ingress = Arc::new(settings.validated_ingress()?);
+        Self::prepare_with_ingress(settings, ingress, apps, source).await
+    }
+
+    pub(crate) async fn prepare_with_ingress<'a>(
+        settings: CandidateSettings,
+        ingress: Arc<Ingress>,
+        apps: impl Iterator<Item = &'a Binding>,
+        source: Option<Arc<dyn PublicationReader>>,
+    ) -> Result<Self> {
+        let budget = settings.budget()?;
         let apps: HashMap<_, _> = apps
             .map(|app| (app.id(), (app.clone(), Quota::default())))
             .collect();
-        let ingress = settings.validated_ingress()?;
         let region = OfflineRegionLookup::default();
-        if !matches!(ingress, Ingress::Unknown)
+        if !ingress.is_unknown()
             && let Some(directory) = settings.xdb_directory
             && region.reload(directory, COMMUNITY_V3_19_0).await.is_err()
         {
@@ -235,7 +207,7 @@ impl CandidateRuntime {
         }
         Ok(Self {
             apps,
-            budget: Duration::from_millis(settings.query_timeout_ms),
+            budget,
             limit: settings.requests_per_minute,
             ingress,
             region,

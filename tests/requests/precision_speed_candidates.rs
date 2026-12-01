@@ -8,12 +8,12 @@ use tower::ServiceExt;
 #[path = "precision_speed_candidates_cli.rs"]
 mod cli;
 #[path = "../fixtures/precision_speed/candidates.rs"]
-mod fixture;
+pub(super) mod fixture;
 
 #[tokio::test]
 async fn standard_candidates_anonymous_closed_and_isolated() {
     crate::common::db::Scope::run(async |scope| {
-        let (router, wechat) = fixture::router(scope.db().clone(), 2).await?;
+        let (router, wechat) = fixture::router(scope.db().clone(), fixture::settings(2)).await?;
         let fetch = |method: Method, app_and_query: &str, auth: bool, expected: u16, code: &str| {
             let (app, query) = app_and_query.split_once('?').unwrap_or((app_and_query, ""));
             let mut request = Request::builder()

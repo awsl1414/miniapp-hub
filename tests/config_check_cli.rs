@@ -249,6 +249,36 @@ fn candidate_config_accepts_only_the_product_namespace() {
 }
 
 #[test]
+fn public_egress_preflight_accepts_only_independent_switch_and_positive_limit() {
+    let fixture = Fixture::new();
+    for invalid in [
+        "null",
+        "[]",
+        "{enabled: null}",
+        "{requests_per_minute: 0}",
+        "{requests_per_minute: 1.5}",
+        "{ingress: direct}",
+        "{trusted_proxies: []}",
+    ] {
+        fixture.configure(&format!("{VALID}      public_egress: {invalid}\n"));
+        fixture.assert_failure(&["config-check"], "平台设置格式无效");
+        fixture.assert_failure(&["start"], "平台设置格式无效");
+    }
+    for valid in ["{}", "{enabled: true, requests_per_minute: 1}"] {
+        fixture.configure(&format!("{VALID}      public_egress: {valid}\n"));
+        assert!(
+            fixture
+                .invoke(&["config-check"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    fixture.assert_no_dependencies();
+}
+
+#[test]
 fn common_config_errors_fail_preflight_and_real_entries_before_connections() {
     let fixture = Fixture::new();
     for (settings, category) in [

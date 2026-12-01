@@ -8,7 +8,10 @@ use loco_rs::{Error, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::{candidates::CandidateSettings, community::Community};
+use super::{
+    candidates::CandidateSettings, community::Community, ingress::Ingress,
+    public_egress::PublicEgressSettings,
+};
 use crate::{
     integrations::wechat::SecretReader,
     platform::{
@@ -25,18 +28,21 @@ pub(crate) struct Settings {
     #[serde(deserialize_with = "crate::platform::settings::present_secret_ref")]
     community_cursor_key_env: Option<SecretRef>,
     candidates: crate::platform::settings::Object<CandidateSettings>,
+    public_egress: crate::platform::settings::Object<PublicEgressSettings>,
 }
 
 pub(crate) struct Startup {
     pub(crate) community: CommunityStartup,
     pub(crate) candidates: CandidateSettings,
+    pub(crate) ingress: Arc<Ingress>,
+    pub(crate) public_egress: PublicEgressSettings,
 }
 
 pub(crate) struct CommunityStartup(Option<SecretRef>);
 
 impl Settings {
     pub(crate) fn validate(self, platform: &ValidatedPlatform) -> Result<Startup> {
-        self.candidates.0.validate()?;
+        let ingress = Arc::new(self.candidates.0.validate()?);
         if self
             .community_cursor_key_env
             .as_ref()
@@ -57,6 +63,8 @@ impl Settings {
         Ok(Startup {
             community: CommunityStartup(community),
             candidates: self.candidates.0,
+            ingress,
+            public_egress: self.public_egress.0,
         })
     }
 }

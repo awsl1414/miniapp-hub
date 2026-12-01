@@ -21,7 +21,9 @@ use crate::{
         self,
         miniapps::precision_speed_community::{self, BindingUnavailable},
     },
-    miniapps::precision_speed::{candidates::CandidateRuntime, startup},
+    miniapps::precision_speed::{
+        candidates::CandidateRuntime, public_egress::PublicEgress, startup,
+    },
     platform::{
         applications::{AppId, Product},
         runtime::{PlatformRuntime, StartupGate},
@@ -32,7 +34,7 @@ use crate::{
 #[allow(unused_imports)]
 use loco_rs::bgworker::BackgroundWorker;
 
-use crate::middleware::access_log::{AccessLog, PublicEntryRequestId};
+use crate::middleware::access_log::{AccessLog, PublicEntryRequestId, ScopedFrameworkLog};
 
 #[derive(Clone, Copy)]
 pub enum ConfigCheckTarget {
@@ -136,10 +138,17 @@ impl Hooks for App {
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
         let (platform, product) = start_settings(&ctx.config)?;
+        let public_egress = PublicEgress::new(
+            product.public_egress,
+            Arc::clone(&product.ingress),
+            &platform.products,
+            platform.bindings.iter().map(|binding| binding.id()),
+        );
         let candidates = if platform.products.has_enabled(Product::PrecisionSpeed) {
             Some(
-                CandidateRuntime::prepare(
+                CandidateRuntime::prepare_with_ingress(
                     product.candidates,
+                    product.ingress,
                     platform.bindings.iter().filter(|binding| {
                         platform.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
                     }),
@@ -160,6 +169,7 @@ impl Hooks for App {
         if let Some(candidates) = candidates {
             ctx.shared_store.insert(Arc::new(candidates));
         }
+        ctx.shared_store.insert(Arc::new(public_egress));
         Ok(())
     }
 
@@ -174,6 +184,7 @@ impl Hooks for App {
         // 产品路由在自己的模块里声明中间件策略，通用层只读取这份声明。
         let policies = controllers::miniapps::precision_speed::ROUTE_POLICIES;
         let mut stack = default_middleware_stack(ctx);
+        stack.replace("logger", Box::new(ScopedFrameworkLog::new(ctx, policies)));
         stack.insert_before("request_id", Box::new(AccessLog { policies }));
         stack.insert_after(
             "request_id",

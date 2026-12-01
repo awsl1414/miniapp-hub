@@ -75,6 +75,8 @@ pub(crate) struct RoutePolicy {
     pub(crate) timeout_as_unavailable: bool,
     /// 错误响应归一为公共错误信封，HEAD 也不得重新带回正文。
     pub(crate) normalize_errors: bool,
+    /// 公网自查入口：不得留下可重验证的缓存副本，通用框架日志也不得记录原始 URI 和 UA。
+    pub(crate) public_egress: bool,
 }
 
 /// 路由策略声明表，每项为「匹配到的路由模板」和对应策略。
