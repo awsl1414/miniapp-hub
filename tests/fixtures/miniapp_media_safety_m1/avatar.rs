@@ -240,14 +240,16 @@ async fn p2_real_upload_review_projection_and_release() {
         assert_eq!(profile["avatar"]["candidate"]["review"],"pending");
         assert_eq!(client.request(Method::POST,"alpha","/me/privacy-consents",&a)
             .header(header::CONTENT_TYPE,"application/json").body(r#"{"purpose":"phone","noticeVersion":"p2-v1"}"#).send().await.unwrap().status(),204);
-        let (bound, ()) = tokio::join!(client.request(Method::POST,"alpha","/me/phone-verifications",&a)
-            .header(header::CONTENT_TYPE,"application/json").body(r#"{"code":"p2-phone-code"}"#).send(), async {
+        // 上游 future 放在前面：`join!` 按顺序 poll，先让上游进入 accept 等待，
+        // 再发请求，消除「请求先到而 wechat 未就绪 → 503」的竞态。
+        let ((), bound) = tokio::join!(async {
             let (stream, headers, request) = upstream.request().await;
             assert!(headers.starts_with("POST /wxa/business/getuserphonenumber?access_token=synthetic-stable-token HTTP/1.1"));
             assert_eq!(request,json!({"code":"p2-phone-code","openid":"same-id"}));
             let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
             reply(stream,"200 OK",&json!({"errcode":0,"phone_info":{"phoneNumber":"2025550107","purePhoneNumber":"2025550107","countryCode":"1","watermark":{"appid":"wxFixtureM1App1","timestamp":timestamp}}}).to_string()).await;
-        });
+        }, client.request(Method::POST,"alpha","/me/phone-verifications",&a)
+            .header(header::CONTENT_TYPE,"application/json").body(r#"{"code":"p2-phone-code"}"#).send());
         assert_eq!(bound.unwrap().status(),200);
         let copy = client.own("alpha",&a,"/me/profile-data").await;
         assert_eq!(copy["phone"]["number"],"+12025550107");
