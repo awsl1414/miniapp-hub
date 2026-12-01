@@ -17,7 +17,11 @@ pub async fn boot(db: sea_orm::DatabaseConnection) -> loco_rs::Result<loco_rs::b
 pub async fn truncate_platform_fixtures(scope: &db::Scope) {
     use sea_orm::ConnectionTrait;
     scope.db().execute_unprepared(
-        "TRUNCATE miniapp_profile_avatars, miniapp_phone_claims, miniapp_phone_attempts, miniapp_phone_bindings,
+        // 引用 miniapp_applications 的外键表必须一起清空，否则 TRUNCATE 会被外键拒绝。
+        // 显式列出全部相关表，不用 CASCADE 隐式扩大清理范围。
+        "TRUNCATE trusted_clean_effects, trusted_clean_claims, trusted_clean_prepared,
+         trusted_clean_issues, trusted_clean_logins, trusted_clean_authority,
+         miniapp_profile_avatars, miniapp_phone_claims, miniapp_phone_attempts, miniapp_phone_bindings,
          miniapp_phone_key_versions, miniapp_phone_policies, miniapp_media_review_attempts, miniapp_media_review_receipts,
          miniapp_private_files, miniapp_private_file_generations, precision_speed_community_text_replies, precision_speed_community_text_posts,
          precision_speed_community_text_profiles, precision_speed_community_text_receipts,
