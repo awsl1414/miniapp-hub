@@ -4,7 +4,7 @@
 
 **当前开发基线：** Hub `dev@64a3b97`、小程序 `dev@6865ea3`。小程序已接 Hub 匿名选站，直连同一节点测速；仍用固定 CSV 目录、独立启用门和 `wx.request`，只展示该轮结果，不写入本机历史或向 Hub 上报。现有登录、排行、社区、媒体和举报维护直接走原微信云开发，并非 Hub 失败后的回退。
 
-- **按当前版本操作：** [匿名选站与小程序配置](#匿名选站)、[固定目录更新与回退](#目录更新与回退)、[节点健康检查](#节点健康检查)、[离线 IP 归属](#离线-ip-归属)。
+- **按当前版本操作：** [匿名选站与小程序配置](#匿名选站)、[固定目录更新与回退](#目录更新与回退)、[节点健康检查](#节点健康检查)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
 - **核对隔离候选：** [目录调度和发现通知](#目录调度与发现通知候选)。文字社区已由 `38dd283` 改为标准装配，不再按候选配置，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
 - **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。网页目录、WebSocket 测速传输、统一装配和游客成绩都没有交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
@@ -69,6 +69,24 @@ pnpm build
 [去重主机清单](../miniapps/precision-speed/speedtest-node-domains.txt)包含 HTTP 域名且已去端口，仅供盘点；[单行 HTTPS 清单](../miniapps/precision-speed/speedtest-request-origins.txt)保留非默认端口，仅代表上游快照中符合格式的候选。不整批当作已准入，可从中选取测试 Hub 实际会下发且已获准的节点。见[域名与端口依据](../miniapps/precision-speed/wechat-domain-monitoring-research.md#配额生效范围与匹配)。
 
 未配置或值无效时不会发请求。先确认首页空闲无候选请求，主动开始才获取候选，并从同一站完成上传与下载。现行匿名直连版只展示本轮结果，不新增本机历史；既有历史不受影响。只有用户选择归属推荐时才传归属同意。关闭调试后在 iOS/Android 的 Wi-Fi 和蜂窝网络验收。要停止选站，先关闭服务侧能力；清空这两个构建值后重新构建可去掉客户端接入，但不会停用已发布旧包。客户端发布说明见 `src/platform/speed-test/README.md`。
+
+## 查询参数被拒绝时
+
+Hub 一律拒绝接口未声明的查询键，不给任何前缀开特例。这类键常常不是调用方自己写的：微信开发者工具在 `wx.request` 使用 `redirect: "manual"` 时会自动追加 `_wx_redirect=manual`，真机请求不会带。本地调试报 `422` 而真机正常时，先检查这个选项并移除它。
+
+`422 invalid_input` 的 `details.issues[]` 逐条给出被拒绝的键，不用再靠猜：
+
+```json
+{"code":"invalid_input","message":"请求数据无效",
+ "details":{"issues":[{"field":"query","key":"_wx_redirect","reason":"unknown"}]}}
+```
+
+- `key` 是客户端发送的原始键名，回显前已收敛：只保留可打印 ASCII，其他字符显示为 `?`，超过 64 字节截断并以 `...` 结尾，一次最多 16 条。
+- `reason` 为 `unknown` 表示接口未声明该键；为 `invalid` 表示已声明的键取值不合法或重复出现，例如 `has_system_proxy=yes`、`limit=1&limit=2`。
+- 多个未知键逐条列出，不合并。查询串语法或百分号编码损坏仍是 `400 bad_request`，不带键名。
+- 键名只出现在响应正文里，不进日志；关联请求日志仍只用 `x-request-id`。
+
+把 `redirect: "manual"` 去掉后重试即可。不要为绕过拒绝而在客户端静默删除参数或给键改名：出现未知键说明请求形状与[接口文档](../api/README.md)不一致，应当修正调用方。
 
 ## 目录更新与回退
 

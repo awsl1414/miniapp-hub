@@ -29,6 +29,7 @@ tests {
     expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
     expect(body.code).to.equal("invalid_input");
     expect(body.message).to.be.a("string").and.not.be.empty;
-    expect(body.details).to.equal(null);
+    // 退役键与工具自动追加的键都按 unknown 回显键名。
+    expect(body.details).to.deep.equal({issues:[{field:"query",key:"network_type",reason:"unknown"}]});
   });
 }

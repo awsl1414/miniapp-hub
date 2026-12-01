@@ -551,6 +551,24 @@ async fn product_gate_and_strict_wire_rejections() {
         ] {
             assert_eq!(t.read(&format!("{posts}?{query}"), None, status).await["code"], code);
         }
+        // 未知查询键必须回显键名：开发者看不到工具自己追加的参数。
+        assert_eq!(
+            t.read(&format!("{posts}?_wx_redirect=manual"), None, 422).await["details"],
+            json!({"issues":[{"field":"query","key":"_wx_redirect","reason":"unknown"}]})
+        );
+        assert_eq!(
+            t.read(&format!("{posts}?_wx_redirect=manual&page=2&category=bogus"), None, 422)
+                .await["details"],
+            json!({"issues":[
+                {"field":"query","key":"_wx_redirect","reason":"unknown"},
+                {"field":"query","key":"page","reason":"unknown"},
+                {"field":"query","key":"category","reason":"invalid"},
+            ]})
+        );
+        assert_eq!(
+            t.read(&format!("{posts}?limit=1&limit=2"), None, 422).await["details"],
+            json!({"issues":[{"field":"query","key":"limit","reason":"invalid"}]})
+        );
         for (body, status, code) in [
             (r#"{"draftId":"draft","body":}"#, 400, "bad_request"),
             (r#"{"draftId":"draft","body":"\uD800"}"#, 400, "bad_request"),
@@ -1177,4 +1195,47 @@ async fn cross_app_foreign_key_and_receipt_failure_rollback() {
     );
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn unknown_query_keys_are_echoed_on_community_reads_and_removals() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let author = t.login("precision-speed", "text-login-a").await;
+        let post = t
+            .write(
+                &format!("{ROOT}/posts"),
+                &author,
+                "echo",
+                &draft("echo", "标题", "正文"),
+                201,
+            )
+            .await;
+        let parent = format!("{ROOT}/posts/{}", post["postId"].as_str().unwrap());
+        let replies = format!("{parent}/replies");
+        let unknown = json!({"issues":[{"field":"query","key":"_wx_redirect","reason":"unknown"}]});
+        // NoQuery 入口：详情、回复列表之外的写入口同样不接受任何查询键。
+        for path in [&parent, &replies] {
+            assert_eq!(
+                t.read(&format!("{path}?_wx_redirect=manual"), None, 422)
+                    .await["details"],
+                unknown,
+                "{path}"
+            );
+        }
+        // RemoveQuery 入口：已知键被接受，追加的未知键仍逐条回显。
+        assert_eq!(
+            t.remove(
+                &format!("{parent}?expectedRevision=1&_wx_redirect=manual"),
+                &author,
+                "echo-remove",
+                422
+            )
+            .await["details"],
+            unknown
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
 }

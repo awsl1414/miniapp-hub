@@ -19,7 +19,7 @@ pub(crate) async fn report(
     let (mut parts, body) = request.into_parts();
     let (access, _) = resolve(&ctx, &mut parts, false, true).await?;
     let action = action(&parts.headers)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     let input: CreateReport = json_body(&ctx, Request::from_parts(parts, body)).await?;
     let target = Target::new(input.target_type, resource_id(Some(input.target_id))?);
     Ok(created(
@@ -32,6 +32,7 @@ pub(crate) async fn report(
 
 #[utoipa::path(get, path = "/api/v1/apps/{app}/community/moderation/reports", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ReportQuery), security(("sessionBearer" = [])),
+    description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "获取本应用举报队列", body = Page<ReportItem>), (status = 403, description = "需要当前应用维护角色", body = ApiError)))]
 #[debug_handler]
 pub(crate) async fn reports(
@@ -41,7 +42,7 @@ pub(crate) async fn reports(
     let (mut parts, _) = request.into_parts();
     let (access, _) = resolve(&ctx, &mut parts, false, true).await?;
     reject_action(&parts.headers)?;
-    let input: ReportQuery = query(&ctx, &mut parts).await?;
+    let input: ReportQuery = query(&parts)?;
     Ok(ok(access.writes(&ctx)?.reports(input).await?))
 }
 
@@ -56,7 +57,7 @@ pub(crate) async fn report_detail(
     let (mut parts, _) = request.into_parts();
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     reject_action(&parts.headers)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     Ok(ok(access
         .writes(&ctx)?
         .report_detail(resource_id(id)?)
@@ -74,7 +75,7 @@ pub(crate) async fn resolve_report(
     let (mut parts, body) = request.into_parts();
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     let action = action(&parts.headers)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     let input: ResolveReport = json_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(access
         .writes(&ctx)?

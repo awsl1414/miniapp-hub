@@ -1,6 +1,7 @@
 use axum::{
     body::{Body, Bytes},
     http::Request,
+    response::IntoResponse,
 };
 use futures_util::stream;
 
@@ -23,10 +24,17 @@ async fn strict_phone_json_does_not_reinterpret_or_trim_input() {
         .header(header::CONTENT_TYPE, json[0])
         .body(Body::from(r#"{"code":"x"}"#))
         .unwrap();
-    assert!(matches!(
-        parse_phone(query).await,
-        Err(HttpError(StatusCode::UNPROCESSABLE_ENTITY, _))
-    ));
+    // 未知查询参数回显键名：开发者看不到开发者工具追加的 `_wx_redirect`。
+    let rejected = parse_phone(query).await.err().unwrap();
+    assert_eq!(rejected.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let body = axum::body::to_bytes(rejected.into_response().into_body(), 4096)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        body["details"],
+        serde_json::json!({"issues":[{"field":"query","key":"purpose","reason":"unknown"}]})
+    );
     check(
         r#"{"code":"Ab~"}"#,
         &["application/json; charset=utf-8"],

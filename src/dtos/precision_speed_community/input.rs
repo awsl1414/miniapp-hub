@@ -1,11 +1,14 @@
 use serde::{Deserialize, Deserializer};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::miniapps::precision_speed::community::{
-    policy::{Field, Issue, MAX_SAFE_INTEGER, Result, decimal},
-    posts::submission::{Category, Draft, TextPatch, expected_revision, reply_text},
-    topics::SelectionInput,
-    workflow::topics::TopicSubmission,
+use crate::{
+    miniapps::precision_speed::community::{
+        policy::{Field, Issue, MAX_SAFE_INTEGER, Result, decimal},
+        posts::submission::{Category, Draft, TextPatch, expected_revision, reply_text},
+        topics::SelectionInput,
+        workflow::topics::TopicSubmission,
+    },
+    platform::query::{Field as ParsedField, Parser, QueryError, QueryParams, rejected_keys},
 };
 use sea_orm::prelude::Uuid;
 
@@ -106,6 +109,133 @@ impl RemoveQuery {
             _ => return Err(Issue::invalid(Field::UnpublishedOnly)),
         };
         Ok((revision, only))
+    }
+}
+
+// 查询参数不走 serde：`deny_unknown_fields` 的报错文本只是实现细节，拿不到
+// 稳定的键名。下面每个 `parse` 用同一个游标，未知键与非法值都变成回显项。
+
+impl QueryParams for TopicSearchQuery {
+    fn parse(raw: &str) -> std::result::Result<Self, QueryError> {
+        let mut parser = Parser::new(raw);
+        let mut query = Self {
+            query: None,
+            limit: None,
+        };
+        while let Some(ParsedField { key, value }) = parser.next()? {
+            match key.as_str() {
+                "query" => {
+                    if query.query.replace(value).is_some() {
+                        parser.invalid("query");
+                    }
+                }
+                "limit" => {
+                    if query.limit.replace(value).is_some() {
+                        parser.invalid("limit");
+                    }
+                }
+                _ => parser.unknown(&key),
+            }
+        }
+        parser.finish(query)
+    }
+}
+
+impl QueryParams for FeedQuery {
+    fn parse(raw: &str) -> std::result::Result<Self, QueryError> {
+        let mut parser = Parser::new(raw);
+        let mut query = Self {
+            category: None,
+            limit: None,
+            cursor: None,
+        };
+        while let Some(ParsedField { key, value }) = parser.next()? {
+            match key.as_str() {
+                "category" => match Category::try_from(value.as_str()) {
+                    Ok(category) => {
+                        if query.category.replace(category).is_some() {
+                            parser.invalid("category");
+                        }
+                    }
+                    Err(_) => parser.invalid("category"),
+                },
+                "limit" => {
+                    if query.limit.replace(value).is_some() {
+                        parser.invalid("limit");
+                    }
+                }
+                "cursor" => {
+                    if query.cursor.replace(value).is_some() {
+                        parser.invalid("cursor");
+                    }
+                }
+                _ => parser.unknown(&key),
+            }
+        }
+        parser.finish(query)
+    }
+}
+
+impl QueryParams for PageQuery {
+    fn parse(raw: &str) -> std::result::Result<Self, QueryError> {
+        let mut parser = Parser::new(raw);
+        let mut query = Self {
+            limit: None,
+            cursor: None,
+        };
+        while let Some(ParsedField { key, value }) = parser.next()? {
+            match key.as_str() {
+                "limit" => {
+                    if query.limit.replace(value).is_some() {
+                        parser.invalid("limit");
+                    }
+                }
+                "cursor" => {
+                    if query.cursor.replace(value).is_some() {
+                        parser.invalid("cursor");
+                    }
+                }
+                _ => parser.unknown(&key),
+            }
+        }
+        parser.finish(query)
+    }
+}
+
+impl QueryParams for NoQuery {
+    fn parse(raw: &str) -> std::result::Result<Self, QueryError> {
+        match rejected_keys(raw)? {
+            keys if keys.is_empty() => Ok(Self {}),
+            keys => Err(QueryError::Issues(keys)),
+        }
+    }
+}
+
+impl QueryParams for RemoveQuery {
+    fn parse(raw: &str) -> std::result::Result<Self, QueryError> {
+        let mut parser = Parser::new(raw);
+        let mut revision: Option<String> = None;
+        let mut only: Option<String> = None;
+        while let Some(ParsedField { key, value }) = parser.next()? {
+            match key.as_str() {
+                "expectedRevision" => {
+                    if revision.replace(value).is_some() {
+                        parser.invalid("expectedRevision");
+                    }
+                }
+                "unpublishedOnly" => {
+                    if only.replace(value).is_some() {
+                        parser.invalid("unpublishedOnly");
+                    }
+                }
+                _ => parser.unknown(&key),
+            }
+        }
+        parser.finish(Self {
+            // 缺失时留空，交给 `validated` 按 `expectedRevision` 语义拒绝。
+            expected_revision: revision.unwrap_or_default(),
+            unpublished_only: only,
+        })
     }
 }
 
@@ -233,4 +363,128 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<Option<T>, D::Error> {
     T::deserialize(input).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::query::{KeyIssue, KeyReason};
+
+    fn issues<T: QueryParams>(raw: &str) -> Vec<(String, KeyReason)> {
+        match T::parse(raw) {
+            Err(QueryError::Issues(issues)) => issues
+                .into_iter()
+                .map(|issue| (issue.key().to_owned(), issue.reason()))
+                .collect(),
+            Err(QueryError::Malformed) => panic!("{raw} 不应是编码损坏"),
+            Ok(_) => panic!("{raw} 应被拒绝"),
+        }
+    }
+
+    fn unknown(key: &str) -> (String, KeyReason) {
+        (key.to_owned(), KeyReason::Unknown)
+    }
+
+    #[test]
+    fn feed_query_reports_every_unknown_key_and_bad_enum_value() {
+        assert_eq!(issues::<FeedQuery>("extra=1"), [unknown("extra")]);
+        assert_eq!(
+            issues::<FeedQuery>("_wx_redirect=manual&category=bogus"),
+            [
+                unknown("_wx_redirect"),
+                ("category".into(), KeyReason::Invalid)
+            ]
+        );
+        // 已知键重复出现同样带键名，reason 用 invalid 区分未知键。
+        assert_eq!(
+            issues::<FeedQuery>("limit=1&limit=2"),
+            [("limit".into(), KeyReason::Invalid)]
+        );
+        let parsed = FeedQuery::parse("category=networkExperience&limit=20&cursor=x")
+            .ok()
+            .unwrap();
+        assert_eq!(parsed.category, Some(Category::NetworkExperience));
+        assert_eq!(parsed.limit.as_deref(), Some("20"));
+        assert_eq!(parsed.cursor.as_deref(), Some("x"));
+        assert_eq!(FeedQuery::parse("").ok().unwrap().category, None);
+    }
+
+    #[test]
+    fn page_query_reports_unknown_keys_and_duplicates() {
+        assert_eq!(issues::<PageQuery>("page=2"), [unknown("page")]);
+        assert_eq!(
+            issues::<PageQuery>("cursor=a&cursor=b"),
+            [("cursor".into(), KeyReason::Invalid)]
+        );
+        let parsed = PageQuery::parse("limit=5&cursor=y").ok().unwrap();
+        assert_eq!(parsed.limit.as_deref(), Some("5"));
+        assert_eq!(parsed.cursor.as_deref(), Some("y"));
+    }
+
+    #[test]
+    fn no_query_accepts_only_an_empty_query_string() {
+        assert!(NoQuery::parse("").is_ok());
+        assert_eq!(
+            issues::<NoQuery>("_wx_redirect=manual"),
+            [unknown("_wx_redirect")]
+        );
+        assert_eq!(
+            NoQuery::parse("x=y").err(),
+            Some(QueryError::Issues(vec![KeyIssue::new(
+                "x",
+                KeyReason::Unknown
+            )]))
+        );
+    }
+
+    #[test]
+    fn remove_query_reports_unknown_keys_and_bad_flags() {
+        assert_eq!(issues::<RemoveQuery>("extra=1"), [unknown("extra")]);
+        assert_eq!(
+            issues::<RemoveQuery>("expectedRevision=1&expectedRevision=2"),
+            [("expectedRevision".into(), KeyReason::Invalid)]
+        );
+        // 取值语义仍由 `validated` 负责，不在解析层混用键问题。
+        let bad = RemoveQuery::parse("expectedRevision=1&unpublishedOnly=yes")
+            .ok()
+            .unwrap();
+        assert_eq!(
+            bad.validated(),
+            Err(
+                crate::miniapps::precision_speed::community::policy::Error::Invalid(
+                    crate::miniapps::precision_speed::community::policy::Issue {
+                        field: Field::UnpublishedOnly,
+                        reason:
+                            crate::miniapps::precision_speed::community::policy::Reason::Invalid,
+                    }
+                )
+            )
+        );
+        let parsed = RemoveQuery::parse("expectedRevision=3&unpublishedOnly=true")
+            .ok()
+            .unwrap();
+        assert_eq!(parsed.expected_revision, "3");
+        assert_eq!(parsed.unpublished_only.as_deref(), Some("true"));
+    }
+
+    #[test]
+    fn topic_search_query_reports_unknown_keys() {
+        assert_eq!(issues::<TopicSearchQuery>("extra=1"), [unknown("extra")]);
+        let parsed = TopicSearchQuery::parse("query=%E6%B5%8B&limit=5")
+            .ok()
+            .unwrap();
+        assert_eq!(parsed.text(), "测");
+        assert_eq!(parsed.limit().ok(), Some(5));
+    }
+
+    #[test]
+    fn broken_percent_encoding_stays_a_bad_request() {
+        for raw in ["limit=%FF", "limit=%", "limit", "limit=1&"] {
+            assert_eq!(
+                FeedQuery::parse(raw).err(),
+                Some(QueryError::Malformed),
+                "{raw}"
+            );
+        }
+    }
 }

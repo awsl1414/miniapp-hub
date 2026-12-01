@@ -140,6 +140,7 @@ fn created<T: serde::Serialize>(result: Mutation<T>) -> Response {
 
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityListPosts", path = "/api/v1/apps/{app}/precision-speed/community/posts", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), FeedQuery), security((), ("sessionBearer" = [])),
+    description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "公开帖子列表", body = Page<PostSummary>)))]
 #[debug_handler]
 pub(crate) async fn feed(
@@ -153,7 +154,7 @@ pub(crate) async fn feed(
         category,
         limit,
         cursor,
-    } = query(&ctx, &mut parts).await?;
+    } = query(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     let limit = PageQuery {
         limit,
@@ -184,7 +185,7 @@ pub(crate) async fn show(
     let (mut parts, body) = request.into_parts();
     let (access, id) = resolve(&ctx, &mut parts, true, false).await?;
     reject_action(&parts.headers)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(topic_reads::detail_with_topics(
         &ctx.db,
@@ -196,6 +197,7 @@ pub(crate) async fn show(
 
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityListReplies", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), PageQuery), security((), ("sessionBearer" = [])),
+    description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "公开回复列表", body = Page<Reply>)))]
 #[debug_handler]
 pub(crate) async fn replies(
@@ -206,7 +208,7 @@ pub(crate) async fn replies(
     let (access, id) = resolve(&ctx, &mut parts, true, false).await?;
     reject_action(&parts.headers)?;
     let id = resource_id(id)?;
-    let page: PageQuery = query(&ctx, &mut parts).await?;
+    let page: PageQuery = query(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     let scan = access.community.cursors.scan(
         PageScope::Replies(id),
@@ -235,7 +237,7 @@ pub(crate) async fn submit(
     let (mut parts, body) = request.into_parts();
     let (access, _id) = resolve(&ctx, &mut parts, false, true).await?;
     let action = action(&parts.headers)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     let input: CreatePost = json_body(&ctx, Request::from_parts(parts, body)).await?;
     let (draft, topics) = input.validated()?;
     let choices = topics.as_deref().map(topic_choices);
@@ -263,7 +265,7 @@ pub(crate) async fn revise(
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     let action = action(&parts.headers)?;
     let post_id = resource_id(id)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     let input: RevisePost = json_body(&ctx, Request::from_parts(parts, body)).await?;
     let choices = input.choices();
     let submission = input.validated(post_id, choices.as_deref())?;
@@ -287,7 +289,7 @@ pub(crate) async fn reply(
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     let action = action(&parts.headers)?;
     let id = resource_id(id)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     let input: CreateReply = json_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(created(
         access
@@ -299,6 +301,7 @@ pub(crate) async fn reply(
 
 #[utoipa::path(delete, operation_id = "precisionSpeedCommunityDeletePost", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), RemoveQuery, ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$", description = "当次动作开始时的 UTC 毫秒")), security(("sessionBearer" = [])),
+    description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "删除本人帖子", body = Removal)))]
 #[debug_handler]
 pub(crate) async fn remove_post(
@@ -309,7 +312,7 @@ pub(crate) async fn remove_post(
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     let action = action(&parts.headers)?;
     let id = resource_id(id)?;
-    let (expected, unpublished_only) = query::<RemoveQuery>(&ctx, &mut parts).await?.validated()?;
+    let (expected, unpublished_only) = query::<RemoveQuery>(&parts)?.validated()?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(access
         .writes(&ctx)?
@@ -329,13 +332,14 @@ pub(crate) async fn remove_reply(
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     let action = action(&parts.headers)?;
     let id = resource_id(id)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(access.writes(&ctx)?.remove_reply(action, id).await?))
 }
 
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityListMyPosts", path = "/api/v1/apps/{app}/precision-speed/community/me/posts", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), PageQuery), security(("sessionBearer" = [])),
+    description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "本人帖子列表", body = Page<AuthorSummary>)))]
 #[debug_handler]
 pub(crate) async fn mine(
@@ -345,7 +349,7 @@ pub(crate) async fn mine(
     let (mut parts, body) = request.into_parts();
     let (access, _id) = resolve(&ctx, &mut parts, false, true).await?;
     reject_action(&parts.headers)?;
-    let page: PageQuery = query(&ctx, &mut parts).await?;
+    let page: PageQuery = query(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     let scan = access.community.cursors.scan(
         PageScope::Mine,
@@ -368,7 +372,7 @@ pub(crate) async fn owner_post(
     let (mut parts, body) = request.into_parts();
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     reject_action(&parts.headers)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(Post::owner_post(
         &ctx.db,
@@ -389,7 +393,7 @@ pub(crate) async fn draft_status(
     let (mut parts, body) = request.into_parts();
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     reject_action(&parts.headers)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     let draft = draft_id(id.ok_or(Error::NotFound)?)?;
     Ok(ok(
@@ -408,7 +412,7 @@ pub(crate) async fn context(
     let (mut parts, body) = request.into_parts();
     let (access, _id) = resolve(&ctx, &mut parts, false, true).await?;
     reject_action(&parts.headers)?;
-    query::<NoQuery>(&ctx, &mut parts).await?;
+    query::<NoQuery>(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(Context {
         nickname: nickname(&ctx.db, access.author()?).await?,

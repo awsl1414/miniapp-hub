@@ -14,7 +14,11 @@ use crate::{
         catalog::publication_gate::CandidatePublication,
         public_egress::{PublicEgress, PublicEgressError},
     },
-    platform::{applications::Product, runtime::PlatformRuntime},
+    platform::{
+        applications::Product,
+        query::{self, KeyIssue},
+        runtime::PlatformRuntime,
+    },
 };
 
 pub const CANDIDATES_PATH: &str = "/api/v1/apps/{app}/precision-speed/speed-tests/candidates";
@@ -56,7 +60,7 @@ pub fn routes() -> Routes {
 #[utoipa::path(
     get, path = CANDIDATES_PATH, tag = TAG, operation_id = "listPrecisionSpeedCandidates",
     summary = "读取当次测速候选（无需登录）",
-    description = "只接受文档中的两个查询键，各键至多一次。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
+    description = "只接受文档中的两个查询键，各键至多一次；其他键一律 422，并在 `details.issues[].key` 回显客户端原始键名。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
     security(()),
     params(
         ("app" = String, Path, description = "显式绑定 Precision Speed 的启用应用键"),
@@ -67,7 +71,7 @@ pub fn routes() -> Routes {
         (status = 200, description = "同一有效发布代中有序且去重的 1 至 3 个候选。仅下发已获准且受支持的适配器。", body = CandidatePublication),
         (status = 400, description = "bad_request：查询语法或编码损坏", body = ApiError),
         (status = 404, description = "not_found：应用未知、停用或未绑定本产品", body = ApiError),
-        (status = 422, description = "invalid_input：未知键、非字面布尔值或重复项", body = ApiError),
+        (status = 422, description = "invalid_input：未知键、非字面布尔值或重复项；`details.issues[].key` 指明键名，`reason` 区分 unknown 与 invalid", body = ApiError),
         (status = 429, description = "too_many_requests：请求超出应用级配额", body = ApiError),
         (status = 503, description = "service_unavailable：无有效发布或合格节点；无已知恢复时间", body = ApiError)
     )
@@ -114,7 +118,7 @@ pub(crate) struct PublicEgressResponse {
 #[utoipa::path(
     get, path = PUBLIC_EGRESS_PATH, tag = TAG, operation_id = "getPrecisionPublicEgress",
     summary = "自查当次连接的公网出口（无需登录）",
-    description = "默认关闭，不接受查询字段，不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
+    description = "默认关闭，不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
     security(()),
     params(("app" = String, Path, description = "显式绑定 Precision Speed 的启用应用键")),
     responses(
@@ -123,7 +127,7 @@ pub(crate) struct PublicEgressResponse {
         (status = 404, description = "not_found：应用未知、停用或未绑定本产品", body = ApiError),
         (status = 405, description = "method_not_allowed：仅支持 GET 和 HEAD", body = ApiError,
             headers(("Allow" = String, description = "GET, HEAD"))),
-        (status = 422, description = "invalid_input：提供了不支持的查询字段", body = ApiError),
+        (status = 422, description = "invalid_input：提供了不支持的查询字段；`details.issues[].key` 逐条指明键名", body = ApiError),
         (status = 429, description = "too_many_requests：请求超出自查的独立应用级配额", body = ApiError),
         (status = 503, description = "service_unavailable：功能未启用、无可信公网连接来源或暂不可用", body = ApiError)
     )
@@ -159,7 +163,7 @@ pub(crate) async fn public_egress(
         .into_response(),
         Err(PublicEgressError::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(PublicEgressError::BadRequest) => StatusCode::BAD_REQUEST.into_response(),
-        Err(PublicEgressError::InvalidInput) => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        Err(PublicEgressError::InvalidInput(issues)) => invalid_query(&issues),
         Err(PublicEgressError::Unavailable) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         Err(PublicEgressError::Limited(seconds)) => limited(seconds),
     }
@@ -177,8 +181,18 @@ fn error(cause: CandidateError) -> Response {
     match cause {
         CandidateError::NotFound => StatusCode::NOT_FOUND.into_response(),
         CandidateError::BadRequest => StatusCode::BAD_REQUEST.into_response(),
-        CandidateError::InvalidInput => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        CandidateError::InvalidInput(issues) => invalid_query(&issues),
         CandidateError::Unavailable => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         CandidateError::Limited(seconds) => limited(seconds),
     }
+}
+
+/// 未知或取值不合法的查询键统一走 422，把键名交给客户端定位。
+fn invalid_query(issues: &[KeyIssue]) -> Response {
+    ApiError {
+        code: "invalid_input".into(),
+        message: "请求数据无效".into(),
+        details: Some(query::details(issues)),
+    }
+    .respond(StatusCode::UNPROCESSABLE_ENTITY)
 }

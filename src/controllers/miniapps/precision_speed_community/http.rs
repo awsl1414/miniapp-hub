@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::{
-    extract::{FromRequest, FromRequestParts, Query, Request},
+    extract::{FromRequest, Request},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::IntoResponse,
 };
@@ -26,6 +26,7 @@ use crate::{
     platform::{
         applications::AppId,
         auth::{AuthError, Authenticated, EnabledApp, Sessions, bearer},
+        query::{self, KeyIssue, QueryError, QueryParams},
     },
 };
 
@@ -138,40 +139,21 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &str, field: Field) -> Result
     Ok(value)
 }
 
-pub(super) async fn query<T: DeserializeOwned>(
-    ctx: &AppContext,
-    request: &mut axum::http::request::Parts,
+/// 严格解析查询参数：未知键与非法值都变成可回显的键问题。
+pub(super) fn query<T: QueryParams>(
+    parts: &axum::http::request::Parts,
 ) -> std::result::Result<T, HttpError> {
-    // 表单查询解码会容忍坏百分号和无效 UTF-8，接口需要区分编码坏与字段不合法。
-    if request
-        .uri
-        .query()
-        .is_some_and(|raw| !valid_query_encoding(raw))
-    {
-        return Err(HttpError::Status(StatusCode::BAD_REQUEST));
-    }
-    Query::<T>::from_request_parts(request, ctx)
-        .await
-        .map(|Query(query)| query)
-        .map_err(|_| Issue::invalid(Field::Input).into())
+    T::parse(parts.uri.query().unwrap_or_default()).map_err(HttpError::from)
 }
 
-fn valid_query_encoding(raw: &str) -> bool {
-    let mut bytes = raw.bytes();
-    let mut decoded = Vec::with_capacity(raw.len());
-    while let Some(byte) = bytes.next() {
-        if byte != b'%' {
-            decoded.push(byte);
-        } else if let (Some(high), Some(low)) = (
-            bytes.next().and_then(|b| (b as char).to_digit(16)),
-            bytes.next().and_then(|b| (b as char).to_digit(16)),
-        ) {
-            decoded.push((high * 16 + low) as u8);
-        } else {
-            return false;
+impl From<QueryError> for HttpError {
+    fn from(error: QueryError) -> Self {
+        match error {
+            // 语法或百分号编码损坏不是键问题，仍按 400 区分。
+            QueryError::Malformed => Self::Status(StatusCode::BAD_REQUEST),
+            QueryError::Issues(issues) => Self::InvalidQuery(issues),
         }
     }
-    std::str::from_utf8(&decoded).is_ok()
 }
 
 pub(super) async fn json_body<T: DeserializeOwned>(
@@ -219,6 +201,8 @@ pub(super) async fn empty_body(
 
 pub(crate) enum HttpError {
     Status(StatusCode),
+    /// 查询键被拒绝：未知键或已声明键的非法取值，逐条带回显项。
+    InvalidQuery(Vec<KeyIssue>),
     Domain(Error),
     Topic(TopicError),
 }
@@ -261,6 +245,12 @@ impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         match self {
             Self::Status(status) => status_response(status, None),
+            Self::InvalidQuery(issues) => ApiError {
+                code: "invalid_input".into(),
+                message: "请求数据无效".into(),
+                details: Some(query::details(&issues)),
+            }
+            .respond(StatusCode::UNPROCESSABLE_ENTITY),
             Self::Domain(error) | Self::Topic(TopicError::Domain(error)) => error_response(error),
             Self::Topic(TopicError::Selection(index)) if index < 5 => ApiError {
                 code: "invalid_input".into(), message: "请求数据无效".into(),

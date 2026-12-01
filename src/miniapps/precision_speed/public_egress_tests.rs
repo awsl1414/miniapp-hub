@@ -3,7 +3,10 @@ use std::time::Duration;
 use sea_orm::prelude::Uuid;
 
 use super::*;
-use crate::{miniapps::precision_speed::ingress::IngressMode, platform::applications::Binding};
+use crate::{
+    miniapps::precision_speed::ingress::IngressMode,
+    platform::{applications::Binding, query::KeyReason},
+};
 
 fn binding(id: u128, key: &str) -> Binding {
     Binding::new(
@@ -39,6 +42,10 @@ fn settings(enabled: bool, limit: u32) -> PublicEgressSettings {
     }
 }
 
+fn issue(key: &str) -> KeyIssue {
+    KeyIssue::new(key, KeyReason::Unknown)
+}
+
 #[test]
 fn only_bound_apps_get_slots_and_query_syntax_precedes_semantics_and_quota() {
     use PublicEgressError::*;
@@ -66,11 +73,17 @@ fn only_bound_apps_get_slots_and_query_syntax_precedes_semantics_and_quota() {
         ("%FF=x", BadRequest),
         ("x=%C0%AF", BadRequest),
         ("x=y&later=%ED%A0%80", BadRequest),
-        ("ipAddress=8.8.4.4", InvalidInput),
-        ("use_ip_hint=true", InvalidInput),
-        ("a=&a=value", InvalidInput),
-        ("=", InvalidInput),
-        ("plus=+&encoded=%E4%B8%AD%26%3D", InvalidInput),
+        ("ipAddress=8.8.4.4", InvalidInput(vec![issue("ipAddress")])),
+        (
+            "use_ip_hint=true&_wx_redirect=manual",
+            InvalidInput(vec![issue("use_ip_hint"), issue("_wx_redirect")]),
+        ),
+        ("a=&a=value", InvalidInput(vec![issue("a"), issue("a")])),
+        ("=", InvalidInput(vec![issue("")])),
+        (
+            "plus=+&encoded=%E4%B8%AD%26%3D",
+            InvalidInput(vec![issue("plus"), issue("encoded")]),
+        ),
     ];
     for (raw, expected) in invalid_queries {
         assert_eq!(
@@ -88,7 +101,7 @@ fn only_bound_apps_get_slots_and_query_syntax_precedes_semantics_and_quota() {
     );
     assert_eq!(
         runtime.read_at(a, Some("x=y"), no_source, no_clock),
-        Err(InvalidInput)
+        Err(InvalidInput(vec![issue("x")]))
     );
     assert_eq!(
         runtime.read_at(a, None, no_source, || now),

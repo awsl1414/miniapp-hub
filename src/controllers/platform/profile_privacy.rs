@@ -23,6 +23,7 @@ use crate::{
     },
     platform::{
         auth::{Authenticated, Sessions, bearer},
+        query::{self, KeyIssue},
         users::{
             phone::{MaskedPhone, Phones},
             privacy::{Privacy, valid_version},
@@ -87,25 +88,68 @@ async fn authenticate(
     Ok(app.authenticate(&ctx.db, token).await?)
 }
 
-pub(crate) struct HttpError(StatusCode, Option<(&'static str, &'static str)>);
+pub(crate) struct HttpError(StatusCode, Option<PublicError>);
+
+/// 公开的错误码、消息及可选的 `details` 载荷。
+pub(crate) struct PublicError {
+    code: &'static str,
+    message: &'static str,
+    details: Option<serde_json::Value>,
+}
+
+impl PublicError {
+    fn new(code: &'static str, message: &'static str) -> Self {
+        Self {
+            code,
+            message,
+            details: None,
+        }
+    }
+
+    fn invalid_query(issues: &[KeyIssue]) -> Self {
+        Self {
+            code: "invalid_input",
+            message: "请求数据无效",
+            details: Some(query::details(issues)),
+        }
+    }
+}
 
 type Http<T> = std::result::Result<T, HttpError>;
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
-        let Self(status, details) = self;
+        let Self(status, public) = self;
         if status == StatusCode::UNAUTHORIZED {
             ([(header::WWW_AUTHENTICATE, "Bearer")], status).into_response()
-        } else if let Some((code, message)) = details {
+        } else if let Some(PublicError {
+            code,
+            message,
+            details,
+        }) = public
+        {
             ApiError {
                 code: code.into(),
                 message: message.into(),
-                details: None,
+                details,
             }
             .respond(status)
         } else {
             status.into_response()
         }
+    }
+}
+
+/// 不接受任何查询参数：无参数通过，有参数时 422 并逐条回显键名。
+fn no_query(uri: &axum::http::Uri) -> std::result::Result<(), HttpError> {
+    let issues = query::unknown_keys(uri.query());
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(HttpError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some(PublicError::invalid_query(&issues)),
+        ))
     }
 }
 
@@ -121,7 +165,7 @@ impl From<PrivacyError> for HttpError {
             PrivacyError::Rejected => {
                 return Self(
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    Some(("content_rejected", "昵称未通过审核")),
+                    Some(PublicError::new("content_rejected", "昵称未通过审核")),
                 );
             }
         };
@@ -305,9 +349,7 @@ fn phone_context(ctx: &AppContext, key: &str) -> Result<(Arc<Sessions>, Arc<Phon
 }
 
 async fn parse_phone(request: Request) -> Http<DedicatedPhoneCode> {
-    if request.uri().query().is_some_and(|query| !query.is_empty()) {
-        return Err(PrivacyError::InvalidInput.into());
-    }
+    no_query(request.uri())?;
     let mut types = request.headers().get_all(header::CONTENT_TYPE).iter();
     let media = types
         .next()
@@ -358,7 +400,7 @@ async fn parse_phone(request: Request) -> Http<DedicatedPhoneCode> {
 #[utoipa::path(post, path = "/api/v1/apps/{app}/me/phone-verifications", tag = "platform", request_body = VerifyPhone,
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
-    description = "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪，不接受查询参数。失败后不得重发该码。",
+    description = "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪。不接受查询参数：带查询键返回 422 并在 `details.issues[].key` 指明键名。失败后不得重发该码。",
     responses((status = 200, description = "已绑定，仅返回掩码及验证时点", body = MaskedPhone)))]
 async fn verify_phone(
     extracted: std::result::Result<Path<String>, PathRejection>,
@@ -383,7 +425,10 @@ fn phone_error(error: PrivacyError) -> HttpError {
     match error {
         PrivacyError::Rejected => HttpError(
             StatusCode::UNPROCESSABLE_ENTITY,
-            Some(("invalid_phone_code", "手机号专用码无效，请重新获取")),
+            Some(PublicError::new(
+                "invalid_phone_code",
+                "手机号专用码无效，请重新获取",
+            )),
         ),
         PrivacyError::Storage => PrivacyError::Unavailable.into(),
         error => error.into(),

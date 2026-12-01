@@ -28,6 +28,21 @@ make docs
 - 两册都不含 Loco 探针和 `/internal/` 前缀（微信取图审核路由属于后者）。`/me/profile/avatar` 的 HEAD 是显式声明并导出的操作，不属于框架隐式 HEAD。
 - `docs/api/openapi-controlled.json` 已删除；导出器发现该文件会直接报错并要求先移除。
 
+### 查询参数与 422 键名回显
+
+所有入口严格拒绝接口未声明的查询键，不为任何前缀开特例。被拒绝时返回 `422 invalid_input`，并在 `details.issues[]` 逐条回显键名，客户端据此定位自己（或工具）多带的参数：
+
+```json
+{"code":"invalid_input","message":"请求数据无效",
+ "details":{"issues":[{"field":"query","key":"_wx_redirect","reason":"unknown"}]}}
+```
+
+- `field` 固定为 `query`，描述查询串本身，不与已知键自己的 `field`（如 `limit`、`expectedRevision`）混用。
+- `key` 是客户端原始键名，回显前收敛：只保留可打印 ASCII（其余显示 `?`），超过 64 字节截断并以 `...` 结尾，单次响应最多 16 条。
+- `reason` 为 `unknown` 表示接口未声明该键，为 `invalid` 表示已声明的键取值不合法或重复出现。
+- 查询串语法或百分号编码损坏仍为 `400 bad_request`，不带键名。
+- 典型来源是微信开发者工具的 `redirect: "manual"` 自动追加的 `_wx_redirect`，真机不带；用法见[查询参数被拒绝时](../wiki/precision-speed.md#查询参数被拒绝时)。
+
 ### 客户端册：标准启动注册（平台能力）
 
 路径相对 `/api/v1/apps/{app}`，带 `platform` 标签。本组共 14 条路径、19 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。

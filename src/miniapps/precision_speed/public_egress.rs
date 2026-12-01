@@ -8,11 +8,11 @@ use std::{
 use axum::http::HeaderMap;
 use tokio::time::Instant;
 
-use super::{
-    ingress::Ingress,
-    public_read::{QuotaWindow, query_fields, validate_encoding},
+use super::{ingress::Ingress, public_read::QuotaWindow};
+use crate::platform::{
+    applications::{AppId, Product, ProductBindings},
+    query::{KeyIssue, rejected_keys},
 };
-use crate::platform::applications::{AppId, Product, ProductBindings};
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -40,7 +40,8 @@ pub(crate) struct PublicEgress {
 pub(crate) enum PublicEgressError {
     NotFound,
     BadRequest,
-    InvalidInput,
+    /// 自查不接受任何查询键，逐条回显被拒绝的键名。
+    InvalidInput(Vec<KeyIssue>),
     Limited(u64),
     Unavailable,
 }
@@ -88,12 +89,7 @@ impl PublicEgress {
     ) -> Result<IpAddr, PublicEgressError> {
         let quota = self.apps.get(&app).ok_or(PublicEgressError::NotFound)?;
         if let Some(raw) = raw_query.filter(|raw| !raw.is_empty()) {
-            for field in query_fields(raw) {
-                let (key, value) = field.map_err(|()| PublicEgressError::BadRequest)?;
-                validate_encoding(key).map_err(|()| PublicEgressError::BadRequest)?;
-                validate_encoding(value).map_err(|()| PublicEgressError::BadRequest)?;
-            }
-            return Err(PublicEgressError::InvalidInput);
+            return Err(reject(raw));
         }
         quota
             .lock()
@@ -104,6 +100,15 @@ impl PublicEgress {
             return Err(PublicEgressError::Unavailable);
         }
         source().ok_or(PublicEgressError::Unavailable)
+    }
+}
+
+/// 把拒绝原因换成带键名的错误。
+fn reject(raw: &str) -> PublicEgressError {
+    match rejected_keys(raw) {
+        Ok(issues) if !issues.is_empty() => PublicEgressError::InvalidInput(issues),
+        // 空查询串已在上游放行，这里只防编码损坏。
+        Ok(_) | Err(_) => PublicEgressError::BadRequest,
     }
 }
 

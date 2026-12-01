@@ -19,9 +19,12 @@ use super::{
     },
     ingress::{Ingress, IngressMode},
     ip_region::{COMMUNITY_V3_19_0, OfflineRegionLookup, RegionHint, RegionLookup},
-    public_read::{QuotaWindow, decode, query_fields},
+    public_read::QuotaWindow,
 };
-use crate::platform::applications::{AppId, Binding};
+use crate::platform::{
+    applications::{AppId, Binding},
+    query::{Field, KeyIssue, Parser, QueryError},
+};
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -123,7 +126,8 @@ impl Quota {
 pub(crate) enum CandidateError {
     NotFound,
     BadRequest,
-    InvalidInput,
+    /// 查询键被拒绝：未知键或已声明键的值不合法，逐条带回显项。
+    InvalidInput(Vec<KeyIssue>),
     Limited(u64),
     Unavailable,
 }
@@ -136,30 +140,33 @@ struct Selection {
 
 impl Selection {
     fn parse(raw: Option<&str>) -> std::result::Result<Self, CandidateError> {
-        let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
-            return Ok(Self::default());
-        };
-        let (mut proxy, mut hint, mut invalid) = (None, None, false);
-        for field in query_fields(raw) {
-            let (key, value) = field.map_err(|()| CandidateError::BadRequest)?;
-            let key = decode(key).map_err(|()| CandidateError::BadRequest)?;
-            let value = decode(value).map_err(|()| CandidateError::BadRequest)?;
+        let mut parser = Parser::new(raw.unwrap_or_default());
+        let (mut proxy, mut hint) = (None, None);
+        while let Some(Field { key, value }) =
+            parser.next().map_err(|_| CandidateError::BadRequest)?
+        {
             match (key.as_str(), value.as_str()) {
-                ("has_system_proxy", "true" | "false") => {
-                    invalid |= proxy.replace(value == "true").is_some();
+                ("has_system_proxy" | "use_ip_hint", "true" | "false") => {
+                    let slot = if key == "has_system_proxy" {
+                        &mut proxy
+                    } else {
+                        &mut hint
+                    };
+                    if slot.replace(value == "true").is_some() {
+                        parser.invalid(&key);
+                    }
                 }
-                ("use_ip_hint", "true" | "false") => {
-                    invalid |= hint.replace(value == "true").is_some();
-                }
-                _ => invalid = true,
+                ("has_system_proxy" | "use_ip_hint", _) => parser.invalid(&key),
+                _ => parser.unknown(&key),
             }
         }
-        if invalid {
-            return Err(CandidateError::InvalidInput);
-        }
-        Ok(Self {
+        let selection = parser.finish(Self {
             has_system_proxy: proxy,
             use_ip_hint: hint.unwrap_or(false),
+        });
+        selection.map_err(|error| match error {
+            QueryError::Malformed => CandidateError::BadRequest,
+            QueryError::Issues(issues) => CandidateError::InvalidInput(issues),
         })
     }
 

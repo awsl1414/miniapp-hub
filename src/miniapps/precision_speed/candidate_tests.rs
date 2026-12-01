@@ -1,4 +1,19 @@
 use super::*;
+use crate::platform::query::KeyReason;
+
+fn rejected(case: &str) -> Vec<(String, KeyReason)> {
+    match Selection::parse(Some(case)).unwrap_err() {
+        CandidateError::InvalidInput(issues) => issues
+            .into_iter()
+            .map(|issue| (issue.key().to_owned(), issue.reason()))
+            .collect(),
+        other => panic!("{case} 期望查询键被拒绝，实际 {other:?}"),
+    }
+}
+
+fn rejected_keys(case: &str) -> Vec<String> {
+    rejected(case).into_iter().map(|(key, _)| key).collect()
+}
 
 #[test]
 fn query_syntax_is_checked_before_semantics_and_decoded_keys_are_unique() {
@@ -22,10 +37,7 @@ fn query_syntax_is_checked_before_semantics_and_decoded_keys_are_unique() {
         "use_ip_hint=true&use%5fip_hint=true",
         "has_system_proxy=false&has_system_proxy=true",
     ] {
-        assert_eq!(
-            Selection::parse(Some(case)).unwrap_err(),
-            CandidateError::InvalidInput
-        );
+        assert!(!rejected(case).is_empty(), "{case} 应带回显的查询键问题");
     }
     let general = Selection::parse(None).unwrap();
     assert_eq!(general.has_system_proxy, None);
@@ -33,6 +45,51 @@ fn query_syntax_is_checked_before_semantics_and_decoded_keys_are_unique() {
     let explicit = Selection::parse(Some("use_ip_hint=%74rue&has_system_proxy=false")).unwrap();
     assert_eq!(explicit.has_system_proxy, Some(false));
     assert!(explicit.use_ip_hint);
+}
+
+#[test]
+fn rejected_query_keys_are_echoed_with_their_own_reason() {
+    // 微信开发者工具会自动追加的参数：开发者看不到它，只能靠回显定位。
+    assert_eq!(
+        rejected("_wx_redirect=manual"),
+        [("_wx_redirect".to_owned(), KeyReason::Unknown)]
+    );
+    // 未知键逐条列出，不合并，也不丢掉原始顺序。
+    assert_eq!(
+        rejected("_wx_redirect=manual&network_type=wifi&x=1"),
+        [
+            ("_wx_redirect".to_owned(), KeyReason::Unknown),
+            ("network_type".to_owned(), KeyReason::Unknown),
+            ("x".to_owned(), KeyReason::Unknown),
+        ]
+    );
+    // 已声明的键取非法值与重复出现都算 invalid，仍然带键名。
+    assert_eq!(
+        rejected("has_system_proxy=yes&use_ip_hint=1"),
+        [
+            ("has_system_proxy".to_owned(), KeyReason::Invalid),
+            ("use_ip_hint".to_owned(), KeyReason::Invalid),
+        ]
+    );
+    assert_eq!(
+        rejected("use_ip_hint=true&use_ip_hint=false"),
+        [("use_ip_hint".to_owned(), KeyReason::Invalid)]
+    );
+    // 编码后的键名回显解码结果，调用方能和客户端发的键对上。
+    assert_eq!(rejected_keys("use%5fip_hint=1"), ["use_ip_hint"]);
+    // 回显配额：最多 16 个键，键名最多 64 字节，非可打印字符换成 `?`。
+    let raw = (0..20)
+        .map(|index| format!("k{index}=1"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let keys = rejected_keys(&raw);
+    assert_eq!(keys.len(), 16);
+    assert_eq!(keys[15], "k15");
+    let long = format!("{}=1", "a".repeat(200));
+    let echoed = rejected_keys(&long);
+    assert_eq!(echoed[0].len(), 64);
+    assert!(echoed[0].ends_with("..."));
+    assert_eq!(rejected_keys("%E4%B8%AD=1"), ["?"]);
 }
 
 #[tokio::test]

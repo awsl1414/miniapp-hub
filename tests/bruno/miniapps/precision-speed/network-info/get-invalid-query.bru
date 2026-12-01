@@ -25,6 +25,7 @@ tests {
     expect(res.getHeader("etag") == null).to.equal(true);
     expect(res.getHeader("retry-after") == null).to.equal(true);
     expect(res.getBody().code).to.equal("invalid_input");
-    expect(res.getBody().details).to.equal(null);
+    // 自查不接受任何查询键，422 必须回显键名。
+    expect(res.getBody().details).to.deep.equal({issues:[{field:"query",key:"ipAddress",reason:"unknown"}]});
   });
 }

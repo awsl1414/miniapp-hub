@@ -218,7 +218,21 @@ impl Request<'_> {
                         .as_str()
                         .is_some_and(|message| !message.is_empty())
                 );
-                assert_eq!(body.get("details"), Some(&Value::Null));
+                if status == 422 {
+                    // 自查拒绝任何查询键，422 必须回显键名才能定位。
+                    let issues = body["details"]["issues"].as_array().unwrap();
+                    assert!(!issues.is_empty());
+                    for issue in issues {
+                        assert_eq!(issue["field"], "query");
+                        assert!(issue["key"].as_str().is_some_and(|key| key.len() <= 64));
+                        assert!(matches!(
+                            issue["reason"].as_str(),
+                            Some("unknown" | "invalid")
+                        ));
+                    }
+                } else {
+                    assert_eq!(body.get("details"), Some(&Value::Null));
+                }
                 for marker in [
                     SOURCE_MARKER,
                     QUERY,

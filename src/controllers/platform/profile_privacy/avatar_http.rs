@@ -15,7 +15,7 @@ pub(crate) const AVATAR_PATH: &str = "/api/v1/apps/{app}/me/profile/avatar";
 #[utoipa::path(post, path = "/api/v1/apps/{app}/me/profile/avatar-uploads", tag = "platform",
     params(("app" = String, Path, description = "已启用头像的小程序")),
     security(("sessionBearer" = [])), request_body = ReserveAvatar,
-    description = "仅接受不超过 4096 字节的 JSON。返回的同源地址用于现有 F1 multipart 接口，先提交 uploadGrant 再提交 file。",
+    description = "仅接受不超过 4096 字节的 JSON，不接受查询参数；带查询键返回 422，`details.issues[].key` 指明键名。返回的同源地址用于现有 F1 multipart 接口，先提交 uploadGrant 再提交 file。",
     responses((status=201, description="已预留私有上传", body=AvatarUpload)))]
 pub(crate) async fn reserve(
     extracted: std::result::Result<Path<String>, PathRejection>,
@@ -25,9 +25,7 @@ pub(crate) async fn reserve(
     let key = path(extracted)?;
     let (sessions, _) = resolve(&ctx, &key)?;
     let actor = authenticate(&ctx, &sessions, &key, request.headers()).await?;
-    if request.uri().query().is_some() {
-        return Err(PrivacyError::InvalidInput.into());
-    }
+    no_query(request.uri())?;
     let mut types = request.headers().get_all(header::CONTENT_TYPE).iter();
     if !types
         .next()
@@ -67,7 +65,7 @@ fn body_error(error: axum::Error) -> HttpError {
 #[utoipa::path(post, path = "/api/v1/apps/{app}/me/profile/avatar-uploads/{id}/completion", tag = "platform",
     params(("app" = String, Path, description="已启用头像的小程序"), ("id" = String, Path, format="uuid", description="本人预留标识")),
     security(("sessionBearer" = [])),
-    description="不接受正文或查询参数。同一有效完成重放返回原头像与修订快照，不重新提交审核。",
+    description="不接受正文或查询参数；带查询键返回 422，`details.issues[].key` 指明键名。同一有效完成重放返回原头像与修订快照，不重新提交审核。",
     responses((status=202, description="精确净化代次已持久登记审核，仍不可读", body=AvatarCompletion)))]
 pub(crate) async fn complete(
     extracted: std::result::Result<Path<(String, Uuid)>, PathRejection>,
@@ -77,11 +75,11 @@ pub(crate) async fn complete(
     let (key, id) = path(extracted)?;
     let (sessions, _) = resolve(&ctx, &key)?;
     let actor = authenticate(&ctx, &sessions, &key, request.headers()).await?;
-    if request.uri().query().is_some()
-        || !to_bytes(request.into_body(), 1)
-            .await
-            .map_err(body_error)?
-            .is_empty()
+    no_query(request.uri())?;
+    if !to_bytes(request.into_body(), 1)
+        .await
+        .map_err(body_error)?
+        .is_empty()
     {
         return Err(PrivacyError::InvalidInput.into());
     }
@@ -94,7 +92,7 @@ pub(crate) async fn complete(
 #[utoipa::path(get, path = "/api/v1/apps/{app}/me/profile/avatar", tag = "platform",
     params(("app" = String, Path, description="已启用头像的小程序"), ("Range" = Option<String>, Header, description="不支持部分读取；有权限时返回 416")),
     security(("sessionBearer" = [])),
-    description="仅经有效本人会话读取当前有权的净化图，最多 5 MiB。无重定向，不支持 HEAD。",
+    description="仅经有效本人会话读取当前有权的净化图，最多 5 MiB。不接受查询参数，带查询键返回 422 并在 `details.issues[].key` 指明键名。无重定向，不支持 HEAD。",
     responses((status=200, description="完整净化图", content((Vec<u8> = "image/jpeg"), (Vec<u8> = "image/png")), headers(("X-Content-Type-Options" = String, description="nosniff"))))) ]
 pub(crate) async fn read(
     extracted: std::result::Result<Path<String>, PathRejection>,
@@ -104,9 +102,7 @@ pub(crate) async fn read(
     let key = path(extracted)?;
     let (sessions, _) = resolve(&ctx, &key)?;
     let actor = authenticate(&ctx, &sessions, &key, request.headers()).await?;
-    if request.uri().query().is_some() {
-        return Err(PrivacyError::InvalidInput.into());
-    }
+    no_query(request.uri())?;
     avatar::read(&ctx, &actor, request.headers())
         .await
         .map_err(|e| match e {

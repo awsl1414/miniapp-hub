@@ -349,7 +349,7 @@
         "tags": [
           "platform"
         ],
-        "description": "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪，不接受查询参数。失败后不得重发该码。",
+        "description": "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪。不接受查询参数：带查询键返回 422 并在 `details.issues[].key` 指明键名。失败后不得重发该码。",
         "operationId": "verify_phone",
         "parameters": [
           {
@@ -2280,7 +2280,7 @@
         "tags": [
           "platform"
         ],
-        "description": "仅经有效本人会话读取当前有权的净化图，最多 5 MiB。无重定向，不支持 HEAD。",
+        "description": "仅经有效本人会话读取当前有权的净化图，最多 5 MiB。不接受查询参数，带查询键返回 422 并在 `details.issues[].key` 指明键名。无重定向，不支持 HEAD。",
         "operationId": "read",
         "parameters": [
           {
@@ -2778,7 +2778,7 @@
         "tags": [
           "platform"
         ],
-        "description": "仅接受不超过 4096 字节的 JSON。返回的同源地址用于现有 F1 multipart 接口，先提交 uploadGrant 再提交 file。",
+        "description": "仅接受不超过 4096 字节的 JSON，不接受查询参数；带查询键返回 422，`details.issues[].key` 指明键名。返回的同源地址用于现有 F1 multipart 接口，先提交 uploadGrant 再提交 file。",
         "operationId": "reserve",
         "parameters": [
           {
@@ -3121,7 +3121,7 @@
         "tags": [
           "platform"
         ],
-        "description": "不接受正文或查询参数。同一有效完成重放返回原头像与修订快照，不重新提交审核。",
+        "description": "不接受正文或查询参数；带查询键返回 422，`details.issues[].key` 指明键名。同一有效完成重放返回原头像与修订快照，不重新提交审核。",
         "operationId": "complete",
         "parameters": [
           {
@@ -3937,6 +3937,7 @@
         "tags": [
           "precision-speed-community"
         ],
+        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunityListMyPosts",
         "parameters": [
           {
@@ -4430,6 +4431,7 @@
         "tags": [
           "precision-speed-community"
         ],
+        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunityListPosts",
         "parameters": [
           {
@@ -5327,6 +5329,7 @@
         "tags": [
           "precision-speed-community"
         ],
+        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunityDeletePost",
         "parameters": [
           {
@@ -5662,6 +5665,7 @@
         "tags": [
           "precision-speed-community"
         ],
+        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunityListReplies",
         "parameters": [
           {
@@ -7052,6 +7056,7 @@
         "tags": [
           "precision-speed-community"
         ],
+        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunitySearchTopics",
         "parameters": [
           {
@@ -7320,6 +7325,7 @@
         "tags": [
           "precision-speed-community"
         ],
+        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunityListTopicPosts",
         "parameters": [
           {
@@ -7637,7 +7643,7 @@
           "precision-speed"
         ],
         "summary": "自查当次连接的公网出口（无需登录）",
-        "description": "默认关闭，不接受查询字段，不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
+        "description": "默认关闭，不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
         "operationId": "getPrecisionPublicEgress",
         "parameters": [
           {
@@ -7766,7 +7772,7 @@
             }
           },
           "422": {
-            "description": "invalid_input：提供了不支持的查询字段",
+            "description": "invalid_input：提供了不支持的查询字段；`details.issues[].key` 逐条指明键名",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7865,7 +7871,7 @@
           "precision-speed"
         ],
         "summary": "读取当次测速候选（无需登录）",
-        "description": "只接受文档中的两个查询键，各键至多一次。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
+        "description": "只接受文档中的两个查询键，各键至多一次；其他键一律 422，并在 `details.issues[].key` 回显客户端原始键名。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
         "operationId": "listPrecisionSpeedCandidates",
         "parameters": [
           {
@@ -7979,7 +7985,7 @@
             }
           },
           "422": {
-            "description": "invalid_input：未知键、非字面布尔值或重复项",
+            "description": "invalid_input：未知键、非字面布尔值或重复项；`details.issues[].key` 指明键名，`reason` 区分 unknown 与 invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {

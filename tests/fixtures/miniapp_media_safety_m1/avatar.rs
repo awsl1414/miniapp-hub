@@ -189,6 +189,27 @@ async fn p2_real_upload_review_projection_and_release() {
         client.grant("alpha",&a,"p2-v1").await;
         client.grant("alpha",&other,"p2-v1").await;
         client.grant("beta",&b,"p2-v1").await;
+        // 三个头像入口都不接受查询参数：微信开发者工具 redirect=manual 追加的键必须回显。
+        for (verb, path) in [
+            (Method::POST, RESERVE_PATH),
+            (Method::POST, "/me/profile/avatar-uploads/00000000-0000-0000-0000-000000000000/completion"),
+            (Method::GET, IMAGE_PATH),
+        ] {
+            let response = client
+                .request(verb, "alpha", path, &a)
+                .query(&[("_wx_redirect", "manual")])
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(json!({"sizeBytes":1,"mime":"image/jpeg","expectedRevision":0}).to_string())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 422, "{path}");
+            assert_eq!(
+                response_json(response).await["details"],
+                json!({"issues":[{"field":"query","key":"_wx_redirect","reason":"unknown"}]}),
+                "{path}"
+            );
+        }
         let wrong = client.reserve("alpha",&a,"image/png").await;
         assert_eq!(client.upload(&wrong).await.status(),204);
         assert_eq!(client.complete(&a,&wrong).await.status(),422);

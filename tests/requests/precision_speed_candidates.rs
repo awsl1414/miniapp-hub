@@ -14,7 +14,12 @@ pub(super) mod fixture;
 async fn standard_candidates_anonymous_closed_and_isolated() {
     crate::common::db::Scope::run(async |scope| {
         let (router, wechat) = fixture::router(scope.db().clone(), fixture::settings(2)).await?;
-        let fetch = |method: Method, app_and_query: &str, auth: bool, expected: u16, code: &str| {
+        let fetch = |method: Method,
+                     app_and_query: &str,
+                     auth: bool,
+                     expected: u16,
+                     code: &str,
+                     keys: &'static [(&'static str, &'static str)]| {
             let (app, query) = app_and_query.split_once('?').unwrap_or((app_and_query, ""));
             let mut request = Request::builder()
                 .method(method.clone())
@@ -57,37 +62,91 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
                     assert_eq!(body["code"], code);
                     assert!(body["message"].as_str().is_some_and(|v| !v.is_empty()));
                     assert_eq!(body.as_object().unwrap().len(), 3);
-                    assert_eq!(body.get("details"), Some(&Value::Null));
+                    if expected == 422 {
+                        // 查询键被拒绝时必须回显具体键名：开发者看不到工具自己追加的参数。
+                        let issues = body["details"]["issues"].as_array().unwrap();
+                        let actual: Vec<_> = issues
+                            .iter()
+                            .map(|issue| {
+                                (
+                                    issue["key"].as_str().unwrap(),
+                                    issue["reason"].as_str().unwrap(),
+                                )
+                            })
+                            .collect();
+                        assert_eq!(actual, keys);
+                        for issue in issues {
+                            assert_eq!(issue["field"], "query");
+                            assert_eq!(issue.as_object().unwrap().len(), 3);
+                        }
+                    } else {
+                        assert_eq!(body.get("details"), Some(&Value::Null));
+                    }
                     assert!(!body.to_string().contains("credential"));
                 }
             }
         };
-        for (request, expected, code) in [
-            ("candidate-a?use_ip_hint=%FF", 400, "bad_request"),
-            ("candidate-a?unknown=x&use_ip_hint=%", 400, "bad_request"),
-            ("candidate-a?network_type=wifi", 422, "invalid_input"),
+        for (request, expected, code, keys) in [
+            ("candidate-a?use_ip_hint=%FF", 400, "bad_request", &[][..]),
+            (
+                "candidate-a?unknown=x&use_ip_hint=%",
+                400,
+                "bad_request",
+                &[][..],
+            ),
+            (
+                "candidate-a?network_type=wifi",
+                422,
+                "invalid_input",
+                &[("network_type", "unknown")][..],
+            ),
             (
                 "candidate-a?use_ip_hint=true&use%5fip_hint=false",
                 422,
                 "invalid_input",
+                &[("use_ip_hint", "invalid")][..],
             ),
-            ("candidate-a?has_system_proxy=False", 422, "invalid_input"),
-            ("candidate-platform?use_ip_hint=%", 404, "not_found"),
-            ("candidate-disabled", 404, "not_found"),
-            ("candidate-unknown", 404, "not_found"),
-            ("candidate-a", 503, "service_unavailable"),
+            (
+                "candidate-a?has_system_proxy=False",
+                422,
+                "invalid_input",
+                &[("has_system_proxy", "invalid")][..],
+            ),
+            // 微信开发者工具在 redirect=manual 时自动追加的参数，真机不带。
+            (
+                "candidate-a?_wx_redirect=manual",
+                422,
+                "invalid_input",
+                &[("_wx_redirect", "unknown")][..],
+            ),
+            (
+                "candidate-a?_wx_redirect=manual&network_type=wifi",
+                422,
+                "invalid_input",
+                &[("_wx_redirect", "unknown"), ("network_type", "unknown")][..],
+            ),
+            (
+                "candidate-platform?use_ip_hint=%",
+                404,
+                "not_found",
+                &[][..],
+            ),
+            ("candidate-disabled", 404, "not_found", &[][..]),
+            ("candidate-unknown", 404, "not_found", &[][..]),
+            ("candidate-a", 503, "service_unavailable", &[][..]),
             (
                 "candidate-a?use_ip_hint=true&has_system_proxy=false",
                 503,
                 "service_unavailable",
+                &[][..],
             ),
-            ("candidate-a", 429, "too_many_requests"),
-            ("candidate-b", 503, "service_unavailable"),
+            ("candidate-a", 429, "too_many_requests", &[][..]),
+            ("candidate-b", 503, "service_unavailable", &[][..]),
         ] {
-            fetch(Method::GET, request, false, expected, code).await;
+            fetch(Method::GET, request, false, expected, code, keys).await;
         }
-        fetch(Method::HEAD, "candidate-a", true, 429, "").await;
-        fetch(Method::HEAD, "candidate-b", true, 503, "").await;
+        fetch(Method::HEAD, "candidate-a", true, 429, "", &[]).await;
+        fetch(Method::HEAD, "candidate-b", true, 503, "", &[]).await;
         let login = router
             .clone()
             .oneshot(
@@ -127,6 +186,53 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
             .await
             .unwrap();
         assert_eq!(removed.status(), 404);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn unknown_query_keys_are_echoed_within_the_echo_budget() {
+    crate::common::db::Scope::run(async |scope| {
+        let (router, _) = fixture::router(scope.db().clone(), fixture::settings(2)).await?;
+        let many = (0..20)
+            .map(|index| format!("k{index}=1"))
+            .collect::<Vec<_>>()
+            .join("&");
+        for (raw, expected_len, expected_first) in [
+            // 超长键名截断到 64 字节并以 `...` 标记，不让客户端用长键放大响应。
+            (
+                format!("{}=1", "k".repeat(200)),
+                1usize,
+                format!("{}...", "k".repeat(61)),
+            ),
+            // NUL、换行和 DEL 都不是可打印 ASCII，回显时换成 `?`，不原样注入。
+            ("%00%0A%7F=1".to_owned(), 1, "???".to_owned()),
+            // 未知键回显最多 16 条。
+            (many, 16, "k0".to_owned()),
+        ] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::get(format!(
+                        "/api/v1/apps/candidate-a/precision-speed/speed-tests/candidates?{raw}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 422, "{raw}");
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                    .unwrap();
+            let issues = body["details"]["issues"].as_array().unwrap();
+            assert_eq!(issues.len(), expected_len, "{raw}");
+            assert_eq!(issues[0]["key"], expected_first, "{raw}");
+            assert_eq!(issues[0]["field"], "query");
+            assert_eq!(issues[0]["reason"], "unknown");
+        }
         Ok(())
     })
     .await
