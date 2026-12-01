@@ -77,7 +77,7 @@ git diff --check
 
 - R10 准备与接线分开：准备只写 `src/miniapps/precision_speed/catalog/`、`src/models/precision_speed_{catalogs,admissions,snapshots}.rs`、`tests/precision_speed_catalog.rs`、目录文档及本变更的 H3 材料；不挂公共路由。正式 H3 在共享窗口内方可接线，使用 `src/miniapps/precision_speed/{mod.rs,candidates/**,ingress/**}`、`src/controllers/miniapps/{mod.rs,precision_speed.rs}`、`src/dtos/{mod.rs,precision_speed_candidates.rs}`、`src/app.rs` 的本能力初始化和路由、`src/platform/{settings.rs,runtime.rs}` 的 R1 单一装配、`src/middleware/{access_log.rs,api_errors.rs}` 的窄响应接缝、`src/openapi.rs`、`config/{development,production,test}.yaml` 的本功能配置、`docs/api/{README.md,openapi.json}`、`tests/requests/{mod.rs,precision_speed_candidates.rs,openapi.rs}`、`examples/bruno_precision_speed_candidates.rs`、`tests/bruno/{README.md,run.py,miniapps/precision-speed/candidates/**}` 和 `docs/miniapps/precision-speed/ingress.md`。`src/bin/main.rs` 仅用于经确认必须接的 TCP 对端元数据，保留既有启动语义；额外公共文件、根 `Cargo.toml` / `Cargo.lock` 或启动契约改动须另交共享锁。测试可在 H3 专属夹具内适配 H2b 测试的旧读端口；不得恢复完整读投影。禁止改旧会话权限/错误、H1/H2 写入协议与迁移、生产反代和客户端。若入口无法证明来源，默认不用 IP 提示，不退回信任客户端头。合成 V0 可用 H2a 直接构造目录和健康状态，不等 H2b 同步或 H2c 探测上线。
 - 复用应用键校验和 ID 绑定，测速能力单独启用并默认关闭。验证真实 TCP 入口直连对端；反代模式只允许受信的直接对端和被入口覆盖的单值规范来源头，拒绝异常、多值、非公网/自报地址。说明网关删除同名入站头、脱敏入口日志；分别用本地启动/真实 socket 和注入测试证明来源选择，不拿测试伪头代替部署核验。未授权、已知代理、不可信来源、未知或预算超时直接用通用候选；归属过程不得输出原始地址。
-- 只读当前目录，过滤、探测入口去重、确定性排序和跨运营商备选，稳定同分，未知时按健康和多样性。H3 用 H1/H2 的端口测试同城同运营商、同省、部分字段、两家族、单条、过期及撤销后的下一次读取；拒绝客户端提交 IP、重复/非法参数。对 `GET /api/v1/apps/{app}/speed-test-candidates` 核对 `200`（1–3 条、字段/null、稳定排序）、`404`（应用未知/关闭/能力未开）、`422`、`429`（`Retry-After` 秒数）、`503`（无节点），适用响应 `no-store`、`x-request-id` 和统一错误。限流应用级每进程默认 600/min，不等待；测试两应用隔离且匿名无微信兑换。隔离请求捕捉日志/trace 检查无用户、凭据、原始 IP，并断言候选处理未调用同步、健康或第三方。
+- 只读当前目录，过滤、探测入口去重、确定性排序和跨运营商备选，稳定同分，未知时按健康和多样性。H3 用 H1/H2 的端口测试同城同运营商、同省、部分字段、两家族、单条、过期及撤销后的下一次读取；拒绝客户端提交 IP、重复/非法参数。对 `GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` 核对 `200`（1–3 条、字段/null、稳定排序）、`404`（应用未知/关闭/能力未开）、`422`、`429`（`Retry-After` 秒数）、`503`（无节点），适用响应 `no-store`、`x-request-id` 和统一错误。限流应用级每进程默认 600/min，不等待；测试两应用隔离且匿名无微信兑换。隔离请求捕捉日志/trace 检查无用户、凭据、原始 IP，并断言候选处理未调用同步、健康或第三方。
 - 生成控制器后只注册本能力；`cargo api-docs` 更新 OpenAPI，路由测试核对注册/文档一致。R6 在 H3 未导出时移除空 `precision-speed` 标签，随 H3 实际操作导出才挂此标签；`precision-speed-community` 保持仅受控，测试断言每个展示标签至少挂一个显式操作，同时更新 API 清单。新 Bruno example 出独立测试 schema、仅绑定 `127.0.0.1`、只加载合成目录、归属及应用开关（至少启用有/无候选、停用、其他应用），独立应用使用低限额供 `429` 覆盖，Rust 使用可控时刻验证窗口边界，退出只清理自己创建的 schema。Bruno 按本项目测试技能做 HTTP 方法、参数、状态、响应头结构和隔离断言；并发/网络替身边界由 Rust 覆盖。
 
 ```sh
@@ -162,7 +162,7 @@ VITE_PRECISION_SPEED_HUB_ORIGIN="${APPROVED_TRIAL_HUB_ORIGIN:?}" VITE_PRECISION_
 ```
 
 ```sh
-jq -s '[.[] | select(.fields.message == "http_request_completed" and .span.route == "/api/v1/apps/{app}/speed-test-candidates") | .fields.duration_ms] | sort | if length == 0 then error("no samples") else {samples:length,p95_ms:.[((length * 0.95 | ceil) - 1)]} end' "${V1_HUB_LOG:?}"
+jq -s '[.[] | select(.fields.message == "http_request_completed" and .span.route == "/api/v1/apps/{app}/precision-speed/speed-tests/candidates") | .fields.duration_ms] | sort | if length == 0 then error("no samples") else {samples:length,p95_ms:.[((length * 0.95 | ceil) - 1)]} end' "${V1_HUB_LOG:?}"
 ```
 
 P95 命令针对 H3 输出的 JSON 完成事件；在正式测量前用隔离日志验证字段和筛选（若采集器包装不同，先导出为同一形状），不使用其他路由或包含节点流量的样本。境内受控样本命令如下，仅在隔离预发布 Hub 主机，确认 15150 是专用回环入口、`precision-speed` 已装合成快照、健康和同步均未开启外部网络、窗口内无其他候选请求后执行。示例上限是 100 次、并发 2；需先经环境负责人批准，且不得改成公网地址。它只测处理时延，不代表容量上限或手机体验。
@@ -170,7 +170,7 @@ P95 命令针对 H3 输出的 JSON 完成事件；在正式测量前用隔离日
 ```sh
 seq 100 | xargs -P 2 -I '{}' curl --silent --show-error --noproxy '*' --max-time 5 \
   -H 'x-request-id: precision-speed-load-{}' -o /dev/null -w '%{http_code}\n' \
-  'http://127.0.0.1:15150/api/v1/apps/precision-speed/speed-test-candidates?network_type=wifi&use_ip_hint=false' | sort | uniq -c
+  'http://127.0.0.1:15150/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates?use_ip_hint=false' | sort | uniq -c
 ```
 
 核对状态数与日志样本数均为 100；不足、超时或 `429` 均保留结果并单独解释，不能当成 100 次成功样本。另用启用归属的合成可信入口场景复测处理时延，境内真实入口取证单列。体验版上传和域名审核由有权限人按客户端手册完成；入口、协议和抓取位置未授权前没有可执行的真机命令。真机操作以步骤 1–3 的逐节点矩阵为验收，不以构建成功代替。

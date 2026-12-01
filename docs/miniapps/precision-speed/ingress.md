@@ -1,6 +1,6 @@
 # 精准测速入站来源
 
-以下为包含 `4c40f51` 的候选。`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` 与 `GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` 均匿名；仅显式绑定并启用 `product: precision-speed` 的应用有路由。两用途共享可信来源判定，不共享限额或发布条件。候选不代理测速；自查不取候选、节点或归属库。当前 `dev@f045c4d` 的旧取站路由及配置见[对应版本操作](../../wiki/precision-speed.md#匿名选站)，不用于新版。
+以下为包含 `4c40f51` 的候选。`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` 与 `GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` 均匿名；仅显式绑定并启用 `product: precision-speed` 的应用有路由。两用途共享可信来源判定，不共享限额或发布条件。候选不代理测速；自查不取候选、节点或归属库。`dev@f045c4d` 时的旧取站路由及配置见[对应版本操作](../../wiki/precision-speed.md#匿名选站)，不用于新版。
 
 ## 配置与转发边界
 

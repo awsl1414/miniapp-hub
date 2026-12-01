@@ -14,7 +14,7 @@ make docs
 
 ## 接口范围
 
-下文以当前 Hub `dev@f045c4d` 为准，按标准启动和受控装配区分入口。[该版本的 OpenAPI JSON](openapi.json)不包含 Loco 探针、框架隐式 HEAD 或仅供微信抓取审核图片的内部路由。
+下文按标准启动和受控装配区分入口，最终以[本页生成的 OpenAPI JSON](openapi.json) 为准。该 JSON 不包含 Loco 探针、框架隐式 HEAD 或仅供微信抓取审核图片的内部路由。
 
 **未合入的标准社区候选 `a6fb957`：** 客户端标准册收录 `/api/v1/apps/{app}/precision-speed/community` 下 14 个操作，含话题搜索及聚合。微信回调单独导出到候选的 `docs/api/openapi-service.json`；旧社区根返回 `404`，举报和维护仅在合成夹具内。用[候选启停说明](../wiki/precision-speed.md#标准文字社区候选)在独享环境验证；不要把下方旧路径用于新客户端。
 

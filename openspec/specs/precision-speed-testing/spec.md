@@ -60,7 +60,7 @@ IP 归属推断 MUST 在中国大陆部署的 Hub 内完成，支持 IPv4 和 IP
 
 ### Requirement: 候选 API 和排序稳定
 
-`GET /api/v1/apps/{app}/speed-test-candidates` MUST 对启用该能力的应用开放，无需登录。可选查询参数为 `network_type`、`has_system_proxy`、`use_ip_hint`。成功响应 MUST 返回 `200` 和 JSON 对象，包含 `snapshot_version` 和由 1 至 3 个去重节点组成的 `candidates` 数组。每个候选包含 `id`、`operator`、`province`、`city`、`ping_url`、`download_url` 和 `upload_url`。响应 MUST 设置 `Cache-Control: no-store` 并保留 `x-request-id`。
+`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` MUST 对启用该能力的应用开放，无需登录。可选查询参数为 `network_type`、`has_system_proxy`、`use_ip_hint`。成功响应 MUST 返回 `200` 和 JSON 对象，包含 `snapshot_version` 和由 1 至 3 个去重节点组成的 `candidates` 数组。每个候选包含 `id`、`operator`、`province`、`city`、`ping_url`、`download_url` 和 `upload_url`。响应 MUST 设置 `Cache-Control: no-store` 并保留 `x-request-id`。
 
 #### Scenario: 已知同城同运营商
 

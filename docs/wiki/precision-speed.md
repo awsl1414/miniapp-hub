@@ -2,22 +2,22 @@
 
 [返回使用指南](README.md)
 
-**当前开发基线：** Hub `dev@f045c4d`、小程序 `dev@6865ea3`。小程序已接 Hub 匿名选站，直连同一节点测速；仍用固定 CSV 目录、独立启用门和 `wx.request`，只展示该轮结果，不写入本机历史或向 Hub 上报。现有登录、排行、社区、媒体和举报维护直接走原微信云开发，并非 Hub 失败后的回退。
+**当前开发基线：** Hub `dev@64a3b97`、小程序 `dev@6865ea3`。小程序已接 Hub 匿名选站，直连同一节点测速；仍用固定 CSV 目录、独立启用门和 `wx.request`，只展示该轮结果，不写入本机历史或向 Hub 上报。现有登录、排行、社区、媒体和举报维护直接走原微信云开发，并非 Hub 失败后的回退。
 
 - **按当前版本操作：** [匿名选站与小程序配置](#匿名选站)、[固定目录更新与回退](#目录更新与回退)、[节点健康检查](#节点健康检查)、[离线 IP 归属](#离线-ip-归属)。
-- **核对隔离候选：** [标准文字社区](#标准文字社区候选)、[目录调度和发现通知](#目录调度与发现通知候选)。候选命令和配置不适用于当前 `dev` 的标准装配。
+- **核对隔离候选：** [目录调度和发现通知](#目录调度与发现通知候选)。文字社区已由 `38dd283` 改为标准装配，不再按候选配置，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
 - **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。网页目录、WebSocket 测速传输、统一装配和游客成绩都没有交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
 
 ## 新版选站候选
 
-本节仅适用于包含 `6f7677e` 的 Hub 候选，与下方 `dev@f045c4d` 的旧选站入口不兼容。按[标准文字社区候选](#标准文字社区候选)在独立回环库登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动。新版没有独立启用开关，不需要旧 CSV 目录、同步或健康任务；旧配置键会被预检拒绝，不要复制进新版。
+本节仅适用于包含 `6f7677e` 的 Hub 候选，与下方[匿名选站](#匿名选站)的旧选站入口不兼容。按[标准文字社区候选](#标准文字社区候选)在独立回环库登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动。新版没有独立启用开关，不需要旧 CSV 目录、同步或健康任务；旧配置键会被预检拒绝，不要复制进新版。
 
 ```sh
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates?has_system_proxy=false'
 ```
 
-替换为本机测试应用键和端口。没有合格发布源时，预期 `503 service_unavailable`，带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`；本次读取不访问节点或微信。未绑定应用或旧 `/speed-test-candidates` 路径返回 `404`。只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待，不能补旧节点。合成发布的 `200` 由 Rust 验证，不是生产恢复步骤。
+替换为本机测试应用键和端口。没有合格发布源时，预期 `503 service_unavailable`，带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`；本次读取不访问节点或微信。未绑定应用返回 `404`；旧 `/speed-test-candidates` 路径已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`。只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待，不能补旧节点。合成发布的 `200` 由 Rust 验证，不是生产恢复步骤。
 
 如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区路由。保留社区时，不切换旧测速入口；当前候选不接未获准的发布源，选站保持不可用。恢复原绑定只恢复路由，不能恢复节点资格。
 
@@ -25,7 +25,7 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precisi
 
 ## 自查本次连接的公网出口
 
-仅适用于包含 `4c40f51` 的 Hub 候选，当前 `dev@f045c4d` 没有此接口。按[标准社区候选](#标准文字社区候选)登记已启用的测试应用并启动独立回环实例。无需登录、配置 XDB 或准备测速节点。用测试端口及应用键复查两个探针和默认闭锁：
+仅适用于包含 `4c40f51` 的 Hub 候选，当前 `dev` 没有此接口。按[标准社区候选](#标准文字社区候选)登记已启用的测试应用并启动独立回环实例。无需登录、配置 XDB 或准备测速节点。用测试端口及应用键复查两个探针和默认闭锁：
 
 ```sh
 HUB=http://127.0.0.1:5150
@@ -41,7 +41,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public
 
 ## 匿名选站
 
-以下为当前 `dev@f045c4d` 的操作，不适用于新版候选。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中，与 `wechat` 同级加入 `capabilities.speed_test_candidates: true`；已有 `capabilities` 就在其下新增该键。重启后可请求（把 `precision-speed` 换成部署的应用键）：
+以下为当前 `dev` 的操作，不适用于新版候选。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中，与 `wechat` 同级加入 `capabilities.speed_test_candidates: true`；已有 `capabilities` 就在其下新增该键。重启后可请求（把 `precision-speed` 换成部署的应用键）：
 
 ```sh
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates
@@ -177,7 +177,7 @@ settings:
 
 ## 标准文字社区候选
 
-本节适用于包含 `6a1813d` 的 Hub 候选；下方话题用法还需 `a6fb957`。当前 `dev@f045c4d` 不支持此启用方式。先准备独立回环 PostgreSQL 和[已登记的测试应用](applications.md#应用登记)。使用干净库走启动闭环；对已有库升级，先由数据库负责人确认旧写者已停、没有未裁定的旧 `pending` 帖子且锁预算获准。迁移遇 `pending` 会阻断，不改写库存。真实库存、微信权限和生产迁移另行验收。
+本节适用于包含 `6a1813d` 的 Hub 候选；下方话题用法还需 `a6fb957`。本候选编写时的 `dev` 不支持此启用方式；社区自 `38dd283` 起改为标准装配，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。先准备独立回环 PostgreSQL 和[已登记的测试应用](applications.md#应用登记)。使用干净库走启动闭环；对已有库升级，先由数据库负责人确认旧写者已停、没有未裁定的旧 `pending` 帖子且锁预算获准。迁移遇 `pending` 会阻断，不改写库存。真实库存、微信权限和生产迁移另行验收。
 
 编辑候选的 `config/development.local.yaml`，在 `settings.platform.apps[]` 的目标条目保留 `key`、`id`、`wechat.app_id` 和各秘密引用，确认 `enabled: true` 并增加 `product: precision-speed`。同一环境下另加以下配置；不要重复创建 `settings` 或用不完整列表覆盖原应用清单：
 

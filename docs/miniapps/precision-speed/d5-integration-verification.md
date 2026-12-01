@@ -1,5 +1,7 @@
 # Precision Speed 目录合流验收交接
 
+本页为 2026-12-01 冻结快照。候选路径已于 `7bf820f` 改为 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，正文保留原样，其中的旧 `/speed-test-candidates` 写法只代表当时事实。
+
 ## 基线与合流范围
 
 Hub `dev@f024ee4`；合流前 `git diff --full-index --binary HEAD` 的 SHA-256 为 `e9dfccf32632af5fd5efdba6ab0f8feb765fce80e525d762ab7ac59bc59a78bd`，对应 `task_75455e7a3f55` 的复核。交付后排除本轮文档和 `src/miniapps/precision_speed/catalog/sync_http_tests.rs` 后，同一跟踪补丁散列仍一致。冻结的运行时、配置模板、迁移均未修改。五个 A1 文件只叠跟踪差异并校正候选审计描述，保留 D4 增量及既有勾选；6.5 和 V1 未签收。

@@ -1,6 +1,6 @@
 # 多小程序 API 设计优化方案
 
-**状态：设计建议，未实施。** 核对基线为 Hub `dev@f045c4d`、Precision Speed 小程序 `dev@6865ea3`。本页用于评审，不是客户端契约，也不表示路径、状态码或配置已经变更。当前能力见[双仓接口接入报告](../miniapps/precision-speed/api-integration-audit.md)，可调用路径见[现行接口清单](README.md#接口范围)。
+**状态：设计建议，未实施。** 核对基线为设计提出时的 Hub `dev@f045c4d`、Precision Speed 小程序 `dev@6865ea3`。本设计提出时的现状已被 `38dd283`（社区）与 `7bf820f`（候选）改变，本页保留为设计依据，不代表现行结构。本页用于评审，不是客户端契约，也不表示路径、状态码或配置已经变更。当前能力见[双仓接口接入报告](../miniapps/precision-speed/api-integration-audit.md)，可调用路径见[现行接口清单](README.md#接口范围)。
 
 ## 一、结论与依据
 

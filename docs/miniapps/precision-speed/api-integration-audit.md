@@ -24,7 +24,7 @@
 | 资料与隐私 | `GET /privacy-notice`、`GET/PATCH /me/profile`、`GET/POST /me/privacy-consents`、`DELETE /me/privacy-consents/{purpose}`、`GET/DELETE /me/profile-data`、`POST /me/phone-verifications`、`DELETE /me/phone` | [`profile_privacy.rs:34-68`](../../../src/controllers/platform/profile_privacy.rs#L34) |
 | 头像 | `POST /me/profile/avatar-uploads`、`POST /me/profile/avatar-uploads/{id}/completion`、`GET/DELETE /me/profile/avatar` | [`avatar_http.rs:10-13`](../../../src/controllers/platform/profile_privacy/avatar_http.rs#L10) |
 | 私有暂存 | `POST /private-file-uploads/{upload}` | [`private_files.rs:14`](../../../src/controllers/platform/private_files.rs#L14) |
-| 测速 | `GET /speed-test-candidates` | [`precision_speed.rs:16-20`](../../../src/controllers/miniapps/precision_speed.rs#L16) |
+| 测速 | `GET /precision-speed/speed-tests/candidates` | [`precision_speed.rs:16`](../../../src/controllers/miniapps/precision_speed.rs#L16) |
 | 文字社区（9 路径 / 12 操作） | `GET/POST /precision-speed/community/posts`、`GET/DELETE /precision-speed/community/posts/{postId}`、`GET/POST /precision-speed/community/posts/{postId}/replies`、`POST /precision-speed/community/posts/{postId}/submissions`、`DELETE /precision-speed/community/replies/{replyId}`、`GET /precision-speed/community/me/posts`、`GET /precision-speed/community/me/posts/{postId}`、`GET /precision-speed/community/me/drafts/{draftId}/submission`、`GET /precision-speed/community/me/context` | [`precision_speed_community.rs:28-48`](../../../src/controllers/miniapps/precision_speed_community.rs#L28) |
 
 两处容易误读的装配细节：
@@ -42,9 +42,9 @@
 
 | 能力 | Hub 后端 | 小程序前端与验收 |
 | --- | --- | --- |
-| 匿名选站与直连测速 | [`GET /api/v1/apps/{app}/speed-test-candidates`](../../api/openapi.json) 在标准启动注册，按 `capabilities.speed_test_candidates` 启用；只返回已准入且健康的候选，Hub 不承载测速字节。 | 首页点「开始」或「重测」才请求候选，选定后直连同一节点测延迟、下载、上传。「按出口归属推荐并测速」才传 `use_ip_hint=true`。现行版本只展示本轮结果，不上报、不写本机历史。V0 10/10，其中 8 个场景走真实回环 Hub，共 16 次候选 `GET`；微信宿主与测速站为替身。 |
+| 匿名选站与直连测速 | [`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates`](../../api/openapi.json) 在标准启动注册，按 `capabilities.speed_test_candidates` 启用；只返回已准入且健康的候选，Hub 不承载测速字节。 | 首页点「开始」或「重测」才请求候选，选定后直连同一节点测延迟、下载、上传。「按出口归属推荐并测速」才传 `use_ip_hint=true`。现行版本只展示本轮结果，不上报、不写本机历史。V0 10/10，其中 8 个场景走真实回环 Hub，共 16 次候选 `GET`；微信宿主与测速站为替身。 |
 
-客户端调用链（`dev@6865ea3`）：`precision-speed/src/pages/index/index.vue:13` 引入运行时 → `precision-speed/src/platform/wechat/speed-test-runtime.ts:18-22` 用 `VITE_PRECISION_SPEED_HUB_ORIGIN` / `VITE_PRECISION_SPEED_HUB_APP` 构造候选源 → `precision-speed/src/platform/speed-test/hub-candidates.ts:93` 里的 `` `${base}/api/v1/apps/${app}/speed-test-candidates` `` 就是唯一一处指向 Hub 的客户端地址。前端全仓扫描 `api/v1` 只命中这一处和第三方公网 IP 查询（`precision-speed/src/platform/speed-test/egress.ts:64`），没有别的 Hub 调用。
+客户端调用链（`dev@6865ea3`）：`precision-speed/src/pages/index/index.vue:13` 引入运行时 → `precision-speed/src/platform/wechat/speed-test-runtime.ts:18-22` 用 `VITE_PRECISION_SPEED_HUB_ORIGIN` / `VITE_PRECISION_SPEED_HUB_APP` 构造候选源 → `precision-speed/src/platform/speed-test/hub-candidates.ts:93` 里的 `` `${base}/api/v1/apps/${app}/speed-test-candidates` `` 就是唯一一处指向 Hub 的客户端地址。Hub 侧该地址已被 `7bf820f` 改为 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，`dev@6865ea3` 的客户端仍打这个已退役地址，会得到 `404`。前端全仓扫描 `api/v1` 只命中这一处和第三方公网 IP 查询（`precision-speed/src/platform/speed-test/egress.ts:64`），没有别的 Hub 调用。
 
 `VITE_PRECISION_SPEED_HUB_ORIGIN` / `VITE_PRECISION_SPEED_HUB_APP` 是无凭据的公开构建值，任一缺失或非法时测速不发请求。使用配置见[匿名选站](../../wiki/precision-speed.md#匿名选站)，实测条件见[V0 记录和待用户实测](verification.md)。
 
