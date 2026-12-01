@@ -16,7 +16,7 @@ help:
 	  'API 文档' \
 	  '  make docs             校验 OpenAPI 后启动 Scalar，可设置 DOCS_PORT（默认 8081）' \
 	  '  make openapi          从 Rust 源码更新 docs/api/openapi.json' \
-	  '  make openapi-check    检查 OpenAPI 是否与源码同步' \
+	  '  make openapi-check    检查 OpenAPI 与文档计数是否与源码同步' \
 	  '代码与接口验证' \
 	  '  make fmt              格式化 Rust 源码' \
 	  '  make check            依次检查格式、Clippy 和 OpenAPI' \
@@ -42,6 +42,7 @@ openapi:
 
 openapi-check:
 	cargo api-docs --check
+	python3 -B scripts/check-api-docs-counts.py
 
 docs: openapi-check
 	npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port "$$DOCS_PORT" --no-input

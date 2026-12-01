@@ -8,19 +8,19 @@
 make docs
 ```
 
-`make docs` 先运行 `cargo api-docs --check`，校验通过后用 [Scalar CLI](https://scalar.com/tools/cli/getting-started) 预览现有 JSON 并监听文件变动，不会自动重写文件。打开 `http://127.0.0.1:8081`。不启动 Hub 或连接 PostgreSQL；需要 Node.js 和 `npx`，首次运行或更新 CLI 可能需要联网。Scalar CLI 的预览命令不提供绑定地址参数，仅在可信开发环境使用，不要把文档端口加到 FRP 或公网反代。端口占用时可运行 `make docs DOCS_PORT=8082`；以 `Ctrl+C` 停止。没有 Make 时可运行 `cargo api-docs --check && npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port 8081 --no-input`。
+`make docs` 先运行 `make openapi-check`（`cargo api-docs --check` 加 [`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 的计数对账），校验通过后用 [Scalar CLI](https://scalar.com/tools/cli/getting-started) 预览现有 JSON 并监听文件变动，不会自动重写文件。打开 `http://127.0.0.1:8081`。不启动 Hub 或连接 PostgreSQL；需要 Node.js 和 `npx`，首次运行或更新 CLI 可能需要联网。Scalar CLI 的预览命令不提供绑定地址参数，仅在可信开发环境使用，不要把文档端口加到 FRP 或公网反代。端口占用时可运行 `make docs DOCS_PORT=8082`；以 `Ctrl+C` 停止。没有 Make 时可运行 `cargo api-docs --check && python3 -B scripts/check-api-docs-counts.py && npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port 8081 --no-input`。
 
-`make openapi` 封装 `cargo api-docs`，从 Rust 源码导出 OpenAPI 3.1 JSON，不需要数据库。接口变更时，将生成的 [`openapi.json`](openapi.json) 与 [`openapi-service.json`](openapi-service.json) 随 Rust 源码一起提交。只核对是否同步用 `make openapi-check`，不会重写文件。
+`make openapi` 封装 `cargo api-docs`，从 Rust 源码导出 OpenAPI 3.1 JSON，不需要数据库。接口变更时，将生成的 [`openapi.json`](openapi.json) 与 [`openapi-service.json`](openapi-service.json) 随 Rust 源码一起提交。只核对是否同步用 `make openapi-check`，同时校验 OpenAPI 与本页声明的计数，不会重写文件。
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 25 条路径、34 个操作；`cargo api-docs --check` 校验它们是否与源码同步。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 28 条路径、37 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
 | 册 | 文件 | 面向 | 规模 |
 | --- | --- | --- | --- |
-| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 24 条路径、32 个操作 |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 27 条路径、35 个操作 |
 | 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
@@ -28,9 +28,9 @@ make docs
 - 两册都不含 Loco 探针和 `/internal/` 前缀（微信取图审核路由属于后者）。`/me/profile/avatar` 的 HEAD 是显式声明并导出的操作，不属于框架隐式 HEAD。
 - `docs/api/openapi-controlled.json` 已删除；导出器发现该文件会直接报错并要求先移除。
 
-### 客户端册：标准启动注册
+### 客户端册：标准启动注册（平台能力）
 
-除社区分组外，路径相对 `/api/v1/apps/{app}`，共 15 条路径、20 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
+路径相对 `/api/v1/apps/{app}`，带 `platform` 标签。本组共 14 条路径、19 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -48,18 +48,28 @@ make docs
 | `/private-file-uploads/{upload}` | POST | 1 |
 | `/sessions` | POST | 1 |
 | `/sessions/current` | DELETE | 1 |
-| `/precision-speed/speed-tests/candidates` | GET | 1 |
 
 - 资料副本与擦除只走 `/me/profile-data`。旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不重定向，也不保留别名。[本人资料用法](../wiki/privacy.md)
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。
 - 资料功能要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。普通资料返回昵称和修订；启用头像时，`avatar` 分别表达当前有效图和在途候选。手机号验证与解绑、头像默认关闭；完整手机号只在有合法绑定的本人副本中返回。
 - F1 默认关闭，启用要求独占私有 Local 根。上传使用先 grant 后 file 的 multipart，无额外 Bearer；204 仅表示暂存。没有通用签发、完成、下载或列表 HTTP。
-- 匿名选站只有 `GET /precision-speed/speed-tests/candidates` 一个操作；开关是应用的 `capabilities.speed_test_candidates`，与 `product` 绑定无关。旧 `/speed-test-candidates` 已退役并返回 `404`，无别名。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
 - K2 客服回复、W1/W2 反馈、S1/S2 订阅尚未正式接线。M1 的审核图字节入口只供微信，不属于小程序客户端路由。
+
+### 客户端册：精准测速公开读取
+
+路径相对 `/api/v1/apps/{app}`，带 `precision-speed` 标签。本组共 2 条路径、2 个操作，都只有显式声明的匿名 GET；框架隐式 HEAD 不计入导出操作。两个入口都只对显式绑定并启用 `product: precision-speed` 的应用挂载；候选不再有独立能力开关，自查另有自己的启用开关。
+
+| 路径 | 方法 | 操作数 |
+| --- | --- | --- |
+| `/precision-speed/network-info/public-egress` | GET | 1 |
+| `/precision-speed/speed-tests/candidates` | GET | 1 |
+
+- 匿名选站的应用门与社区相同：应用键必须显式声明并启用 `product: precision-speed`。旧的 `capabilities.speed_test_candidates` 已退役，配置里再写会被预检拒绝。只接受 `use_ip_hint`、`has_system_proxy` 两个可选布尔查询键，各键至多一次。没有合格发布源时 `503` 且不带 `Retry-After`；`429` 只按正秒 `Retry-After` 等待。旧 `/speed-test-candidates` 已退役并返回 `404`，无别名。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
+- 公网出口自查默认关闭（`settings.products.precision_speed.public_egress.enabled`），成功只返回 `ipAddress`；畸形查询 `400`、提供任何查询字段 `422`、限额 `429` 带正秒 `Retry-After`、功能关闭或来源无法确认 `503`，其他方法 `405` 带 `Allow`。它报告 Hub 本次观测到的连接地址，既不是设备网卡地址，也不代表节点可达。[自查用法及启用条件](../wiki/precision-speed.md#自查本次连接的公网出口)
 
 ### 客户端册：标准装配的文字社区
 
-路径相对 `/api/v1/apps/{app}/precision-speed/community`，共 9 条路径、12 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
+路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 11 条路径、14 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -72,16 +82,17 @@ make docs
 | `/posts/{postId}/replies` | GET, POST | 2 |
 | `/posts/{postId}/submissions` | POST | 1 |
 | `/replies/{replyId}` | DELETE | 1 |
+| `/topics` | GET | 1 |
+| `/topics/{topicId}/posts` | GET | 1 |
 
-- 已交付的是文字帖、回复、作者状态、删除与修订。OpenAPI 的 `202` 和空富字段不证明待审帖子、话题、图片或附件已交付；提交 DTO 不接受 `imageIds`，携带即 `422`。
+- 已交付的是文字帖、回复、作者状态、删除与修订，以及话题搜索与话题聚合读。话题只能随发帖提交（`topics` 最多 5 条，可给已有 `topicId` 或新名字），在帖子摘要里最多返回 2 条、详情里最多 5 条；没有独立的话题创建、改名或删除 HTTP。
+- OpenAPI 的空富字段不证明待审帖子、图片或附件已交付；提交 DTO 不接受 `imageIds`，携带即 `422`。
 - 举报与维护不在两册之内：`/reports`、`/moderation/reports`、`/moderation/reports/{reportId}`、`/moderation/reports/{reportId}/resolution` 只注册在仅测试环境可用的 `/api/v1/apps/{app}/test-community-cases` 夹具上，`/me/context` 固定返回 `can_moderate: false`。
 
 ### 未合入的候选
 
 以下内容不在上述两册的标准契约内，只用于独享环境的候选核对：
 
-- **社区话题（`a6fb957`）：** 在 12 个社区操作之上增加话题搜索与聚合，合计 14 个操作。按[候选启停说明](../wiki/precision-speed.md#标准文字社区候选)在独享环境验证。
-- **公网出口自查（`4c40f51`）：** `GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` 与隐式 HEAD 纯匿名。成功只返回 `ipAddress`；畸形查询 `400`、合法但有参数 `422`、限额 `429` 带正秒 `Retry-After`、关闭或来源无法确认 `503`。HEAD 同状态与配额，无正文。参见[自查用法及默认关闭验证](../wiki/precision-speed.md#自查本次连接的公网出口)。
 - **选站契约改造（`add-precision-speed-testing`）：** 把候选响应换成 `version`/`snapshotVersion`/`asOfMs`/`expiresAtMs` 与 `socketUrl`/`control`/`budget`，改用 WSS 传输并去掉 `network_type`。该变更的任务仍未勾选，现行契约仍以本页表格为准，见[变更提案](../../openspec/changes/add-precision-speed-testing/proposal.md)。
 
 [交付与验证覆盖](../miniapp-platform-roadmap.md#交付与验证覆盖)区分冻结实测、静态对照和生产签收。
@@ -92,6 +103,6 @@ make docs
 2. 请求和响应 DTO 从 `utoipa::ToSchema` 生成 schema。分页响应引用具体的 `Page<T>` 类型。错误响应可用 `(status = 404, response = ApiError)` 引用共享定义，其中 `x-request-id` 是响应头。
 3. 将标注后的 handler 放入 [`ApiDoc` 的 `paths(...)`](../../src/openapi.rs) 清单，客户端操作进 `ApiDoc`，服务间回调进 `ServiceApiDoc`；再运行 `cargo api-docs` 同时更新两册 JSON。接口行为和验收场景继续记录在 OpenSpec。
 
-CI 使用 `cargo api-docs --check` 检查两册导出文件是否同步。[路由请求测试](../../tests/requests/openapi.rs)比较标准启动注册的方法/路径集合与两册之并集，断言两册不相交、每个 `operationId` 全局唯一、每个展示标签至少挂一个实际操作，并对退役路径（旧社区根、`/precision-speed/community/reports`、`/test-community-cases/reports`）断言 `404`。候选真实回环测试另验条件 `Retry-After`、超时、HEAD、Allow 和 JSON，其他操作的协议由各自用例覆盖。
+CI 先运行 `cargo api-docs --check` 检查两册导出文件是否同步，再运行 `python3 -B scripts/check-api-docs-counts.py` 校验本页与接入报告里的路径、操作计数。[路由请求测试](../../tests/requests/openapi.rs)比较标准启动注册的方法/路径集合与两册之并集，断言两册不相交、每个 `operationId` 全局唯一、每个展示标签至少挂一个实际操作，并对退役路径（旧社区根、`/precision-speed/community/reports`、`/test-community-cases/reports`）断言 `404`。候选真实回环测试另验条件 `Retry-After`、超时、HEAD、Allow 和 JSON，其他操作的协议由各自用例覆盖。
 
 修改接口行为时，按 OpenSpec 验收场景补充或更新适用的 Bruno 用例，并与接口和 OpenAPI 一起提交。通过运行中的服务检查状态码、稳定错误码和关键响应字段。[Bruno 用例目录与运行方式](../../tests/bruno/README.md)

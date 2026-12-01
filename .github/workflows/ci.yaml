@@ -27,6 +27,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo api-docs --check
+      - name: 校验 API 文档的路径与操作计数
+        run: python3 -B scripts/check-api-docs-counts.py
       - name: 验证会话清理调度单飞和超时
         run: python3 -B tests/schedule_session_purge_test.py
       - name: 验证 JPEG 净化及静态链接
