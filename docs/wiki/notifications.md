@@ -42,7 +42,7 @@
    miniapp-hub --environment production task notifications_check
    ```
 
-   命令不接参数；需要配置可加载和 PostgreSQL 可连接。不解析通知目标 DNS，不连接通知服务。全关输出 `disabled`；已选路由按渠道列 `ready`、`invalid` 或 `disabled`；`invalid` 非零退出。`ready` 仅表示本地配置可用。只想检查默认行为，可从仓库根目录用[主机环境](configuration.md#本机配对示例)运行 `cargo loco --environment development task notifications_check`，预期输出 `disabled`。
+   命令不接参数；需要配置可加载和 PostgreSQL 可连接。不解析通知目标 DNS，不连接通知服务。全关输出 `disabled`；已选路由按渠道列 `ready`、`invalid` 或 `disabled`；`invalid` 非零退出。`ready` 仅表示本地配置可用。只想检查默认行为，可按[配置说明](configuration.md#常用项速查)注入开发库环境，再从仓库根目录运行 `cargo loco --environment development task notifications_check`，预期输出 `disabled`。
 3. 用单实例不重叠调度，不能让每个 HTTP 副本自行跑。采用受管的 systemd timer + oneshot（15 分钟，`Persistent=false`，`TimeoutStartSec=60s`，不自动重试），或在受管环境使用以下 POSIX 单机示例。路径换成已安装的二进制和作业账号独占可写的锁目录：
 
    ```sh
@@ -57,9 +57,7 @@
 
 ## 目录发现通知候选
 
-未合入、默认关闭，不能用于现行生产。仅在已迁移且获准的目录作业配置中，在 `settings.platform.notifications` 保留总门 `enabled`，另配置 `catalog_discovery_enabled` 和 `routes.ops-catalog-discovery`。渠道字段同上，用独立引用和实际隔离的接收端，不能借用维护或试投目标。两门开启但缺专路时，`task notifications_check` 非零退出并打印 `ops-catalog-discovery missing-route invalid`；目录任务仍可同步，不认领或读通知秘密。
-
-停用时先关目录独立门，等在途作业结束，再撤专用凭据；不影响旧维护通知或目录读取。获准恢复时重新自检，不重发已认领批次。从告警或脱敏记录取得批次 ID，在获准环境[按单批次只读核对](precision-speed.md#按批次核对发现清单)。历史无证据、认领时的 `unknown/skipped`、结果已记录但仍 `unknown` 各有不同含义；未知不能据此重发，`accepted` 不代表送达。没有 HTTP 查询入口。
+目录发现告警及按批次查询仅有未合入的 D5 隔离候选。当前通知配置不支持 `catalog_discovery_enabled` 或 `routes.ops-catalog-discovery`；不要将候选字段加入现行配置，也不要用维护或试投渠道代替。候选的停用、审计和未验范围见[合流验收记录](../miniapps/precision-speed/d5-integration-verification.md)；当前目录同步和生产启用边界见[功能状态](status.md#precision-speed-小程序)。
 
 ## 排查、停用与恢复
 

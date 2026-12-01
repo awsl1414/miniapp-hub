@@ -10,7 +10,7 @@
 
 ### 路径 A：主机 Rust + 已有开发 PostgreSQL
 
-安装 rustup、本机编译工具（C/C++ 工具链、CMake）和 Python 3。Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 选择。准备可由本项目运行迁移的专用 PostgreSQL 开发库和有迁移权限的账号；不要用生产库、共享库或写入测试库启动。
+安装 rustup、本机编译工具（C/C++ 工具链、CMake）和 Python 3。Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 选择。准备可由本项目运行迁移的专用 PostgreSQL 开发库和有迁移权限的账号；不要用生产库、共享库或写入测试库启动。初次启动不需要 `development.local.yaml`。需要覆盖配置时，`./scripts/dev` 固定选 `development`，从 `config/`（或 `LOCO_CONFIG_FOLDER` 指定的目录）读取 `development.yaml` 和同目录的 `development.local.yaml`。覆盖文件按键合并，应用列表整体替换，见[配置生效顺序](configuration.md#生效顺序)。
 
 1. 若没有 `.env` 就复制模板，已有则保留并编辑（只加载你信任的文件）：
 
@@ -38,7 +38,7 @@
    ./scripts/dev routes && ./scripts/dev
    ```
 
-   `routes` 检查开发配置和数据库连接，成功后列出 `GET /_health`、`GET /_readiness` 等路由，不启动服务或执行迁移。默认启动会对开发库执行缺失迁移，并监听 `127.0.0.1:5150`。主机端口可在 `.env` 设置 `PORT`，也可用 `PORT=5250 ./scripts/dev` 临时覆盖；探针使用实际端口。
+   `routes` 检查框架配置和数据库连接，成功后列出 `GET /_health`、`GET /_readiness` 等路由，不启动服务、执行迁移或验证平台能力是否已装配。默认启动会对开发库执行缺失迁移，并监听 `127.0.0.1:5150`。主机端口可在 `.env` 设置 `PORT`，也可用 `PORT=5250 ./scripts/dev` 临时覆盖；探针使用实际端口。
 
 4. 第二个终端验证：
 
@@ -82,15 +82,15 @@ if [ ! -f .env ]; then cp .env.example .env; fi
 APP_PORT=15150 POSTGRES_PORT=15432 docker compose -p hub-wiki-local down
 ```
 
-主机路径在隔离回环库已实跑；本轮 Compose 按仓库模板核对，未实跑镜像构建和容器启动。
+既有记录已在隔离回环库验证主机路径和两个探针。Compose 只对照仓库模板，未实跑镜像构建和容器启动。
 
 ## PostgreSQL 与隔离验证
 
-自己的开发库用于启动服务。Bruno 合成演练和写入测试另用独占的、只监听回环的 PostgreSQL 实例，角色、权限和库名按[验证环境](../../tests/README.md)准备，库用 UTF-8，向运行器进程注入 `TEST_DATABASE_URL`。不是模板里的 Compose 测试库，也不要用共享实例、代理或真实数据。失败先核隔离条件和连通性；停止演练后由管理员回收本轮专用实例。普通 CLI 的 `--environment test` 不会创建或保护该专库。
+`DATABASE_URL` 指向开发服务使用的库，可运行开发迁移。Bruno 合成演练和写入测试另用独占的、只监听回环的 PostgreSQL 实例，角色、权限和库名按[验证环境](../../tests/README.md)准备，库用 UTF-8，并向运行器进程显式注入专库的 `TEST_DATABASE_URL`。复制 `.env.example` 不会准备该专库：模板中的同名示例使用 Compose 开发账号，无法通过测试角色检查。不要用 Compose 初始化的测试库、共享实例、代理或真实数据。失败先核隔离条件和连通性；停止演练后由管理员回收本轮专用实例。仓库 `config/test.yaml` 的数据库 URI 故意不可连接，普通 `--environment test` 不会读取 `TEST_DATABASE_URL` 或启用专库护栏。
 
 ## API 契约与 Bruno
 
-[OpenAPI](../api/openapi.json) 可查方法、完整路径、请求字段和响应；[API 文档](../api/README.md#生成和预览)提供本地浏览方式。只验证刚启动的实例，用上面的两条探针，不需要专库或 Bruno。
+[接口范围](../api/README.md#接口范围)区分标准和仅受控注册的路径；[OpenAPI](../api/openapi.json)可查两者的请求与响应结构。只验证刚启动的实例，用上面的两条探针，不需要专库或 Bruno。
 
 要离线试登录、隐私、文件等操作，准备 PATH 上的 `bru`、Python 3 和[隔离专库](#postgresql-与隔离验证)，再从仓库根目录运行：
 
@@ -102,7 +102,7 @@ python3 tests/bruno/run.py sessions
 
 ## 探针和日志
 
-`/_health` 验进程响应，`/_readiness` 检查 PostgreSQL 等框架运行依赖，不证明微信、应用、Redis 或私有盘就绪。诊断只输出检查名称和状态：
+`/_health` 验进程响应，`/_readiness` 检查 PostgreSQL 等框架运行依赖，不证明微信、应用、Redis 或私有盘就绪。`doctor` 只输出检查名称和状态，不验证平台装配。直接运行 Cargo 时只在确认 `.env` 可信且符合 shell 语法后使用下例；它不会沿用 `./scripts/dev` 的字面量解析及已导出变量优先规则：
 
 ```sh
 (
@@ -129,7 +129,7 @@ python3 tests/bruno/run.py sessions
 | `make dev`、`./scripts/dev routes` 或启动失败 | 默认实时显示脱敏的 Cargo/Loco 标准错误，并保留退出码。出现 `Address already in use` 时先检查 `lsof -nP -iTCP:5150 -sTCP:LISTEN`，不要再开一个同端口服务；确认是自己的旧实例后，在原终端按 `Ctrl+C` 再启动。出现 `PoolTimedOut` 时先核对开发库和连接配置，不要先调大超时。分享输出前仍须检查是否含业务数据或本机路径。 |
 | 应用端口拒绝连接 | 核启动命令是否已经结束、端口是否被占、主机 `PORT` 还是容器 `APP_PORT`，以及监听地址和防火墙。先从实际运行环境查探针再查网关。 |
 | 健康 `200`，就绪 `503` / `{"ok":false}` | 查 PostgreSQL 和连接池；修复后重验，部署期间不要让流量进入未就绪实例。 |
-| 路由存在，请求 404 | 核应用键、开关和运行环境。受控[社区](precision-speed.md#受控文字社区与举报)不在标准启动中。 |
+| 路由存在，请求 404 | 核应用键、启用状态、运行环境及实际二进制版本。现行 `dev@f045c4d` 不提供标准社区；若运行[标准文字社区候选](precision-speed.md#标准文字社区候选)，另外核对 `product` 绑定与新路径。 |
 | 401、429 或 503 | 核同应用会话、到期和撤销；按 `Retry-After` 退让。503 用请求 ID 区分依赖失败、无候选或审核不可用；不要盲重发可能已提交的写入。 |
 | 微信收不到确认 | 按[回调页](wechat.md#安全回调)区分握手、签名、事件支持和收件确认。 |
 

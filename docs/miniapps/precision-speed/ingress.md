@@ -1,10 +1,10 @@
-# 精准测速候选入口
+# 精准测速入站来源
 
-`GET /api/v1/apps/{app}/speed-test-candidates` 无需登录。标准 Loco 启动注册路径；没有显式声明 `settings.platform.apps[].capabilities.speed_test_candidates: true` 的应用返回 `404`。启用前按[目录准入](catalog.md)核对实际 AppID 和节点授权；配置开关不代替节点批准，也不启动目录同步、健康调度或 Redis。手机直接请求选中的节点，Hub 不代理测速流量。本轮结果没有新增本机历史、成绩登记或附帖资格。
+以下为包含 `4c40f51` 的候选。`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` 与 `GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` 均匿名；仅显式绑定并启用 `product: precision-speed` 的应用有路由。两用途共享可信来源判定，不共享限额或发布条件。候选不代理测速；自查不取候选、节点或归属库。当前 `dev@f045c4d` 的旧取站路由及配置见[对应版本操作](../../wiki/precision-speed.md#匿名选站)，不用于新版。
 
 ## 配置与转发边界
 
-`settings.platform.speed_test_candidates` 可省略，默认每应用每进程 600 次/60 秒、目录查询预算 1000 毫秒。`requests_per_minute` 必须为正数；`query_timeout_ms` 可配置为 1–1500 毫秒。配额计入通过参数校验的 GET 和隐式 HEAD，不排队等待配额。`429` 提供本实例当前窗口剩余秒数（向上取整），无可用节点及目录读失败或超时返回 `503`，没有已知恢复时间时不附 `Retry-After`。
+`settings.products.precision_speed.candidates` 可省略，默认每应用每进程 600 次/60 秒、目录查询预算 1000 毫秒。`requests_per_minute` 必须为正数；`query_timeout_ms` 可配置为 1–1500 毫秒。配额计入通过参数校验的 GET 和隐式 HEAD，不排队等待配额。`429` 提供本实例当前窗口剩余秒数（向上取整），无可用节点及目录读失败或超时返回 `503`，没有已知恢复时间时不附 `Retry-After`。
 
 - `ingress: unknown`（默认）：不做 IP 归属。即使客户端同意，也不从头部猜测来源。
 - `ingress: direct`：只适用于没有反代的直连拓扑。读取由 Loco `serve_router` 提供的真实 TCP 对端；仅查询公网地址。忽略所有转发头。

@@ -45,6 +45,8 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 
 ## 运行与配置
 
+配置的职责分层、诊断边界与改进建议见[配置设计分析](configuration-design.md)。
+
 `config/development.yaml`、`config/production.yaml` 和 `config/test.yaml` 分别定义运行环境。生产环境通过 `DATABASE_URL` 连接 PostgreSQL，通过 `HOST` 设置对外地址。开发和生产用 `PORT` 设置进程监听端口，默认均为 `5150`。Compose 用 `APP_PORT` 设置宿主机的映射端口。测试从 `TEST_DATABASE_URL` 连接独立数据库。
 
 平台只接受 [`settings.platform`](platform-configuration.md)，默认关闭。普通 `start` 先构造全部启用依赖，再在同一事务核对登记与声明，收到提交确认后才挂载运行态。`routes` 和 `task` 仅列出入口，不代表能力已启用。

@@ -18,6 +18,8 @@ python3 tests/bruno/run.py all
 | `moderation` | `bruno_precision_speed_community` | 19 | 合成维护角色、重复举报、下架和跨应用拒绝。 |
 | `candidates` | `bruno_precision_speed_candidates` | 12 | 匿名、两应用候选、参数拒绝、无节点、独立应用配额及安全响应头。 |
 
+包含 `4c40f51` 的未合入候选另有 `python3 tests/bruno/run.py public-egress`：6 个请求，使用合成覆盖反代，无需会话；只保存计数，不保存地址。该候选同时包含 B2 的 `topics`（10 个）、`text`（27 个）和 `moderation`（22 个，合成维护）用例。上表请求数适用于当前 `dev`。
+
 全量包含一次冒烟；各套件的期望请求数由 [`run.py`](run.py) 校验。运行器保留 `--noproxy`、`--bail`、`--reporter-skip-all-headers` 和 `--reporter-skip-body`。即使 Bruno 返回成功，只要请求重复、漏跑、跳过或断言未通过，运行器仍失败。保留的 `target/bruno/<套件>-summary.json` 只含套件名和计数；原始 stdout/stderr 不转存，原始 JSON 和 F1 临时环境文件只存在于本轮私有临时目录，退出后删除。强杀后不上传临时文件，按 [验证环境](../README.md) 回收一次性实例。
 
 请求结构以 [OpenAPI](../../docs/api/openapi.json) 为准，按 OpenSpec 验收场景断言业务行为。事务、迁移、并发和受控依赖由 Rust 用例覆盖。不会调用真实微信或验证小程序真机。

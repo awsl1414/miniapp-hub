@@ -14,7 +14,7 @@
 - 缺配置时标准 Hooks **不注册**社区。显式启用后差集为 14 个 `(方法, 路径)`，与生成 OpenAPI 一致（原 R7 12 项和匿名可读 `GET /topics`、`GET /topics/{topicId}/posts`）。Loco 注册共同的 `{app}` 路径模板，控制器依已登记应用 ID 限定作用域；未注册或未批准的应用返回 `404`。写入口必须用当前同应用会话和既有动作头；跨应用凭证不能写。启用应用的 `canModerate` 仍为 `false`，不存在正式举报、维护、图片、附件或 `202`，也不回退到 CloudBase。对照 `HEAD` 的 OpenAPI，移除旧受控举报维护 4 路、加入话题 2 路，非社区路径定义不变。
 - 首提可带最多 5 项 `topics`；每项仅含 `{topicId}` 或 `{name}`。`revise` 可带话题，`retryUnchanged` 不收额外字段，只重用已保存快照。概要按序最多显示 2 项并给出真实 `remainingTopicCount`；详情按序全量并为 `0`。旧无话题帖读取 `[]` 和 `0`，`moreTopics` 既不是入参别名，也不会出现在响应。最后一帖删除后公开搜索不返回该话题，已知话题 ID 仍能直达零帖页。R7 原版同键重放、`submission_superseded`、`action_unattributed`、作者删除与案件保全语义不变。
 
-操作只限获准的本机隔离配置；不要使用共享实例或生产库。先按 [验证环境](../../../tests/README.md) 新建独享回环 PostgreSQL，按[候选配置](../../wiki/precision-speed.md#受控文字社区与举报)准备已登记应用和平台配置。`config/test.yaml` 是可复制的回环模板（数据库地址故意不可用，必须改成专库引用）；不要将真实秘密放到文件。只在批准的**同一** `settings.platform.apps[]` 项设置：
+以下仅复现本文记录的历史固定版本，不适用于[新版标准文字社区候选](../../wiki/precision-speed.md#标准文字社区候选)。操作只限获准的本机隔离配置；不要使用共享实例或生产库。先按[验证环境](../../../tests/README.md)新建独享回环 PostgreSQL。历史版本的 `config/test.yaml` 是可复制的回环模板（数据库地址故意不可用，必须改成专库引用）；不要将真实秘密放到文件。只在批准的**同一** `settings.platform.apps[]` 项设置：
 
 ```yaml
 enabled: true

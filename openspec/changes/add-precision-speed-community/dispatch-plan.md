@@ -1,31 +1,16 @@
 # Precision Speed 社区实施派发计划
 
-B1a/B1b 已交受控切片，证据见[主规格](../../specs/precision-speed-community/spec.md)与[对账覆盖表](../../../docs/miniapp-platform-roadmap.md#交付与验证覆盖)，不重新派发。下列 B1 白名单仅为历史定位。R7 文字及作者路径复用 R1/R2/R6 与 T1，不等 R4；正式可信清扫与维护组合另等 R4。先清点旧动作与 `pending` 库存，再直切 `mode`、文字 DTO 和状态，交 B2。目标候选只走 Hub，未签真实门前保持生产关闭。
+历史 B1 见[主规格](../../specs/precision-speed-community/spec.md)；R7 领域交接与标准接线缺项见[设计](design.md#r7-领域交接已验与未验)。以下既有报告保留原结论。
 
 ## 顺序、并行和共享锁
 
-| 批次 | 何时可派 | 合入门槛 |
-| --- | --- | --- |
-| B1a 文字及作者 | M0 签收即可派；专属模块、替身与测试先行；写共享文件前取锁 | M0 + 共用注册锁交接；行为、OpenAPI、Bruno 通过；受控模式，默认关闭 |
-| B1b 举报及维护 | B1a 合入及移除事务端口可用后派 | B1a 后；角色实时复核、案件原子性回归，登记扩展不改会话合同 |
-| B2 话题 | R7 已接共用 T1；专属模型、规范化和测试可提前准备 | 验同一发布/移除事务；不新增审核端口 |
-| B3 图片/审核/读图 | R3/R5、M1、已接线的 B2；真实启用另等 R8 | 复用 F1/M1 和唯一 A2，域保有引用、授权和发布事务 |
-| B4 附件 | B1a 附件接缝确定后可在专属文件用合成登记开发；不等真实节点、不占测速目录 | B3 合入后接组合事务、验证带图和话题；B4 的唯一提交再与 B3 后基线对照 |
-| R7 文字与作者 | 已定双仓规格；标准启动和共享 API 窗口经协调者发放后组合 | 严格文字合同、统一 T1、最终会话栅栏、R7-D、实际 OpenAPI 和 Bruno；不代签可信清扫 |
-| C2 文字／作者先行 | 固定 R7 目标夹具与 B6 候选可派客户端控制器，不等 R4、富内容或真实原型 | 固定 B6、R7 文字与 R7-D 后签本机 HTTP 回环，不代签正式装配或全 C2 |
-| C2 其余能力 | 分别等正式 R7/R4、社区 B2/B3/B4 和适用客户端原型 | 只消费已交付字段；角色、话题、字节、附件与回执分别验收 |
-| V0 受控联验 | 文字先行可独验；完整 V0 等各能力成套 | 记录两端版本、命令、非零断言及缺项，不代签生产或全包 C4 |
-| V1 目标云/真机、V2 权威数据/切换决策 | V0 后且各自前置获准，协调者另外派给有权限人员 | V1/V2 均通过仍只提供决策证据；不授权自动启用或导入数据 |
-
-**共享锁由协调者发放，工作者不得自行解锁或合入。** 先报当前 H1/H2/H3 状态与预定合入点。H1 持有 `Cargo.toml`、`Cargo.lock` 和 `src/miniapps/precision_speed/mod.rs`；H2 除它们还占用 `migration/src/lib.rs`、`src/models/{mod.rs,_entities/{mod.rs,prelude.rs}}`、`src/app.rs`、任务及 `config/*.yaml`；H3 占用 Cargo、应用/控制器注册、`src/app.rs`、中间件、OpenAPI、请求测试注册、Bruno 公共文档及配置。B1a–B4 对触及的所有这些共享注册文件与平台会话/身份、DTO 注册、集成/任务注册、配置项一并申请独占窗口；只可排在 H 批锁释放或协调者明确批准的批间窗口内。若 H 批正在持有整组，不写其中任一文件，不提交损坏的半接线；可先做专有代码/夹具、独立测试，再在合入基线移植并重跑。协调者检阅所有生成文件及最终暂存列表，确认不组成两套 app resolver、error mapper 或工作调度；保留 H 现有候选、归属和日志行为。B1b/B2/B3/B4 若并行准备，`posts`、`moderation` 入口与 `workflow.rs` 的修改仍只在自己的组合接线窗口；同一时点只有一个写者。两个仓库分别派发，社区 C2 不写 Hub，Hub 批不写客户端。共享 B6 身份、宿主和构建由所有者串行交接；C1 成绩与 C2 社区只在各自专属文件并行。
+B1a/B1b 的受控结果、以下候选记录及历史编号保留，不重新派发。优先最窄标准 R7：文字、回复和作者 12 操作，静态产品绑定、新路由、Bearer/T1、版本回执及 R7-D。共享启动、认证/错误、迁移登记、OpenAPI 与 Bruno 由集成方串行；R7 专属域可独立，不等 R4、节点、成绩或前端。旧起点及候选标识只供复核，不把补丁中的测试装配并入标准。
 
 ## 所有代码批次的执行合同
 
-- 只在获派隔离工作树改本批白名单，未列的一律只读。允许本地 Git、读取/编辑、OpenSpec、任务表关联的 Loco/Cargo、Node/pnpm、隔离 PostgreSQL、Bruno、受控微信/对象替身及回环 HTTP；不得调用真实微信、外部节点、后台、云资源/真实媒体/生产 DB，也不得部署、push、触碰未授权配置、改动别人的暂存/工作树或再派工。测试产物只在本机独享 schema、`target/`、专用临时目录或客户端忽略的构建输出；仅清理自己的。真实 AppID、令牌、云账号和媒体不进输出或日志。
-- 本计划的生成路径是上限，不是必须改齐；按 Loco doctrine 使用 `cargo loco generate`，先核对预计输出和共享锁，生成实体只写本功能及其注册；禁止全仓重生成改变无关模块。数据库变更前读 Supabase PostgreSQL 技能；设计/实现 HTTP 回归用项目 API 与 Bruno 技能。版本或 Loco 生成路径需要扩白名单、发现共享文件冲突/缺测试库/测试角色/工具时，报协调者 **文件或命令、阻塞原因、影响的任务、未受影响可先完成部分**；不以其他目标补测，不自行加脚手架、修改会话公共合同或挪用既有测试环境。
-- Hub 共享接线白名单 **S**（每批还须明确启用其中子集）：根 `Cargo.toml`,`Cargo.lock`（确需直接依赖，不更新无关包）；`src/miniapps/precision_speed/mod.rs`,`src/controllers/miniapps/mod.rs`,`src/models/mod.rs`,`src/models/_entities/{mod.rs,prelude.rs}`,`migration/src/lib.rs`,`src/dtos/mod.rs`,`src/integrations/mod.rs`,`src/tasks/mod.rs`,`src/app.rs`；`src/openapi.rs`,`docs/api/openapi.json`,`tests/requests/{mod.rs,openapi.rs}`,`tests/bruno/README.md`；`config/{development,test,production,scheduler}.yaml`（仅本功能键，生产默认关闭、不写实际端点或密钥）。平台 auth 或会话路径不属于 S，见具体批。无关 Git、发布/部署、规则、共享文档及 OpenSpec 现有变化禁止写入。各批的任务进度由协调者合并登记，不由并行 worker 同改 `tasks.md`。
-- Hub 每批从根运行 `cargo test --locked --test precision_speed_community_<批名>` 下列指定套件，并在有专用库时运行（不得全跳过）`cargo test --workspace --locked`。运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo api-docs && cargo api-docs --check`、`git diff --check`。OpenAPI 核对实际启用应用下路径、method、状态、schema、Bearer/图片凭证、头与不透传错误。最后验证仅本批白名单、一个提交、测试数非零。对声明的 HTTP 契约变化一并提交对应 Bruno 集合 B1a 起逐批追加，不能留待 V0。
-- 启动 B1a 提供的 `cargo run --locked --example bruno_precision_speed_community`，只监听 `127.0.0.1:<端口>`，测试用 `TEST_DATABASE_URL` 仅注入本机专用 PostgreSQL（能创建独立 schema，杜绝实际会话、共享库；不打印连接串）。合成配置含两个启用应用、一个停用/未开放应用，甲/乙及另一应用身份、独立时钟与可控审核，B1b 后用测试角色。专库清理随入口退出；固定每个 suite 请求顺序，成功/失败及请求-id 断言。由 `tests/bruno` 运行 `npx --yes --package=@usebruno/cli@latest bru run miniapps/precision-speed/community/<批名> --env local --env-var baseUrl=http://127.0.0.1:PORT --noproxy --bail --reporter-json ../../target/bruno/community-<批名>.json --reporter-skip-all-headers --reporter-skip-body`（先建 `target/bruno`，替换端口及批名 `text/moderation/topics/media/attachment`；使用本机获准 CLI，禁止对任何外部 baseUrl）。每批可单独跑，负责自己的认证、数据和清理，不依赖上批凭据或测试执行顺序；提供实际请求数、测试数和失败/跳过，报告不得保留正文/令牌。负权限、故障注入、多连接事务由 Rust 做。
+各仓按受影响行为选择最短独立验证：Hub 定向单测、写/并发用项目护栏内隔离库，真实标准差集与受影响 OpenAPI/Bruno；前端实际装配使用本仓合成传输/宿主并构建。禁止真实外呼或未经另授的部署、数据、旧权威操作。真实权限与用户手测另记；无 C4 或新双仓联调。
+
+以下 B1a/B1b 与 B2/B3 原派发及候选归档按历史保留；其中 S、错峰或旧组合等描述不是当前工位授权或任务门。现行边界以本节及 Tasks 为准。
 
 ## B1a — 文字与作者、一条 Hub 提交
 
@@ -72,24 +57,15 @@ B1a/B1b 已交受控切片，证据见[主规格](../../specs/precision-speed-co
 
 ## B4 — 测速附件、一条 Hub 提交
 
-- 允许 `src/miniapps/precision_speed/community/{mod.rs,posts/{attachment.rs,submission.rs,projection.rs},workflow.rs}`,`src/dtos/precision_speed_community{.rs,/attachment.rs}`,`src/models/{precision_speed_community_attachment_*.rs,_entities/precision_speed_community_attachment_*.rs}`,`migration/src/*_precision_speed_community_attachment*.rs`；`tests/precision_speed_community_attachment.rs`,`tests/fixtures/precision_speed/community/attachment/**`,`examples/bruno_precision_speed_community.rs`,`tests/bruno/miniapps/precision-speed/community/attachment/**`；S 限 Cargo、模型/实体和迁移注册、OpenAPI、Bruno README 与请求测试注册。禁止使用 H 路由、H IP/目录、生产节点或批准清单代替成绩登记；不加排行、测速代码、调度或任何真实网络调用。
-- 用合成口径和严格 `ScoreReportV1` 验证报告、投影和轮次所有权；未知组合、错档、边界、同轮不同摘要、异主拒绝与并行首写；附件在待审核图帖不公开、确认复用和退役快照不变；注入落盘失败状态/声明/计数一起回滚。运行 `attachment` 套件/Bruno 含旧纯文输入和换账号、不得含附加敏感字段。正式准入证据未齐也可合入，但不能接收真实组合。
-
-- [合成准入与裁剪候选](../../../docs/miniapps/precision-speed/b4-attachment-admission-verification.md)已验 8/8，无运行注册。后续组合不可从六字段快照反推摘要或轮次；须先定经验证的规范摘要及报告归属，再证明同版绑定、退役复用、公开与失败回滚。F7 附件使用、5.1 及真实登记均未签。
+现行独立端口只引用同应用已登录本人确认的私存成绩 UUID v4、字符串 revision 和权威摘要；附件登记、原确认与五字段快照归社区。旧 B4 候选报告 `../../../docs/miniapps/precision-speed/b4-attachment-admission-verification.md` 的 8/8 仅是旧合成报告独立准入前置，不证明所有权、真实注册或新版消费；不复用旧 wire/网络字段。
 
 ## C2 — Hub-only 客户端
 
-- 以小程序仓 `openspec/changes/adapt-community-to-miniapp-hub/{design,contract-fixtures,tasks}.md` 为目标消费合同。M0、原可选候选 `a9af2cf` 和旧 RPC 只供历史对照，不移植社区独立登录、两套配置、旧信封或 DTO。
-- `PS.COMMUNITY.C2-TEXT-OWNER.Apply`：小程序专属传输、公开文字／回复、作者查询与确认及定向测试一个工位。复用 B6，按 F1–F4/F6/F8/F9 的文字／作者子集验首提、两种 `mode`、当前版下架后删除和同源恢复。不写全局会话、构建、真实页面交互、Hub 或旧 RPC；案件仅用于受控证据，不交维护 UI 或清扫。
-- `PS.COMMUNITY.R7-TEXT-OWNER.Apply`：Hub 文字 DTO、状态、重提、T1 与最终会话栅栏由社区工位拥有。按原件取 R7-D 候选，不重做已验作者删除；核旧 `pending` 和已确认／待查动作，不能猜测迁移。共享启动、注册、迁移与 OpenAPI 分配独占窗口后再接线，按实际路由更新 Bruno。未获窗先做专属模块和隔离用例。
-- `PS.COMMUNITY.C2-TEXT-OWNER.Verify`：固定前端 B6／C2 与 Hub R7 文字／R7-D 的同一候选组合，跑定向客户端测试、真实回环及独享 PostgreSQL。缺组合只签替身。正式 R7 另核标准装配与 T1、OpenAPI、Bruno；不代签正式维护或全 C2。
-- 后续分别接 B2 话题、B3 图片和读图、B4 测速附件，以及正式举报维护和清扫。以各域实际合同为准；相关正式维护依 R4，生产媒体另等 R8。实际页面交互按适用原型验收，不能用控制器替身或构建产物代签。
+按冻结的文字/作者 fixture 即可独立接线，不等真实 Hub 或 B6+R7+R7-D 固定联调；共同会话契约保持，前端只替换本仓宿主/传输。B2、B3、B4 和维护按窄能力接线；正式维护、清扫、媒体及案件图信任前置不可跳过。C3 最后检查完整退云闭包；不可发布只迁一部分的包。已发生的 C2 回环报告不重跑、不作为当前门。
 
-## V0 — 双仓受控联验
+## 单仓验收与签收
 
-按小程序仓 F1–F9 分批验证。对照当批 OpenAPI、Bruno、Rust 事务与客户端消费路径，核对请求、响应和后置条件；独享 PostgreSQL，使用合成身份、本机回环与受控微信和字节替身。正常、缺配置、关闭和故障下旧云 SDK／RPC、旧媒体、旧存储及代理调用均为零。停写时无新增业务写和上传；只允许获授权的原主体同源查证，证据不足保持待查。仅在写入恢复、动作仍有效且用户再次确认时，才可按原键、原开始时间、原条件及原负载重放。记录版本、命令、请求及断言数、失败／跳过和清理结果。
-
-同阶段核对两仓 OpenSpec、用法与验收证据，注明另一仓无影响的依据。正式 R7 与社区 B2/B3/B4、C2 候选成套并通过关键回归后，执行一次 `PS.COMMUNITY.Review`，只审未覆盖差异的代码质量、项目规范和职责边界。C3 全包收口、C4 双仓组合终验、真实资格、生产、真机和旧包迁移分别签收。
+按 [Tasks](tasks.md) 的 H-COM 和前端 F-COM 对账同一行为，各仓独立验证。协调者核受影响规格、用法、状态和证据。全部实施收口后，各仓一次独立全差异审查，修复只复核问题差异；交用户手测。旧 V0/C4 未来执行要求不再适用。
 
 ## V1/V2 — 独立签收、零提交
 
@@ -98,7 +74,7 @@ B1a/B1b 已交受控切片，证据见[主规格](../../specs/precision-speed-co
 | 阻塞（M0 已核实） | 阻塞范围 / 后续需交的脱敏证据 | 本地可先完成 |
 | --- | --- | --- |
 | `src/platform/auth/mod.rs` 的已启用应用口与 `src/controllers/platform/miniapp_sessions.rs` 私有 Bearer 解析；平台当前未提供社区昵称、维护权限或媒体专用会话引用 | B1a/B3 要协调共享文件与 H1/H2/H3 重叠，不扩大现有会话公开合同；座席/租约以协调者最新状态为准，本计划未占用任何锁。若生成器超出 `S`，按路径申请独占。 | R7 专属模型、替身及夹具；C2 文字／作者先行 |
-| `cloud-delivery.md` 历史仅记录可列出环境，上游配图/话题 `tasks.md` 对跨实例、对象、微信行为及双端仍待验证；本机未见目标实证，非声称验收失败 | V1 需真实授权的微信兑换、近期访问、文本/图片 V2 资格/固定出口、签名安全模式消息、私有对象最小角色/净化/回收、网关域名与头、实际隔离 PG 索引/跨实例一致和撤权。真机两账号 iOS/Android 记录换号、相册/拍照与权限、慢网取消上传、长图/顺序/重试、输入法与光标、登录回跳和页面返回。记录应用/配置版本和样本产物，不含原图、密钥、账号或私有标识。 | V0 的协议、事务、权限与宿主替身；B1a–B4 的代码完成 |
+| `cloud-delivery.md` 历史仅记录可列出环境，上游配图/话题 `tasks.md` 对跨实例、对象、微信行为及双端仍待验证；本机未见目标实证，非声称验收失败 | V1 需真实授权的微信兑换、近期访问、文本/图片 V2 资格/固定出口、签名安全模式消息、私有对象最小角色/净化/回收、网关域名与头、实际隔离 PG 索引/跨实例一致和撤权。真机两账号 iOS/Android 记录换号、相册/拍照与权限、慢网取消上传、长图/顺序/重试、输入法与光标、登录回跳和页面返回。记录应用/配置版本和样本产物，不含原图、密钥、账号或私有标识。 | 适用的各仓独立协议、事务、权限与宿主替身证据 |
 | 旧 `server/modules/identity/index.ts` 单向 HMAC；未见权威目标库存、归属/角色映射、媒体/案件/在途任务或恢复点 | V2 需有权责任人提供环境/版本可追溯的脱敏库存、可信映射可行性、未映射/重复/孤儿裁决、帐号删除及留存、引用完整和计数对账、已接受写及挂起审核在原权威停写和恢复时的处置与恢复演练。真实数据、导入策略、停写窗口或不停机目标、保留旧只读策略均另立裁决；未证实不能开启生产。 | 空库合成用户下验证停写、原 Hub 授权只读与保持待查；真实库存、旧包和恢复点另授权 |
 | 客户端 `business/ranking-release.ts` 无活跃公开口径，H2/H3 候选不是正式成绩登记 | 真实附件接收另签同版节点/口径、协议、速率范围、档位、许可和真机实测；不阻塞本地，不从未批准来源生成。 | B4 合成登记，缺登记继续拒绝附件，不影响纯文字发布 |
 

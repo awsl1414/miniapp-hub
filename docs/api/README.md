@@ -1,5 +1,7 @@
 # API 文档
 
+[多小程序 API 设计优化方案](multi-miniapp-design.md)记录平台与产品接口的目标边界，尚未实施。本页下方仍列现行契约。
+
 ## 生成和预览
 
 ```sh
@@ -12,7 +14,13 @@ make docs
 
 ## 接口范围
 
-下文按标准启动和受控装配区分入口。[OpenAPI JSON](openapi.json)是导出的请求契约；不包含 Loco 探针、框架隐式 HEAD 或仅供微信抓取审核图片的内部路由。
+下文以当前 Hub `dev@f045c4d` 为准，按标准启动和受控装配区分入口。[该版本的 OpenAPI JSON](openapi.json)不包含 Loco 探针、框架隐式 HEAD 或仅供微信抓取审核图片的内部路由。
+
+**未合入的标准社区候选 `a6fb957`：** 客户端标准册收录 `/api/v1/apps/{app}/precision-speed/community` 下 14 个操作，含话题搜索及聚合。微信回调单独导出到候选的 `docs/api/openapi-service.json`；旧社区根返回 `404`，举报和维护仅在合成夹具内。用[候选启停说明](../wiki/precision-speed.md#标准文字社区候选)在独享环境验证；不要把下方旧路径用于新客户端。
+
+**未合入的公网自查候选 `4c40f51`：** `GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` 与隐式 HEAD 纯匿名。成功只返回 `ipAddress`；畸形查询 `400`、合法但有参数 `422`、限额 `429` 带正秒 `Retry-After`、关闭或来源无法确认 `503`。HEAD 同状态与配额，无正文。参见[自查用法及默认关闭验证](../wiki/precision-speed.md#自查本次连接的公网出口)。
+
+**未合入的 V1 匿名选站候选 `6f7677e`：** 仅 `GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy`。旧根返回 `404`。标准装配无合格发布源时返回 `503`；合成 `200` 只由 Rust 验证，不代表客户可用。演练见[新版选站候选](../wiki/precision-speed.md#新版选站候选)。
 
 ### 标准启动注册
 

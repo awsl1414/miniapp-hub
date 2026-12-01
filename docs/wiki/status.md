@@ -2,7 +2,10 @@
 
 [返回使用指南](README.md) · [通用能力路线图](../miniapp-platform-roadmap.md) · [Precision Speed 需求](../miniapps/precision-speed/README.md)
 
-标准入口是当前服务可用或可按说明启用；内部操作不能当客户端接口。受控演练不授予生产权限。
+- **标准启动**：仓库内的正式接线；默认不登记应用，按能力配置后才可用。内部作业和微信专用入口不属于小程序客户端 API。
+- **仅受控**：运行证据只覆盖指定夹具或隔离候选，不能用标准配置启用。
+- **未交付**：活动 OpenSpec 与路线图记录后续实施范围，不是部署说明。
+- **生产启用**：即使已有标准接线，也要核对目标环境、权限、秘密与外部依赖，按[部署验收](deployment.md#迁移启动与验收)和各能力限制逐项确认。
 
 ## 微信小程序通用能力
 
@@ -11,11 +14,11 @@
 | [服务、探针、日志](local.md) · [部署](deployment.md) | 标准启动需要 PostgreSQL；无应用、Redis 和 OTLP 也能运行。本机开发入口默认实时显示脱敏启动诊断。 |
 | [应用登记和会话](applications.md) | 标准入口，默认无应用；真实登录需要本应用的微信凭据。 |
 | [本人资料、声明、行权](privacy.md) | 标准入口，按应用启用；非空昵称需[文本审核](content.md#文本内容安全)。 |
-| [微信凭证、回调与客服](wechat.md) | 内部稳定凭证、标准回调和文本收件；查询及清理仅供受信维护，不对外。 |
-| [私有文件](content.md#私有文件) | 标准暂存，需业务签发；封存与授权读取不提供通用 HTTP。 |
+| [微信凭证、回调与客服](wechat.md) | 内部稳定凭证、标准回调和文本收件；普通 CLI 无查询或清理权限，可用的正式受管入口尚未交付。 |
+| [私有文件](content.md#私有文件) | 标准暂存默认关闭，启用需独占私有 Local 根和业务签发；封存与授权读取不提供通用 HTTP。 |
 | [Redis](local.md#可选-redis) | 可选启动连接，无业务读写。 |
 | [三渠道告警](notifications.md) | 受管任务，默认关闭；生产真实送达与调度尚未签收。 |
-| [API 与 Bruno](local.md#api-契约与-bruno) | 可用 `make docs` 独立预览 OpenAPI；Bruno 离线演练仍需隔离专库。 |
+| [API 与 Bruno](local.md#api-契约与-bruno) | 可用 `make docs` 独立预览 OpenAPI，其中也列出仅受控注册的社区操作；Bruno 离线演练仍需隔离专库。 |
 
 ## 手机号、头像与图片审核
 
@@ -32,7 +35,8 @@
 ## Precision Speed 小程序
 
 - **匿名选站**：候选需显式启用和获准健康节点；V0 双端受控联调已通过。目录维护和[节点健康检查](precision-speed.md#节点健康检查)是内部任务；健康作业默认关闭，生产调度与 V1 真机尚未验收。
-- **目录同步与发现告警候选**：隔离验证覆盖固定源接缝、只列调度、逐渠道持久审计和单批只读查询；未合入或启用。值守查询只需独立读权限，生产调度和出站另需授权。告警不代表节点准入、微信合法域名或 V1 已签收。见[候选用法](precision-speed.md#目录调度与发现通知候选)和[验收记录](../miniapps/precision-speed/d5-integration-verification.md)。
-- **社区**：当前 `dev` 仍仅受控。R7 隔离候选已通过标准启动、同应用文字和作者 API、合成库存迁移及 OpenAPI 验证，默认关闭且尚未合入；举报和维护仍只在受控夹具。见[候选用法](precision-speed.md#受控文字社区与举报)和[验证记录](../miniapps/precision-speed/r7-runtime-verification.md)。[R7+B2 标准组合](../miniapps/precision-speed/r7-b2-runtime-verification.md)的启动、合成迁移、14 个操作和定向 Bruno 已验；工作区 P2 擦除 `408` 阻断合入，不能视为标准部署可用；[B3 图片 4.1](../miniapps/precision-speed/b3-reservation-verification.md)已验证域内原子预留和已知槽位的精确停写；[B3 送审与取图](../miniapps/precision-speed/b3-live-use-verification.md)已通过 8 项隔离联调，[独立公开事务](../miniapps/precision-speed/b3-publication-verification.md)已通过专测和两项窄回归。[隔离读图](../miniapps/precision-speed/b3-image-read-verification.md)已验公开图和已绑定本人图，案件图仍关闭。未验整批九图吞吐、完整图片生命周期或全局停写；标准启动仍无社区图片 HTTP 或客户端启用方式。[F7 话题候选](../miniapps/precision-speed/c2-f7-loopback-verification.md)已通过固定双仓本机真实 HTTP；[B4 测速附件](../miniapps/precision-speed/b4-attachment-admission-verification.md)仅验证合成登记下的输入准入与裁剪，未接发帖或公开读取。正式页面、附件事务、真实库存迁移和生产启用分别待验。
-- **成绩页面接线候选**：隔离前端的首页、排行和历史详情已接同一 Hub 装配入口，默认仅匿名测速和本机历史，远端成绩未启用；真实微信会话、资格及历史关联仍待验。现网旧榜单不受影响，选站成功、单次测速和 Redis 连通都不是报送资格。见[候选证据与启用门](../miniapps/precision-speed/dispatch-plan.md#第三批按能力同步到-orca-前端项目)。
-- **尚未切换微信云**：现网上仍承诺的旧包和库存需维持原有行为。切换前分别核验真机体验、原有数据权威、身份与未确认写入、旧包过渡及关停条件。不要因为[合成候选](precision-speed.md#匿名选站)或[受控社区](precision-speed.md#受控文字社区与举报)可用就关闭旧服务、双写或向另一后端重放未知结果。参见[单写切换与关停](../miniapps/precision-speed/README.md#单写切换与关停)。
+- **[公网自查](precision-speed.md#自查本次连接的公网出口)**：Hub 候选 `4c40f51` 已在真实回环和合成反代验证标准 HTTP、独立限额及日志脱敏，默认关闭；小程序候选 `b99e3c9` 已替换旧供应商，默认没有获准传输。真实入口、防旁路、运维脱敏和微信宿主仍待验。
+- **目录同步**：现行版本可由获准维护者手工[补导、联网同步或回退](precision-speed.md#目录更新与回退)；联网 `sync_enabled` 默认关闭，不在默认调度中。**目录定时同步、发现告警和单批审计**仅有未合入的 D5 隔离候选，不能在现行版本靠加配置启用；生产调度、出站、节点准入、微信合法域名和 V1 另验。见[隔离验收记录](../miniapps/precision-speed/d5-integration-verification.md)。
+- **社区**：当前 `dev@f045c4d` 仍仅受控。[标准文字社区候选](precision-speed.md#标准文字社区候选) `6a1813d` 已验证 12 个文字、回复和作者操作、合成库存迁移、应用隔离和标准 OpenAPI；Bruno 文字 27/27、维护夹具 19/19。举报和维护没有标准入口。[新版 B2 标准候选](precision-speed.md#话题搜索与聚合) `a6fb957` 包含 14 个操作，隔离 Rust 45 项、Bruno 59 个请求通过；前端 `432b84b` 通过话题与共享会话的合成组合，真实微信宿主和页面仍未接线。配图、附件、真实库存迁移和生产启用各自待验。旧 R7+B2、图片和附件证据按[阶段交接](../miniapps/precision-speed/stage-handoff.md)中的固定版本解释，不能用于部署本候选。
+- **新版测速与成绩候选**：小程序 `ba2a083` 已在固定首页用合成端口验证新版匿名取站和同站双向完成；默认微信构建没有获准传输，不发 Hub 或节点请求。小程序 `d69a64d` 已接匿名排行页和显式比较消费者，固定发行装配无传输、不会把不可用当空榜。前端合流 `5212126` 已验证完整双向轮次自动保留本机，排行与首页共享本机历史和单位；固定微信发行仍不出站，旧云仍为尚未迁移的历史与社区消费者保留。历史本人行权、私存正式接线、比较登记与原回执仍未交付。选站成功或单次测量不是报送资格。见[新版选站操作与启用边界](precision-speed.md#新版选站候选)。
+- **尚未移除微信云**：当前开发基线仍使用旧云。新版按未发版范围直接替换，不保留旧包兼容、双写或故障回退；真实库存不在本次合成验证处理范围。两个仓库各自验证、独立审查全差异后再合入各自 `dev`，不把合成结果当真机或生产证据。参见[迁移边界](../miniapps/precision-speed/dispatch-plan.md#迁移边界)。

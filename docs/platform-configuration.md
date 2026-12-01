@@ -1,6 +1,6 @@
 # 平台配置与切换
 
-开发、测试和生产模板默认没有启用的小程序。普通 Loco `start` 从 `settings.platform` 装配平台能力。同层的 `telemetry` 配置日志，`precision_speed_catalog` 配置[目录同步任务](miniapps/precision-speed/catalog.md#任务和恢复)，联网同步默认关闭。未知键、重复 YAML 键、显式 `null` 能力块、重复应用和无效能力依赖都会阻止启动。`routes` 与 `task` 的清单只表示入口已注册。
+开发、测试和生产模板默认没有启用的小程序。配置文件的选择、覆盖及环境变量注入见[配置生效顺序](wiki/configuration.md#生效顺序)。普通 Loco `start` 从 `settings.platform` 装配平台能力；同层的 `telemetry` 配置遥测，`precision_speed_catalog` 配置目录作业。现行 `sync_enabled` 只控制手工触发的[联网同步](miniapps/precision-speed/catalog.md#任务和恢复)，默认关闭；[仓库调度配置](../config/scheduler.yaml)只登记默认关闭的健康任务。D5 的同步槽、定时同步和目录发现通知不在现行配置中，见[能力状态](wiki/status.md#precision-speed-小程序)。未知键、重复 YAML 键、显式 `null` 能力块、重复应用和无效能力依赖都会阻止启动。`routes` 与任务清单只表示入口已注册。
 
 下面是虚构的单应用配置。不要将示例的标识和声明用于现有应用。
 

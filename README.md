@@ -5,20 +5,19 @@
 ## 使用指南
 
 - [第一次启动：主机 Rust 或 Compose](docs/wiki/local.md#本地启动)
-- [登记小程序并完成一次登录](docs/wiki/applications.md)
-- [配置文件与环境变量](docs/wiki/configuration.md) · [部署与恢复](docs/wiki/deployment.md)
-- [按功能查用法](docs/wiki/README.md) · [故障速查](docs/wiki/local.md#故障速查)
+- [按任务查用法：登记小程序、配置、部署与排错](docs/wiki/README.md)
+- [功能状态与上线边界](docs/wiki/status.md)：区分标准启动、受控候选和尚待验收的生产能力。
 
 ## 开发与架构
 
-[架构与运行边界](docs/architecture.md) · [隔离验证环境](tests/README.md)
+[架构与运行边界](docs/architecture.md) · [接口范围与 OpenAPI 预览](docs/api/README.md) · [隔离验证环境](tests/README.md)
 
 ## 需求与路线
 
 - [微信小程序通用能力](docs/miniapp-platform-roadmap.md)：多应用共用的登录、资料、审核、文件、客服、订阅和运维。
 - [Precision Speed 需求](docs/miniapps/precision-speed/README.md)：测速、社区、成绩、榜单和微信云迁移。
 
-现在能否使用，查[功能状态与上线边界](docs/wiki/status.md)。冻结基线和早期调研见[历史文档](docs/archive/README.md)。
+冻结基线和早期调研见[历史文档](docs/archive/README.md)。
 
 ## 本机快捷命令
 
@@ -35,9 +34,7 @@
 
 `make dev` 和 `make docs` 各在自己的终端运行，`Ctrl+C` 停止。运行 `make test`、`make verify` 或 `make bruno` 前，按[验证环境](tests/README.md)准备一次性回环专库并注入 `TEST_DATABASE_URL`；不要指向现有开发服务的数据库。
 
-### Bruno 接口测试
-
-Bruno 集合位于 `tests/bruno/`。统一运行器在合成回环夹具上执行冒烟和业务回归，仅保留脱敏计数。[运行命令与用例目录](tests/bruno/README.md)
+Bruno 的[运行命令与用例目录](tests/bruno/README.md)说明如何使用合成回环夹具及查看脱敏结果。
 
 ### 编辑器诊断
 
@@ -47,14 +44,6 @@ Bruno 集合位于 `tests/bruno/`。统一运行器在合成回环夹具上执�
 rust-analyzer --version
 cargo check --workspace --all-targets --all-features --locked
 ```
-
-## 运维通知
-
-[三渠道告警使用指南](docs/wiki/notifications.md)说明会话清理告警、配置、自检与回退。
-
-## API 文档
-
-在项目根目录运行 `cargo api-docs`，将生成的 JSON 随接口变更一起提交。[OpenAPI 文件](docs/api/openapi.json) · [本地预览和接口标注](docs/api/README.md)
 
 ## 项目协作
 
