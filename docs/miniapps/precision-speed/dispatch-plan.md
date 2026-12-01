@@ -10,14 +10,14 @@
 
 | 主题 | 当前基线或冻结合同 | 已确认的目标 |
 | --- | --- | --- |
-| 节点目录和下发 | 当前用固定 `CN.csv`，另有逐节点准入及默认关闭的同步、健康作业。D5 受控候选记录首次发现的域名，不等于读取微信配置后判定缺项。 | 首版只自行维护从 `speedtest.cn` 网页发现的目录，不继承旧 CSV、种子或健康结果。按目标 AppID 的实际网络 API 栏目自动核对域名；实际测速探测通过且仍有效才下发。缺域名则排除、警告并通知管理员，补齐并健康后自动恢复。不手工逐站启用、不由 Hub 修改微信设置。 |
-| 测速与归属 | 当前固定 HTTPS 三端点用 `wx.request`，单轮主动选择才使用出口归属辅助排序。 | 网页节点先验 WebSocket 完整上下行；`/hello`、握手或 `/download` 的短存活标记不能证明吞吐。首页只保留开始测速，归属改为隐私设置内默认关闭的可撤回授权，不要求定位；测速流量仍由设备直连。 |
+| 节点目录和下发 | 冻结合同基于固定 `CN.csv` 与逐节点准入；`dev` 已改为网页采集作业，但真实健康／计量写入口和微信双栏读取未交付，候选仍 `503`。D5 受控候选记录首次发现的域名，不等于读取微信配置后判定缺项。 | 首版只自行维护从 `speedtest.cn` 网页发现的目录，不继承旧 CSV、种子或健康结果。按目标 AppID 的实际网络 API 栏目自动核对域名；实际测速探测通过且仍有效才下发。缺域名则排除、警告并通知管理员，补齐并健康后自动恢复。不手工逐站启用、不由 Hub 修改微信设置。 |
+| 测速与归属 | 当前固定 HTTPS 三端点用 `wx.request`，单轮主动选择才使用出口归属辅助排序。 | 网页节点按 T5 实测协议验完整上下行：延迟走 `wss://…/ws` 文本回显，吞吐走同主机 `GET /download?size=N` 与 `POST /upload`；`/hello`、握手或 `/download` 的短存活标记不能证明吞吐。首页只保留开始测速，归属改为隐私设置内默认关闭的可撤回授权，不要求定位；测速流量仍由设备直连。 |
 | 应用装配 | `dev` 选站另有启用门，社区无标准装配；R7／R7+B2 隔离候选另配社区。 | 保留应用总开关 `enabled`。启用 Precision Speed 即装配测速和社区及对应后台作业，不设产品子开关；两者故障隔离，社区仍执行会话、作者、审核、举报和维护鉴权。 |
 | 成绩和榜单 | `dev` 的 Hub 测速只展示当轮，不上报。冻结 A2/C1 合同要求有效的同应用会话和独立同意，游客零上报。 | 不设成绩自动上传功能开关。目标是游客与登录用户的合格成功轮次默认私有上报，游客先匿名保存，之后只对可证明归属的原记录补账号，不重复提交。不把失败轮次当成功记录上报；成绩逐条确认才上榜，可撤回，不自动分享至社区。隐私告知和必要授权仍须落实。 |
 
 实施前先裁定以下合同，再更新两仓规格和验收场景：
 
-- **节点与 API：** 核实探测额度、WebSocket 载荷和字节回执、域名对账时效、失效退场、告警和作业监管。API 产品命名空间、路径、字段和主版本仍须定稿；设计示例不是现行接口。
+- **节点与 API：** 核实探测额度、完整上下行口径（WS 延迟 + HTTP 下载实际字节 + 上传实收回执）、域名对账时效、失效退场、告警和作业监管。API 产品命名空间、路径、字段和主版本仍须定稿；设计示例不是现行接口。
 - **成绩：** 明确游客与登录状态分别何时告知、何时需同意、拒绝和撤回如何生效，以及轮次资格、留存、匿名凭据、登录认领和跨账号拒绝。匿名认领凭证是设计建议；不以 IP 或设备指纹猜归属。旧的「有会话并获独立同意才上报」不能直接作为目标合同，也不能因取消功能开关跳过授权。
 - **双仓规格入口：** Hub 的[测速](../../../openspec/changes/add-precision-speed-testing/proposal.md)、[社区](../../../openspec/changes/add-precision-speed-community/proposal.md)、[成绩](../../../openspec/changes/add-precision-speed-result-reporting/proposal.md)分别对账；小程序仓对应 `openspec/changes/add-network-speed-test/`、`adapt-community-to-miniapp-hub/` 和 `add-mini-program-experience/` 的消费行为。定稿后按受影响范围同步两仓使用说明、OpenAPI、Bruno 和验收；保留旧候选的负例和证据，不沿用其结论为新合同签收。
 
@@ -185,7 +185,7 @@ Hub `dev@f024ee4` 的 `ps-b5a-r7-author-removal` 候选（Orca `task_101aef5155a
 
 `PS.COMMUNITY.C2-TEXT-OWNER.Verify.Docs`：独立 Orca `task_4b2d2cd8be72` 原样冻结上述 Hub R7＋R7-D 与前端 B6＋C2，在真实 Loco TCP、独享 PostgreSQL、合成身份和审核替身上完成 79 次 HTTP（前端 58 次，含社区写 16 次）。同版重放无新写、跨版与无出处均正确拒绝；停写只查证、异主及去权拒绝、回执写失败回滚、当前版下架后作者删除且原案仍按权保全，旧云五类调用均为零。已查候选指纹、最终脱敏日志及服务退出；前端活动 `contract-fixtures.md` 已登记同一证据，见[固定双仓回环记录](c2-text-owner-loopback-verification.md)。本轮只签受控文字与作者控制器／隔离服务；当轮不含正式装配，后续以 R7 标准装配记录为准。不勾 6.1 或 7.1，不触发全社区审查。
 
-`PS.COMMUNITY.R7-RUNTIME.Apply.Docs`：Hub `dev@f024ee4` 的 `ps-r7-runtime`（Orca `task_e08dfa807a38`、`ctx_e1de14a4af9f`）标记为已验收的隔离候选，未合入或启用。独立复算跟踪差异 `c8cb63a34a12…51f89cf50`、新文件清单 `117b4f5f8f11…9ce339fdd` 和发布 JSON `3982f973f212…c55edbb1e`；核对标准 Hooks、应用 ID 作用域和迁移与路由差集。新增 29 次 Hub 回环业务请求、12 项标准 OpenAPI 操作、Bruno 55/55（含 23 项受控维护）、Rust 工作区 290 通过／0 失败／7 项原有忽略、全目标 Clippy 与 OpenAPI 检查通过。见 [R7 验证记录](r7-runtime-verification.md)和[候选启停说明](../../wiki/precision-speed.md#受控文字社区与举报)。前端 `dev@fc3b7d7` 已在 `adapt-community-to-miniapp-hub/contract-fixtures.md` 第 7 节和 `docs/product/precision-speed.md` 区分固定 79 次联验与本轮 Hub 补验、正式文字路由与受控维护；不改变文字／作者 wire，不重跑原双仓差异。两仓严格 OpenSpec 17/17、7/7。只签标准文字／作者装配与合成迁移，不勾完整 R7、C2 或 V0；真实库存、页面、可信维护和生产保持待验。R7 共享注册写窗已交还；副编排回执 `msg_c0986e7bf5d3` 确认接管 R4-CLEAN 独占候选窗口，先审窄数据库权限边界，再由一个工位实施固定入口与迁移注册。主线 B2 未占该窗。R4 本机闭锁候选后续已核并交还共享窗；正式 Linux／出站仍未签。跨候选合入前统一复核启动、迁移顺序、OpenAPI 和公共 Bruno 入口。
+`PS.COMMUNITY.R7-RUNTIME.Apply.Docs`：Hub `dev@f024ee4` 的 `ps-r7-runtime`（Orca `task_e08dfa807a38`、`ctx_e1de14a4af9f`）标记为已验收的隔离候选，未合入或启用。独立复算跟踪差异 `c8cb63a34a12…51f89cf50`、新文件清单 `117b4f5f8f11…9ce339fdd` 和发布 JSON `3982f973f212…c55edbb1e`；核对标准 Hooks、应用 ID 作用域和迁移与路由差集。新增 29 次 Hub 回环业务请求、12 项标准 OpenAPI 操作、Bruno 55/55（含 23 项受控维护）、Rust 工作区 290 通过／0 失败／7 项原有忽略、全目标 Clippy 与 OpenAPI 检查通过。见 [R7 验证记录](r7-runtime-verification.md)和[候选启停说明](../../wiki/precision-speed.md#标准文字社区与举报维护)。前端 `dev@fc3b7d7` 已在 `adapt-community-to-miniapp-hub/contract-fixtures.md` 第 7 节和 `docs/product/precision-speed.md` 区分固定 79 次联验与本轮 Hub 补验、正式文字路由与受控维护；不改变文字／作者 wire，不重跑原双仓差异。两仓严格 OpenSpec 17/17、7/7。只签标准文字／作者装配与合成迁移，不勾完整 R7、C2 或 V0；真实库存、页面、可信维护和生产保持待验。R7 共享注册写窗已交还；副编排回执 `msg_c0986e7bf5d3` 确认接管 R4-CLEAN 独占候选窗口，先审窄数据库权限边界，再由一个工位实施固定入口与迁移注册。主线 B2 未占该窗。R4 本机闭锁候选后续已核并交还共享窗；正式 Linux／出站仍未签。跨候选合入前统一复核启动、迁移顺序、OpenAPI 和公共 Bruno 入口。
 
 `PS.COMMUNITY.B2.Apply.Docs`：在 Hub `dev@f024ee4` 的冻结 R7 上，`ps-b2-topics`（Orca `task_3925671b6757`、`ctx_3376bf592842`）交付话题专属候选。已复核 41 个候选路径、独立 14 路径接线补丁及原始日志：Unicode 1/1、话题 Rust 5/5、Bruno 10/10、临时 OpenAPI 和 R7 待审迁移定向各 1/1；专库和服务退出，14 路径恢复冻结基底。见[B2 验证记录](b2-verification.md)；补丁及关键日志 17/17 已保全。只签可恢复的隔离候选，不签正式组合或 3.1／3.2。前端 `dev@fc3b7d7` 的活动 F7 已登记证据，目标只消费 `remainingTopicCount`，未改客户端代码或旧云；C2 F7 消费和正式页面待验。B3 可消费固定 R7＋B2 暂装作为隔离基底，不等正式组合。R4 窗已交回，正式组合见下项。
 

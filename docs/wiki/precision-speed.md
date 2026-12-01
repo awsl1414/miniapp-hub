@@ -2,30 +2,38 @@
 
 [返回使用指南](README.md)
 
-**当前开发基线：** Hub `dev@b17444b`、小程序 `dev@afef8d0`。小程序已接 Hub 匿名选站与公网自查，直连同一节点测速；目录由网页采集作业维护，候选与社区共用 `product: precision-speed` 产品门。登录、排行、社区文字读写、媒体与举报维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
+**当前开发基线：** Hub `dev@ba9ce86`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。候选生产链路还缺微信双栏读取与健康／计量写入，未接之前一律 `503`；成绩写入口缺已批准用途登记时同样 `503`。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、排行、社区文字读写、媒体与举报维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
 
-- **按当前版本操作：** [匿名选站与小程序配置](#匿名选站)、[节点健康检查](#节点健康检查)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
-- **核对隔离候选：** [目录调度和发现通知](#目录调度与发现通知候选)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
-- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由，但写入在缺已批准用途登记时返回 `503`；游客认领仍闭锁。见[成绩与榜单接口](#成绩与榜单接口)。WebSocket 测速传输和游客成绩上报仍未交付。
+- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
+- **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[节点健康检查](#节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
+- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由，但写入在缺已批准用途登记时返回 `503`；游客认领仍闭锁。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器与游客成绩上报仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
 
-## 新版选站候选
+## 新版选站与采集桥接
 
-本节仅适用于包含 `6f7677e` 的 Hub 候选，与下方[匿名选站](#匿名选站)的旧选站入口不兼容。按[标准文字社区候选](#标准文字社区候选)在独立回环库登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动。新版没有独立启用开关，不需要旧 CSV 目录、同步或健康任务；旧配置键会被预检拒绝，不要复制进新版。
+以下为当前 `dev@ba9ce86` 的实现：目录改由网页接口采集作业维护，不再读取固定 `CN.csv`，也没有同步、补导、回退、准入或独立健康任务。采集与桥接只跑在独立调度进程，HTTP 副本只读发布结果。链路和隔离证据见[候选链路验收](../miniapps/precision-speed/t2-candidate-chain-verification.md)。
+
+- **采集**：`precision_speed_web_job` 每轮从 `https://nodes-api.speedtest.cn/` 取并集去重；只有全部参数集都拿到完整可解结果才推进当前目录，失败只追加批次、保留上一份有效目录。参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000，默认 4000）和 `concurrency`（1–8，默认 3）。
+- **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记两个作业，分别每 30 分钟运行、错开一分钟，`run_on_start: false`。
+
+按[标准文字社区候选](#标准文字社区候选)登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动；旧 `settings.precision_speed_catalog` 与 `capabilities.speed_test_candidates` 会被预检拒绝。本机可依次执行：
 
 ```sh
+cargo loco --environment development db migrate
+cargo loco --environment development task precision_speed_web_job
+cargo loco --environment development task precision_speed_catalog_bridge
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
 ```
 
-替换为本机测试应用键和端口。没有合格发布源时，预期 `503 service_unavailable`，带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`；本次读取不访问节点或微信。未绑定应用返回 `404`；旧 `/speed-test-candidates` 路径已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`。只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待，不能补旧节点。合成发布的 `200` 由 Rust 验证，不是生产恢复步骤。
+替换为本机测试应用键和端口。当前生产链路仍缺两类写入口：微信 `getDomainInfo` 的双栏读取，以及真实测量健康与计量写入。因此即使采集和桥接成功，生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
 
-如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区路由。保留社区时，不切换旧测速入口；当前候选不接未获准的发布源，选站保持不可用。恢复原绑定只恢复路由，不能恢复节点资格。
+如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区与成绩路由。恢复原绑定只恢复路由，不能恢复节点资格。
 
 小程序候选 `ba2a083` 仅用 `VITE_PRECISION_SPEED_HUB_ORIGIN` 和 `VITE_PRECISION_SPEED_HUB_APP` 配置匿名候选目标。默认微信装配即使填了这两项，点按后也只检查本机连接并提示服务不可用，不访问 Hub 或节点；不能靠打开调试或恢复旧路径启用测速。本仓用合成端口验证了同站双向测量。真实启用须另验生产发布源、目标 AppID 的 `request` 与 `wsrequest`、已获准的端口及协议、微信宿主与真机；不使用下方旧 `wx.request` 测速发布步骤。
 
 ## 自查本次连接的公网出口
 
-仅适用于包含 `4c40f51` 的 Hub 候选，当前 `dev` 没有此接口。按[标准社区候选](#标准文字社区候选)登记已启用的测试应用并启动独立回环实例。无需登录、配置 XDB 或准备测速节点。用测试端口及应用键复查两个探针和默认闭锁：
+仅适用于包含 `4c40f51` 的 Hub 候选；当前 `dev` 已随 `f96e8a2` 合入此接口，路由在标准启动注册，默认关闭。按[标准文字社区候选](#标准文字社区候选)登记已启用的测试应用并启动独立回环实例。无需登录、配置 XDB 或准备测速节点。用测试端口及应用键复查两个探针和默认闭锁：
 
 ```sh
 HUB=http://127.0.0.1:5150
@@ -35,22 +43,24 @@ curl --noproxy '*' -fsS "$HUB/_readiness"
 curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public-egress"
 ```
 
-两个探针均应为 `200`；已绑定应用的自查默认返回 `503 service_unavailable` 并带 `Cache-Control: no-store`，非本产品、停用或未知应用返回 `404`。同一候选可在[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py public-egress`，用合成反代验证 `200 {"ipAddress":"…"}`、HEAD 无正文、参数拒绝与配额。报告不保留响应地址。
+两个探针均应为 `200`；已绑定应用的自查默认返回 `503 service_unavailable` 并带 `Cache-Control: no-store`，非本产品、停用或未知应用返回 `404`。可在[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py public-egress`，用合成反代验证 `200 {"ipAddress":"…"}`、HEAD 无正文、参数拒绝与配额。报告不保留响应地址。
 
 只有实际入口完成[防旁路与脱敏验收](deployment.md#公网自查的额外启用条件)后，才在部署配置的 `settings.products.precision_speed.public_egress` 设置 `enabled: true`。可选正整数 `requests_per_minute` 默认 60，按应用、进程计数，多副本不共用。现有 `settings.products.precision_speed.candidates.ingress` 和同层 `trusted_proxies` 是唯一的[来源配置](../miniapps/precision-speed/ingress.md#配置与转发边界)，不与候选共用额度。`429` 只按 `Retry-After` 等待；`503` 先查开关和来源信任，不接受自报地址或改走旧供应商。停用时改回 `enabled: false`，重启并复查 `503`；来源不再可信时同时改用 `ingress: unknown`、清空代理列表，这也会停止候选归属提示。小程序仍需自己的合法域名和匿名传输验证。
 
 ## 匿名选站
 
-以下为当前 `dev` 的操作。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中声明 `product: precision-speed` 并启用该应用；候选与社区共用这一产品门，旧的能力键 `capabilities.speed_test_candidates` 已退役，写入即被配置预检拒绝。重启后可请求（把 `precision-speed` 换成部署的应用键）。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint` 两个，每键最多一次，不接收其他键（`network_type` 已移除，携带即 `422`）：
+以下为当前 `dev` 的操作。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中声明 `product: precision-speed` 并启用该应用；候选、社区与成绩共用这一产品门，旧的能力键 `capabilities.speed_test_candidates` 已退役，写入即被配置预检拒绝。重启后可请求（把 `precision-speed` 换成部署的应用键）。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint` 两个，每键最多一次，不接收其他键（`network_type` 已移除，携带即 `422`）：
 
 ```sh
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
 ```
 
-有获准且健康的节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和 1–3 条 `candidates`。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`control` 与 `budget`；客户端按 `control` 与 `socketUrl` 直连同站测速，Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。想离线看到 `200`，用[隔离专库](local.md#postgresql-与隔离验证)执行 `python3 tests/bruno/run.py candidates`；它准备合成目录、审批和健康结果，再发[匿名请求](../../tests/bruno/miniapps/precision-speed/candidates/get-candidates-a.bru)，其中的 `.invalid` 节点不能访问。
+有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和 1–3 条 `candidates`。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 与 `budget`；客户端按 T5 实测协议直连同一站：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
 
-- `404` 查应用与开关；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 查当前目录版本、节点准入和健康、数据库；不改用硬编码地址或向旧云补站。
-- 暂停整个应用的选站时关闭这个开关并重启。只撤一个节点由授权维护者通过内部端口停用或撤销当前端点的准入；没有普通 CLI。无合格节点时应保留 `503`。恢复先验证节点批准仍有效，再重验。
+当前 `dev` 的生产链路仍缺微信双栏读取和健康／计量写入，所以真实部署拿不到 `200`；`200` 只由隔离 Rust 用例用合成证据验证。[Bruno 候选套件](../../tests/bruno/README.md)只断言失败码、响应头和脱敏，不覆盖 `200`：执行 `python3 tests/bruno/run.py candidates` 需要[隔离专库](local.md#postgresql-与隔离验证)。
+
+- `404` 查应用与产品绑定；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 依次查当前目录版本、微信双栏事实、端点事实、健康与计量证据和数据库；不改用硬编码地址、不向旧云补站，也不把缺证据当成空结果。
+- 暂停整个应用的选站时去掉该项 `product` 并重启，复查候选与社区路径都返回 `404`。当前没有单独停用某个节点的普通 CLI 或 HTTP 端口：节点随下一轮采集不再返回，或端点变化使旧端点事实和健康证据一并失效。无合格节点时应保留 `503`。
 - Hub 匿名候选（H3）和客户端接入（C1）已合入各自项目。[V0 验收记录](../miniapps/precision-speed/verification.md)区分双端受控联调及真实启用门；本页的候选集合只演练 Hub。真实启用仍要节点当前健康、合法域名、iOS／Android 真机和真实测速回执，不需要运营许可或外部签核。候选 `200` 可只含一条节点，不替代客户端发布所需的至少两条跨运营商或地域的合格节点。[候选启用边界](../miniapps/precision-speed/ingress.md) · [现行实现的实测条件](../miniapps/precision-speed/verification.md#待用户实测)
 
 ### 小程序发布配置
@@ -66,7 +76,7 @@ pnpm build
 
 在测试 AppID 对应的微信公众平台「开发管理 → 开发设置 → 服务器域名」中，把可达的 Hub HTTPS 入口和测试期间可能下发的获准节点填进 `request`。每项以 `https://` 开头，按实际请求保留非默认端口，不带路径，用英文分号 `;` 分隔；对外 HTTPS 未写端口时，不填 Hub 内部监听端口。三条测速请求均用 `wx.request`，不填 GitHub、`uploadFile` 或 `downloadFile`。保存后刷新开发者工具的域名列表。
 
-[去重主机清单](../miniapps/precision-speed/speedtest-node-domains.txt)包含 HTTP 域名且已去端口，仅供盘点；[单行 HTTPS 清单](../miniapps/precision-speed/speedtest-request-origins.txt)保留非默认端口，仅代表上游快照中符合格式的候选。不整批当作已准入，可从中选取测试 Hub 实际会下发且已获准的节点。见[域名与端口依据](../miniapps/precision-speed/wechat-domain-monitoring-research.md#配额生效范围与匹配)。
+[去重主机清单](../miniapps/precision-speed/speedtest-node-domains.txt)包含 HTTP 域名且已去端口，仅供盘点；[单行 HTTPS 清单](../miniapps/precision-speed/speedtest-request-origins.txt)保留非默认端口，仅代表上游快照中符合格式的候选。不整批当作已下发，可从中选取测试 Hub 实际会下发且已获准的节点。见[域名与端口依据](../miniapps/precision-speed/wechat-domain-monitoring-research.md#配额生效范围与匹配)。
 
 未配置或值无效时不会发请求。先确认首页空闲无候选请求，主动开始才获取候选，并从同一站完成上传与下载。现行匿名直连版只展示本轮结果，不新增本机历史；既有历史不受影响。只有用户选择归属推荐时才传归属同意。关闭调试后在 iOS/Android 的 Wi-Fi 和蜂窝网络验收。要停止选站，先关闭服务侧能力；清空这两个构建值后重新构建可去掉客户端接入，但不会停用已发布旧包。客户端发布说明见 `src/platform/speed-test/README.md`。
 
@@ -74,7 +84,7 @@ pnpm build
 
 成绩与榜单已从仅测试编译单元接入标准 HTTP，路径在 `/api/v1/apps/{app}/precision-speed` 下，随 `product: precision-speed` 应用挂载。本人结果读取、删除、公开预览与撤回复用既有 `Authorization: Bearer` 会话；匿名榜单与比较不消费会话。契约以 [`docs/api/openapi.json`](../api/openapi.json) 为准，标签为 `precision-speed-results`。
 
-前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。写入口还要求该应用在 `precision_speed_result_purposes`、`precision_speed_result_policies` 与 `precision_speed_result_registrations` 中有已批准的用途政策与节点登记。
+前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。成绩路由还要求部署在 `settings.products.precision_speed.results_deployment_env` 引用一份秘密，内容为「部署 UUID:游标键 Base64」，缺失时本人读写与榜单都返回 `503`。写入口、出版物预览与删除另要求该应用在 `precision_speed_result_purposes`、`precision_speed_result_policies` 与 `precision_speed_result_registrations` 中有已批准的用途政策与节点登记；匿名比较要求 `comparison` 用途的当前登记。
 
 ```sh
 HUB=http://127.0.0.1:5150
@@ -83,10 +93,10 @@ APP=precision-speed
 curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=20"
 ```
 
-- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、节点标签、原始 bit/s 读数和固定 168 小时截止，不含轮次、主体或设备字段。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
-- 本人列表 `GET /me/results` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
-- 缺少已批准用途登记时，保存、公开、撤回与匿名比较都返回 `503 service_unavailable`；这是显式闭锁，不是空结果，也不能据此推断「没有样本」或「已经写入」。
-- 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；对应回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
+- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、节点 ID 与标签、方法 ID、原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`，不含轮次、主体或设备字段。没有公开样本时是空页，不因缺登记而 `503`。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
+- 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话，不查用途登记；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
+- 缺少已批准用途登记时，删除、公开预览、公开、撤回与匿名比较都返回 `503 service_unavailable`；这是显式闭锁，不是空结果，也不能据此推断「没有样本」或「已经写入」。
+- 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；对应回执查询返回 `outcome: "unresolved"`。`consent-grant`、`consent-withdraw` 同样未接线，回执查询也只返回 `unresolved`。放弃认领不影响账号会话。
 
 用隔离专库验证读路径与错误语义：按[隔离验证](local.md#postgresql-与隔离验证)注入 `TEST_DATABASE_URL` 后运行
 
@@ -94,7 +104,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 cargo test --locked --test precision_speed_results_http
 ```
 
-五个用例覆盖匿名榜单空页、缺登记的 `503`、跨应用与未知应用、本人/他人结果隔离，以及未知字段与重复键。完整生产启用仍需真实用途登记与批准输入，不随本页自动放开。
+五个用例覆盖匿名榜单空页、缺登记与缺会话的 `503`／`401`、跨应用与未知应用、本人/他人结果隔离、未知字段与重复键，以及 20 条门槛下的空比较。真实用途登记、生产批准输入和游客凭证仍需单独交付，不随本页自动放开。
 
 ## 查询参数被拒绝时
 
@@ -114,7 +124,9 @@ Hub 一律拒绝接口未声明的查询键，不给任何前缀开特例。这�
 
 把 `redirect: "manual"` 去掉后重试即可。不要为绕过拒绝而在客户端静默删除参数或给键改名：出现未知键说明请求形状与[接口文档](../api/README.md)不一致，应当修正调用方。
 
-## 目录更新与回退
+## 目录更新与回退（已退役）
+
+> **本节描述的固定 CSV 任务已退役。** `cd1afba` 起目录改由网页接口采集作业维护（见[新版选站与采集桥接](#新版选站与采集桥接)）；`m20261201_121600_retire_precision_speed_catalog_legacy` 已撤除旧目录、准入、快照与探测预算表，`precision_speed_import`、`precision_speed_sync`、`precision_speed_rollback` 也不再注册。以下内容仅作历史操作和微信域名配置参考，不能在新版执行。
 
 供获准维护固定源目录的人使用。选中已迁移、对应应用所在的库，如主机开发用 [.env 与模板](configuration.md#本机配对示例)；部署作业用注入对应环境的 `miniapp-hub --environment production task …`。任务运行后即退出，不要求 HTTP 服务常驻，不自动批准节点或访问目录中的测速 URL。
 
@@ -128,13 +140,13 @@ cargo loco --environment development task precision_speed_sync
 cargo loco --environment development task precision_speed_rollback version:"$SNAPSHOT_VERSION"
 ```
 
-补导会发布目录版本；回退成功打印「回退版本：…」并切换当前指针，不还原批准或健康状态。要回退先禁用同步并等在途同步结束；遇到版本冲突先读当前状态再决定，不重放旧发布。保留历史版本不会恢复已撤销、停用或已过期的节点。没有普通 CLI 可直接批准节点；演练用[候选合成路径](#匿名选站)，不写真实准入。[固定源、准入和任务参考](../miniapps/precision-speed/catalog.md#任务和恢复)
+补导会发布目录版本；回退成功打印「回退版本：…」并切换当前指针，不还原批准或健康状态。要回退先禁用同步并等在途同步结束；遇到版本冲突先读当前状态再决定，不重放旧发布。保留历史版本不会恢复已撤销、停用或已过期的节点。没有普通 CLI 可直接批准节点；演练用[候选合成路径](#新版选站与采集桥接)，不写真实准入。[固定源、准入和任务参考](../miniapps/precision-speed/catalog.md#任务和恢复已退役)
 
 ## 目录调度与发现通知候选
 
-以下是冻结的 D5 固定 CSV 目录候选说明。当前 `dev` 只有手工同步任务，不含每日同步、发现告警和单批值守查询的完整装配；不在现行包添加下列候选配置。发现告警记录上游新见的主机和端口，不读取目标 AppID 的配置以判定具体缺项，也不授予节点准入。
+以下是冻结的 D5 固定 CSV 目录候选说明，**不属于现行 `dev`**。现行目录作业只有网页采集 `precision_speed_web_job` 与桥接 `precision_speed_catalog_bridge`（见[新版选站与采集桥接](#新版选站与采集桥接)）；每日固定源同步、发现告警和单批值守查询都未装配，`precision_speed_sync` 与 `precision_speed_catalog_batch` 不再注册，不能靠加配置在现行包启用。发现告警的记录方式（上游新见的主机和端口，不读取目标 AppID 配置、不授予准入）仍可作为后续方向参考。
 
-复现须使用[已迁移的隔离候选](../miniapps/precision-speed/d5-integration-verification.md#基线与合流范围)。隔离配置先保持 `sync_enabled: false`，运行下列命令核对注册和安全退出，不开启联网：
+以下历史复现仅在冻结候选自身有效。隔离配置先保持 `sync_enabled: false`，运行下列命令核对注册和安全退出，不开启联网：
 
 ```sh
 miniapp-hub --environment development scheduler --config config/scheduler.yaml --list
@@ -173,9 +185,15 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 
 命令一次只接受一个正 `i64`；成功时输出来源、批次、UTC 日、总数、完整的 `主机:端口` 和脱敏渠道证据。参数无效、批次不存在或只读配置错误时非零退出，不改数据；先核对批次所属部署及只读配置，不切换到写库账号。停用查询时收回受管执行权限和独立只读角色的访问（并等在途查询退出）；恢复时只恢复专用读权限，再查已知批次。操作不认领、不派发，不改变通知开关或日限额。
 
+## 目录切换与停止
+
+现行目录没有独立开关，采集作业与调度配置缺失时应直接报错，不静默跳过。停止时先停对应调度触发，等在途采集结束；采集失败只保留上一份有效目录，下一轮完整批次才会推进。撤销单节点依赖下一轮采集不再返回该节点，或端点变化让旧事实与健康一并失效；当前没有撤销单个节点的普通 CLI 或 HTTP 端口。恢复时保留批次记录，不补跑旧时点。旧固定 CSV 目录的 `sync_enabled` 开关已随上述任务退役。
+
 ## 节点健康检查
 
-健康任务默认关闭，不随 HTTP 服务启动；无参数，不需要微信或 Redis 凭据。先在已迁移的作业环境核对注册和默认门（在隔离环境执行；以下以部署镜像中的二进制为例，从配置目录的上级执行）：
+> **本节描述的 `precision_speed_health` 任务已退役，不再注册。** `cd1afba` 起旧固定目录、准入和健康任务被网页采集作业取代；现行生产链路还没有真实测量健康与计量的写入口，候选因此一律 `503`（见[新版选站与采集桥接](#新版选站与采集桥接)）。健康证据的来源口径按 T5 实测：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节；只握手、单向完成或八字节存活标记都不构成双向健康。以下历史配置仅作恢复旧候选和审查记录参考，不要施加到当前模板。
+
+健康任务默认关闭，不随 HTTP 服务启动；无参数，不需要微信或 Redis 凭据。以下为冻结候选的历史操作，列在当前包中不会出现这些任务：
 
 ```sh
 miniapp-hub --environment production scheduler --config config/scheduler.yaml --list
@@ -184,7 +202,7 @@ miniapp-hub --environment production task precision_speed_health
 
 列表应含 `precision_speed_health`、`0 */10 * * * *`（UTC 每 10 分钟）和 `run_on_start` 值 `false`；关闭时任务打印「未启用」并退出，不向节点发起 DNS 或 HTTP。只执行列表不会启动调度；要本机离线查看候选成功与失败响应，走[匿名选站](#匿名选站)。
 
-**获准后才启用。** 先完成 V1 节点真机验收、境内出口与 DNS、应用和 PostgreSQL 的时间同步验证；确认库已迁移到健康预算版本。节点必须已在当前目录得到[准入](../miniapps/precision-speed/catalog.md#h2c批准停用和健康)，且所属应用已声明并启用 `product: precision-speed`（旧能力键 `capabilities.speed_test_candidates` 已退役）。当前健康可用的节点直接发布，不要求运营者书面确认。健康作业的本地预算按精确 URL 记账：同一主机名大小写或默认端口写法不同的 URL 共用一份预算；不同域名或端口即便解析到同一 IP，也各自记账，不自动共享。失败同样消耗已保留额度，回退和重启不退回。
+**获准后才启用。** 先完成 V1 节点真机验收、境内出口与 DNS、应用和 PostgreSQL 的时间同步验证；确认库已迁移到健康预算版本。节点须在当前目录且所属应用已声明并启用 `product: precision-speed`（旧能力键 `capabilities.speed_test_candidates` 已退役）。当前健康可用的节点直接发布，不要求运营者书面确认。健康作业的本地预算按精确 URL 记账：同一主机名大小写或默认端口写法不同的 URL 共用一份预算；不同域名或端口即便解析到同一 IP，也各自记账，不自动共享。失败同样消耗已保留额度，回退和重启不退回。
 
 在专用健康作业主机，预建作业账号可读写的普通文件，目录仅由管理员管理。以下路径和域名是占位值，替换为受保护的实际路径和已核准的入口；把这些键合入选定环境的 `config/<环境>.yaml`，保留已有 `sync_enabled` 和平台配置：
 

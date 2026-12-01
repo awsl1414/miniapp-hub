@@ -8,7 +8,7 @@
 
 **未检查：** 线上/生产配置与实际生效值、在用小程序包版本、生产数据库库存与迁移状态、真实微信 AppID 与合法域名登记、真机、留存保留与擦除的实际执行。文中所有「已注册」「有接口」都是静态装配事实，不代表已在任何环境启用或通过真机验收。
 
-**结论：Hub 已提供匿名选站、公网出口自查和一批通用平台接口（会话、资料、隐私、手机号、头像、私有暂存）以及标准装配的文字社区、话题读和作者行权；小程序侧只有匿名选站真正接到 Hub。** 登录、资料、社区读写、话题、配图、成绩、榜单、举报维护全部仍走原微信云开发 `precision_business`。社区不再是「受控注入才挂载」，也换了路径前缀，上一版报告中第二、三节关于社区可用性的判断整体作废，详见[第五节](#五与上一版报告和协调者初查的差异)。
+**结论（基线更新）：** 本节写于 `dev@61850c5`，当时结论是「小程序侧只有匿名选站真正接到 Hub；登录、资料、社区读写、话题、配图、成绩、榜单、举报维护全部仍走原微信云开发 `precision_business`」。此后 `dev@ba9ce86` 已把成绩与榜单接成标准 HTTP（计数见后文），但小程序侧仍未指向这些路径，结论对小程序的判断不变、对 Hub 的可用面需按后文更新。社区不再是「受控注入才挂载」，也换了路径前缀，上一版报告中第二、三节关于社区可用性的判断整体作废，详见[第五节](#五与上一版报告和协调者初查的差异)。
 
 ## 一、当前标准装配的真实操作
 
@@ -42,7 +42,7 @@
 
 | 能力 | Hub 后端 | 小程序前端与验收 |
 | --- | --- | --- |
-| 匿名选站与直连测速 | [`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates`](../../api/openapi.json) 在标准启动注册，按 `product: precision-speed` 绑定启用，另有发布代与合格节点门；只返回已准入且健康的候选，Hub 不承载测速字节。 | 首页点「开始」或「重测」才请求候选，选定后直连同一节点测延迟、下载、上传。「按出口归属推荐并测速」才传 `use_ip_hint=true`。现行版本只展示本轮结果，不上报、不写本机历史。V0 10/10，其中 8 个场景走真实回环 Hub，共 16 次候选 `GET`；微信宿主与测速站为替身。 |
+| 匿名选站与直连测速 | [`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates`](../../api/openapi.json) 在标准启动注册，按 `product: precision-speed` 绑定启用，另有发布代与合格节点门；只返回通过微信双栏、端点事实与当前健康／计量筛选的候选，Hub 不承载测速字节。`dev@ba9ce86` 的生产链路还缺微信双栏读取和健康／计量写入口，因此真实部署仍返回 `503`；`200` 只由隔离 Rust 用例用合成证据验证。 | 首页点「开始」或「重测」才请求候选，选定后直连同一节点测延迟、下载、上传。「按出口归属推荐并测速」才传 `use_ip_hint=true`。现行版本只展示本轮结果，不上报、不写本机历史。V0 10/10，其中 8 个场景走真实回环 Hub，共 16 次候选 `GET`；微信宿主与测速站为替身。 |
 
 客户端调用链（`dev@6865ea3`）：`precision-speed/src/pages/index/index.vue:13` 引入运行时 → `precision-speed/src/platform/wechat/speed-test-runtime.ts:18-22` 用 `VITE_PRECISION_SPEED_HUB_ORIGIN` / `VITE_PRECISION_SPEED_HUB_APP` 构造候选源 → `precision-speed/src/platform/speed-test/hub-candidates.ts:93` 里的 `` `${base}/api/v1/apps/${app}/speed-test-candidates` `` 就是唯一一处指向 Hub 的客户端地址。Hub 侧该地址已被 `7bf820f` 改为 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，`dev@6865ea3` 的客户端仍打这个已退役地址，会得到 `404`。前端全仓扫描 `api/v1` 只命中这一处和第三方公网 IP 查询（`precision-speed/src/platform/speed-test/egress.ts:64`），没有别的 Hub 调用。
 
@@ -74,7 +74,7 @@ Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径�
 
 | 能力 | 已有证据 | 缺口与前端状态 |
 | --- | --- | --- |
-| 成绩私传、本人查删、逐条公开/撤回、榜单与匿名比较 | [成绩复核](score-review-recovery.md)、候选验收记录见 [`add-precision-speed-result-reporting/tasks.md`](../../../openspec/changes/add-precision-speed-result-reporting/tasks.md) | 成绩领域代码已随 `d6e4c65`、`961f3ac` 并入 [`src/miniapps/precision_speed/results`](../../../src/miniapps/precision_speed/results)（私存认领、公开投影与汇总），但没有对外 HTTP 操作，也不在任何路由装配里，标准册没有成绩路径。前端排行、比较、历史公开/撤回仍走旧云：`precision-speed/src/features/ranking/ranking-services.ts:24`、`precision-speed/src/features/ranking/ranking-runtime.ts:11`、`precision-speed/src/pages/ranking/index.vue:18`、`precision-speed/src/pages/history/detail.vue:13`。 |
+| 成绩私传、本人查删、逐条公开/撤回、榜单与匿名比较 | [成绩与榜单接口](../../wiki/precision-speed.md#成绩与榜单接口)、候选验收记录见 [`add-precision-speed-result-reporting/tasks.md`](../../../openspec/changes/add-precision-speed-result-reporting/tasks.md) | `dev@ba9ce86` 已把成绩与榜单接成标准 HTTP：`/precision-speed/me/results**` 与 `/precision-speed/leaderboard**` 已按成绩榜单标签进入客户端册（标签 `precision-speed-results`，计数见第一节与 API README）。写入口缺已批准用途登记时返回 `503`，游客认领与同意回执仍闭锁。前端排行、比较、历史公开/撤回仍走旧云：`precision-speed/src/features/ranking/ranking-services.ts:24`、`precision-speed/src/features/ranking/ranking-runtime.ts:11`、`precision-speed/src/pages/ranking/index.vue:18`、`precision-speed/src/pages/history/detail.vue:13`。 |
 | 社区配图 | 分段验证了原子预留、私有受理、审核取图、同版发布与公开/已绑定本人读图（[b3-image-read-verification.md](b3-image-read-verification.md)） | 标准册没有社区预留/封存/取消、异步发图 `202` 或社区读图接口；[`community/media/`](../../../src/miniapps/precision_speed/community/media) 下的预留、认领与收敛代码没有挂进模块树，也不对外注册。提交 DTO 不接受 `imageIds`，携带即 `422`（[`post-unsupported-image.bru`](../../../tests/bruno/miniapps/precision-speed/community/text/post-unsupported-image.bru)）。前端配图完全建在旧云上（`precision-speed/src/features/community-media/compose-runtime.ts:50`、`precision-speed/src/features/community-media/read-runtime.ts:7`）。平台私有暂存与头像接口都不是社区配图接口。 |
 | 帖子内测速附件 | 仅有合成登记下的准入与字段裁剪（[b4-attachment-admission-verification.md](b4-attachment-admission-verification.md)） | 本人归属、帖子同版提交、公开投影与真实登记未交付；Hub 无对应路径。发帖页附件仍取自旧登记与本机历史。 |
 | 客服回复、反馈及附件、一次性订阅 | Hub 能通过微信回调接收规定的客服文本；后续能力有部分受控验证（[通用能力状态](../../wiki/status.md#客服回复反馈与订阅消息)） | 标准册 `controllers/` 下没有客服回复、反馈或订阅的 HTTP 控制器；客服只有服务间回调入口，订阅与反馈未接线。小程序没有对应页面。 |

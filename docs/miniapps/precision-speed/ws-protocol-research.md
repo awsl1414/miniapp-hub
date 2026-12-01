@@ -10,7 +10,7 @@
 - **下载可实现**：`/download?size=N` 按 `N` 返回字节流，其中小于 10 MiB 的 `N` 被服务端抬到 10 MiB；`size` 缺失、非法或溢出时退化为 8 字节存活标记。
 - **上传回执可实现**：`POST /upload` 正文实收字节数由响应体 `upload size:<N>` 返回。回执来自服务端解析的 Content-Length，不是 TCP 已读字节：声明 1000 只发 500 时服务端挂起等待，不回执（`out12.json`、`out13.json`）。
 - **协议已足够实现客户端双向测量**，不需要节点侧配合。T3 的 `V1MeasurementAdapter` 是纯客户端工作；T2 的 `adapter_id` 可登记为 `speedtest-cn-v2`，但发布门的一致性要求需要 Hub 侧补一处投影（见「Hub 适配器契约建议」）。
-- **对既有表述的更正**：OpenSpec 设计第 4 条「真实门」要求可观测协议覆盖「状态和消息方向、轮次关联、下载有效边界/累计/终止、上传实收归因」；本协议可以全部满足。当前不准确的是[联调状态](integration-status.md#3-websocket-测量适配器测速本身)里「按节点协议实现 `wss://` 延迟、下载、上传测量」一句：按实测，只有延迟走 `wss://`，下载与上传走同一主机的 HTTPS 路径。T3 照后者实现会拿不到任何吞吐数据。
+- **对既有表述的更正**：OpenSpec 设计第 4 条「真实门」要求可观测协议覆盖「状态和消息方向、轮次关联、下载有效边界/累计/终止、上传实收归因」；本协议可以全部满足。本报告交付时[联调状态](integration-status.md#3-测量适配器测速本身)里的「按节点协议实现 `wss://` 延迟、下载、上传测量」一句不准确；该页已按实测更正：只有延迟走 `wss://`，下载与上传走同一主机的 HTTPS 路径。T3 照旧句实现会拿不到任何吞吐数据。
 
 ## 一、连接与握手
 
@@ -317,10 +317,10 @@ p.onmessage = (t) => {
 
 | 位置 | 现表述 | 应改为 |
 | --- | --- | --- |
-| [`integration-status.md:58`](integration-status.md) | 「按节点协议实现 `wss://` 延迟、下载、上传测量」 | 延迟走 `wss://`；下载与上传走同主机 HTTPS `/download`、`/upload` |
-| [`product-and-node-plan.md:40`](product-and-node-plan.md) | 「先核实探测和测速额度及 WebSocket 完整上下行口径」 | 完整上下行口径为 WS 延迟 + HTTP 下载字节 + HTTP 上传实收回执 |
-| [`dispatch-plan.md:14`](dispatch-plan.md) | 「网页节点先验 WebSocket 完整上下行」 | 同上；WS 升级只能证明延迟通道可用 |
-| [`verification.md:5`](verification.md) | 「网页目录、WebSocket 完整上下行……不在这些证据的范围内」 | 术语按同一口径调整，结论不变 |
+| [`integration-status.md:56`](integration-status.md#3-测量适配器测速本身) | 「按节点协议实现 `wss://` 延迟、下载、上传测量」 | 延迟走 `wss://`；下载与上传走同主机 HTTPS `/download`、`/upload`（已更正） |
+| [`product-and-node-plan.md:40`](product-and-node-plan.md) | 「先核实探测和测速额度及 WebSocket 完整上下行口径」 | 完整上下行口径为 WS 延迟 + HTTP 下载字节 + HTTP 上传实收回执（已更正） |
+| [`dispatch-plan.md:14`](dispatch-plan.md) | 「网页节点先验 WebSocket 完整上下行」 | 同上；WS 升级只能证明延迟通道可用（已更正） |
+| [`verification.md:5`](verification.md) | 「网页目录、WebSocket 完整上下行……不在这些证据的范围内」 | 术语按同一口径调整，结论不变（已更正） |
 | `common-test/speedtest-test` 的 `docs/speedtest-cn-reverse-engineering.md:127` | 「真实上下行由前端 `pingType="websocket"` 在 `wss://.../ws` 上完成」 | `pingType` 只决定延迟方式；吞吐端点是 HTTP（该仓只读，未修改） |
 
 ## 十一、参考

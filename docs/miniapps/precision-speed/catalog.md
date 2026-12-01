@@ -1,15 +1,21 @@
 # Precision Speed 节点目录持久化
 
-> **本页描述的是已退役的固定 CSV 目录实现。** `cd1afba` 已用网页接口采集作业（`catalog/web_job/`）替代旧目录同步，来源键改为 `speedtest.cn/nodes-api`，四张旧表（`precision_speed_catalogs`、`_admissions`、`_snapshots`、`_probe_budgets`）由 `m20261201_121600_retire_precision_speed_catalog_legacy` 撤除。现行采集与探测见[候选入口与部署约束](ingress.md)与 `src/miniapps/precision_speed/catalog/web_job/`。本页其余内容保留为历史设计与微信域名配置参考。
+> **本页描述的是已退役的固定 CSV 目录实现。** `cd1afba` 已用网页接口采集作业（`catalog/web_job/`）替代旧目录同步，来源键改为 `speedtest.cn/nodes-api`，四张旧表（`precision_speed_catalogs`、`_admissions`、`_snapshots`、`_probe_budgets`）由 `m20261201_121600_retire_precision_speed_catalog_legacy` 撤除。现行采集、桥接与排障见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)与 `src/miniapps/precision_speed/catalog/web_job/`。本页其余内容保留为历史设计与微信域名配置参考。
 
 ## 微信域名配置参考
 
-这两份文本取自上游 [固定 `CN.csv` 快照](https://github.com/spiritLHLS/speedtest.cn-CN-ID/blob/533ed7cfd38101d5865b50fac8ff5b4c9a23c6dc/CN.csv)，不是 Hub 当前下发清单。
+这两份文本取自上游 [固定 `CN.csv` 快照](https://github.com/spiritLHLS/speedtest.cn-CN-ID/blob/533ed7cfd38101d5865b50fac8ff5b4c9a23c6dc/CN.csv)，不是 Hub 当前下发清单，也不再是采集来源。
 
 - [全部去重域名](speedtest-node-domains.txt)：54 个 DNS 主机，每行一个；不保留协议、端口或路径。包含 HTTP 域名，不含 IP 字面量。
 - [微信输入格式](speedtest-request-origins.txt)：35 个符合端点格式的 HTTPS 地址，保留非默认端口，以英文分号分隔。未核节点授权、健康或微信登记；只把测试 Hub 实际会下发的获准节点与 Hub 外部地址填入 `request`。见[小程序配置](../../wiki/precision-speed.md#小程序发布配置)。
 
-## H2b：固定源导入、同步和回退
+## 现行采集与桥接
+
+现行实现已不再读取 `CN.csv`，也没有 `precision_speed_sync`、`precision_speed_import`、`precision_speed_rollback`、`precision_speed_health` 或 `precision_speed_catalog_batch` 任务。`config/scheduler.yaml` 只登记两个作业：`precision_speed_web_job`（每 30 分钟从 `nodes-api.speedtest.cn` 取并集，完整批次才推进当前目录）与 `precision_speed_catalog_bridge`（错开一分钟，把批次推进为发布事实与端点技术事实，不写健康或计量）。参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000）和 `concurrency`（1–8）。两者都 `run_on_start: false`，只在独立调度进程运行，HTTP 副本不启动调度。
+
+生产候选仍缺微信双栏读取和真实健康／计量写入口，因此保持 `503`；能拿到 `200` 的只有隔离 Rust 用例。操作与排障见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)，链路证据见[T2 验收](t2-candidate-chain-verification.md)。
+
+## H2b：固定源导入、同步和回退（已退役）
 
 1. 开始这次同步时调用 `Catalog::head(db)`，得到 `CatalogHead { revision, version, last_synced_at }`。保留此 `Revision` 直至发布，不要在下载完成后重新取出版号再提交旧内容。
 2. 在事务外取得并限制固定上游文件的大小，校验必需列，解析每行得到 `(String, CatalogNode)`。键是精确的源节点 ID，不转数字（保留前导零）；`CatalogNode` 包含 `country_code`、可空的 `province/city/operator` 以及 `EndpointUrls { ping_url, download_url, upload_url }`。保留不符合协议但可解析的行，供维护者查验；候选过滤不会下发这些行。无需经纬度。联网同步只请求固定上游；离线补导由维护者核对文件来源。目录持久化端口本身不访问上游。
@@ -17,24 +23,28 @@
 4. `Catalog::publish(db, expected: Revision, input: SyncSnapshot) -> Result<CatalogHead, CatalogError>` 比较出版号后发布。同源同散列复用仍保留的内容版本；若传入同一散列但节点数据不同，返回 `DigestMismatch`。持久化快照保留首次入库的 `source_ref`、`content_sha256`、`synced_at`。成功同步推进 `last_synced_at`（不倒退），即使内容未变；失败或冲突不写成功时间。收到 `Conflict` 应放弃这次发布或从取 head 开始重新同步，不直接重试旧输入。
 5. `Catalog::rollback(db, expected: Revision, version: SnapshotVersion) -> Result<CatalogHead, CatalogError>` 只切指针，不更新同步时间、不还原批准或健康。`SnapshotVersion` 实现 `Display` / `FromStr`；运营上应记录成功发布的内容版本。版本不在保留窗口时返回 `UnknownVersion`，可经固定源重新导入原构件，重新导入不授予准入。
 
-### 任务和恢复
+### 任务和恢复（已退役）
 
 - `cargo loco --environment production task precision_speed_sync` 不接受参数。`settings.precision_speed_catalog.sync_enabled` 缺省和生产配置均为 `false`，此时任务跳过联网。启用后先从 `api.github.com/repos/spiritLHLS/speedtest.cn-CN-ID/git/ref/heads/main` 解析 `refs/heads/main` 对应的提交，再从 `raw.githubusercontent.com` 请求该完整提交下的 `CN.csv`。`main` 仅用于发现，不保存为来源引用；快照记录 `仓库@完整提交:CN.csv`。解析引用和下载 CSV（含重试）共用 8 秒预算，每次连接最多 2 秒，每个请求遇到 502、503、504 时最多重试一次。拒绝重定向，不重试限额响应。引用响应上限 8 KiB，CSV 上限 256 KiB、1,024 条记录、32 列、单字段 4 KiB。不请求目录中的测速地址。任务模式使用统一的严格设置解析，不启动平台运行态，也不要求 Redis 凭据。目录同步不自动调度、不批准节点、不探测测速协议；独立的健康检查是下一节的 `precision_speed_health`，许可、协议、域名及真机验收仍是测速 V1 的发布门。
 - 离线补导前，由受信维护者从该固定仓库的完整提交取得 `CN.csv`，核对仓库、路径和提交，记录来源与文件 SHA-256。用 `cargo loco --environment production task precision_speed_import file:"$CSV_PATH" source_ref:"$GIT_COMMIT_SHA"` 补导。仅接受非全零的 40 位小写提交 SHA；补导不联网校验文件来历，不能用其他 CSV、删改行、运营商子表或分支名代替。仅接受常规文件，使用相同的体积和格式限制，读取预算 5 秒。导入不会授予任何节点准入。
 - 用 `cargo loco --environment production task precision_speed_rollback version:"$SNAPSHOT_VERSION"` 切回任务成功输出中的历史内容版本。需要阻止日后同步再次发布新内容时，先关闭同步开关并确认已启动的同步任务结束，再回退。遇到出版号冲突，检查当前版本，再决定是否重新执行，而不是直接重试旧提交。
 
-## H2c：批准、停用和健康
+## H2c：批准、停用和健康（已退役）
+
+> 固定 CSV 目录、准入与健康任务已由 `m20261201_121600_retire_precision_speed_catalog_legacy` 撤除，`precision_speed_health` 不再注册。以下为历史设计说明。
 
 `precision_speed_health` 无参数，`settings.precision_speed_catalog.health_enabled` 缺省和生产均为 `false`。任务只使用统一设置中已启用且声明候选能力的应用，不读取微信或 Redis 凭据。单独的 Loco scheduler 按 UTC 每 10 分钟触发，不补跑，不随服务副本启动。部署须指定单一主机上的专用实例和 `health_slot` 绝对路径：锁文件预先创建且不可在运行中替换；未配置、不能锁或已被占用时不得启动探测。确认旧进程完全退出后才切换主机。
 
-每轮按规范 HTTPS `/hello` 去重。短事务依据当前快照和批准中最严的入口小时额度保留一次预算，跨应用、重启共享，失败或中止均不退还已保留额度。每个 UTC 十分钟槽至多保留一次，滚动 3603 秒内至多保留六次或当前同入口的更低批准次数；额外三秒用于覆盖请求预算及时间容差。作业不会补齐跳过的保留。仅接受本次 DNS 返回的公网地址，选一个地址固定连接并保留域名证书校验。请求不跳转、不用代理、不自动重试；两秒内完成且只接受 `200` 和 `hello\n`。结果仍由 `record_probe` 裁决。只探测 `health_endpoints` 中具有独立免费额度的入口；共享额度不能按域名拆分。运行、停止和恢复见[节点健康检查使用指南](../../wiki/precision-speed.md#节点健康检查)。真实启用前单独验收运营者额度、境内 DNS/出口、时钟、单实例槽位、子进程退出和真机 V1。
+每轮按规范 HTTPS `/hello` 去重。短事务依据当前快照和批准中最严的入口小时额度保留一次预算，跨应用、重启共享，失败或中止均不退还已保留额度。每个 UTC 十分钟槽至多保留一次，滚动 3603 秒内至多保留六次或当前同入口的更低批准次数；额外三秒用于覆盖请求预算及时间容差。作业不会补齐跳过的保留。仅接受本次 DNS 返回的公网地址，选一个地址固定连接并保留域名证书校验。请求不跳转、不用代理、不自动重试；两秒内完成且只接受 `200` 和 `hello\n`。结果仍由 `record_probe` 裁决。只探测 `health_endpoints` 中具有独立免费额度的入口；共享额度不能按域名拆分。运行、停止和恢复见[历史健康任务说明](../../wiki/precision-speed.md#节点健康检查)（该任务已退役）。真实启用前单独验收运营者额度、境内 DNS/出口、时钟、单实例槽位、子进程退出和真机 V1。
 
 - 在已核验资料后，调用 `Catalog::approve(db, app: AppId, node_id: &str, urls: &EndpointUrls, evidence: ApprovalEvidence, now) -> Result<(), CatalogError>`。证据引用分别对应大陆出口、运营者免费授权与使用范围、微信登记、真机签收；`max_probes_per_hour` 必须大于零，还须给出 `valid_until`。证据引用应指向实际记录，不传凭据。仅允许当前目录中完全相同且符合协议的端点。URL 必须是域名形式的同源 HTTPS，路径精确为 `/hello`、`/download`、`/upload`，无用户信息、查询或片段。此处只查本地结构和证据完整性，不证明域名备案、DNS 公网可达或许可真实性。没有真实证据不能批准。
 - `Catalog::suspend(db, app, node_id, urls, Suspension::{Disabled, Revoked}) -> Result<bool, CatalogError>` 对应指纹的记录存在时返回 `true`，即使它已不在当前目录。停用和撤销立即生效。批准改变或重新批准时清空该指纹的健康状态；对同一现行批准重复提交相同证据不清空。批准、停用和撤销都是内部端口，没有标准 CLI 或客户端 API。
 - `Catalog::probe_targets(db, app, now) -> Result<Vec<ProbeTarget>, CatalogError>` 对本应用给出当前批准且未到期的目标，包含尚未通过首次检查、已失效但可恢复的节点。使用 `node_id()`、`urls()`、`max_probes_per_hour()` 和 `last_observed_at()`；任务须落实实际网络安全、频率、并发、超时与载荷约束，必要时还要避免多副本重复发起探测。端口不生成或执行网络请求。
 - `Catalog::record_probe(db, &target, observed_at, now, ProbeResult::{Success { latency_ms }, Failure}) -> Result<Observation, CatalogError>` 消费同一次读取取得的目标（只读借用，可用于同目录与同准入版本的后续观测）。`observed_at` 是实际完成时间，`now` 是写入时的时钟，不能提交未来结果。出版号、批准版本、批准状态或结果顺序不再有效时返回 `Observation::Stale`，不会改变健康；按 PostgreSQL 微秒精度判断重复结果。新批准必须有有效成功结果才可作为候选；连续三次失败或最近成功超过 30 分钟时退出，摘除后连续两次新鲜成功恢复。最近 12 次已接受结果用于计算成功率，最新成功耗时供排序；不保留逐次探测日志。
 
-## H3：只读候选
+## H3：只读候选（已退役接口）
+
+> 上文 `read_candidates` 与 `CandidateSnapshot` 已由 `SnapshotReader` + `publication_snapshot::current` 取代：现行读侧在同一只读事务读取目录、双栏、端点事实、健康与计量，再投影 1–3 条候选，见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)。以下保留为历史设计说明。
 
 `Catalog::read_candidates(db, app, now, hint: Option<&RegionHint>) -> Result<Option<CandidateSnapshot>, CatalogError>` 在同一只读一致性视图中读取当前目录及对应应用的准入和健康；调用方须先解析已启用的应用和候选能力。端口只返回最终入选的 1–3 条公开候选和不透明版本。尚无已发布快照或没有合格节点均返回 `None`，没有兜底地址；传入归属提示与否只影响排序，不影响准入。完整目录与健康排序字段留在内部，内部指纹、证据和源引用不进入候选 JSON。
 
@@ -64,14 +74,14 @@
 
 ## 隔离验证
 
-按 [R0 验证环境](../../../tests/README.md) 准备独立回环 PostgreSQL 实例和角色，显式注入 `TEST_DATABASE_URL`。测试护栏验证专库和角色，创建并清理随机 schema；H2a 迁移往返仍截至目录准入版本。验证使用 `.invalid` 节点、合成准入证据及回环 HTTP 替身，不访问真实供应商。候选端口只返回实际对外的安全投影。
+按 [R0 验证环境](../../../tests/README.md) 准备独立回环 PostgreSQL 实例和角色，显式注入 `TEST_DATABASE_URL`。测试护栏验证专库和角色，创建并清理随机 schema。验证使用 `.invalid` 节点与合成证据，不访问真实供应商；候选端口只返回实际对外的安全投影。链路见 `tests/precision_speed_candidate_chain.rs`，领域内证据见 `tests/precision_speed_publication_facts.rs`、`tests/precision_speed_publication_snapshot.rs` 与 `tests/precision_speed_domain_missing.rs`。
 
-`precision_speed_catalog_sync` 集成测试在护栏创建的 schema 中运行真实 Loco CLI：`task` 列出三个任务，`task precision_speed_sync` 默认跳过联网，`task precision_speed_import file:… source_ref:…` 补导两份合成文件，`task precision_speed_rollback version:…` 使用首次输出的版本回退。夹具生成临时配置并关闭自动迁移；直接对仓库 `config/test.yaml` 执行 Loco 任务不会进入 R0 护栏。
+旧的 `precision_speed_catalog_sync` 集成测试与三个固定源任务已退役。现行相关命令：
 
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --lib miniapps::precision_speed::catalog
-cargo test --locked --test precision_speed_catalog --test precision_speed_catalog_sync
+cargo test --locked --test precision_speed_candidate_chain --test precision_speed_publication_facts --test precision_speed_publication_snapshot --test precision_speed_domain_missing
 cargo api-docs --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 openspec validate add-precision-speed-testing --type change --strict --no-interactive

@@ -117,4 +117,4 @@ TEST_DATABASE_URL='...' cargo test --locked --test precision_speed_candidate_cha
 ## 六、对下游
 
 - **T3**：候选 JSON 字段为 `socketUrl`、`downloadUrl`、`uploadUrl`、`control`、`budget`；测量须用实际读到字节与 `upload size:<N>`；`round` 由客户端生成并同时写入 `DownloadEnd.round` 与 `UploadReceipt.ack_round`。
-- **T4**：`docs/wiki/precision-speed.md` 与 `docs/miniapps/precision-speed/catalog.md` 仍有旧「健康作业」「准入」表述，需按本页与主规格更新；OpenAPI 已随本提交更新 `docs/api/openapi.json`。
+- **T4**：已按本页对账 `docs/wiki/precision-speed.md`、`docs/wiki/status.md`、`docs/miniapps/precision-speed/catalog.md`、`product-and-node-plan.md`、`dispatch-plan.md`、`integration-status.md` 和 `docs/api/README.md`：旧「健康作业」「准入」「固定 CSV」「吞吐走 WebSocket」表述改为现行采集桥接与 T5 协议口径；OpenAPI 已随本提交更新 `docs/api/openapi.json`。

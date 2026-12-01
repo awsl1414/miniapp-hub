@@ -131,11 +131,11 @@ make docs
 
 ### 候选契约现状
 
-候选响应已随 `377594e` 切换为目标契约，与上表一致，**不在「未合入」之列**：
+候选响应已随 `377594e` 切换为目标契约，并在 T2 按 T5 实测补齐吞吐端点，**不在「未合入」之列**：
 
-`version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 与 `candidates[]`，每项含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`control`、`budget`。查询参数只有 `has_system_proxy`、`use_ip_hint`；`network_type` 已移除，携带即 `422`。
+`version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 与 `candidates[]`，每项含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control`、`budget`。三类端点同属一个完整主机：延迟走 `wss://…/ws`，下载与上传分别走 `https://…/download`、`https://…/upload`；缺任一端点或跨主机即整节点不下发。查询参数只有 `has_system_proxy`、`use_ip_hint`；`network_type` 已移除，携带即 `422`。
 
-[`add-precision-speed-testing`](../../openspec/changes/add-precision-speed-testing/proposal.md) 的任务勾选状态反映的是**真实适配器、真实外呼与生产签收**，不反映契约形状——契约本身已实施。
+生产链路还缺微信双栏读取和真实健康／计量写入，全部证据齐备前候选仍返回 `503`；`200` 只由隔离 Rust 用例用合成证据验证。[`add-precision-speed-testing`](../../openspec/changes/add-precision-speed-testing/proposal.md) 的任务勾选状态反映的是**真实适配器、真实外呼与生产签收**，不反映契约形状——契约本身已实施。
 
 [交付与验证覆盖](../miniapp-platform-roadmap.md#交付与验证覆盖)区分冻结实测、静态对照和生产签收。
 

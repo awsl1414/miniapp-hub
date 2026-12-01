@@ -2,6 +2,8 @@
 
 查阅日期为 2026-11-30，仓库基线为 `dev@f024ee4`。微信结论来自公开文档。目录样本来自上游固定提交，仅离线解析 CSV 文本。
 
+> 微信域名匹配与台账规则仍适用；文中「固定仓库同步」「逐站准入」等目录侧建议已随网页采集作业退役，现行以[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)为准。
+
 ## 结论
 
 - **已证实的自有小程序查询**使用官方服务端只读接口 `getDomainInfo`。使用该 AppID 的 `access_token` 调用 `POST /wxa/getwxadevinfo`，请求体为 `{"action":"getserverdomain"}`，可读服务器域名配置。其中 `requestdomain` 是 Precision Speed 首期需要比对的配置。接口文档未说明该清单与特定已发布客户端版本的对应关系。 [微信开放文档《查询域名配置》](https://developers.weixin.qq.com/miniprogram/dev/server/API/operation/api_getdomaininfo.md)
@@ -36,12 +38,12 @@
 腾讯云公开文档中的公众平台截图只提供容量实例。微搭全托管认证示例由小程序自己在公众平台填服务域名，截图显示 `request`、`uploadFile`、`downloadFile` 和 socket 各可配置 200 个，本月还可修改 50 次。前端性能监控另一张截图显示 `request` 可配置 300 个，仅展示该栏。适用主体、认证状态和额度调整规则未由截图确定，方案不硬编码这些数字。 [腾讯云微搭《认证小程序至云开发平台》，全托管认证的配置服务域名截图](https://cloud.tencent.com/document/product/1301/86886)、[腾讯云前端性能监控《使用相关问题》，第 15 页](https://main.qcloudimg.com/raw/document/product/pdf/1464_58606_cn.pdf#page=15)
 
 - **协议、主机和备案**。微信要求 `wx.request`、`wx.uploadFile`、`wx.downloadFile` 使用 HTTPS，服务器域名须 ICP 备案，并校验证书有效性、信任链和主机名，TLS 至少支持 1.2。文档称服务器域名不支持配置父域名，须使用子域名。候选按实际完整主机名精确匹配，拒绝父域或后缀推断、通配符、IP 字面量、localhost 和 `api.weixin.qq.com`。局域网 IP 例外与公网测速无关。 [微信开放文档《网络》](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.md)
-- **HTTPS 端口**。例如配置 `https://node.example.com:8080` 时，只匹配该主机明确写出的 `:8080`。如果配置 `https://node.example.com`，请求 URL 也须省略端口，显式 `:443` 会被拒绝。过滤须从原始配置和 URL 保留显式端口这一信息，不能只用 URL 库归一化后的有效端口。现有目录的同源和去重规则另行适用。 [微信开放文档《网络》](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.md)、[目录协议检查](../../../src/miniapps/precision_speed/catalog/types.rs)
+- **HTTPS 端口**。例如配置 `https://node.example.com:8080` 时，只匹配该主机明确写出的 `:8080`。如果配置 `https://node.example.com`，请求 URL 也须省略端口，显式 `:443` 会被拒绝。过滤须从原始配置和 URL 保留显式端口这一信息，不能只用 URL 库归一化后的有效端口。现有目录的同源和去重规则另行适用。 [微信开放文档《网络》](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.md)、[目录协议检查](../../../src/miniapps/precision_speed/catalog/publication_gate.rs)
 - **其他范围**。WSS 的 socket 域名默认允许该域名下所有端口。DNS 预解析最多 5 个域名，与服务器域名条目容量不同。`web-view` 业务域名有自己的限制，公开文档规定每账号最多 300 个，允许打开合法子域名，个人类型小程序和小游戏暂不支持内嵌网页。这些均不参与首期 HTTPS 候选筛选。 [微信开放文档《网络》](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.md)、[《业务域名》](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/domain.md)
 
 ## 首期客户端与目录证据
 
-在基线中，[原 OpenSpec 设计](../../../openspec/changes/add-precision-speed-testing/design.md#真机测速状态和测量口径)和[派发计划](../../../openspec/changes/add-precision-speed-testing/dispatch-plan.md)明确写明，Hub 候选请求及以下三项测速传输使用 `wx.request`。当前工作树的证据是该设计及派发记录，实际目标包与真机表现待核。
+在基线中，[原 OpenSpec 设计 HTTP Contract](../../../openspec/changes/add-precision-speed-testing/design.md#http-contract)和[派发计划](../../../openspec/changes/add-precision-speed-testing/dispatch-plan.md)明确写明，Hub 候选请求及以下三项测速传输使用 `wx.request`。当前工作树的证据是该设计及派发记录，实际目标包与真机表现待核。
 
 | 必需 URL | 首期行为 | 微信配置栏 |
 | --- | --- | --- |
@@ -53,14 +55,14 @@
 
 目录固定为 `spiritLHLS/speedtest.cn-CN-ID` 的 `CN.csv`。查阅的上游提交为 `df81961c725a43b320b7462920222dd4a59e15d5`。README 说明数据每日更新、公开收录部分测速地址，并声明仅供学习使用、不可用于商业用途、链接系网络收集。`LICENSE` 为 MIT，正文授权对象是软件及相关文档。仓库文本无法确认第三方节点的运营者授权、免费及流量条件或运行状态，已有逐站证据仍是生产准入依据。 [上游 README](https://raw.githubusercontent.com/spiritLHLS/speedtest.cn-CN-ID/df81961c725a43b320b7462920222dd4a59e15d5/README.md)、[上游 LICENSE](https://raw.githubusercontent.com/spiritLHLS/speedtest.cn-CN-ID/df81961c725a43b320b7462920222dd4a59e15d5/LICENSE)
 
-该提交的 `CN.csv` 共有 57 条记录。三列必需 URL 中，35 条为 HTTPS 域名，另 22 条为 HTTP，其中一条是 IPv4 字面量。三列均出现显式端口 8080、8088 或 51090。采集元数据还包括 `host`、`https`、`active`、`country_code` 等。`host` 是不带协议的主机及端口，`websocketUrl` 有 WS/WSS，`sponsor_url` 有 HTTP/HTTPS。后两列未被基线的候选 URL 投影使用，因此它们的主机不进入首期新增域名告警和过滤。解析和匹配应直接使用三个必需 URL，`https` 和 `active` 仅为目录元数据。本调查未向 CSV 中的节点或赞助方发起 DNS、HTTP 或探测。 [固定版本 CN.csv](https://raw.githubusercontent.com/spiritLHLS/speedtest.cn-CN-ID/df81961c725a43b320b7462920222dd4a59e15d5/CN.csv)、[项目 CSV 解析器](../../../src/miniapps/precision_speed/catalog/parse_csv.rs)
+该提交的 `CN.csv` 共有 57 条记录。三列必需 URL 中，35 条为 HTTPS 域名，另 22 条为 HTTP，其中一条是 IPv4 字面量。三列均出现显式端口 8080、8088 或 51090。采集元数据还包括 `host`、`https`、`active`、`country_code` 等。`host` 是不带协议的主机及端口，`websocketUrl` 有 WS/WSS，`sponsor_url` 有 HTTP/HTTPS。后两列未被基线的候选 URL 投影使用，因此它们的主机不进入首期新增域名告警和过滤。解析和匹配应直接使用三个必需 URL，`https` 和 `active` 仅为目录元数据。本调查未向 CSV 中的节点或赞助方发起 DNS、HTTP 或探测。 [固定版本 CN.csv](https://raw.githubusercontent.com/spiritLHLS/speedtest.cn-CN-ID/df81961c725a43b320b7462920222dd4a59e15d5/CN.csv)（CSV 解析器已随旧固定目录退役）
 
 ## 同步、告警与候选过滤方案
 
-1. **目录同步独立运行。** 继续按现有固定仓库和文件同步，记录提交与原始文件散列，复用内容去重。用前后两个成功目录版本比较必需测速 URL 的 `(协议, 完整主机名, 显式端口或未指定)` 集合，区分首次发现、端口变化和已核验清单中缺失的条目。告警按 AppID、调用类别和该元组去重，汇总受影响节点及来源版本。路径变更继续交给现有 URL 指纹及准入流程。 [项目目录同步与回退](catalog.md#h2b固定源导入同步和回退)
+1. **目录同步独立运行。** 继续按现有固定仓库和文件同步，记录提交与原始文件散列，复用内容去重。用前后两个成功目录版本比较必需测速 URL 的 `(协议, 完整主机名, 显式端口或未指定)` 集合，区分首次发现、端口变化和已核验清单中缺失的条目。告警按 AppID、调用类别和该元组去重，汇总受影响节点及来源版本。路径变更继续交给现有 URL 指纹及准入流程。 [目录说明](catalog.md)
 2. **微信读取单独按 AppID 刷新。** 自有 AppID 定时读 `getDomainInfo(getserverdomain)`，以运营首次对账和确认为上线起点。已获权限集 18 的代管 AppID 通过 `getEffectiveServerDomain` 监控 `effective_domain`，各来源字段供对账，确认目标发布状态后再纳入过滤。两种方式均使用串行、低频、带退避的服务端作业，按实际额度设定频率。凭证刷新和查询沿用对应应用身份，按 AppID、调用类别、来源、最近成功时间、有效期和核验版本记录配置快照。监控仅请求专用查询接口。
 3. **可核验的人工清单。** 官方 API 对目标 AppID 不可用，或暂不能确认读数的生效范围时，由责任人从对应公众平台或代管发布记录核对并录入按 AppID、调用类别区分的条目。保留原始协议、主机和端口写法，注明核验人、时间、证据出处、覆盖的环境或版本和到期时间。刷新失败、版本发布或平台授权变动时触发复核。已有快照仅在仍有效且无已知撤销、冲突或发布状态变化时可继续使用。
 4. **失败时限制候选。** 只有成功、字段完整且通过校验的响应才可替换旧快照。明确返回的空数组代表该栏没有条目，立即应用空清单。超时、限流、鉴权失败、缺失字段或结构错误均记为刷新失败，保留诊断及上次成功时间，不延长有效期。配置过期、来源失去可信状态、目标发布状态不明或从无有效证据时，停止下发受影响的候选，等待有效读取或人工复核。客户端错误只做诊断，后台配置以查询或运营核验为准。
-5. **整节点校验。** 先保留现有逐站授权、URL 指纹、协议、健康和快照要求。在排序前逐个解析三条必需 URL，按实际调用类别匹配该 AppID 的已核验 HTTPS 域名及端口。任一条缺失、协议不符、完整主机或端口不匹配、类别不明或未确认时，整个节点排除。保持 URL 原文和现有禁止重定向的协议要求。目录回退仍按当前有效的授权、健康和域名快照过滤。无合格候选时维持既有不可用响应。 [原 OpenSpec 设计](../../../openspec/changes/add-precision-speed-testing/design.md#请求来源候选契约和排序)、[候选入口](ingress.md)
+5. **整节点校验。** 先保留现有逐站授权、URL 指纹、协议、健康和快照要求。在排序前逐个解析三条必需 URL，按实际调用类别匹配该 AppID 的已核验 HTTPS 域名及端口。任一条缺失、协议不符、完整主机或端口不匹配、类别不明或未确认时，整个节点排除。保持 URL 原文和现有禁止重定向的协议要求。目录回退仍按当前有效的授权、健康和域名快照过滤。无合格候选时维持既有不可用响应。 [原 OpenSpec 设计 HTTP Contract](../../../openspec/changes/add-precision-speed-testing/design.md#http-contract)、[候选入口](ingress.md)
 
 上线前由有权限的责任人核对目标 AppID、自有或代管状态、三栏当前容量、查询返回与后台清单，以及最近配置变更对应的发布范围。对逐站获准的入口再用目标包的 iOS 和 Android 真机关闭调试模式核验。

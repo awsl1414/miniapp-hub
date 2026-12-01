@@ -16,9 +16,11 @@ python3 tests/bruno/run.py all
 | `files` | `bruno_private_files` | 7 | 正常、错应用、错字段、超限、封存冲突和写入暂时失败。 |
 | `text` | `bruno_precision_speed_community` | 27 | 游客和作者视图、跨应用会话、审核失败、重提、回复、删除、会话撤销及旧路径不可达。 |
 | `moderation` | `bruno_precision_speed_community` | 22 | 标准路由上的举报、队列、详情、下架、重放与跨应用拒绝；维护角色由合成 `precision_speed_community_moderation_maintainers` 行提供。 |
-| `candidates` | `bruno_precision_speed_candidates` | 12 | 匿名、两应用候选、参数拒绝、无节点、独立应用配额及安全响应头。 |
+| `topics` | `bruno_precision_speed_community` | 10 | 话题提交、搜索、聚合、删除、坏凭据与非法查询；聚合仅缺凭据时按游客读取。 |
+| `candidates` | `bruno_precision_speed_candidates` | 13 | 匿名与两应用候选、参数拒绝（含退役键、重复键、坏编码与开发者工具追加键）、无节点、独立应用配额及安全响应头。当前只断言失败码、响应头和脱敏，不覆盖 `200` 候选正文。 |
+| `public-egress` | `bruno_precision_speed_public_egress` | 6 | 合成覆盖反代下的公网出口自查：`200 {"ipAddress":"…"}`、HEAD 无正文、参数拒绝、配额与两应用隔离；无需会话，只保存计数。 |
 
-包含 `4c40f51` 的未合入候选另有 `python3 tests/bruno/run.py public-egress`：6 个请求，使用合成覆盖反代，无需会话；只保存计数，不保存地址。该候选同时包含 B2 的 `topics`（10 个）、`text`（27 个）和 `moderation`（22 个，合成维护）用例。上表请求数适用于当前 `dev`。
+请求数与 [`run.py`](run.py) 的 `SUITES` 逐项一致，运行器在用例增减但预期计数未同步时直接失败。`candidates` 的 `200` 与健康／计量链路由隔离 Rust 用例覆盖（`tests/precision_speed_candidate_chain.rs`），不在 Bruno 中断言。上表请求数适用于当前 `dev`。
 
 全量包含一次冒烟；各套件的期望请求数由 [`run.py`](run.py) 校验。运行器保留 `--noproxy`、`--bail`、`--reporter-skip-all-headers` 和 `--reporter-skip-body`。即使 Bruno 返回成功，只要请求重复、漏跑、跳过或断言未通过，运行器仍失败。保留的 `target/bruno/<套件>-summary.json` 只含套件名和计数；原始 stdout/stderr 不转存，原始 JSON 和 F1 临时环境文件只存在于本轮私有临时目录，退出后删除。强杀后不上传临时文件，按 [验证环境](../README.md) 回收一次性实例。
 

@@ -58,9 +58,9 @@ cargo loco config-check --environment development --target start
 
 成功返回 `0` 并打印「配置预检通过；未验证运行依赖。」它会检查合并结果、声明和引用规则，不读取秘密引用的值，不连数据库、Redis 或微信，也不修改应用登记。不通过时按脱敏错误修正合并后生效的键、重复声明或必需依赖；AppID 首尾空白必须在配置中修正，不能借启动改写登记。预检通过后，再用同一配置启动并检查[两个探针](local.md#探针和日志)。需要检查 F1 回收时显式使用 `--target miniapp_private_file_reap`；该目标不替代 `start` 预检。
 
-## 目录同步候选配置
+## 目录作业配置
 
-现行模板不增加字段或开关。合流候选的 `settings.precision_speed_catalog.sync_enabled` 默认关闭；`sync_slot` 是同一作业主机上预建、作业账号可读写的普通文件绝对路径，与健康槽不同。目录通知另用 `settings.platform.notifications.catalog_discovery_enabled` 和 `routes.ops-catalog-discovery`，不在环境模板中填真实值。参见[目录候选用法](precision-speed.md#目录调度与发现通知候选)和[通知候选用法](notifications.md#目录发现通知候选)。
+现行模板只保留 `settings.products.precision_speed.catalog` 的采集参数（`timeout_ms`、`concurrency`），旧的 `precision_speed_catalog.sync_enabled`、`sync_slot`、`health_enabled` 与 `health_endpoints` 已随固定 CSV 目录和健康任务退役，不再被接受。合流候选的同步槽与目录通知另用 `settings.platform.notifications.catalog_discovery_enabled` 和 `routes.ops-catalog-discovery`，不在环境模板中填真实值。参见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[目录候选用法](precision-speed.md#目录调度与发现通知候选)和[通知候选用法](notifications.md#目录发现通知候选)。
 
 ## 常用项速查
 
@@ -73,7 +73,7 @@ cargo loco config-check --environment development --target start
 | 微信 AppSecret / 回调密钥 | 每个应用分别引用，在启用对应能力的服务进程注入。`secret_env` 是变量名；回调另用 `token_env` 与 `encoding_aes_key_env`。标识和引用放 YAML，密钥值不进 YAML 或模板。 |
 | Redis / 通知 | 仅在启用后需要。`uri_env` 指向服务进程秘密；告警渠道变量只注入[告警作业](notifications.md)，不要把它们传给所有 HTTP 副本。 |
 | 验证专库 | `TEST_DATABASE_URL` 只传给 [Rust/Bruno 的隔离验证](local.md#postgresql-与隔离验证)；它不是 `DATABASE_URL`，也不是 Compose 初始化的测试库。普通 `-e test` 不会自动套用护栏。 |
-| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，已登记[精准测速健康任务](precision-speed.md#节点健康检查)，默认关闭；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
+| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的网页采集与桥接作业，默认不随启动运行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
 
 | 场景 | 从哪里注入值 |
 | --- | --- |

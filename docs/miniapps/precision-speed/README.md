@@ -6,7 +6,7 @@
 
 | 需求 | 已交付与下一步 |
 | --- | --- |
-| 匿名选站与直连测速 | Hub 已接入双栈离线归属、目录同步和回退、准入、健康作业及匿名候选。客户端已接入 Hub 选站并直连同一节点。V0 双端受控联调已通过；V1 仍需获准节点、合法域名、境内运行及 iOS/Android 真机。[测速变更](../../../openspec/changes/add-precision-speed-testing/proposal.md) · [V0 验收记录](verification.md) |
+| 匿名选站与直连测速 | Hub 已接入双栈离线归属、网页采集与桥接作业及匿名候选；固定 CSV 同步、回退、准入与健康任务已退役，真实健康／计量写入口和微信双栏读取尚未交付，生产候选保持 `503`。客户端已接入 Hub 选站并直连同一节点。V0 双端受控联调已通过；V1 仍需获准节点、合法域名、境内运行及 iOS/Android 真机。[测速变更](../../../openspec/changes/add-precision-speed-testing/proposal.md) · [V0 验收记录](verification.md) · [新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接) |
 | 社区读写与维护 | R7 文字与作者、B2 话题已通过隔离装配与双仓回环，未合入或开放。B3 已验隔离原版发布、公开图和已绑定本人图；案件图未开放。B4 仅验合成附件准入。可信维护和清扫另等 R4，媒体实地部署另等 R8。[社区变更](../../../openspec/changes/add-precision-speed-community/proposal.md) · [阶段证据](stage-handoff.md#三社区按子能力保留证据默认关闭) |
 | 成绩上报与排行榜 | **已有受控双仓候选，尚未合入或启用。** 合格成绩经独立同意后默认私下提交，公开逐条另行确认；已验回环和候选页面接线，真实宿主、资格及历史关联仍待验。[成绩上报变更](../../../openspec/changes/add-precision-speed-result-reporting/proposal.md) · [恢复边界](score-review-recovery.md) |
 | 客户端体验 | 本机历史、单位、网络详情、导航、FAQ 和原生广告由小程序维护。现行 Hub 匿名直连只展示本轮结果，不新增本机历史，也不要求登录。既有历史不迁云；后续页面候选的历史衔接见[阶段交接](stage-handoff.md)。 |
