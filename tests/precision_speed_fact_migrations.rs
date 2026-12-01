@@ -35,12 +35,13 @@ const FACT_TABLES: [&str; 3] = [
     "precision_speed_fact_batches",
     "precision_speed_fact_heads",
 ];
-/// 社区媒体四笔的账本顺序必须与时间戳一致。
-const COMMUNITY_MEDIA_MIGRATIONS: [&str; 4] = [
+/// 2026-12-02 批次（社区媒体四笔 + 发布证据三表）的账本顺序必须与时间戳一致。
+const COMMUNITY_MEDIA_MIGRATIONS: [&str; 5] = [
     "m20261202_000100_precision_speed_community_media_reservations",
     "m20261202_000200_precision_speed_community_media_admission",
     "m20261202_000300_precision_speed_community_forum_claim",
     "m20261202_000400_precision_speed_community_image_publication_fact",
+    "m20261202_010000_precision_speed_publication_evidence",
 ];
 const COMMUNITY_MEDIA_TABLES: [&str; 4] = [
     "precision_speed_community_image_publication_facts",

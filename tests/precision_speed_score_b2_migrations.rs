@@ -54,6 +54,8 @@ const MEDIA: &[&str] = &[
     "m20261202_000300_precision_speed_community_forum_claim",
     "m20261202_000400_precision_speed_community_image_publication_fact",
 ];
+// 发布证据三表可回退：它们是候选投影的读取证据，尚未接入真实健康/计量写口。
+const EVIDENCE: &[&str] = &["m20261202_010000_precision_speed_publication_evidence"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -82,9 +84,9 @@ fn reversible_tail() -> Vec<&'static str> {
     [SCORE, WEB].concat()
 }
 
-/// B2 之后的完整账本，含只向前的社区媒体四笔。
+/// B2 之后的完整账本，含只向前的社区媒体四笔与发布证据三表。
 fn full_tail() -> Vec<&'static str> {
-    [SCORE, WEB, MEDIA].concat()
+    [SCORE, WEB, MEDIA, EVIDENCE].concat()
 }
 
 struct Empty;
@@ -176,7 +178,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
 
         // 只向前的社区媒体四笔不进回退步数，回退前先只应用到可逆段。
         Migrator::up(db, Some(reversible_tail().len().try_into().unwrap())).await?;
-        assert_ledger(db, &reversible_tail(), MEDIA).await;
+        assert_ledger(db, &reversible_tail(), &[MEDIA, EVIDENCE].concat()).await;
         assert_eq!(b2_rows(db).await, original);
         assert!(score_tables_present(db).await);
 
@@ -251,7 +253,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
         seed_b2(db).await;
         let community = b2_rows(db).await;
         Migrator::up(db, Some(3)).await?;
-        assert_ledger(db, &SCORE[..3], &[&SCORE[3..], WEB, MEDIA].concat()).await;
+        assert_ledger(db, &SCORE[..3], &[&SCORE[3..], WEB, MEDIA, EVIDENCE].concat()).await;
         seed_old_score(db).await;
         for (corrupt, repair, code, constraint) in [
             (
@@ -284,7 +286,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
             assert_eq!(error.code().as_deref(), Some(code));
             assert_eq!(error.constraint(), Some(constraint));
             // 迁移逐笔独立提交：排在前面的域名缺失建表已落库，失败的候选口径迁移自身回滚。
-            assert_ledger(db, &SCORE[..4], &[&SCORE[4..], WEB, MEDIA].concat()).await;
+            assert_ledger(db, &SCORE[..4], &[&SCORE[4..], WEB, MEDIA, EVIDENCE].concat()).await;
             assert_eq!(score_state(db).await, before);
             assert_eq!(b2_rows(db).await, community);
             db.execute_unprepared(repair).await?;

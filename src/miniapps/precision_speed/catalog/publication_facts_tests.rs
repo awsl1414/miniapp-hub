@@ -11,6 +11,8 @@ fn member(path: &str) -> Member {
         city: None,
         adapter_id: "fixture-adapter".into(),
         socket_url: format!("wss://node.example.invalid:8443/{path}"),
+        download_url: "https://node.example.invalid:8443/download".into(),
+        upload_url: "https://node.example.invalid:8443/upload".into(),
         control: ControlFact::HttpsRequest {
             url: "https://node.example.invalid:443/select".into(),
         },
@@ -19,7 +21,10 @@ fn member(path: &str) -> Member {
 
 fn columns() -> DomainColumns {
     DomainColumns {
-        requestdomain: vec!["https://node.example.invalid:443".into()],
+        requestdomain: vec![
+            "https://node.example.invalid:443".into(),
+            "https://node.example.invalid:8443".into(),
+        ],
         wsrequestdomain: vec!["wss://node.example.invalid".into()],
     }
 }
@@ -37,8 +42,14 @@ fn complete_columns_preserve_explicit_port_and_do_not_cross() {
     let facts = columns();
     let domains = Domains::parse(&facts.evidence("fixture", "v1".into(), DEADLINE)).unwrap();
     let endpoints = member("old").endpoints();
-    let (socket, request) = endpoints.validated().unwrap();
-    assert!(domains.allows_request(&request.unwrap()));
+    let (socket, https) = endpoints.validated().unwrap();
+    // 下载与上传端点同属节点主机；控制入口用显式 :443 恰好命中 request 栏。
+    assert_eq!(https.len(), 3);
+    assert!(
+        https
+            .iter()
+            .all(|endpoint| domains.allows_request(endpoint))
+    );
     let implicit =
         super::super::Endpoint::parse("https://node.example.invalid/select", "https").unwrap();
     assert!(!domains.allows_request(&implicit));

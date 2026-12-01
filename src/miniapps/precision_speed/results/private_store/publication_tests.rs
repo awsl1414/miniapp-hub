@@ -651,7 +651,21 @@ async fn postgres_public_migration_reversible_and_rejects_dirty_rows() {
         let err = db.execute_raw(sql!("UPDATE precision_speed_public_results SET publication_id=$1 WHERE result_id=$2", Uuid::new_v4(), id)).await.unwrap_err();
         assert!(err.to_string().contains("check constraint"));
         let err = db.execute_raw(sql!("DELETE FROM precision_speed_private_rounds WHERE result_id=$1", id)).await.unwrap_err();
-        assert!(matches!(err.sql_err(), Some(sea_orm::SqlErr::ForeignKeyConstraintViolation(_))));
+        // PostgreSQL 18 对 ON DELETE RESTRICT 报 SQLSTATE 23001；SeaORM 仅把 23503
+        // 归为 ForeignKeyConstraintViolation，因此按驱动错误码断言，仍锁定同一约束。
+        let (sea_orm::DbErr::Exec(sea_orm::RuntimeErr::SqlxError(driver))
+        | sea_orm::DbErr::Query(sea_orm::RuntimeErr::SqlxError(driver))) = &err
+        else {
+            panic!("{err:?}");
+        };
+        let sea_orm::sqlx::Error::Database(error) = driver.as_ref() else {
+            panic!("{driver:?}");
+        };
+        assert_eq!(error.code().as_deref(), Some("23001"));
+        assert_eq!(
+            error.constraint(),
+            Some("precision_speed_public_result_deployment_id_app_id_result__fkey")
+        );
         WithPublicationSchema::down(db, Some(1)).await?;
         assert!(db.query_one_raw(sql!("SELECT to_regclass('precision_speed_public_results') IS NULL")).await?.unwrap().try_get_by_index::<bool>(0)?);
         WithPublicationSchema::up(db, None).await?;

@@ -110,7 +110,8 @@ fn coverage(
         {
             return Err(StoreError::InvalidInput);
         }
-        for key in std::iter::once(Key::socket(socket)).chain(request.map(Key::request)) {
+        for key in std::iter::once(Key::socket(socket)).chain(request.into_iter().map(Key::request))
+        {
             let count = counts.entry(key).or_default();
             *count = (*count + 1).min(IMPACT_LIMIT);
         }

@@ -77,6 +77,8 @@ fn member(path: &str) -> Member {
         city: None,
         adapter_id: ADAPTER.into(),
         socket_url: format!("wss://node.example.invalid:8443/{path}"),
+        download_url: "https://node.example.invalid:8443/download".into(),
+        upload_url: "https://node.example.invalid:8443/upload".into(),
         control: ControlFact::HttpsRequest {
             url: "https://node.example.invalid:443/select".into(),
         },

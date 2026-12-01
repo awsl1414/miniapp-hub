@@ -10638,6 +10638,8 @@
           "adapterId",
           "expiresAtMs",
           "socketUrl",
+          "downloadUrl",
+          "uploadUrl",
           "control",
           "budget"
         ],
@@ -10659,6 +10661,11 @@
           },
           "control": {
             "$ref": "#/components/schemas/Control"
+          },
+          "downloadUrl": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^https://"
           },
           "expiresAtMs": {
             "type": "integer",
@@ -10695,6 +10702,11 @@
             "type": "string",
             "maxLength": 2048,
             "pattern": "^wss://"
+          },
+          "uploadUrl": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^https://"
           }
         }
       },

@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement};
 
 use super::{
-    Budget, Capacity, Domains, EndpointFacts, Health, MeasurementBinding, Node, Snapshot,
-    Unavailable, VERSION, active_deadline,
+    Budget, Capacity, Completion, Domains, EndpointFacts, Health, MAX_SAFE_INTEGER,
+    MeasurementBinding, Node, Snapshot, Unavailable, VERSION, active_deadline,
     publication_facts::{Authority, CurrentFacts, StoreError, with_current},
     token,
 };
@@ -200,4 +200,303 @@ fn assemble(
         },
         hub_url: source.hub_url.clone(),
     })
+}
+
+/// 端点技术事实是采集/适配层确认的当前端点形状，只能在目录同一代内使用。
+/// 指纹由当前目录成员即时计算；事实表里存的是入册时的同一指纹，读回时
+/// 与当前成员不一致即说明目录已切版或记录被改写，该节点不再具备当前证据。
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EndpointFactRecord {
+    pub node_id: String,
+    pub endpoint_revision: String,
+    pub adapter_id: String,
+    pub endpoint_fingerprint: [u8; 32],
+    pub socket_port: u16,
+    pub payload_limits: Budget,
+    pub expires_at_ms: u64,
+}
+
+/// 健康记录。`binding` 必须与投影时的当前绑定完全相等，旧代证据不得继承。
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HealthRecord {
+    pub binding: MeasurementBinding,
+    pub expires_at_ms: u64,
+    pub current_round: String,
+    pub completion: Completion,
+}
+
+impl HealthRecord {
+    pub(crate) fn into_health(self) -> Health {
+        Health {
+            expires_at_ms: self.expires_at_ms,
+            current_round: self.current_round,
+            completion: self.completion,
+        }
+    }
+}
+
+impl From<&Health> for HealthRecord {
+    fn from(health: &Health) -> Self {
+        Self {
+            binding: health.completion.binding.clone(),
+            expires_at_ms: health.expires_at_ms,
+            current_round: health.current_round.clone(),
+            completion: health.completion.clone(),
+        }
+    }
+}
+
+/// 计量记录只回答「当前绑定是否还有额度」，不保留授权或批准证据。
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MeteringRecord {
+    pub binding: MeasurementBinding,
+    pub budget: Budget,
+    pub state: Capacity,
+    pub expires_at_ms: u64,
+}
+
+const EVIDENCE_FAILURE: &str = "精准测速发布证据不可用";
+
+fn evidence_sql(text: &str, values: impl IntoIterator<Item = sea_orm::Value>) -> Statement {
+    Statement::from_sql_and_values(DbBackend::Postgres, text, values)
+}
+
+/// 读侧不做行级降级：读表失败或证据结构损坏都映射为 `Inconsistent`，
+/// 由上层统一转成候选不可用，而不是退回空栏。
+fn evidence_failure() -> StoreError {
+    StoreError::Inconsistent
+}
+
+fn decode_evidence<T: serde::de::DeserializeOwned>(
+    value: serde_json::Value,
+) -> Result<T, StoreError> {
+    serde_json::from_value(value).map_err(|_| evidence_failure())
+}
+
+/// 写入端点事实。同一节点重复写入以最后一次为准；目录切版后读侧按代次过滤。
+pub(crate) async fn write_endpoint_fact(
+    db: &DatabaseConnection,
+    app: AppId,
+    catalog_revision: &str,
+    record: &EndpointFactRecord,
+) -> Result<(), StoreError> {
+    let payload = serde_json::to_value(record).map_err(StoreError::Encoding)?;
+    db.execute_raw(evidence_sql(
+        "INSERT INTO precision_speed_endpoint_facts
+         (app_id, member_key, catalog_revision, evidence) VALUES ($1,$2,$3,$4)
+         ON CONFLICT (app_id, member_key) DO UPDATE
+         SET catalog_revision = excluded.catalog_revision, evidence = excluded.evidence",
+        [
+            app.as_uuid().into(),
+            record.node_id.clone().into(),
+            catalog_revision.to_owned().into(),
+            payload.into(),
+        ],
+    ))
+    .await
+    .map_err(StoreError::Database)?;
+    Ok(())
+}
+
+pub(crate) async fn write_health(
+    db: &DatabaseConnection,
+    app: AppId,
+    record: &HealthRecord,
+) -> Result<(), StoreError> {
+    let payload = serde_json::to_value(record).map_err(StoreError::Encoding)?;
+    db.execute_raw(evidence_sql(
+        "INSERT INTO precision_speed_node_health (app_id, member_key, evidence)
+         VALUES ($1,$2,$3)
+         ON CONFLICT (app_id, member_key) DO UPDATE SET evidence = excluded.evidence",
+        [
+            app.as_uuid().into(),
+            record.binding.node_id.clone().into(),
+            payload.into(),
+        ],
+    ))
+    .await
+    .map_err(StoreError::Database)?;
+    Ok(())
+}
+
+pub(crate) async fn write_metering(
+    db: &DatabaseConnection,
+    app: AppId,
+    record: &MeteringRecord,
+) -> Result<(), StoreError> {
+    let payload = serde_json::to_value(record).map_err(StoreError::Encoding)?;
+    db.execute_raw(evidence_sql(
+        "INSERT INTO precision_speed_node_metering (app_id, member_key, evidence)
+         VALUES ($1,$2,$3)
+         ON CONFLICT (app_id, member_key) DO UPDATE SET evidence = excluded.evidence",
+        [
+            app.as_uuid().into(),
+            record.binding.node_id.clone().into(),
+            payload.into(),
+        ],
+    ))
+    .await
+    .map_err(StoreError::Database)?;
+    Ok(())
+}
+
+/// 生产证据读口：在 `current` 打开的同一只读事务里读端点事实、健康与计量。
+///
+/// 目录成员在同事务内重读，为每个节点重算端点指纹。事实表里的指纹与当前
+/// 目录不一致时，该节点视为没有当前证据，而不是沿用旧测量结果。
+pub(crate) struct DatabaseEvidence;
+
+#[async_trait::async_trait]
+impl EvidenceReader for DatabaseEvidence {
+    async fn read(
+        &self,
+        txn: &DatabaseTransaction,
+        scope: &ViewScope,
+        now_ms: u64,
+    ) -> Result<Option<CertifiedView>, StoreError> {
+        let app = scope.app.as_uuid();
+        let Some(head) = txn
+            .query_one_raw(evidence_sql(
+                "SELECT payload FROM precision_speed_fact_heads
+                 WHERE app_id = $1 AND stream = 'catalog'",
+                [app.into()],
+            ))
+            .await
+            .map_err(StoreError::Database)?
+        else {
+            return Ok(None);
+        };
+        let members: Vec<super::publication_facts::Member> = decode_evidence(
+            head.try_get::<Option<serde_json::Value>>("", "payload")
+                .map_err(StoreError::Database)?
+                .ok_or_else(evidence_failure)?,
+        )?;
+        let fingerprints = members
+            .into_iter()
+            .map(|member| {
+                let fingerprint = member.endpoints().fingerprint();
+                (member.id, fingerprint)
+            })
+            .collect::<HashMap<_, _>>();
+        let facts = txn
+            .query_all_raw(evidence_sql(
+                "SELECT member_key, evidence FROM precision_speed_endpoint_facts
+                 WHERE app_id = $1 AND catalog_revision = $2",
+                [app.into(), scope.catalog_revision.clone().into()],
+            ))
+            .await
+            .map_err(StoreError::Database)?;
+        if facts.is_empty() {
+            return Ok(None);
+        }
+        let health = read_records::<HealthRecord>(
+            txn,
+            "SELECT member_key, evidence FROM precision_speed_node_health WHERE app_id = $1",
+            app,
+        )
+        .await?;
+        let metering = read_records::<MeteringRecord>(
+            txn,
+            "SELECT member_key, evidence FROM precision_speed_node_metering WHERE app_id = $1",
+            app,
+        )
+        .await?;
+        let mut nodes = HashMap::new();
+        for row in facts {
+            let key: String = row
+                .try_get("", "member_key")
+                .map_err(StoreError::Database)?;
+            let fact: EndpointFactRecord =
+                decode_evidence(row.try_get("", "evidence").map_err(StoreError::Database)?)?;
+            let Some(expected) = fingerprints.get(&fact.node_id) else {
+                continue;
+            };
+            if fact.node_id != key
+                || fact.endpoint_fingerprint != *expected
+                || fact.expires_at_ms <= now_ms
+            {
+                continue;
+            }
+            let (Some(health), Some(metering)) = (health.get(&key), metering.get(&key)) else {
+                continue;
+            };
+            if health.binding.app_id != scope.wechat_app
+                || metering.binding.app_id != scope.wechat_app
+                || health.expires_at_ms <= now_ms
+                || metering.expires_at_ms <= now_ms
+            {
+                continue;
+            }
+            nodes.insert(
+                key,
+                Eligibility::Certified(Box::new(CertifiedNode {
+                    endpoint_facts: AppEvidence {
+                        app: scope.app,
+                        record: EndpointFacts {
+                            app_id: scope.wechat_app.clone(),
+                            node_id: fact.node_id,
+                            endpoint_revision: fact.endpoint_revision,
+                            adapter_id: fact.adapter_id,
+                            endpoint_fingerprint: fact.endpoint_fingerprint,
+                            socket_port: fact.socket_port,
+                            expires_at_ms: fact.expires_at_ms,
+                            payload_limits: fact.payload_limits,
+                        },
+                    },
+                    health: AppEvidence {
+                        app: scope.app,
+                        record: health.clone().into_health(),
+                    },
+                    capacity: AppEvidence {
+                        app: scope.app,
+                        record: MeteringEvidence {
+                            binding: metering.binding.clone(),
+                            budget: metering.budget,
+                            state: metering.state,
+                            expires_at_ms: metering.expires_at_ms,
+                        },
+                    },
+                })),
+            );
+        }
+        if nodes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(CertifiedView {
+            scope: ViewScope {
+                app: scope.app,
+                wechat_app: scope.wechat_app.clone(),
+                catalog_revision: scope.catalog_revision.clone(),
+                domain_revision: scope.domain_revision.clone(),
+            },
+            // 目录修订是不透明发布代；证据必须与它同代，切版后旧记录立即失效。
+            version: scope.catalog_revision.clone(),
+            // 证据截止由 `assemble` 按健康、计量与目录取最早，这里不提前收窄。
+            expires_at_ms: MAX_SAFE_INTEGER,
+            nodes,
+        }))
+    }
+}
+
+async fn read_records<T: serde::de::DeserializeOwned>(
+    txn: &DatabaseTransaction,
+    query: &str,
+    app: sea_orm::prelude::Uuid,
+) -> Result<HashMap<String, T>, StoreError> {
+    txn.query_all_raw(evidence_sql(query, [app.into()]))
+        .await
+        .map_err(StoreError::Database)?
+        .into_iter()
+        .map(|row| {
+            let key: String = row
+                .try_get("", "member_key")
+                .map_err(StoreError::Database)?;
+            let record: T =
+                decode_evidence(row.try_get("", "evidence").map_err(StoreError::Database)?)?;
+            Ok((key, record))
+        })
+        .collect()
 }

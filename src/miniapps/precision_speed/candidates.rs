@@ -34,6 +34,10 @@ pub(crate) struct CandidateSettings {
     ingress: IngressMode,
     trusted_proxies: Vec<IpAddr>,
     xdb_directory: Option<PathBuf>,
+    /// 允许下发的适配器键。默认只登记已按实测协议实现的白名单；
+    /// 即使登记，节点仍须具备当前健康与计量证据才会进入候选。
+    #[serde(default = "default_adapters")]
+    adapters: Vec<String>,
 }
 
 impl Default for CandidateSettings {
@@ -44,8 +48,15 @@ impl Default for CandidateSettings {
             ingress: IngressMode::Unknown,
             trusted_proxies: Vec::new(),
             xdb_directory: None,
+            adapters: default_adapters(),
         }
     }
+}
+
+/// `speedtest-cn-v2` 是 T5 实测的 ver=2 协议族：延迟走 WS 回显，
+/// 吞吐走同主机 `/download` 与 `/upload`。其他适配器默认不放行。
+fn default_adapters() -> Vec<String> {
+    vec![crate::miniapps::precision_speed::catalog::bridge::WEB_JOB_ADAPTER.to_owned()]
 }
 
 impl CandidateSettings {
@@ -61,8 +72,23 @@ impl CandidateSettings {
         Ok(Duration::from_millis(self.query_timeout_ms))
     }
 
+    pub(crate) fn adapters(&self) -> &[String] {
+        &self.adapters
+    }
+
     pub(crate) fn validate(&self) -> Result<Ingress> {
         self.budget()?;
+        if self.adapters.len() > 8
+            || self.adapters.iter().any(|key| {
+                key.is_empty()
+                    || key.len() > 128
+                    || !key
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            })
+        {
+            return Err(Error::string("精准测速候选适配器名单无效"));
+        }
         self.validated_ingress()
     }
 }
@@ -77,7 +103,10 @@ pub(crate) trait PublicationReader: Send + Sync {
     ) -> std::result::Result<Option<CurrentPublication>, Unavailable>;
 }
 
-#[allow(dead_code, reason = "标准装配不注册未获准的权威来源")]
+/// 生产发布读取器：按应用分派的权威来源与持久证据。
+///
+/// 装配只给绑定到 Precision Speed 的应用登记来源；没有来源、微信双栏未写入、
+/// 目录过期或缺少健康/计量证据时，`current` 返回 `Ok(None)`，路由按设计 503。
 pub(crate) struct SnapshotReader {
     pub(crate) db: DatabaseConnection,
     pub(crate) sources: HashMap<AppId, TrustedSource>,
@@ -106,6 +135,7 @@ pub(crate) struct CandidateRuntime {
     ingress: Arc<Ingress>,
     region: OfflineRegionLookup,
     source: Option<Arc<dyn PublicationReader>>,
+    adapters: Vec<String>,
     #[cfg(test)]
     fixture_now: Option<u64>,
 }
@@ -219,6 +249,7 @@ impl CandidateRuntime {
             ingress,
             region,
             source,
+            adapters: settings.adapters,
             #[cfg(test)]
             fixture_now: None,
         })
@@ -285,17 +316,21 @@ impl CandidateRuntime {
         publication: CurrentPublication,
         now: u64,
     ) -> std::result::Result<CandidatePublication, CandidateError> {
-        let wechat_app = binding.wechat_app_id();
+        // 投放给客户端的能力由已登记的适配器决定，不按数据猜测：生产只放行
+        // `adapters` 中登记且已按实测协议实现的协议族；测试装配改用夹具适配器。
+        // 白名单本身不构成发布资格，缺少健康或计量证据时仍 503。
         #[cfg(test)]
         if self.fixture_now.is_some() {
             return publication
                 .snapshot
-                .project_fixture(wechat_app, &publication.hub_url, now)
+                .project_fixture(binding.wechat_app_id(), &publication.hub_url, now)
                 .map_err(|_| CandidateError::Unavailable);
         }
         publication
             .snapshot
-            .project(wechat_app, &publication.hub_url, now)
+            .project_supported(binding.wechat_app_id(), &publication.hub_url, now, |key| {
+                self.adapters.iter().any(|adapter| adapter == key)
+            })
             .map_err(|_| CandidateError::Unavailable)
     }
 }

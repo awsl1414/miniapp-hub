@@ -130,7 +130,6 @@ pub(crate) async fn record(
 }
 
 /// 当前有效目录：最近一次完整批次的序号、标识与成员。
-#[allow(dead_code, reason = "目录读取在发布链接入前只由专属测试调用")]
 pub(crate) struct Current {
     pub generation: i64,
     pub batch_id: String,
@@ -138,7 +137,6 @@ pub(crate) struct Current {
     pub members: Vec<Member>,
 }
 
-#[allow(dead_code, reason = "目录读取在发布链接入前只由专属测试调用")]
 pub(crate) async fn current(
     db: &DatabaseConnection,
     source: &str,

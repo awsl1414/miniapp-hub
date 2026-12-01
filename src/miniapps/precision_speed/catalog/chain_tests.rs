@@ -1,0 +1,847 @@
+//! 候选链路的最小闭环验证：发布事实 → 端点/健康/计量证据 → 候选投影。
+//!
+//! 这些用例从完整迁移的空库开始，只通过公开的写口与读口走查链路，
+//! 不伪造任何「真实吞吐」结论：健康与计量记录在测试里由受控夹具直接写入，
+//! 生产读取器在没有这些证据时保持 503。
+//!
+//! 排除路径覆盖：过期、指纹不匹配、健康缺失或过期、计量耗尽、双栏撤销、
+//! 截止等号无效，以及未登记适配器不被放行。
+
+#[path = "../../../../tests/common/db.rs"]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "复用独享 PostgreSQL 护栏，不注册生产迁移"
+)]
+mod db;
+
+use sea_orm::DatabaseConnection;
+use sea_orm::prelude::Uuid;
+
+use super::publication_gate::publication_facts::{
+    Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication, StoreError,
+    publish, with_current,
+};
+use super::publication_gate::publication_snapshot::{
+    CurrentPublication, DatabaseEvidence, EndpointFactRecord, HealthRecord, MeteringRecord,
+    TrustedSource, current, write_endpoint_fact, write_health, write_metering,
+};
+use super::publication_gate::tests::ADAPTER;
+use super::publication_gate::{
+    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, MeasurementBinding, UploadReceipt,
+};
+use super::{CATALOG_SOURCE, DOMAIN_SOURCE};
+use crate::miniapps::precision_speed::candidates::{CandidateRuntime, SnapshotReader};
+use crate::platform::applications::{AppId, Binding};
+
+const NOW: u64 = 1_796_083_200_000;
+const HUB: &str = "https://hub.example.invalid";
+const BUDGET: Budget = Budget {
+    selection_max_ms: 1_200,
+    selection_max_requests: 1,
+    download_max_ms: 6_000,
+    upload_max_ms: 6_000,
+    download_max_bytes: 65_536,
+    upload_max_bytes: 65_536,
+    total_max_bytes: 131_072,
+};
+
+fn fixture_error() -> loco_rs::Error {
+    loco_rs::Error::string("合成夹具存储失败")
+}
+
+fn binding() -> Binding {
+    Binding::new(
+        AppId::new(Uuid::from_u128(1)).unwrap(),
+        "chain-a".into(),
+        "wx0000000000000001".into(),
+    )
+    .unwrap()
+}
+
+fn member(id: &str) -> Member {
+    Member {
+        id: id.into(),
+        label: format!("合成站 {id}"),
+        operator: None,
+        province: None,
+        city: None,
+        adapter_id: ADAPTER.into(),
+        socket_url: "wss://node-a.example.invalid:8443/ws".into(),
+        download_url: "https://node-a.example.invalid:8443/download".into(),
+        upload_url: "https://node-a.example.invalid:8443/upload".into(),
+        control: ControlFact::Socket,
+    }
+}
+
+fn columns() -> DomainColumns {
+    DomainColumns {
+        requestdomain: vec![HUB.into(), "https://node-a.example.invalid:8443".into()],
+        wsrequestdomain: vec!["wss://node-a.example.invalid".into()],
+    }
+}
+
+fn authority(app: &Binding) -> Authority<'_> {
+    Authority {
+        binding: app,
+        catalog_source: CATALOG_SOURCE,
+        domain_source: DOMAIN_SOURCE,
+    }
+}
+
+async fn seed_catalog(db: &DatabaseConnection, app: &Binding) -> Result<(), StoreError> {
+    // 端点/健康/计量表对应用外键；真实启动会登记绑定，这里走同一写入口。
+    crate::models::miniapp_applications::ensure_bindings(db, std::slice::from_ref(app))
+        .await
+        .map_err(|_| StoreError::Inconsistent)?;
+    let a = authority(app);
+    let catalog = Batch {
+        generation: 1,
+        batch_id: "chain-catalog-1".into(),
+        observed_at_ms: NOW - 1_000,
+        expires_at_ms: Some(NOW + 300_000),
+    };
+    assert_eq!(
+        publish(
+            db,
+            &a,
+            None,
+            &catalog,
+            ConfirmedInput::Catalog(&[member("node-a")]),
+            || Ok(NOW),
+        )
+        .await?,
+        Publication::Applied
+    );
+    let domains = Batch {
+        generation: 1,
+        batch_id: "chain-domains-1".into(),
+        observed_at_ms: NOW - 1_000,
+        expires_at_ms: Some(NOW + 300_000),
+    };
+    assert_eq!(
+        publish(
+            db,
+            &a,
+            None,
+            &domains,
+            ConfirmedInput::Domains(&columns()),
+            || Ok(NOW),
+        )
+        .await?,
+        Publication::Applied
+    );
+    Ok(())
+}
+
+struct Revisions {
+    catalog: String,
+    domains: String,
+    fingerprint: [u8; 32],
+}
+
+async fn revisions(db: &DatabaseConnection, app: &Binding) -> Revisions {
+    let a = authority(app);
+    with_current(db, &a, NOW, async |_, facts| {
+        let fingerprint = facts.members[0].endpoints().fingerprint();
+        Ok(Revisions {
+            catalog: facts.catalog.revision(),
+            domains: facts.domains.revision(),
+            fingerprint,
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+fn measurement(app: &Binding, revisions: &Revisions) -> MeasurementBinding {
+    MeasurementBinding {
+        app_id: app.wechat_app_id().to_owned(),
+        node_id: "node-a".into(),
+        snapshot_version: revisions.catalog.clone(),
+        catalog_revision: revisions.catalog.clone(),
+        endpoint_revision: "endpoint-1".into(),
+        domain_revision: revisions.domains.clone(),
+        endpoint_fingerprint: revisions.fingerprint,
+        adapter_id: ADAPTER.into(),
+    }
+}
+
+fn completion(binding: MeasurementBinding) -> Completion {
+    Completion {
+        binding,
+        round: "round-1".into(),
+        completed_at_ms: NOW - 10,
+        download_end: Some(DownloadEnd {
+            round: "round-1".into(),
+            effective_bytes: 65_536,
+            elapsed_ms: 1_024,
+        }),
+        upload_end_receipt: Some(UploadReceipt {
+            ack_round: "round-1".into(),
+            server_received_bytes: 65_536,
+            elapsed_ms: 512,
+        }),
+        consumed_payload: ConsumedPayload {
+            download_bytes: 65_536,
+            upload_bytes: 65_536,
+        },
+    }
+}
+
+/// 写入一整套可通过投影的证据。`overrides` 允许用例破坏其中任意一项。
+async fn seed_evidence(
+    db: &DatabaseConnection,
+    app: &Binding,
+    endpoint_expires: u64,
+    health_expires: u64,
+    capacity: Capacity,
+    fingerprint: [u8; 32],
+) -> Result<(), StoreError> {
+    let revisions = revisions(db, app).await;
+    write_endpoint_fact(
+        db,
+        app.id(),
+        &revisions.catalog,
+        &EndpointFactRecord {
+            node_id: "node-a".into(),
+            endpoint_revision: "endpoint-1".into(),
+            adapter_id: ADAPTER.into(),
+            endpoint_fingerprint: fingerprint,
+            socket_port: 8443,
+            payload_limits: BUDGET,
+            expires_at_ms: endpoint_expires,
+        },
+    )
+    .await?;
+    write_health(
+        db,
+        app.id(),
+        &HealthRecord {
+            binding: measurement(app, &revisions),
+            expires_at_ms: health_expires,
+            current_round: "round-1".into(),
+            completion: completion(measurement(app, &revisions)),
+        },
+    )
+    .await?;
+    write_metering(
+        db,
+        app.id(),
+        &MeteringRecord {
+            binding: measurement(app, &revisions),
+            budget: BUDGET,
+            state: capacity,
+            expires_at_ms: NOW + 240_000,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+fn source() -> TrustedSource {
+    TrustedSource {
+        catalog: CATALOG_SOURCE.into(),
+        domains: DOMAIN_SOURCE.into(),
+        hub_url: HUB.into(),
+    }
+}
+
+async fn publication(
+    db: &DatabaseConnection,
+    app: &Binding,
+) -> Result<Option<CurrentPublication>, StoreError> {
+    current(db, &source(), &DatabaseEvidence, app, NOW)
+        .await
+        .map_err(|_| StoreError::Inconsistent)
+}
+
+/// 投影前先重算目录成员指纹；`DatabaseEvidence` 在事务内做了同样的核对。
+fn project(publication: Option<CurrentPublication>) -> Option<serde_json::Value> {
+    let publication = publication?;
+    let value = publication
+        .snapshot
+        .project_fixture(
+            publication.snapshot.app_id.as_str(),
+            &publication.hub_url,
+            NOW,
+        )
+        .ok()?;
+    Some(serde_json::to_value(value).unwrap())
+}
+
+#[tokio::test]
+async fn empty_database_keeps_candidates_unavailable() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        assert!(
+            publication(scope.db(), &app)
+                .await
+                .map_err(|error| loco_rs::Error::string(&format!("DBG pub {error:?}")))?
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn catalog_and_evidence_chain_reaches_a_200_candidate() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?;
+        // 目录存在但没有任何端点/健康/计量证据：仍是「不可用」，不是 200。
+        assert!(
+            publication(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?
+                .is_none()
+        );
+        let revisions = revisions(scope.db(), &app).await;
+        seed_evidence(
+            scope.db(),
+            &app,
+            NOW + 240_000,
+            NOW + 240_000,
+            Capacity::Available,
+            revisions.fingerprint,
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        let output = project(
+            publication(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?,
+        )
+        .expect("期望候选 200");
+        assert_eq!(output["version"], 1);
+        assert_eq!(output["candidates"][0]["id"], "node-a");
+        assert_eq!(
+            output["candidates"][0]["adapterId"],
+            serde_json::json!(ADAPTER)
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 端到端：真实 `SnapshotReader` + 生产 `DatabaseEvidence` 从空库走完
+/// 发布事实 → 证据读取 → 适配器白名单 → 候选投影，最终拿到 200。
+///
+/// 时间基取真实时钟，避免测试夹具的固定时刻随日期漂移；健康与计量由本用例
+/// 显式写入，属于受控夹具，不代表真实吞吐已可测。
+#[tokio::test]
+async fn candidate_runtime_reaches_200_through_the_production_reader() {
+    db::Scope::run(async |scope| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let app = binding();
+        crate::models::miniapp_applications::ensure_bindings(
+            scope.db(),
+            std::slice::from_ref(&app),
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        let a = authority(&app);
+        let catalog = Batch {
+            generation: 1,
+            batch_id: "runtime-catalog-1".into(),
+            observed_at_ms: now - 1_000,
+            expires_at_ms: Some(now + 300_000),
+        };
+        assert_eq!(
+            publish(
+                scope.db(),
+                &a,
+                None,
+                &catalog,
+                ConfirmedInput::Catalog(&[member("node-a")]),
+                || Ok(now),
+            )
+            .await
+            .map_err(|_| fixture_error())?,
+            Publication::Applied
+        );
+        let domains = Batch {
+            generation: 1,
+            batch_id: "runtime-domains-1".into(),
+            observed_at_ms: now - 1_000,
+            expires_at_ms: Some(now + 300_000),
+        };
+        assert_eq!(
+            publish(
+                scope.db(),
+                &a,
+                None,
+                &domains,
+                ConfirmedInput::Domains(&columns()),
+                || Ok(now),
+            )
+            .await
+            .map_err(|_| fixture_error())?,
+            Publication::Applied
+        );
+        let revisions = with_current(scope.db(), &a, now, async |_, facts| {
+            Ok(Revisions {
+                catalog: facts.catalog.revision(),
+                domains: facts.domains.revision(),
+                fingerprint: facts.members[0].endpoints().fingerprint(),
+            })
+        })
+        .await
+        .map_err(|_| fixture_error())?
+        .unwrap();
+        let measurement = MeasurementBinding {
+            app_id: app.wechat_app_id().to_owned(),
+            node_id: "node-a".into(),
+            snapshot_version: revisions.catalog.clone(),
+            catalog_revision: revisions.catalog.clone(),
+            endpoint_revision: "endpoint-1".into(),
+            domain_revision: revisions.domains.clone(),
+            endpoint_fingerprint: revisions.fingerprint,
+            adapter_id: ADAPTER.into(),
+        };
+        write_endpoint_fact(
+            scope.db(),
+            app.id(),
+            &revisions.catalog,
+            &EndpointFactRecord {
+                node_id: "node-a".into(),
+                endpoint_revision: "endpoint-1".into(),
+                adapter_id: ADAPTER.into(),
+                endpoint_fingerprint: revisions.fingerprint,
+                socket_port: 8443,
+                payload_limits: BUDGET,
+                expires_at_ms: now + 240_000,
+            },
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        write_health(
+            scope.db(),
+            app.id(),
+            &HealthRecord {
+                binding: measurement.clone(),
+                expires_at_ms: now + 240_000,
+                current_round: "round-1".into(),
+                completion: Completion {
+                    binding: measurement.clone(),
+                    round: "round-1".into(),
+                    completed_at_ms: now - 10,
+                    download_end: Some(DownloadEnd {
+                        round: "round-1".into(),
+                        effective_bytes: 65_536,
+                        elapsed_ms: 1_024,
+                    }),
+                    upload_end_receipt: Some(UploadReceipt {
+                        ack_round: "round-1".into(),
+                        server_received_bytes: 65_536,
+                        elapsed_ms: 512,
+                    }),
+                    consumed_payload: ConsumedPayload {
+                        download_bytes: 65_536,
+                        upload_bytes: 65_536,
+                    },
+                },
+            },
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        write_metering(
+            scope.db(),
+            app.id(),
+            &MeteringRecord {
+                binding: measurement,
+                budget: BUDGET,
+                state: Capacity::Available,
+                expires_at_ms: now + 240_000,
+            },
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+
+        let settings: crate::miniapps::precision_speed::candidates::CandidateSettings =
+            serde_json::from_value(serde_json::json!({
+                "ingress": "unknown",
+                "adapters": [ADAPTER],
+                "query_timeout_ms": 1000,
+            }))
+            .unwrap();
+        let reader = SnapshotReader {
+            db: scope.db().clone(),
+            sources: [(app.id(), source())].into_iter().collect(),
+            evidence: std::sync::Arc::new(DatabaseEvidence),
+        };
+        let runtime = CandidateRuntime::prepare(
+            settings,
+            [&app].into_iter(),
+            Some(std::sync::Arc::new(reader)),
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        let publication = runtime
+            .read(app.id(), None, None, &Default::default())
+            .await
+            .map_err(|error| loco_rs::Error::string(&format!("候选读取失败：{error:?}")))?;
+        let output = serde_json::to_value(&publication).unwrap();
+        assert_eq!(output["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(output["candidates"][0]["id"], "node-a");
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn expired_or_invalid_evidence_is_excluded() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog(scope.db(), &app).await.map_err(|_| fixture_error())?;
+        let revisions = revisions(scope.db(), &app).await;
+        for (endpoint_expires, health_expires, capacity, fingerprint) in [
+            // 端点事实在读取时刻已过期。
+            (NOW, NOW + 240_000, Capacity::Available, revisions.fingerprint),
+            // 健康在读取时刻已过期。
+            (NOW + 240_000, NOW, Capacity::Available, revisions.fingerprint),
+            // 计量耗尽。
+            (NOW + 240_000, NOW + 240_000, Capacity::Exhausted, revisions.fingerprint),
+            // 端点事实记录的指纹与当前目录端点不一致（目录换版或记录被改写）。
+            (NOW + 240_000, NOW + 240_000, Capacity::Available, [0; 32]),
+        ] {
+            write_endpoint_fact(
+                scope.db(),
+                app.id(),
+                &revisions.catalog,
+                &EndpointFactRecord {
+                    node_id: "node-a".into(),
+                    endpoint_revision: "endpoint-1".into(),
+                    adapter_id: ADAPTER.into(),
+                    endpoint_fingerprint: fingerprint,
+                    socket_port: 8443,
+                    payload_limits: BUDGET,
+                    expires_at_ms: endpoint_expires,
+                },
+            )
+            .await
+            .map_err(|_| fixture_error())?;
+            write_health(
+                scope.db(),
+                app.id(),
+                &HealthRecord {
+                    binding: measurement(&app, &revisions),
+                    expires_at_ms: health_expires,
+                    current_round: "round-1".into(),
+                    completion: completion(measurement(&app, &revisions)),
+                },
+            )
+            .await
+            .map_err(|_| fixture_error())?;
+            write_metering(
+                scope.db(),
+                app.id(),
+                &MeteringRecord {
+                    binding: measurement(&app, &revisions),
+                    budget: BUDGET,
+                    state: capacity,
+                    expires_at_ms: NOW + 240_000,
+                },
+            )
+            .await
+            .map_err(|_| fixture_error())?;
+            assert!(
+                project(publication(scope.db(), &app).await.map_err(|_| fixture_error())?).is_none(),
+                "端点截止 {endpoint_expires}、健康截止 {health_expires}、计量 {capacity:?}、指纹 {fingerprint:?}"
+            );
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 单向证据不得发布：吞吐必须同时具备下载有效字节与上传实收回执。
+#[tokio::test]
+async fn one_way_completion_never_publishes() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?;
+        let revisions = revisions(scope.db(), &app).await;
+        let measurement = measurement(&app, &revisions);
+        write_endpoint_fact(
+            scope.db(),
+            app.id(),
+            &revisions.catalog,
+            &EndpointFactRecord {
+                node_id: "node-a".into(),
+                endpoint_revision: "endpoint-1".into(),
+                adapter_id: ADAPTER.into(),
+                endpoint_fingerprint: revisions.fingerprint,
+                socket_port: 8443,
+                payload_limits: BUDGET,
+                expires_at_ms: NOW + 240_000,
+            },
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        let mut one_way = completion(measurement.clone());
+        one_way.upload_end_receipt = None;
+        write_health(
+            scope.db(),
+            app.id(),
+            &HealthRecord {
+                binding: measurement.clone(),
+                expires_at_ms: NOW + 240_000,
+                current_round: "round-1".into(),
+                completion: one_way,
+            },
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        write_metering(
+            scope.db(),
+            app.id(),
+            &MeteringRecord {
+                binding: measurement,
+                budget: BUDGET,
+                state: Capacity::Available,
+                expires_at_ms: NOW + 240_000,
+            },
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        assert!(
+            project(
+                publication(scope.db(), &app)
+                    .await
+                    .map_err(|_| fixture_error())?
+            )
+            .is_none()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn revoked_domains_and_unregistered_adapter_close_the_candidate() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?;
+        let revisions = revisions(scope.db(), &app).await;
+        seed_evidence(
+            scope.db(),
+            &app,
+            NOW + 240_000,
+            NOW + 240_000,
+            Capacity::Available,
+            revisions.fingerprint,
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        assert!(
+            project(
+                publication(scope.db(), &app)
+                    .await
+                    .map_err(|_| fixture_error())?
+            )
+            .is_some()
+        );
+        // 双栏撤销后目录仍在，但节点不再满足微信配置对账。
+        let a = authority(&app);
+        assert_eq!(
+            publish(
+                scope.db(),
+                &a,
+                Some(1),
+                &Batch {
+                    generation: 2,
+                    batch_id: "chain-domains-2".into(),
+                    observed_at_ms: NOW - 500,
+                    expires_at_ms: None,
+                },
+                ConfirmedInput::RevokeDomains,
+                || Ok(NOW),
+            )
+            .await
+            .map_err(|_| fixture_error())?,
+            Publication::Applied
+        );
+        assert!(
+            publication(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn unregistered_adapter_is_never_projected_even_with_full_evidence() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?;
+        let revisions = revisions(scope.db(), &app).await;
+        seed_evidence(
+            scope.db(),
+            &app,
+            NOW + 240_000,
+            NOW + 240_000,
+            Capacity::Available,
+            revisions.fingerprint,
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        let publication = publication(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?
+            .unwrap();
+        // 生产投影不识别任何适配器：真实数据在协议实现前不会进入 200。
+        assert!(
+            publication
+                .snapshot
+                .project(&publication.snapshot.app_id, &publication.hub_url, NOW)
+                .is_err()
+        );
+        // 只放行别的适配器同样不放行本节点。
+        assert!(
+            publication
+                .snapshot
+                .project_supported(
+                    &publication.snapshot.app_id,
+                    &publication.hub_url,
+                    NOW,
+                    |key| { key == "other-adapter" }
+                )
+                .is_err()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 采集批次 → 发布事实 → 端点技术事实的桥接。桥接不写健康，因此目录虽已推进，
+/// 候选仍保持 503；这条边界正是「不伪造吞吐」的落点。
+#[tokio::test]
+async fn acquisition_batch_bridges_to_publication_facts_but_not_health() {
+    db::Scope::run(async |scope| {
+        use sea_orm::ConnectionTrait;
+        let app = binding();
+        crate::models::miniapp_applications::ensure_bindings(
+            scope.db(),
+            std::slice::from_ref(&app),
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        let observed = 1_796_083_200_000_i64;
+        let member = super::web_job::node::Member {
+            id: "node-a".into(),
+            host: "node-a.example.invalid:8443".into(),
+            province: None,
+            city: None,
+            operator: None,
+            ver: Some("2".into()),
+            ping_url: "https://node-a.example.invalid:8443/hello".into(),
+            download_url: "https://node-a.example.invalid:8443/download".into(),
+            upload_url: "https://node-a.example.invalid:8443/upload".into(),
+            socket_url: "wss://node-a.example.invalid:8443/ws".into(),
+            endpoint_fingerprint: "00".into(),
+            fingerprint: [0; 32],
+        };
+        let payload = serde_json::to_value([&member]).unwrap();
+        scope
+            .db()
+            .execute_unprepared(&format!(
+                "INSERT INTO precision_speed_web_job_batches
+                 (source, generation, batch_id, classification, failure, attempts, raw_digest,
+                  content_digest, reported_nodes, accepted_nodes, observed_at_ms, recorded_at_ms,
+                  payload)
+                 VALUES ('{source}', 1, 'bridge-1', 'complete', NULL, jsonb_build_array(jsonb_build_object('parameterSet','default','rawDigest',NULL,'outcome','ok')),
+                  sha256('a'), sha256('b'), 1, 1, {observed}, {observed}, '{payload}')",
+                source = super::web_job::source::SOURCE,
+            ))
+            .await
+            .map_err(|_| fixture_error())?;
+        scope
+            .db()
+            .execute_unprepared(&format!(
+                "INSERT INTO precision_speed_web_job_heads (source, generation, updated_at_ms)
+                 VALUES ('{}', 1, {observed})",
+                super::web_job::source::SOURCE,
+            ))
+            .await
+            .map_err(|_| fixture_error())?;
+        let clock = std::sync::atomic::AtomicU64::new(NOW);
+        let clock = &clock;
+        let bridged =
+            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, || {
+                clock.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            })
+            .await
+            .map_err(|_| fixture_error())?;
+        assert_eq!(
+            bridged,
+            super::bridge::Bridged::Applied {
+                generation: 1,
+                members: 1
+            }
+        );
+        // 目录与端点事实已可读，但没有健康/计量：候选仍不可用。
+        // 双栏尚未写入，`with_current` 会返回空，因此这里直接读端点事实核对指纹。
+        let rows = scope
+            .db()
+            .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "SELECT evidence FROM precision_speed_endpoint_facts WHERE app_id = $1",
+                [app.id().as_uuid().into()],
+            ))
+            .await
+            .map_err(|_| fixture_error())?;
+        assert_eq!(rows.len(), 1);
+        let fact: EndpointFactRecord = serde_json::from_value(
+            rows[0]
+                .try_get_by_index(0)
+                .map_err(|_| fixture_error())?,
+        )
+        .map_err(|_| fixture_error())?;
+        assert_eq!(
+            fact.endpoint_fingerprint,
+            member_endpoints(&member).fingerprint()
+        );
+        assert_eq!(fact.adapter_id, ADAPTER);
+        assert!(
+            publication(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+fn member_endpoints(member: &super::web_job::node::Member) -> super::publication_gate::Endpoints {
+    super::publication_gate::Endpoints {
+        socket_url: member.socket_url.clone(),
+        download_url: member.download_url.clone(),
+        upload_url: member.upload_url.clone(),
+        control: ControlFact::Socket.into_control(),
+    }
+}

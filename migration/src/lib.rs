@@ -44,6 +44,7 @@ mod m20261202_000100_precision_speed_community_media_reservations;
 mod m20261202_000200_precision_speed_community_media_admission;
 mod m20261202_000300_precision_speed_community_forum_claim;
 mod m20261202_000400_precision_speed_community_image_publication_fact;
+mod m20261202_010000_precision_speed_publication_evidence;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -90,6 +91,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_000200_precision_speed_community_media_admission::Migration),
             Box::new(m20261202_000300_precision_speed_community_forum_claim::Migration),
             Box::new(m20261202_000400_precision_speed_community_image_publication_fact::Migration),
+            Box::new(m20261202_010000_precision_speed_publication_evidence::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

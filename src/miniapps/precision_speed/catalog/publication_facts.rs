@@ -43,6 +43,8 @@ pub(crate) struct Member {
     pub city: Option<String>,
     pub adapter_id: String,
     pub socket_url: String,
+    pub download_url: String,
+    pub upload_url: String,
     pub control: ControlFact,
 }
 
@@ -53,10 +55,21 @@ pub(crate) enum ControlFact {
     Socket,
 }
 
+impl ControlFact {
+    pub(crate) fn into_control(self) -> super::Control {
+        match self {
+            Self::HttpsRequest { url } => super::Control::HttpsRequest { url },
+            Self::Socket => super::Control::Socket,
+        }
+    }
+}
+
 impl Member {
     pub(crate) fn endpoints(&self) -> super::Endpoints {
         super::Endpoints {
             socket_url: self.socket_url.clone(),
+            download_url: self.download_url.clone(),
+            upload_url: self.upload_url.clone(),
             control: match &self.control {
                 ControlFact::HttpsRequest { url } => {
                     super::Control::HttpsRequest { url: url.clone() }
@@ -265,6 +278,30 @@ pub(crate) async fn observed_generation(
             return Err(StoreError::Inconsistent);
         }
         Ok(stored.meta.batch.generation)
+    })
+    .transpose()
+}
+
+/// 只读当前目录批次的修订号，不要求双栏也已发布。
+///
+/// 端点技术事实属于目录成员，采集桥接要在微信双栏写入前就能登记它们；
+/// 因此这里只校验目录流的权威来源与绑定，不把双栏缺失当作不一致。
+pub(crate) async fn catalog_revision(
+    db: &DatabaseConnection,
+    authority: &Authority<'_>,
+) -> Result<Option<String>, StoreError> {
+    let row = db
+        .query_one_raw(sql(
+            &format!("{HEAD} AND h.stream = $2"),
+            [authority.binding.id().as_uuid().into(), CATALOG.into()],
+        ))
+        .await?;
+    row.map(|row| {
+        let stored = Stored::decode(&row)?;
+        if !stored.matches(authority, CATALOG) {
+            return Err(StoreError::Inconsistent);
+        }
+        Ok(stored.meta.revision())
     })
     .transpose()
 }

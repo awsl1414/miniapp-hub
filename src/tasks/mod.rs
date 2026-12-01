@@ -13,4 +13,5 @@ pub mod sweep_media_reviews;
 
 pub mod reconcile_profile_avatars;
 
+pub mod precision_speed_catalog_bridge;
 pub mod precision_speed_web_job;

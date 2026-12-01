@@ -22,7 +22,10 @@ use crate::{
         miniapps::precision_speed_community::{self, BindingUnavailable},
     },
     miniapps::precision_speed::{
-        candidates::CandidateRuntime, public_egress::PublicEgress, startup,
+        candidates::{CandidateRuntime, PublicationReader, SnapshotReader},
+        catalog::publication_gate::publication_snapshot::{DatabaseEvidence, TrustedSource},
+        public_egress::PublicEgress,
+        startup,
     },
     platform::{
         applications::{AppId, Product},
@@ -72,11 +75,36 @@ struct ProductSettings {
     precision_speed: Object<startup::Settings>,
 }
 
+/// 独立调度任务不经过 HTTP 启动，但仍需与启动完全相同的产品参数校验。
+pub(crate) fn precision_speed_settings(config: &Config) -> Result<startup::Startup> {
+    start_settings(config).map(|(_, product)| product)
+}
+
 fn start_settings(config: &Config) -> Result<(ValidatedPlatform, startup::Startup)> {
     let (platform, products) = PlatformSettings::parse_with_products::<ProductSettings>(config)?;
     platform.validate_start(config)?;
     let precision_speed = products.precision_speed.0.validate(&platform)?;
     Ok((platform, precision_speed))
+}
+
+/// 候选读取器用它核对微信 `requestdomain` 是否覆盖 Hub 自身入口。
+///
+/// 只接受普通 HTTPS 公网入口；本机开发地址、带查询或片段的地址不登记来源，
+/// 该应用随后按「没有当前发布」返回 503，而不是退回硬编码地址或放行任意入口。
+fn hub_candidates_url(config: &loco_rs::config::Config) -> Option<String> {
+    let raw = config.server.host.trim();
+    if raw.len() > 2048 || raw.bytes().any(|byte| !byte.is_ascii_graphic()) {
+        return None;
+    }
+    let url = url::Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    Some(raw.to_owned())
 }
 
 fn resolve_community(
@@ -145,6 +173,32 @@ impl Hooks for App {
             platform.bindings.iter().map(|binding| binding.id()),
         );
         let candidates = if platform.products.has_enabled(Product::PrecisionSpeed) {
+            // 生产读取器只在产品绑定存在时装配。来源键与采集作业共用同一常量，
+            // 微信双栏尚未接入写口，因此没有证据时仍安全返回 503。
+            let sources = platform
+                .bindings
+                .iter()
+                .filter(|binding| {
+                    platform.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
+                })
+                .filter_map(|binding| {
+                    Some((
+                        binding.id(),
+                        TrustedSource {
+                            catalog: crate::miniapps::precision_speed::catalog::CATALOG_SOURCE
+                                .to_owned(),
+                            domains: crate::miniapps::precision_speed::catalog::DOMAIN_SOURCE
+                                .to_owned(),
+                            hub_url: hub_candidates_url(&ctx.config)?,
+                        },
+                    ))
+                })
+                .collect::<std::collections::HashMap<_, _>>();
+            let reader: Arc<dyn PublicationReader> = Arc::new(SnapshotReader {
+                db: ctx.db.clone(),
+                sources,
+                evidence: Arc::new(DatabaseEvidence),
+            });
             Some(
                 CandidateRuntime::prepare_with_ingress(
                     product.candidates,
@@ -152,7 +206,7 @@ impl Hooks for App {
                     platform.bindings.iter().filter(|binding| {
                         platform.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
                     }),
-                    None,
+                    Some(reader),
                 )
                 .await?,
             )
@@ -242,6 +296,7 @@ impl Hooks for App {
         tasks.register(tasks::sweep_media_reviews::SweepMediaReviews);
         tasks.register(tasks::reconcile_profile_avatars::ReconcileProfileAvatars);
         tasks.register(tasks::precision_speed_web_job::PrecisionSpeedWebJob);
+        tasks.register(tasks::precision_speed_catalog_bridge::PrecisionSpeedCatalogBridge);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

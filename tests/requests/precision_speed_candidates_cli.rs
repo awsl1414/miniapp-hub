@@ -72,13 +72,14 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                     assert!(!removed.status.success());
                     assert!(String::from_utf8_lossy(&removed.stderr).contains("TaskNotFound"));
                 }
-                // 目录采集是唯一保留的定时入口：旧同步、导入、回退和健康作业都不在调度里。
+                // 采集与目录桥接是保留的定时入口：旧同步、导入、回退和健康作业都不在调度里。
                 let schedule =
                     binary(&["scheduler", "--config", "config/scheduler.yaml", "--list"])
                         .output()?;
                 assert!(schedule.status.success());
                 let listed = String::from_utf8_lossy(&schedule.stdout);
                 assert!(listed.contains("precision_speed_web_job"));
+                assert!(listed.contains("precision_speed_catalog_bridge"));
                 for name in [
                     "precision_speed_import",
                     "precision_speed_sync",

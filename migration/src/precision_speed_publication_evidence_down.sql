@@ -1,0 +1,3 @@
+DROP TABLE precision_speed_node_metering;
+DROP TABLE precision_speed_node_health;
+DROP TABLE precision_speed_endpoint_facts;

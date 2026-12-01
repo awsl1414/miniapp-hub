@@ -57,6 +57,8 @@ fn member(n: usize, port: u16, request: bool, explicit_443: bool) -> Member {
         city: None,
         adapter_id: "fixture-adapter".into(),
         socket_url: format!("wss://NODE.example.invalid:{port}/socket?not-for-storage=fixture"),
+        download_url: format!("https://node.example.invalid:{port}/download"),
+        upload_url: format!("https://node.example.invalid:{port}/upload"),
         control: if request {
             ControlFact::HttpsRequest {
                 url: format!(

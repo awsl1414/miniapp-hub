@@ -16,10 +16,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 mod cipher;
-mod node;
+pub(crate) mod node;
 mod probe;
-mod source;
-mod store;
+pub(crate) mod source;
+pub(crate) mod store;
 
 #[cfg(test)]
 #[path = "tests.rs"]

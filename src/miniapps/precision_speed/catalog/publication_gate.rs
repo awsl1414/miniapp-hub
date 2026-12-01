@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-const VERSION: u8 = 1;
-const MAX_CANDIDATES: usize = 3;
-const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
-const MAX_RESPONSE_BYTES: usize = 32 * 1024;
-const WIFI_PAYLOAD_MAX: u64 = 12_681_216;
+pub(crate) const VERSION: u8 = 1;
+pub(crate) const MAX_CANDIDATES: usize = 3;
+pub(crate) const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+pub(crate) const MAX_RESPONSE_BYTES: usize = 32 * 1024;
+pub(crate) const WIFI_PAYLOAD_MAX: u64 = 12_681_216;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +44,10 @@ struct Candidate {
     expires_at_ms: u64,
     #[schema(pattern = "^wss://", max_length = 2048)]
     socket_url: String,
+    #[schema(pattern = "^https://", max_length = 2048)]
+    download_url: String,
+    #[schema(pattern = "^https://", max_length = 2048)]
+    upload_url: String,
     control: Control,
     budget: Budget,
 }
@@ -59,7 +63,7 @@ pub(crate) enum Control {
     Socket,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Budget {
     #[schema(minimum = 1, maximum = 2000)]
@@ -79,7 +83,7 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    fn limited_by_product(self) -> Option<Self> {
+    pub(crate) fn limited_by_product(self) -> Option<Self> {
         let total = self.total_max_bytes.min(WIFI_PAYLOAD_MAX);
         let effective = Self {
             selection_max_ms: self.selection_max_ms.min(2_000),
@@ -102,9 +106,16 @@ impl Budget {
     }
 }
 
+/// 节点的实测端点。按 T5 协议实测：延迟走 `wss://…/ws` 文本回显，
+/// 吞吐分别走同主机同端口的 `GET /download` 与 `POST /upload`。
+///
+/// 三类端点都必须存在并同属一个完整主机名；缺任一端点时节点不可下发，
+/// 否则客户端即使拿到候选也无处执行吞吐测量，健康证据也就无从产生。
 #[derive(Clone)]
 pub(crate) struct Endpoints {
     pub socket_url: String,
+    pub download_url: String,
+    pub upload_url: String,
     pub control: Control,
 }
 
@@ -117,6 +128,8 @@ impl Endpoints {
             hash.update(text.as_bytes());
         };
         field(&self.socket_url);
+        field(&self.download_url);
+        field(&self.upload_url);
         match &self.control {
             Control::HttpsRequest { url } => {
                 field("https-request");
@@ -127,26 +140,33 @@ impl Endpoints {
         hash.finalize().into()
     }
 
-    fn validated(&self) -> Option<(Endpoint, Option<Endpoint>)> {
+    /// 返回 socket 与全部 HTTPS 端点（下载、上传及可选控制入口）。
+    /// 所有 HTTPS 端点必须与 socket 同主机，微信 request 栏才可能同时覆盖它们。
+    pub(crate) fn validated(&self) -> Option<(Endpoint, Vec<Endpoint>)> {
         let socket = Endpoint::parse(&self.socket_url, "wss")?;
-        let control = match &self.control {
-            Control::Socket => None,
-            Control::HttpsRequest { url } => {
-                let request = Endpoint::parse(url, "https")?;
-                if request.host != socket.host {
-                    return None;
-                }
-                Some(request)
+        let mut https = Vec::with_capacity(3);
+        for raw in [&self.download_url, &self.upload_url] {
+            let endpoint = Endpoint::parse(raw, "https")?;
+            if endpoint.host != socket.host {
+                return None;
             }
-        };
-        Some((socket, control))
+            https.push(endpoint);
+        }
+        if let Control::HttpsRequest { url } = &self.control {
+            let request = Endpoint::parse(url, "https")?;
+            if request.host != socket.host {
+                return None;
+            }
+            https.push(request);
+        }
+        Some((socket, https))
     }
 }
 
-struct Endpoint {
+pub(crate) struct Endpoint {
     url: Url,
-    host: String,
-    explicit_port: Option<u16>,
+    pub(crate) host: String,
+    pub(crate) explicit_port: Option<u16>,
 }
 
 impl Endpoint {
@@ -183,7 +203,7 @@ impl Endpoint {
         })
     }
 
-    fn effective_port(&self) -> u16 {
+    pub(crate) fn effective_port(&self) -> u16 {
         self.explicit_port.unwrap_or(443)
     }
 
@@ -261,7 +281,7 @@ impl Domains {
 
 /// 节点的端点技术事实：该节点当前登记的地址、代次、端口和额度。
 /// 投影只据此校验身份、代次、指纹、端口和截止；这里不含、也不要求任何许可或批准证据。
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct EndpointFacts {
     pub app_id: String,
     pub node_id: String,
@@ -276,14 +296,15 @@ pub(crate) struct EndpointFacts {
 
 /// 额度来自当前持久计量事实；旧探针已经完成不代表当前仍可发起新测量。
 #[allow(dead_code, reason = "标准装配尚无计量读侧提供结果")]
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Capacity {
     Available,
     Exhausted,
     Unknown,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MeasurementBinding {
     pub app_id: String,
     pub node_id: String,
@@ -296,14 +317,14 @@ pub(crate) struct MeasurementBinding {
     pub adapter_id: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct DownloadEnd {
     pub round: String,
     pub effective_bytes: u64,
     pub elapsed_ms: u64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct UploadReceipt {
     pub ack_round: String,
     pub server_received_bytes: u64,
@@ -311,7 +332,7 @@ pub(crate) struct UploadReceipt {
 }
 
 /// 由已登记的适配实现认定结束和实收；升级、发送成功或部分进度不能构造结束证据。
-#[derive(Clone)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Completion {
     pub binding: MeasurementBinding,
     pub round: String,
@@ -321,7 +342,7 @@ pub(crate) struct Completion {
     pub consumed_payload: ConsumedPayload,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct ConsumedPayload {
     pub download_bytes: u64,
     pub upload_bytes: u64,
@@ -367,7 +388,7 @@ impl Completion {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Health {
     pub expires_at_ms: u64,
     pub current_round: String,
@@ -405,24 +426,38 @@ pub(crate) struct Snapshot {
 pub(crate) struct Unavailable;
 
 impl Snapshot {
+    #[allow(dead_code, reason = "标准投影在适配器白名单接入前只由测试装配调用")]
     pub(crate) fn project(
         &self,
         target_app_id: &str,
         hub_url: &str,
         now_ms: u64,
     ) -> Result<CandidatePublication, Unavailable> {
-        // 未引入已登记且实现完备的真实适配器；测试名单不得进入此入口。
         self.project_with(target_app_id, hub_url, now_ms, |_| false)
     }
 
-    #[cfg(test)]
+    /// 受控夹具投影。适配器白名单由调用方显式给出：标准生产装配仍调 `project`，
+    /// 因此真实数据库里的任何 `adapterId` 都不会被放行；只有测试装配或
+    /// `candidate-adapter` 登记过的按键才可进入 200。
+    pub(crate) fn project_supported(
+        &self,
+        target_app_id: &str,
+        hub_url: &str,
+        now_ms: u64,
+        supported: impl Fn(&str) -> bool,
+    ) -> Result<CandidatePublication, Unavailable> {
+        self.project_with(target_app_id, hub_url, now_ms, supported)
+    }
+
+    /// 测试夹具投影：放行 `FIXTURE_ADAPTER`，供既有夹具与受控集成测试复用。
+    #[allow(dead_code, reason = "夹具投影只由测试装配调用")]
     pub(crate) fn project_fixture(
         &self,
         target_app_id: &str,
         hub_url: &str,
         now_ms: u64,
     ) -> Result<CandidatePublication, Unavailable> {
-        self.project_with(target_app_id, hub_url, now_ms, |key| key == tests::ADAPTER)
+        self.project_supported(target_app_id, hub_url, now_ms, |key| key == FIXTURE_ADAPTER)
     }
 
     fn project_with(
@@ -469,11 +504,11 @@ impl Snapshot {
                 if !supported(&node.adapter_id) {
                     return None;
                 }
-                let (socket, request) = node.endpoints.validated()?;
+                let (socket, https) = node.endpoints.validated()?;
                 if !domains.sockets.contains(&socket.host)
-                    || request
-                        .as_ref()
-                        .is_some_and(|request| !domains.allows_request(request))
+                    || https
+                        .iter()
+                        .any(|endpoint| !domains.allows_request(endpoint))
                 {
                     return None;
                 }
@@ -569,6 +604,8 @@ impl Snapshot {
                 adapter_id: node.adapter_id.clone(),
                 expires_at_ms,
                 socket_url: node.endpoints.socket_url.clone(),
+                download_url: node.endpoints.download_url.clone(),
+                upload_url: node.endpoints.upload_url.clone(),
                 control: node.endpoints.control.clone(),
                 budget,
             })
@@ -597,9 +634,13 @@ fn display_text(text: &str) -> bool {
     (1..=80).contains(&text.chars().count()) && !text.chars().any(char::is_control)
 }
 
+/// 测试夹具适配器键：只在测试二进制装配中出现，生产投影不认可它。
+#[allow(dead_code, reason = "夹具适配器只由测试装配引用")]
+pub(crate) const FIXTURE_ADAPTER: &str = "fixture-completion-v1";
+
 #[allow(dead_code, reason = "写口尚无注册的权威来源，仅由专属集成测试调用")]
 #[path = "publication_facts.rs"]
-pub(super) mod publication_facts;
+pub(crate) mod publication_facts;
 
 #[allow(dead_code, reason = "只读组装待端点事实、健康与计量权威接线后方可注册")]
 #[path = "publication_snapshot.rs"]

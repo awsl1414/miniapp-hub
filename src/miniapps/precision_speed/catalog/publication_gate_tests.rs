@@ -11,6 +11,8 @@ const ROUND: &str = "fixture-round-a";
 pub(crate) fn fixture() -> Snapshot {
     let endpoints = Endpoints {
         socket_url: "wss://node-a.example.invalid:51090/ws".into(),
+        download_url: "https://node-a.example.invalid:51090/download".into(),
+        upload_url: "https://node-a.example.invalid:51090/upload".into(),
         control: Control::HttpsRequest {
             url: "https://node-a.example.invalid:51090/hello".into(),
         },
@@ -135,6 +137,8 @@ fn n02_fixture_projection_matches_v1_and_default_path_accepts_no_fixture_adapter
             "adapterId": "fixture-completion-v1",
             "expiresAtMs": NOW + 60_000,
             "socketUrl": "wss://node-a.example.invalid:51090/ws",
+            "downloadUrl": "https://node-a.example.invalid:51090/download",
+            "uploadUrl": "https://node-a.example.invalid:51090/upload",
             "control": {"kind": "https-request", "url": "https://node-a.example.invalid:51090/hello"},
             "budget": {"selectionMaxMs": 1200, "selectionMaxRequests": 1,
                        "downloadMaxMs": 6000, "uploadMaxMs": 6000,
@@ -266,11 +270,24 @@ fn n03_request_port_form_and_socket_port_are_independent() {
     let old_fingerprint = node.endpoint_facts.as_ref().unwrap().endpoint_fingerprint;
     rebind_endpoint(node);
     assert_ne!(old_fingerprint, node.endpoints.fingerprint());
-    snapshot.domains.as_mut().unwrap().requestdomain[1] = "https://node-a.example.invalid".into();
+    // 控制入口用显式 :443，下载/上传在 :51090：两条 request 栏各自精确匹配，
+    // 省略端口与显式 :443 不互认。
+    snapshot.domains.as_mut().unwrap().requestdomain = vec![
+        "https://hub.example.invalid".into(),
+        "https://node-a.example.invalid:443".into(),
+    ];
     rejects(&snapshot);
-    snapshot.domains.as_mut().unwrap().requestdomain[1] =
-        "https://node-a.example.invalid:443".into();
+    snapshot
+        .domains
+        .as_mut()
+        .unwrap()
+        .requestdomain
+        .push("https://node-a.example.invalid:51090".into());
     assert!(project(&snapshot, NOW).is_ok());
+    snapshot.domains.as_mut().unwrap().requestdomain[2] = "https://node-a.example.invalid".into();
+    rejects(&snapshot);
+    snapshot.domains.as_mut().unwrap().requestdomain[2] =
+        "https://node-a.example.invalid:51090".into();
     let mut swapped = snapshot.clone();
     let domains = swapped.domains.as_mut().unwrap();
     std::mem::swap(&mut domains.requestdomain, &mut domains.wsrequestdomain);
@@ -281,6 +298,17 @@ fn n03_request_port_form_and_socket_port_are_independent() {
     let mut no_hub = snapshot.clone();
     no_hub.domains.as_mut().unwrap().requestdomain.remove(0);
     rejects(&no_hub);
+    // 下载或上传端点缺栏同样拒绝：候选必须能真正执行吞吐测量。
+    for missing in [":51090", ":443"] {
+        let mut missing_column = snapshot.clone();
+        missing_column
+            .domains
+            .as_mut()
+            .unwrap()
+            .requestdomain
+            .retain(|entry| !entry.ends_with(missing));
+        rejects(&missing_column);
+    }
     snapshot.ranked_nodes[0]
         .endpoint_facts
         .as_mut()
@@ -296,17 +324,33 @@ fn n03_socket_control_does_not_require_node_in_request_and_query_is_exactly_boun
     node.endpoints.control = Control::Socket;
     node.endpoints.socket_url.push_str("?fixture=one");
     rebind_endpoint(node);
-    snapshot.domains.as_mut().unwrap().requestdomain.pop();
+    // 控制入口走 WS，不需要额外 request 栏；下载/上传仍须登记 :51090。
     let output = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
     assert_eq!(output["candidates"][0]["control"], json!({"kind":"socket"}));
     assert_eq!(
         output["candidates"][0]["socketUrl"],
         "wss://node-a.example.invalid:51090/ws?fixture=one"
     );
+    assert_eq!(
+        output["candidates"][0]["downloadUrl"],
+        "https://node-a.example.invalid:51090/download"
+    );
+    assert_eq!(
+        output["candidates"][0]["uploadUrl"],
+        "https://node-a.example.invalid:51090/upload"
+    );
     snapshot.ranked_nodes[0]
         .endpoints
         .socket_url
         .push_str("&unapproved=two");
+    rejects(&snapshot);
+    snapshot.ranked_nodes[0]
+        .endpoints
+        .socket_url
+        .truncate("wss://node-a.example.invalid:51090/ws?fixture=one".len());
+    // 缺下载或上传任一端点即不可发布。
+    snapshot.ranked_nodes[0].endpoints.upload_url.clear();
+    rebind_endpoint(&mut snapshot.ranked_nodes[0]);
     rejects(&snapshot);
 }
 
@@ -487,12 +531,14 @@ fn n06_healthy_node_publishes_without_any_permit_or_approval_record() {
             "budget",
             "city",
             "control",
+            "downloadUrl",
             "expiresAtMs",
             "id",
             "label",
             "operator",
             "province",
             "socketUrl",
+            "uploadUrl",
         ]
     );
     for forbidden in [

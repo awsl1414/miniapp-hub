@@ -1,8 +1,14 @@
 output: stdout
-# 采集只跑在独立调度进程。
+# 采集与桥接只跑在独立调度进程。
 # HTTP 副本既不启动调度，也不在启动时外呼。
 jobs:
   precision_speed_web_job:
     run: precision_speed_web_job
     schedule: '0 */30 * * * *'
+    run_on_start: false
+  # 采集批次写入采集账本；本作业把完整批次推进为候选发布事实与端点技术事实。
+  # 健康与计量尚未接入，候选在此之前保持 503。排在采集之后错开一分钟。
+  precision_speed_catalog_bridge:
+    run: precision_speed_catalog_bridge
+    schedule: '30 */30 * * * *'
     run_on_start: false
