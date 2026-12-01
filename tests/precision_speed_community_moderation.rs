@@ -55,7 +55,7 @@ impl Test {
         let clock = Arc::new(AtomicU64::new(fixture::NOW));
         let reviewer = Arc::new(review::Reviewer::default());
         let router = isolated
-            .cases(clock.clone(), reviewer.clone())
+            .router(clock.clone(), reviewer.clone(), true)
             .await
             .unwrap();
         let server = TestServer::builder()
@@ -130,9 +130,9 @@ fn draft(id: &str, title: &str, body: &str) -> Value {
     json!({ "draftId": id, "category": "networkExperience", "title": title, "body": body })
 }
 
-const CASES: &str = "/api/v1/apps/precision-speed/test-community-cases";
-const OTHER_CASES: &str = "/api/v1/apps/text-other/test-community-cases";
-const REPORTS: &str = "/api/v1/apps/precision-speed/test-community-cases/moderation/reports";
+const REPORTS: &str = "/api/v1/apps/precision-speed/precision-speed/community/reports";
+const OTHER_REPORTS: &str = "/api/v1/apps/text-other/precision-speed/community/reports";
+const RETIRED_CASES: &str = "/api/v1/apps/precision-speed/test-community-cases";
 
 async fn reply_state(t: &Test, id: &Value) -> String {
     let id = id
@@ -198,7 +198,7 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     let other = t.login("text-other", "text-login-other").await;
     let context = format!("{ROOT}/me/context");
     let posts = format!("{ROOT}/posts");
-    let report = format!("{CASES}/reports");
+    let report = REPORTS.to_owned();
     let post = t
         .write(
             &posts,
@@ -214,7 +214,7 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     let missing = report_target("post", &json!(sea_orm::prelude::Uuid::new_v4()));
     t.write(&report, &b, "missing", &missing, 404).await;
     t.write(
-        &format!("{OTHER_CASES}/reports"),
+        OTHER_REPORTS,
         &other,
         "cross-app",
         &payload,
@@ -283,13 +283,13 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     t.read(&format!("{posts}?cursor={cursor}"), Some(&a), 422)
         .await;
     t.read(
-        &format!("{OTHER_CASES}/moderation/reports?state=pending&cursor={cursor}"),
+        &format!("{OTHER_REPORTS}?state=pending&cursor={cursor}"),
         Some(&other),
         422,
     )
     .await;
     let detail = format!("{REPORTS}/{}", first["reportId"].as_str().unwrap());
-    t.read(&detail.replace(CASES, OTHER_CASES), Some(&other), 404)
+    t.read(&detail.replace(REPORTS, OTHER_REPORTS), Some(&other), 404)
         .await;
     t.read(&detail, Some(&b), 403).await;
     let evidence = t.read(&detail, Some(&a), 200).await;
@@ -353,7 +353,7 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
         .write(&replies, &b, "reply", &json!({"body":"独立回复证据"}), 201)
         .await;
     let reply_id = &reply["reply"]["replyId"];
-    let report = format!("{CASES}/reports");
+    let report = REPORTS.to_owned();
     let pr = t
         .write(
             &report,
@@ -446,7 +446,7 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
     assert_eq!(post_evidence["targetRevision"], 1);
     assert_eq!(post_evidence["body"], "父帖证据");
     t.read(&post_case, Some(&b), 403).await;
-    t.read(&post_case.replace(CASES, OTHER_CASES), Some(&other), 404).await;
+    t.read(&post_case.replace(REPORTS, OTHER_REPORTS), Some(&other), 404).await;
     for key in ["resolve-post", "resolve-after-delete"] {
         assert_eq!(t.write(&resolve_post, &a, key, &expected, 200).await, resolved);
     }
@@ -545,7 +545,7 @@ async fn post_removal_serializes_both_orders() {
             let delete = format!("{ROOT}/posts/{id}?expectedRevision=1");
             let report = t
                 .write(
-                    &format!("{CASES}/reports"),
+                    REPORTS,
                     &maintainer,
                     "report",
                     &report_target("post", &post["postId"]),
@@ -639,7 +639,7 @@ async fn author_and_maintainer_share_one_reply_removal() {
         let id = &reply["reply"]["replyId"];
         let submitted = t
             .write(
-                &format!("{CASES}/reports"),
+                REPORTS,
                 &a,
                 "report-reply",
                 &report_target("reply", id),
@@ -663,7 +663,7 @@ async fn author_and_maintainer_share_one_reply_removal() {
         let c = json!({"token":token,"user":{"id":third.user_id}});
         let second = t
             .write(
-                &format!("{CASES}/reports"),
+                REPORTS,
                 &c,
                 "other-reporter",
                 &report_target("reply", id),
@@ -714,6 +714,157 @@ async fn author_and_maintainer_share_one_reply_removal() {
             );
         }
         assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 0);
+        assert_eq!(count(&t, "actions").await, 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+// 举报、队列、详情与处置已从测试夹具转为标准路由；读接口只对当前应用维护者开放，
+// 详情读的是举报时的公开版，不是可变的实时内容。
+#[tokio::test]
+async fn report_routes_are_standard_and_snapshot_bound() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let author = t.login("precision-speed", "text-login-a").await;
+        let reporter = t.login("precision-speed", "text-login-b").await;
+        let posts = format!("{ROOT}/posts");
+        let post = t
+            .write(
+                &posts,
+                &author,
+                "post",
+                &draft("post", "快照标题", "快照正文"),
+                201,
+            )
+            .await;
+        let post_id = post["postId"].as_str().unwrap();
+        let payload = report_target("post", &post["postId"]);
+
+        // 退役夹具：标准装配不再挂载 /test-community-cases。
+        for (path, method) in [
+            (format!("{RETIRED_CASES}/reports"), "POST"),
+            (format!("{RETIRED_CASES}/moderation/reports"), "GET"),
+        ] {
+            let response = match method {
+                "POST" => {
+                    t.server
+                        .post(&path)
+                        .authorization_bearer(token(&reporter))
+                        .add_header("Idempotency-Key", "retired")
+                        .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
+                        .json(&payload)
+                        .await
+                }
+                _ => {
+                    t.server
+                        .get(&path)
+                        .authorization_bearer(token(&reporter))
+                        .await
+                }
+            };
+            assert_eq!(response.status_code().as_u16(), 404, "{path}");
+        }
+
+        // 未公开内容进不了案件：被拒帖子对读者不可见，举报返回 404。
+        let rejected = t
+            .write(
+                &posts,
+                &author,
+                "rejected",
+                &draft("rejected", "拒绝样本", "拒绝样本"),
+                422,
+            )
+            .await;
+        assert_eq!(rejected["code"], "content_rejected");
+        let unpublished = t
+            .read(
+                &format!("{ROOT}/me/drafts/rejected/submission"),
+                Some(&author),
+                200,
+            )
+            .await;
+        assert_eq!(unpublished["post"]["state"], "rejected");
+        let rejected_id = unpublished["post"]["postId"].clone();
+        t.write(
+            REPORTS,
+            &reporter,
+            "rejected-report",
+            &report_target("post", &rejected_id),
+            404,
+        )
+        .await;
+
+        // 举报人不是维护者：可以举报，但读队列、读详情和处置都被拒。
+        let submitted = t.write(REPORTS, &reporter, "report", &payload, 201).await;
+        let detail = format!("{REPORTS}/{}", submitted["reportId"].as_str().unwrap());
+        let resolution = format!("{detail}/resolution");
+        let revision = json!({"expectedTargetRevision":1});
+        for (path, method) in [
+            (REPORTS, "GET"),
+            (detail.as_str(), "GET"),
+            (REPORTS, "POST"),
+            (resolution.as_str(), "POST"),
+        ] {
+            let response = match method {
+                "GET" => t.server.get(path).await,
+                _ => t.server.post(path).json(&revision).await,
+            };
+            assert_eq!(check!(&response, 401)["code"], "unauthorized", "{path}");
+        }
+        t.read(REPORTS, Some(&reporter), 403).await;
+        t.read(&detail, Some(&reporter), 403).await;
+        t.write(&resolution, &reporter, "not-maintainer", &revision, 403)
+            .await;
+
+        // 维护者：队列、详情、处置都可用，处置走目标修订约束且可重放。
+        role(&t, 1, &author).await;
+        let queue = t
+            .read(&format!("{REPORTS}?state=pending"), Some(&author), 200)
+            .await;
+        assert_eq!(queue["items"].as_array().unwrap().len(), 1);
+        let evidence = t.read(&detail, Some(&author), 200).await;
+        assert_eq!(evidence["body"], "快照正文");
+        assert_eq!(evidence["targetRevision"], 1);
+        for field in [
+            "imageIds",
+            "userId",
+            "reporterId",
+            "caseId",
+            "openId",
+            "objectKey",
+        ] {
+            assert!(evidence.get(field).is_none(), "{field}");
+        }
+        // 已公开文字不可修订：举报后无法把正文换成别的内容，快照因此等于实时内容。
+        t.write(
+            &format!("{ROOT}/posts/{post_id}/submissions"),
+            &author,
+            "revise",
+            &json!({"mode":"revise","expectedRevision":1,"body":"改写正文"}),
+            409,
+        )
+        .await;
+        assert_eq!(t.read(&detail, Some(&author), 200).await, evidence);
+        let resolved = t
+            .write(&resolution, &author, "resolve", &revision, 200)
+            .await;
+        assert_eq!(resolved["outcome"], "takenDown");
+        t.read(&format!("{ROOT}/posts/{post_id}"), None, 404).await;
+        // 下架推进了帖子行版本，案件仍停在举报时的公开版与正文。
+        let owner = t
+            .read(&format!("{ROOT}/me/posts/{post_id}"), Some(&author), 200)
+            .await;
+        assert_eq!(owner["revision"], 2);
+        let closed = t.read(&detail, Some(&author), 200).await;
+        assert_eq!(closed["body"], "快照正文");
+        assert_eq!(closed["targetRevision"], 1);
+        assert_eq!(
+            t.write(&resolution, &author, "resolve", &revision, 200)
+                .await,
+            resolved
+        );
         assert_eq!(count(&t, "actions").await, 1);
         Ok(())
     })

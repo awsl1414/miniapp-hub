@@ -228,9 +228,9 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/communi
 
 在此候选中，暂停目标应用的标准文字社区可移除该项 `product` 并重启，复查新路径 `404`；其他有产品绑定的应用仍需共同游标引用。恢复时还原同一应用的原绑定和秘密引用，重新预检并复查公开读。不改应用 UUID、不执行 down、不接旧云。此步骤不证明跨实例写入已停止，也不代替真实迁移的停写验收。
 
-### 受控文字社区与举报
+### 标准文字社区与举报维护
 
-只在候选仓内的[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py text` 和 `python3 tests/bruno/run.py moderation`。`text` 检查标准文字/作者接口；`moderation` 只验证合成举报维护夹具，不是标准接口或授权入口。历史的[早期 R7](../miniapps/precision-speed/r7-runtime-verification.md)和[旧 R7+B2](../miniapps/precision-speed/r7-b2-runtime-verification.md)不适用于新版装配。图片、附件、正式举报和维护仍未开放。
+只在候选仓内的[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py text` 和 `python3 tests/bruno/run.py moderation`。`text` 检查标准文字/作者接口；`moderation` 打同一套标准路由的 `/precision-speed/community/reports**`，用合成维护角色行覆盖举报、队列、详情、下架、重放与跨应用拒绝。举报与维护的 4 个操作曾是仅测试环境可用的 `/test-community-cases/**` 夹具，现在随标准装配挂载，旧夹具前缀返回 `404`。授权只读 `precision_speed_community_moderation_maintainers` 角色表：非维护者读队列、读详情或处置得 `403`，未登录得 `401`，跨应用 `404`。`GET .../me/context` 仍固定返回 `can_moderate: false`，前端接入前要先补这项能力声明。历史的[早期 R7](../miniapps/precision-speed/r7-runtime-verification.md)和[旧 R7+B2](../miniapps/precision-speed/r7-b2-runtime-verification.md)不适用于新版装配。图片和附件仍未开放。
 
 ### 话题搜索与聚合
 

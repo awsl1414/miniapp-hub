@@ -11,12 +11,11 @@ use loco_rs::{Error, Result, app::Hooks, environment::Environment};
 use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
-    controllers::miniapps::precision_speed_community::{self as wire, BindingUnavailable},
     integrations::wechat::{
         CodeSession, CodeSessionExchange, ExchangeError, SecretReadError, SecretReader,
         WechatCredentials,
     },
-    platform::{applications::AppId, auth::Dependencies, content_safety::text::TextSafety},
+    platform::{auth::Dependencies, content_safety::text::TextSafety},
 };
 use sea_orm::{DatabaseConnection, prelude::Uuid};
 use serde_json::json;
@@ -81,21 +80,6 @@ impl CodeSessionExchange for Wechat {
     }
 }
 
-pub fn binding(
-    _: &loco_rs::app::AppContext,
-    key: &str,
-) -> std::result::Result<Option<AppId>, BindingUnavailable> {
-    match key {
-        "precision-speed" => AppId::new(Uuid::from_u128(1))
-            .map(Some)
-            .map_err(|_| BindingUnavailable),
-        "text-other" => AppId::new(Uuid::from_u128(2))
-            .map(Some)
-            .map_err(|_| BindingUnavailable),
-        _ => Ok(None),
-    }
-}
-
 pub struct Isolation {
     pub db: DatabaseConnection,
 }
@@ -119,7 +103,7 @@ impl Isolation {
             .map_err(|_| Error::string("无法加载测试配置"))?;
         config.database.enable_logging = false;
         config.settings = Some(app_settings(enable, true));
-        self.router_with_cases(config, clock, reviewer, false).await
+        self.router_with(config, clock, reviewer).await
     }
 
     #[allow(dead_code)]
@@ -131,27 +115,14 @@ impl Isolation {
         let mut config = App::load_config(&Environment::Test).await?;
         config.database.enable_logging = false;
         config.settings = Some(app_settings(true, false));
-        self.router_with_cases(config, clock, reviewer, false).await
+        self.router_with(config, clock, reviewer).await
     }
 
-    #[allow(dead_code)]
-    pub async fn cases(
-        &self,
-        clock: Arc<AtomicU64>,
-        reviewer: Arc<dyn TextSafety>,
-    ) -> Result<axum::Router> {
-        let mut config = App::load_config(&Environment::Test).await?;
-        config.database.enable_logging = false;
-        config.settings = Some(app_settings(true, true));
-        self.router_with_cases(config, clock, reviewer, true).await
-    }
-
-    async fn router_with_cases(
+    async fn router_with(
         &self,
         config: loco_rs::config::Config,
         clock: Arc<AtomicU64>,
         reviewer: Arc<dyn TextSafety>,
-        cases: bool,
     ) -> Result<axum::Router> {
         let ctx = crate::common::db::context::<App>(config, self.db.clone())
             .await
@@ -167,11 +138,7 @@ impl Isolation {
         .with_text_review(reviewer)
         .stage(&ctx)?;
         App::before_run(&ctx).await?;
-        let mut routes = App::routes(&ctx);
-        if cases {
-            routes = routes.add_route(wire::cases_fixture_routes(&ctx, binding)?);
-        }
-        routes.to_router::<App>(ctx, axum::Router::new())
+        App::routes(&ctx).to_router::<App>(ctx, axum::Router::new())
     }
 }
 

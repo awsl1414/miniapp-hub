@@ -15,11 +15,11 @@ python3 tests/bruno/run.py all
 | `privacy` | `bruno_profile_privacy` | 60 | `/me/profile-data` 本人副本和确认擦除、手机号、F1 头像上传、审核登记和候选隔离。 |
 | `files` | `bruno_private_files` | 7 | 正常、错应用、错字段、超限、封存冲突和写入暂时失败。 |
 | `text` | `bruno_precision_speed_community` | 27 | 游客和作者视图、跨应用会话、审核失败、重提、回复、删除、会话撤销及旧路径不可达。 |
-| `moderation` | `bruno_precision_speed_community` | 19 | 合成维护角色、重复举报、下架和跨应用拒绝。 |
+| `moderation` | `bruno_precision_speed_community` | 22 | 标准路由上的举报、队列、详情、下架、重放与跨应用拒绝；维护角色由合成 `precision_speed_community_moderation_maintainers` 行提供。 |
 | `candidates` | `bruno_precision_speed_candidates` | 12 | 匿名、两应用候选、参数拒绝、无节点、独立应用配额及安全响应头。 |
 
 包含 `4c40f51` 的未合入候选另有 `python3 tests/bruno/run.py public-egress`：6 个请求，使用合成覆盖反代，无需会话；只保存计数，不保存地址。该候选同时包含 B2 的 `topics`（10 个）、`text`（27 个）和 `moderation`（22 个，合成维护）用例。上表请求数适用于当前 `dev`。
 
 全量包含一次冒烟；各套件的期望请求数由 [`run.py`](run.py) 校验。运行器保留 `--noproxy`、`--bail`、`--reporter-skip-all-headers` 和 `--reporter-skip-body`。即使 Bruno 返回成功，只要请求重复、漏跑、跳过或断言未通过，运行器仍失败。保留的 `target/bruno/<套件>-summary.json` 只含套件名和计数；原始 stdout/stderr 不转存，原始 JSON 和 F1 临时环境文件只存在于本轮私有临时目录，退出后删除。强杀后不上传临时文件，按 [验证环境](../README.md) 回收一次性实例。
 
-请求结构按套件查对应的 OpenAPI：`sessions`、`privacy`、`files`、`candidates`、`text` 查[标准客户端契约](../../docs/api/openapi.json)，`callback` 查[微信服务间回调契约](../../docs/api/openapi-service.json)。`moderation` 只验证专用测试路由，不属于发布契约。Loco 探针和内部审核取图不在两册中。各套件按 OpenSpec 验收场景断言业务行为；事务、迁移、并发和受控依赖由 Rust 用例覆盖。不会调用真实微信或验证小程序真机。
+请求结构按套件查对应的 OpenAPI：`sessions`、`privacy`、`files`、`candidates`、`text`、`moderation` 查[标准客户端契约](../../docs/api/openapi.json)，`callback` 查[微信服务间回调契约](../../docs/api/openapi-service.json)。`moderation` 打的是 `/precision-speed/community/reports**` 标准路由，旧 `/test-community-cases/**` 夹具前缀已退役。Loco 探针和内部审核取图不在两册中。各套件按 OpenSpec 验收场景断言业务行为；事务、迁移、并发和受控依赖由 Rust 用例覆盖。不会调用真实微信或验证小程序真机。

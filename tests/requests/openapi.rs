@@ -83,7 +83,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let standard = public_contract_routes(&ctx);
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
-    assert_eq!(client.len(), 35);
+    assert_eq!(client.len(), 39);
     assert!(
         client
             .iter()
@@ -105,8 +105,8 @@ async fn each_openapi_matches_its_actual_route_scope() {
         .unwrap();
     for path in [
         "/api/v1/apps/example/community/posts",
-        "/api/v1/apps/example/precision-speed/community/reports",
         "/api/v1/apps/example/test-community-cases/reports",
+        "/api/v1/apps/example/test-community-cases/moderation/reports",
     ] {
         assert_eq!(
             server.method(Method::OPTIONS, path).await.status_code(),
@@ -342,10 +342,34 @@ fn documents_community_scope_mutations_and_private_confirmation() {
                 .map(move |method| (key.as_str(), method.as_str()))
         })
         .collect::<Vec<_>>();
-    assert_eq!(operations.len(), 14);
-    assert!(!operations.iter().any(|(key, _)| key.contains("reports")
-        || key.contains("images")
-        || key.contains("attachment")));
+    assert_eq!(operations.len(), 18);
+    assert!(
+        !operations
+            .iter()
+            .any(|(key, _)| key.contains("images") || key.contains("attachment"))
+    );
+    // 举报与维护是标准操作：举报对所有登录用户开放，队列、详情与处置只给维护者。
+    let report = &paths[path("/reports")]["post"];
+    let queue = &paths[path("/reports")]["get"];
+    let case = &paths[path("/reports/{reportId}")]["get"];
+    let resolution = &paths[path("/reports/{reportId}/resolution")]["post"];
+    for operation in [report, queue, case, resolution] {
+        assert_eq!(operation["security"], json!([{"sessionBearer": []}]));
+        assert_eq!(
+            operation["responses"]["403"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/ApiError"
+        );
+    }
+    for operation in [report, resolution] {
+        let parameters = operation["parameters"].as_array().unwrap();
+        for name in ["Idempotency-Key", "X-Mutation-Started-At-Ms"] {
+            assert!(
+                parameters
+                    .iter()
+                    .any(|p| p["name"] == name && p["in"] == "header" && p["required"] == true)
+            );
+        }
+    }
     let search = &paths[path("/topics")]["get"];
     assert_eq!(search["security"], json!([{}]));
     assert!(search["responses"].get("401").is_none());
@@ -432,6 +456,20 @@ fn documents_community_scope_mutations_and_private_confirmation() {
         "string"
     );
     assert_eq!(schemas["TopicSearch"]["required"], json!(["items"]));
+    // 案件详情带举报时的正文与目标修订，且不暴露举报人或草稿字段。
+    assert_eq!(
+        schemas["ReportDetail"]["allOf"][1]["properties"]["body"]["type"],
+        "string"
+    );
+    assert_eq!(
+        schemas["ReportDetail"]["allOf"][1]["required"],
+        json!(["targetRevision", "body"])
+    );
+    assert!(
+        schemas["ReportDetail"]["allOf"][1]["properties"]
+            .get("imageIds")
+            .is_none()
+    );
 }
 
 #[tokio::test]

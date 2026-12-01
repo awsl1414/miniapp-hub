@@ -1,5 +1,5 @@
 mod http;
-mod moderation;
+pub(crate) mod moderation;
 pub(crate) mod topics;
 
 use axum::{
@@ -42,6 +42,15 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add("/posts/{postId}/replies", get(replies).post(reply))
         .add("/posts/{postId}/submissions", post(revise))
         .add("/replies/{replyId}", axum::routing::delete(remove_reply))
+        .add(
+            "/reports",
+            get(moderation::reports).post(moderation::report),
+        )
+        .add("/reports/{reportId}", get(moderation::report_detail))
+        .add(
+            "/reports/{reportId}/resolution",
+            post(moderation::resolve_report),
+        )
         .add("/me/posts", get(mine))
         .add("/me/posts/{postId}", get(owner_post))
         .add("/me/drafts/{draftId}/submission", get(draft_status))
@@ -50,30 +59,6 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add("/topics/{topicId}/posts", get(topics::posts))
         .layer(Extension(resolve_binding))
         .layer(from_fn(no_store))
-}
-
-#[doc(hidden)]
-pub fn cases_fixture_routes(
-    ctx: &AppContext,
-    resolve_binding: ResolveBinding,
-) -> loco_rs::Result<Routes> {
-    if ctx.environment != loco_rs::environment::Environment::Test {
-        return Err(loco_rs::Error::string("社区案件夹具仅允许测试环境"));
-    }
-    Ok(Routes::new()
-        .prefix("/api/v1/apps/{app}/test-community-cases")
-        .add("/reports", post(moderation::report))
-        .add("/moderation/reports", get(moderation::reports))
-        .add(
-            "/moderation/reports/{reportId}",
-            get(moderation::report_detail),
-        )
-        .add(
-            "/moderation/reports/{reportId}/resolution",
-            post(moderation::resolve_report),
-        )
-        .layer(Extension(resolve_binding))
-        .layer(from_fn(no_store)))
 }
 
 async fn no_store(request: Request, next: Next) -> Response {

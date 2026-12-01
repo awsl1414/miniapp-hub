@@ -14,13 +14,13 @@ make docs
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 28 条路径、37 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 31 条路径、41 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
 | 册 | 文件 | 面向 | 规模 |
 | --- | --- | --- | --- |
-| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 27 条路径、35 个操作 |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 30 条路径、39 个操作 |
 | 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
@@ -84,7 +84,7 @@ make docs
 
 ### 客户端册：标准装配的文字社区
 
-路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 11 条路径、14 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
+路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 14 条路径、18 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -97,12 +97,15 @@ make docs
 | `/posts/{postId}/replies` | GET, POST | 2 |
 | `/posts/{postId}/submissions` | POST | 1 |
 | `/replies/{replyId}` | DELETE | 1 |
+| `/reports` | GET, POST | 2 |
+| `/reports/{reportId}` | GET | 1 |
+| `/reports/{reportId}/resolution` | POST | 1 |
 | `/topics` | GET | 1 |
 | `/topics/{topicId}/posts` | GET | 1 |
 
 - 已交付的是文字帖、回复、作者状态、删除与修订，以及话题搜索与话题聚合读。话题只能随发帖提交（`topics` 最多 5 条，可给已有 `topicId` 或新名字），在帖子摘要里最多返回 2 条、详情里最多 5 条；没有独立的话题创建、改名或删除 HTTP。
 - OpenAPI 的空富字段不证明待审帖子、图片或附件已交付；提交 DTO 不接受 `imageIds`，携带即 `422`。
-- 举报与维护不在两册之内：`/reports`、`/moderation/reports`、`/moderation/reports/{reportId}`、`/moderation/reports/{reportId}/resolution` 只注册在仅测试环境可用的 `/api/v1/apps/{app}/test-community-cases` 夹具上，`/me/context` 固定返回 `can_moderate: false`。
+- 举报与维护已在标准册内：`POST /reports` 供已登录用户举报他人公开文字，`GET /reports`、`GET /reports/{reportId}` 与 `POST /reports/{reportId}/resolution` 只对当前应用的维护者开放，非维护者得 `403`。维护者判定读 `precision_speed_community_moderation_maintainers` 角色表，不依赖 `/me/context`；`/me/context` 目前仍固定返回 `can_moderate: false`，前端不能据此进入维护流程。详情返回举报时的公开版正文与 `targetRevision`；已公开文字不可修订，下架与作者墓碑保留原文字，因此取证内容不会随后续状态漂移。处置按 `expectedTargetRevision` 校验并在幂等键下重放，队列默认只列未处理案件。旧测试夹具前缀 `/api/v1/apps/{app}/test-community-cases/**` 已退役，标准装配返回 `404`。
 
 ### 候选契约现状
 
@@ -120,6 +123,6 @@ make docs
 2. 请求和响应 DTO 从 `utoipa::ToSchema` 生成 schema。分页响应引用具体的 `Page<T>` 类型。错误响应可用 `(status = 404, response = ApiError)` 引用共享定义，其中 `x-request-id` 是响应头。
 3. 将标注后的 handler 放入 [`ApiDoc` 的 `paths(...)`](../../src/openapi.rs) 清单，客户端操作进 `ApiDoc`，服务间回调进 `ServiceApiDoc`；再运行 `cargo api-docs` 同时更新两册 JSON。接口行为和验收场景继续记录在 OpenSpec。
 
-CI 先运行 `cargo api-docs --check` 检查两册导出文件是否同步，再运行 `python3 -B scripts/check-api-docs-counts.py` 校验本页与接入报告里的路径、操作计数。[路由请求测试](../../tests/requests/openapi.rs)比较标准启动注册的方法/路径集合与两册之并集，断言两册不相交、每个 `operationId` 全局唯一、每个展示标签至少挂一个实际操作，并对退役路径（旧社区根、`/precision-speed/community/reports`、`/test-community-cases/reports`）断言 `404`。候选真实回环测试另验条件 `Retry-After`、超时、HEAD、Allow 和 JSON，其他操作的协议由各自用例覆盖。
+CI 先运行 `cargo api-docs --check` 检查两册导出文件是否同步，再运行 `python3 -B scripts/check-api-docs-counts.py` 校验本页与接入报告里的路径、操作计数。[路由请求测试](../../tests/requests/openapi.rs)比较标准启动注册的方法/路径集合与两册之并集，断言两册不相交、每个 `operationId` 全局唯一、每个展示标签至少挂一个实际操作，并对退役路径（旧社区根 `/community/**`、`/test-community-cases/reports`、`/test-community-cases/moderation/reports`）断言 `404`。候选真实回环测试另验条件 `Retry-After`、超时、HEAD、Allow 和 JSON，其他操作的协议由各自用例覆盖。
 
 修改接口行为时，按 OpenSpec 验收场景补充或更新适用的 Bruno 用例，并与接口和 OpenAPI 一起提交。通过运行中的服务检查状态码、稳定错误码和关键响应字段。[Bruno 用例目录与运行方式](../../tests/bruno/README.md)

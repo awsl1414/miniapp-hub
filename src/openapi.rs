@@ -30,7 +30,9 @@ use crate::{
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
-        community::topics::search, community::topics::posts
+        community::topics::search, community::topics::posts,
+        community::moderation::report, community::moderation::reports,
+        community::moderation::report_detail, community::moderation::resolve_report
     ),
     components(schemas(ApiError, candidates::PublicEgressResponse)),
     modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract),

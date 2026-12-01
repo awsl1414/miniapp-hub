@@ -541,7 +541,7 @@ async fn product_gate_and_strict_wire_rejections() {
                 .add_header("authorization", "invalid").text("{").await;
             assert_eq!(check!(response, status)["details"], Value::Null);
         }
-        for path in ["/api/v1/apps/precision-speed/community/posts", "/api/v1/apps/precision-speed/precision-speed/community/reports", "/api/v1/apps/precision-speed/test-community-cases/reports"] {
+        for path in ["/api/v1/apps/precision-speed/community/posts", "/api/v1/apps/precision-speed/test-community-cases/moderation/reports", "/api/v1/apps/precision-speed/test-community-cases/reports"] {
             assert_eq!(t.server.post(path).authorization_bearer(token(&a)).await.status_code().as_u16(), 404);
         }
         let posts = format!("{ROOT}/posts");

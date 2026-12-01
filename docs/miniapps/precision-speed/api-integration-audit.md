@@ -1,6 +1,6 @@
 # Precision Speed 后端接口与前端接入报告
 
-**核对日期：** 2026-12-01 21:47 CST。**基线：** Miniapp Hub `dev@61850c5`（已含 `38dd283` 标准装配文字社区、`6a1813d` 把社区装配移到产品边界、`3de04f2` 资料副本与擦除迁到 `/me/profile-data`、`1fc2827` 拆分两册 OpenAPI、`77bd97b` 标准社区话题读、`f96e8a2` 公网出口自查），Precision Speed 小程序 `dev@6865ea3`。
+**核对日期：** 2026-12-01 21:47 CST。**举报与维护补充：** 2026-12-01 22:35 CST，基线 `dev@0f3ff07`。**基线：** Miniapp Hub `dev@61850c5`（已含 `38dd283` 标准装配文字社区、`6a1813d` 把社区装配移到产品边界、`3de04f2` 资料副本与擦除迁到 `/me/profile-data`、`1fc2827` 拆分两册 OpenAPI、`77bd97b` 标准社区话题读、`f96e8a2` 公网出口自查），Precision Speed 小程序 `dev@6865ea3`。
 
 **上一轮核对时的小程序主工作树有 30 项未提交改动**（`docs/product/`、`openspec/changes/adapt-community-to-miniapp-hub` 等改动文档、`src/pages/community/compose.vue`、`project.config.json`）。本报告只把它们当作只读参考，**不当作已合入**；下文的「前端现状」一律以 `dev@6865ea3` 已提交内容为准，涉及工作树时单独标注。
 
@@ -14,7 +14,7 @@
 
 以 [`openapi.json`](../../api/openapi.json)（标准小程序客户端册）、[`openapi-service.json`](../../api/openapi-service.json)（微信服务间回调册）和 [`routes()`](../../../src/app.rs#L219) 为准。两册均已通过 `cargo api-docs --check`（输出 `docs/api/openapi.json 已同步。` / `docs/api/openapi-service.json 已同步。`）。
 
-- 客户端册：**27 条路径、35 个操作**，全部以 `/api/v1/apps/` 开头，由 [`tests/requests/openapi.rs:86`](../../../tests/requests/openapi.rs#L86) 断言 `client.len() == 35`。
+- 客户端册：**30 条路径、39 个操作**，全部以 `/api/v1/apps/` 开头，由 [`tests/requests/openapi.rs:86`](../../../tests/requests/openapi.rs#L86) 断言 `client.len() == 39`。
 - 服务间册：**1 条路径、2 个操作**，即 `GET/POST /webhooks/wechat/apps/{app}`（[`wechat_callback.rs:17`](../../../src/controllers/webhooks/wechat_callback.rs#L17)）。
 - 同一测试断言标准启动注册的方法/路径集合恰等于两册之并集（[`tests/requests/openapi.rs:100`](../../../tests/requests/openapi.rs#L100)），因此不存在「装了但没导出」或「导出了但没装」的标准路由。唯一不导出的已注册路由是微信取图内部路径 `/internal/wechat-media-review/`（[`review_url.rs:10`](../../../src/integrations/wechat/media_safety/review_url.rs#L10)，测试显式禁止导出 `/internal/` 前缀）。
 
@@ -25,16 +25,16 @@
 | 头像 | `POST /me/profile/avatar-uploads`、`POST /me/profile/avatar-uploads/{id}/completion`、`GET/DELETE/HEAD /me/profile/avatar` | [`avatar_http.rs:10-13`](../../../src/controllers/platform/profile_privacy/avatar_http.rs#L10) |
 | 私有暂存 | `POST /private-file-uploads/{upload}` | [`private_files.rs:13`](../../../src/controllers/platform/private_files.rs#L13) |
 | 精准测速公开读取 | `GET /precision-speed/speed-tests/candidates`、`GET /precision-speed/network-info/public-egress` | [`precision_speed.rs:20-54`](../../../src/controllers/miniapps/precision_speed.rs#L20) |
-| 文字社区（11 路径 / 14 操作） | `GET/POST /precision-speed/community/posts`、`GET/DELETE /precision-speed/community/posts/{postId}`、`GET/POST /precision-speed/community/posts/{postId}/replies`、`POST /precision-speed/community/posts/{postId}/submissions`、`DELETE /precision-speed/community/replies/{replyId}`、`GET /precision-speed/community/me/posts`、`GET /precision-speed/community/me/posts/{postId}`、`GET /precision-speed/community/me/drafts/{draftId}/submission`、`GET /precision-speed/community/me/context`、`GET /precision-speed/community/topics`、`GET /precision-speed/community/topics/{topicId}/posts` | [`precision_speed_community.rs:37-53`](../../../src/controllers/miniapps/precision_speed_community.rs#L37) |
+| 文字社区（14 路径 / 18 操作） | `GET/POST /precision-speed/community/posts`、`GET/DELETE /precision-speed/community/posts/{postId}`、`GET/POST /precision-speed/community/posts/{postId}/replies`、`POST /precision-speed/community/posts/{postId}/submissions`、`DELETE /precision-speed/community/replies/{replyId}`、`GET/POST /precision-speed/community/reports`、`GET /precision-speed/community/reports/{reportId}`、`POST /precision-speed/community/reports/{reportId}/resolution`、`GET /precision-speed/community/me/posts`、`GET /precision-speed/community/me/posts/{postId}`、`GET /precision-speed/community/me/drafts/{draftId}/submission`、`GET /precision-speed/community/me/context`、`GET /precision-speed/community/topics`、`GET /precision-speed/community/topics/{topicId}/posts` | [`precision_speed_community.rs:37-60`](../../../src/controllers/miniapps/precision_speed_community.rs#L37) |
 
 两处容易误读的装配细节：
 
 - **社区路由无条件注册，但只对声明了产品的应用生效。** [`routes()`](../../../src/app.rs#L221) 不需要「显式注入 `Community`」；应用键由 [`resolve_community`](../../../src/app.rs#L82) 交给 `ProductBindings::resolve(key, Product::PrecisionSpeed)`（[`products.rs:64`](../../../src/platform/applications/products.rs#L64)）解析，未声明 `product: precision-speed` 的键返回 `not_found`。另外只要存在启用的 precision-speed 应用，启动就要求 `community_cursor_key_env` 指向独立秘密，缺省直接拒绝启动（[`startup.rs:58-66`](../../../src/miniapps/precision_speed/startup.rs#L58)）。
 - **候选与社区共用同一道产品门，但发布条件与限额各自独立。** 候选运行时的应用清单取自启用绑定里 `product: precision-speed` 的那些键（[`app.rs:147-161`](../../../src/app.rs#L147)）；旧的 `capabilities.speed_test_candidates` 开关已随 `377594e` 退役，[`Capabilities`](../../../src/platform/settings.rs#L173) 严格拒绝未知键。因此「有测速候选」与「有社区路由」需要同一绑定，但候选仍需有效发布代与合格节点，社区仍需独立游标签名秘密。
 
-**已退役的旧路径与旧册：** 旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，受控社区册 `docs/api/openapi-controlled.json` 在 `38dd283` 删除。同一测试对 `/api/v1/apps/example/community/posts`、`/api/v1/apps/example/precision-speed/community/reports`、`/api/v1/apps/example/test-community-cases/reports` 逐条断言 `404`（[`tests/requests/openapi.rs:106`](../../../tests/requests/openapi.rs#L106)）。
+**已退役的旧路径与旧册：** 旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，受控社区册 `docs/api/openapi-controlled.json` 在 `38dd283` 删除。同一测试对 `/api/v1/apps/example/community/posts`、`/api/v1/apps/example/test-community-cases/reports`、`/api/v1/apps/example/test-community-cases/moderation/reports` 逐条断言 `404`（[`tests/requests/openapi.rs:106`](../../../tests/requests/openapi.rs#L106)）；`/precision-speed/community/reports` 不再是退役路径，它已是标准操作。
 
-**举报与维护不在标准装配里。** 举报、举报队列、举报详情与处置四个 handler 只挂在仅测试环境可用的 `cases_fixture_routes`，前缀 `/api/v1/apps/{app}/test-community-cases`（[`precision_speed_community.rs:63-77`](../../../src/controllers/miniapps/precision_speed_community.rs#L63)、唯一调用方 [`tests/fixtures/precision_speed/community/text/app.rs:172`](../../../tests/fixtures/precision_speed/community/text/app.rs#L172)）。标准册因此只有 14 个社区操作，没有旧报告的「16 个受控操作」。
+**举报与维护已进入标准装配。** 四个 handler 从仅测试环境可用的 `cases_fixture_routes` 移入 [`routes()`](../../../src/controllers/miniapps/precision_speed_community.rs#L37)，前缀为 `/api/v1/apps/{app}/precision-speed/community`：`POST /reports`（已登录用户举报他人公开文字）、`GET /reports`（维护者队列）、`GET /reports/{reportId}`（维护者案件详情）、`POST /reports/{reportId}/resolution`（维护者处置）。旧夹具前缀 `/api/v1/apps/{app}/test-community-cases/**` 已删除，标准装配对 `/reports` 与 `/moderation/reports` 均返回 `404`。授权只看 `precision_speed_community_moderation_maintainers` 角色表在事务内 `lock_shared` 的判定（[`roles.rs:8`](../../../src/miniapps/precision_speed/community/moderation/roles.rs#L8)），与 `/me/context` 无关；`/me/context` 仍固定返回 `can_moderate: false`，所以前端拿不到维护能力信号，这是待补的能力声明缺口，不是可提权的授权缺口。
 
 ## 二、已接入且前端已用
 
@@ -61,7 +61,8 @@ Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径�
 | 文字社区读 | `GET /precision-speed/community/posts`、`GET .../posts/{postId}`、`GET .../posts/{postId}/replies` | 列表、详情、回复页仍走旧云：`precision-speed/src/pages/community/index.vue:17`、`precision-speed/src/pages/community/detail.vue:29`、`precision-speed/src/features/community/runtime.ts:5`。 | `community.list` / `community.post` / `community.replies` |
 | 文字社区写 | `POST .../posts`、`POST .../posts/{postId}/replies`、`DELETE .../posts/{postId}`、`DELETE .../replies/{replyId}`、`POST .../posts/{postId}/submissions` | 发帖、回复、删除、修订仍走旧云：`precision-speed/src/pages/community/compose.vue:36`、`precision-speed/src/features/community-author/runtime.ts:5`、`precision-speed/src/features/community-author/AuthorDeleteAction.vue:5`。 | `community.submitPost` / `community.createReply` / `community.deletePost` / `community.deleteReply` |
 | 作者行权（我的发帖、作者详情、草稿查证） | `GET .../me/posts`、`GET .../me/posts/{postId}`、`GET .../me/drafts/{draftId}/submission` | 我的发帖列表与作者详情仍走旧云：`precision-speed/src/pages/community/mine.vue:20`、`precision-speed/src/features/community-author/client.ts:62`。 | `community.mine` / `community.myPost` / `community.draftStatus` |
-| 社区上下文（昵称与维护能力） | `GET .../me/context` | 前端没有对应调用，旧云也没有等价端点。该接口当前固定返回 `can_moderate: false`（[`precision_speed_community.rs:415`](../../../src/controllers/miniapps/precision_speed_community.rs#L415)），因此拿到它也不能进入维护流程。 | 无 |
+| 社区上下文（昵称与维护能力） | `GET .../me/context` | 前端没有对应调用，旧云也没有等价端点。该接口当前固定返回 `can_moderate: false`（[`precision_speed_community.rs:400`](../../../src/controllers/miniapps/precision_speed_community.rs#L400)），因此拿到它也不能进入维护流程。 | 无 |
+| 举报与维护 | `POST /precision-speed/community/reports`、`GET .../reports`、`GET .../reports/{reportId}`、`POST .../reports/{reportId}/resolution` | 前端举报与维护页仍走旧云：`precision-speed/src/features/moderation/runtime.ts:4`、`precision-speed/src/pages/moderation/detail.vue:20`；Hub 侧维护者判定读维护角色表，`/me/context` 固定 `can_moderate: false`，接入前需要先补能力声明。 |
 | 话题搜索与话题聚合读 | `GET .../topics`（匿名）、`GET .../topics/{topicId}/posts` | 前端话题页与发布页话题选择器仍走旧云：`precision-speed/src/features/community-hashtags/public-runtime.ts:7`、`precision-speed/src/pages/community/topic.vue:10`。话题只能随发帖提交（`topics` 最多 5 条），没有独立的话题写接口。 | 无等价端点（旧云只在帖子内带话题标签） |
 | 公网出口自查 | [`GET .../precision-speed/network-info/public-egress`](../../api/openapi.json)（见 [ingress.md](ingress.md) 与[使用说明](../../wiki/precision-speed.md#自查本次连接的公网出口)） | 默认关闭。小程序网络详情改用可配置的第三方源（`precision-speed/src/platform/speed-test/egress.ts:64` 的 `${origin}/api/v1/network/myip`，由 `VITE_PRECISION_NETWORK_INFO_PUBLIC_IP` 注入），不经过 Hub。 | 无（原来就查第三方） |
 
@@ -76,7 +77,6 @@ Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径�
 | 成绩私传、本人查删、逐条公开/撤回、榜单与匿名比较 | [成绩复核](score-review-recovery.md)、候选验收记录见 [`add-precision-speed-result-reporting/tasks.md`](../../../openspec/changes/add-precision-speed-result-reporting/tasks.md) | 成绩领域代码已随 `d6e4c65`、`961f3ac` 并入 [`src/miniapps/precision_speed/results`](../../../src/miniapps/precision_speed/results)（私存认领、公开投影与汇总），但没有对外 HTTP 操作，也不在任何路由装配里，标准册没有成绩路径。前端排行、比较、历史公开/撤回仍走旧云：`precision-speed/src/features/ranking/ranking-services.ts:24`、`precision-speed/src/features/ranking/ranking-runtime.ts:11`、`precision-speed/src/pages/ranking/index.vue:18`、`precision-speed/src/pages/history/detail.vue:13`。 |
 | 社区配图 | 分段验证了原子预留、私有受理、审核取图、同版发布与公开/已绑定本人读图（[b3-image-read-verification.md](b3-image-read-verification.md)） | 标准册没有社区预留/封存/取消、异步发图 `202` 或社区读图接口；[`community/media/`](../../../src/miniapps/precision_speed/community/media) 下的预留、认领与收敛代码没有挂进模块树，也不对外注册。提交 DTO 不接受 `imageIds`，携带即 `422`（[`post-unsupported-image.bru`](../../../tests/bruno/miniapps/precision-speed/community/text/post-unsupported-image.bru)）。前端配图完全建在旧云上（`precision-speed/src/features/community-media/compose-runtime.ts:50`、`precision-speed/src/features/community-media/read-runtime.ts:7`）。平台私有暂存与头像接口都不是社区配图接口。 |
 | 帖子内测速附件 | 仅有合成登记下的准入与字段裁剪（[b4-attachment-admission-verification.md](b4-attachment-admission-verification.md)） | 本人归属、帖子同版提交、公开投影与真实登记未交付；Hub 无对应路径。发帖页附件仍取自旧登记与本机历史。 |
-| 举报与维护 | 受控 B1 时期的实现现在只作为测试夹具（`/test-community-cases/**`，[`precision_speed_community.rs:63`](../../../src/controllers/miniapps/precision_speed_community.rs#L63)）；Bruno 举报与处置用例也全部打这个前缀（[`report-post.bru:8`](../../../tests/bruno/miniapps/precision-speed/community/moderation/report-post.bru)） | 标准装配没有 `reports` 与 `moderation/**`，`/me/context` 固定 `can_moderate: false`。前端举报与维护页仍走旧云：`precision-speed/src/features/moderation/runtime.ts:4`、`precision-speed/src/pages/moderation/detail.vue:20`。 |
 | 客服回复、反馈及附件、一次性订阅 | Hub 能通过微信回调接收规定的客服文本；后续能力有部分受控验证（[通用能力状态](../../wiki/status.md#客服回复反馈与订阅消息)） | 标准册 `controllers/` 下没有客服回复、反馈或订阅的 HTTP 控制器；客服只有服务间回调入口，订阅与反馈未接线。小程序没有对应页面。 |
 
 **不计作小程序漏接的入口：** 节点同步、补导、回退、健康检查（[`src/app.rs:235-246`](../../../src/app.rs#L235) 的任务注册）、微信服务端回调（服务间册）、微信取图内部路由、头像异步审核清扫。它们面向作业或服务间，不是客户端路由。小程序的本机历史、单位偏好、网络详情与微信原生能力仍属客户端，不要求迁到 Hub。
@@ -89,7 +89,7 @@ Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径�
 | --- | --- |
 | 社区路由是否已标准注册 | **成立。** [`src/app.rs:221`](../../../src/app.rs#L221) 无条件挂载，按 `product: precision-speed` 解析绑定。补充两点初查未提：未声明产品的键返回 `not_found`；存在启用的 precision-speed 应用时缺少独立游标签名秘密会拒绝启动。 |
 | 社区路径前缀 | **成立。** [`precision_speed_community.rs:37`](../../../src/controllers/miniapps/precision_speed_community.rs#L37) 把 `PREFIX` 挂在 `/api/v1/apps/{app}/precision-speed/community`，旧根 `/community` 测试断言 `404`。 |
-| 社区操作数 | **11 条路径、14 个操作，且其中不含举报与维护**——它们只在 `/test-community-cases/**` 夹具内；`topics` 两条读路径已随 `77bd97b` 进入标准册。旧报告的「16 个受控操作」和「举报与维护 4 个」都不能再用。 |
+| 社区操作数 | **14 条路径、18 个操作**：`topics` 两条读路径随 `77bd97b` 进入标准册；举报与维护的 4 个操作已从 `/test-community-cases/**` 夹具转为 `/precision-speed/community/reports**` 的标准路由。旧报告的「16 个受控操作」不能再用。 |
 | 重提契约 | **已切 `mode`，但「`retryUnchanged` 已不存在」不准确。** 现行契约是带标签枚举 `RevisePost`，`mode` 取 `retryUnchanged` 或 `revise`，且 `deny_unknown_fields`（[`input.rs:85-92`](../../../src/dtos/precision_speed_community/input.rs#L85)）。旧报告写的「顶格仍接受 `retryUnchanged`」是错的：顶格布尔字段现在 `422`（[`tests/precision_speed_community_text.rs:544`](../../../tests/precision_speed_community_text.rs#L544)），而 `mode: "retryUnchanged"` 仍是合法值，不能整体删掉这个词。 |
 | 资料路径 | **成立。** `/me/profile-data`；`/me/personal-data` 不在标准册。 |
 | OpenAPI 分两册 | **成立。** 客户端册与服务间册分开导出，标准路由集合恰为两册并集（测试断言）。受控册 `openapi-controlled.json` 已删除。 |
@@ -98,13 +98,13 @@ Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径�
 
 **其余文档滞后（本轮未改，供后续同步）：** [`docs/wiki/precision-speed.md:5`](../../wiki/precision-speed.md#L5) 的基线停在 `dev@64a3b97`，仍写「固定 CSV 目录、独立启用门」，而目录采集已换成网页作业、候选入口用的是产品绑定；[`docs/wiki/status.md:41`](../../wiki/status.md#L41) 仍把话题写进未合入的 `a6fb957` 候选（并反向留了旧计数 9 条路径 12 个操作）；[`stage-handoff.md`](stage-handoff.md) 第三节是 2026-12-01 的冻结快照，写「仅在注入受控 B1 实例时有社区路由」，早于 `38dd283` 的标准装配，须按本文对账后再引用。
 
-**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 27 路径/35 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取和文字社区三组；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
+**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 30 路径/39 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取和文字社区三组；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
 
 ## 六、核对方式与通过项
 
 | 核对项 | 本轮做法与结果 |
 | --- | --- |
-| Hub OpenAPI 与服务端一致 | `cargo api-docs --check` 通过，两册均报已同步；静态枚举 `openapi.json` 得到 27 路径 / 35 操作、`openapi-service.json` 得到 1 路径 / 2 操作，与 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs#L86) 的断言数字一致。 |
+| Hub OpenAPI 与服务端一致 | `cargo api-docs --check` 通过，两册均报已同步；静态枚举 `openapi.json` 得到 30 路径 / 39 操作、`openapi-service.json` 得到 1 路径 / 2 操作，与 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs#L86) 的断言数字一致。 |
 | 文档计数与生成物对账 | `python3 -B scripts/check-api-docs-counts.py` 解析 `docs/api/README.md` 与本报告的「N 条路径、M 个操作」类声明和路径表，逐项与两册生成物比对，不一致即非零退出；已接入 `make check` 与 CI。 |
 | Hub 路由装配 | 逐个读 [`src/app.rs`](../../../src/app.rs#L219) 的 `routes()` 与各控制器 `PREFIX`/`*_PATH` 常量，与标准册逐条对齐；旧社区根、受控举报前缀、`/internal/` 取图前缀单独确认为未导出。 |
 | 前端接入面 | 全仓 `grep`：`api/v1` 仅 2 处（Hub 候选、第三方公网 IP）；`cloud-runtime` 被 8 个 feature 模块与 7 个页面直接引用；无 `VITE_*HUB*` 之外的 Hub 配置、无 Hub Bearer/JSON 客户端。 |
