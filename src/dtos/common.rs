@@ -56,6 +56,38 @@ pub struct ApiError {
 #[derive(Clone)]
 pub(crate) struct PublicApiError;
 
+/// 领域错误可以公开给客户端的详情。
+///
+/// 中间件只按此标记取值并写入 `ApiError::details`，不认识各领域自己的错误类型。
+#[derive(Clone)]
+pub(crate) struct SafeDetails(pub(crate) serde_json::Value);
+
+/// 路由声明的 HTTP 策略。
+///
+/// 产品路由在自己的控制器里声明，平台中间件只按匹配到的路由读取，避免通用层反向依赖具体产品。
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RoutePolicy {
+    /// 响应一律不缓存。
+    pub(crate) no_store: bool,
+    /// 公开入口不继承调用方的 `x-request-id`，缺失时由平台补发。
+    pub(crate) force_request_id: bool,
+    /// 处理超时按依赖不可用返回，不暴露内部等待。
+    pub(crate) timeout_as_unavailable: bool,
+    /// 错误响应归一为公共错误信封，HEAD 也不得重新带回正文。
+    pub(crate) normalize_errors: bool,
+}
+
+/// 路由策略声明表，每项为「匹配到的路由模板」和对应策略。
+pub(crate) type RoutePolicies = &'static [(&'static str, RoutePolicy)];
+
+/// 按匹配到的路由模板查声明；未声明即平台默认行为。
+pub(crate) fn route_policy(policies: RoutePolicies, route: &str) -> Option<RoutePolicy> {
+    policies
+        .iter()
+        .find(|(path, _)| *path == route)
+        .map(|(_, policy)| *policy)
+}
+
 impl ApiError {
     /// 业务错误可向客户端提供稳定的错误码和经过筛选的详情。
     #[must_use]

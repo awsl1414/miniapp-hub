@@ -22,7 +22,6 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use super::api_errors;
 use crate::{
-    controllers::miniapps::precision_speed::CANDIDATES_PATH,
     controllers::platform::{
         miniapp_sessions::{LOGIN_PATH, ME_PATH, REVOKE_PATH},
         profile_privacy::{
@@ -32,10 +31,14 @@ use crate::{
         },
     },
     controllers::webhooks::wechat_media_read::{PATH as MEDIA_PATH, is_media_path},
+    dtos::common::{RoutePolicies, route_policy},
     telemetry::SPAN_TARGET,
 };
 
-pub(crate) struct AccessLog;
+pub(crate) struct AccessLog {
+    /// 产品路由声明的策略；平台自己的路径仍在本文件判定。
+    pub(crate) policies: RoutePolicies,
+}
 
 impl MiddlewareLayer for AccessLog {
     fn name(&self) -> &'static str {
@@ -47,17 +50,21 @@ impl MiddlewareLayer for AccessLog {
     }
 
     fn apply(&self, app: Router<AppContext>) -> Result<Router<AppContext>> {
-        Ok(app.layer(from_fn(log_request)))
+        let policies = self.policies;
+        Ok(app.layer(from_fn(move |request: Request, next: Next| {
+            log_request(policies, request, next)
+        })))
     }
 }
 
-pub(crate) struct CandidateRequestId {
+pub(crate) struct PublicEntryRequestId {
     pub(crate) framework_enabled: bool,
+    pub(crate) policies: RoutePolicies,
 }
 
-impl MiddlewareLayer for CandidateRequestId {
+impl MiddlewareLayer for PublicEntryRequestId {
     fn name(&self) -> &'static str {
-        "candidate_request_id"
+        "public_entry_request_id"
     }
 
     fn config(&self) -> serde_json::Result<serde_json::Value> {
@@ -66,24 +73,26 @@ impl MiddlewareLayer for CandidateRequestId {
 
     fn apply(&self, app: Router<AppContext>) -> Result<Router<AppContext>> {
         let framework_enabled = self.framework_enabled;
+        let policies = self.policies;
         Ok(app.layer(from_fn(
             move |mut request: Request, next: Next| async move {
-                if request
+                let forced = request
                     .extensions()
                     .get::<MatchedPath>()
-                    .is_some_and(|path| {
-                        matches!(
-                            path.as_str(),
-                            CANDIDATES_PATH
-                                | VERIFY_PHONE_PATH
-                                | PHONE_PATH
-                                | AVATAR_PATH
-                                | COMPLETE_PATH
-                                | RESERVE_PATH
-                        )
+                    .map(MatchedPath::as_str)
+                    .is_some_and(|route| {
+                        route_policy(policies, route).is_some_and(|policy| policy.force_request_id)
+                            || matches!(
+                                route,
+                                VERIFY_PHONE_PATH
+                                    | PHONE_PATH
+                                    | AVATAR_PATH
+                                    | COMPLETE_PATH
+                                    | RESERVE_PATH
+                            )
                     })
-                    || is_media_path(request.uri().path())
-                {
+                    || is_media_path(request.uri().path());
+                if forced {
                     request.headers_mut().remove("x-request-id");
                     if !framework_enabled {
                         return request_id_middleware(request, next).await;
@@ -95,7 +104,7 @@ impl MiddlewareLayer for CandidateRequestId {
     }
 }
 
-async fn log_request(request: Request, next: Next) -> Response {
+async fn log_request(policies: RoutePolicies, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let head = request.method() == Method::HEAD;
     let route = request
@@ -104,12 +113,13 @@ async fn log_request(request: Request, next: Next) -> Response {
         .map_or("unmatched", MatchedPath::as_str);
     let media = is_media_path(path);
     let route = if media { MEDIA_PATH } else { route };
-    let candidates = route == CANDIDATES_PATH;
+    let declared = route_policy(policies, route).unwrap_or_default();
     let phone = matches!(route, PHONE_PATH | VERIFY_PHONE_PATH);
-    let normalize_error = candidates || ((path == "/api" || path.starts_with("/api/")) && !head);
+    let normalize_error =
+        declared.normalize_errors || ((path == "/api" || path.starts_with("/api/")) && !head);
     let avatar = matches!(route, AVATAR_PATH | COMPLETE_PATH | RESERVE_PATH);
     let avatar_image = route == AVATAR_PATH;
-    let no_store = candidates
+    let no_store = declared.no_store
         || phone
         || avatar
         || super::private_file_limits::is_upload(&request)
@@ -138,7 +148,9 @@ async fn log_request(request: Request, next: Next) -> Response {
     async move {
         let started = Instant::now();
         let mut response = next.run(request).await;
-        if (candidates || phone) && response.status() == StatusCode::REQUEST_TIMEOUT {
+        if (declared.timeout_as_unavailable || phone)
+            && response.status() == StatusCode::REQUEST_TIMEOUT
+        {
             *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
         }
         if normalize_error {
@@ -164,8 +176,8 @@ async fn log_request(request: Request, next: Next) -> Response {
                 axum::http::HeaderValue::from_static("no-store"),
             );
         }
-        if candidates && head {
-            // Axum 已丢弃原正文；外层错误归一化不得为 HEAD 重新添加正文。
+        if normalize_error && head {
+            // Axum 已丢弃原正文；归一化会重新写入，这里一并清掉长度和正文。
             response.headers_mut().remove(header::CONTENT_LENGTH);
             *response.body_mut() = Body::empty();
         }

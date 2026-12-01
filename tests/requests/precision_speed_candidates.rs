@@ -35,14 +35,9 @@ struct Client {
 }
 
 impl Client {
-    async fn request(&self, method: Method, app_and_query: &str) -> reqwest::Response {
-        let (app, query) = app_and_query.split_once('?').unwrap_or((app_and_query, ""));
-        let path = format!(
-            "{}/api/v1/apps/{app}/speed-test-candidates?{query}",
-            self.base
-        );
+    async fn raw(&self, method: Method, path: &str) -> reqwest::Response {
         self.http
-            .request(method, path)
+            .request(method, format!("{}{path}", self.base))
             .header("x-request-id", "caller-request-id-with-secret")
             .header("authorization", "Bearer sentinel-private-token")
             .header("forwarded", "for=198.51.100.91")
@@ -51,6 +46,12 @@ impl Client {
             .send()
             .await
             .unwrap()
+    }
+
+    async fn request(&self, method: Method, app_and_query: &str) -> reqwest::Response {
+        let (app, query) = app_and_query.split_once('?').unwrap_or((app_and_query, ""));
+        let path = format!("/api/v1/apps/{app}/precision-speed/speed-tests/candidates?{query}");
+        self.raw(method, &path).await
     }
 
     async fn expect(
@@ -203,11 +204,62 @@ async fn anonymous_requests_share_only_the_approved_projection_and_safe_metadata
         }
         assert!(logs.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).any(|event| {
             event["span"]["request_id"] == *found.lock().unwrap()
-                && event["span"]["route"] == "/api/v1/apps/{app}/speed-test-candidates"
+                && event["span"]["route"] == "/api/v1/apps/{app}/precision-speed/speed-tests/candidates"
                 && event["fields"]["status"] == 422
         }));
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn legacy_route_is_not_mounted_and_reads_nothing() {
+    crate::common::db::Scope::run(async |scope| {
+        let db = scope.db();
+        // 配额设为 2，随后新路径恰要两次：旧路径一旦被受理，它们就会 429。
+        let (router, wechat) = fixture::router(db.clone(), true, 2, 100).await?;
+        let version = fixture::seed(db).await?;
+        over_socket(router, async |client| {
+            for legacy in [
+                "/api/v1/apps/candidate-a/speed-test-candidates",
+                "/api/v1/apps/candidate-a/speed-test-candidates?network_type=wifi",
+            ] {
+                for _ in 0..3 {
+                    let response = client.raw(Method::GET, legacy).await;
+                    assert_eq!(response.status().as_u16(), 404, "旧路径不得挂载：{legacy}");
+                    assert!(!response.headers().contains_key(header::LOCATION));
+                    assert!(!response.headers().contains_key(header::RETRY_AFTER));
+                    let body: Value =
+                        serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+                    assert_eq!(body["code"], "not_found");
+                }
+            }
+            // 旧路径未消耗配额。
+            let (_, a) = client.expect(Method::GET, "candidate-a", 200, None).await;
+            assert_eq!(a["snapshot_version"], version);
+            db.execute_unprepared(
+                "ALTER TABLE precision_speed_catalogs RENAME TO fixture_unavailable_catalogs",
+            )
+            .await
+            .unwrap();
+            // 目录不可读时新路径降为 503，旧路径仍 404：旧路径不读候选。
+            client
+                .expect(Method::GET, "candidate-a", 503, Some("service_unavailable"))
+                .await;
+            let legacy = client
+                .raw(
+                    Method::GET,
+                    "/api/v1/apps/candidate-a/speed-test-candidates",
+                )
+                .await;
+            assert_eq!(legacy.status().as_u16(), 404);
+        })
+        .await;
+        assert_eq!(wechat.exchanges(), 0);
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

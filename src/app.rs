@@ -32,7 +32,7 @@ use crate::{
 #[allow(unused_imports)]
 use loco_rs::bgworker::BackgroundWorker;
 
-use crate::middleware::access_log::AccessLog;
+use crate::middleware::access_log::{AccessLog, PublicEntryRequestId};
 
 #[derive(Clone, Copy)]
 pub enum ConfigCheckTarget {
@@ -154,11 +154,13 @@ impl Hooks for App {
     }
 
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
+        // 产品路由在自己的模块里声明中间件策略，通用层只读取这份声明。
+        let policies = controllers::miniapps::precision_speed::ROUTE_POLICIES;
         let mut stack = default_middleware_stack(ctx);
-        stack.insert_before("request_id", Box::new(AccessLog));
+        stack.insert_before("request_id", Box::new(AccessLog { policies }));
         stack.insert_after(
             "request_id",
-            Box::new(crate::middleware::access_log::CandidateRequestId {
+            Box::new(PublicEntryRequestId {
                 framework_enabled: ctx
                     .config
                     .server
@@ -166,6 +168,7 @@ impl Hooks for App {
                     .request_id
                     .as_ref()
                     .is_none_or(|setting| setting.enable),
+                policies,
             }),
         );
         stack.replace(

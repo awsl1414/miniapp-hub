@@ -1,6 +1,5 @@
 mod http;
 mod moderation;
-pub(crate) use http::ReviewUnavailable;
 
 use axum::{
     Extension,

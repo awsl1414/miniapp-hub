@@ -7047,6 +7047,211 @@
         ]
       }
     },
+    "/api/v1/apps/{app}/precision-speed/speed-tests/candidates": {
+      "get": {
+        "tags": [
+          "precision-speed"
+        ],
+        "summary": "读取当次测速候选（无需登录）",
+        "description": "只接受文档中的三个查询键，各键至多一次。Hub 不代理客户端测速流量。",
+        "operationId": "candidates",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "已启用候选能力的小程序键",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network_type",
+            "in": "query",
+            "description": "网络类型，默认为 unknown",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "unknown",
+              "enum": [
+                "wifi",
+                "2g",
+                "3g",
+                "4g",
+                "5g",
+                "unknown",
+                "none"
+              ]
+            }
+          },
+          {
+            "name": "has_system_proxy",
+            "in": "query",
+            "description": "已知系统代理时为 true；缺省表示未知",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "use_ip_hint",
+            "in": "query",
+            "description": "获得用户同意时为 true；缺省为 false",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "同一批准健康快照中有序且去重的 1 至 3 个候选",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateSnapshot"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "应用未知、停用或未开放此能力",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "查询键、值、编码或重复项无效",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求超出应用级配额",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "无可用节点或目录读取不可用；无已知恢复时间",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/apps/{app}/privacy-notice": {
       "get": {
         "tags": [
@@ -7934,211 +8139,6 @@
           {
             "sessionBearer": []
           }
-        ]
-      }
-    },
-    "/api/v1/apps/{app}/speed-test-candidates": {
-      "get": {
-        "tags": [
-          "precision-speed"
-        ],
-        "summary": "读取当次测速候选（无需登录）",
-        "description": "只接受文档中的三个查询键，各键至多一次。Hub 不代理客户端测速流量。",
-        "operationId": "candidates",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "description": "已启用候选能力的小程序键",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "network_type",
-            "in": "query",
-            "description": "网络类型，默认为 unknown",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "unknown",
-              "enum": [
-                "wifi",
-                "2g",
-                "3g",
-                "4g",
-                "5g",
-                "unknown",
-                "none"
-              ]
-            }
-          },
-          {
-            "name": "has_system_proxy",
-            "in": "query",
-            "description": "已知系统代理时为 true；缺省表示未知",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "use_ip_hint",
-            "in": "query",
-            "description": "获得用户同意时为 true；缺省为 false",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "同一批准健康快照中有序且去重的 1 至 3 个候选",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CandidateSnapshot"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "应用未知、停用或未开放此能力",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "查询键、值、编码或重复项无效",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "请求超出应用级配额",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "description": "重试前等待秒数，至少 1 秒"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "无可用节点或目录读取不可用；无已知恢复时间",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {}
         ]
       }
     }
