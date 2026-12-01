@@ -7,29 +7,16 @@ use opentelemetry_sdk::{
     Resource,
     trace::{BatchConfigBuilder, BatchSpanProcessor, Sampler, SdkTracerProvider},
 };
-use serde::Deserialize;
 use tracing::{Dispatch, Metadata};
 use tracing_subscriber::{
     Layer, filter::filter_fn, fmt::MakeWriter, layer::SubscriberExt, util::SubscriberInitExt,
 };
 
-use crate::app::App;
+use crate::{app::App, platform::settings::TelemetrySettings};
 
 pub(crate) const SPAN_TARGET: &str = "miniapp_hub::telemetry::request";
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(2);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct TelemetrySettings {
-    otlp_traces_endpoint: String,
-}
-
-#[derive(Default, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    telemetry: TelemetrySettings,
-}
 
 /// 允许以局部订阅器和独立日志输出验收同一套追踪配置。
 ///
@@ -39,10 +26,8 @@ pub fn build_subscriber<W>(config: &Config, writer: W) -> Result<(Dispatch, SdkT
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    let settings = config
-        .settings::<Settings>()
-        .map_err(|_| loco_rs::Error::string("链路追踪配置格式无效"))?;
-    let endpoint = settings.telemetry.otlp_traces_endpoint.trim();
+    let settings = TelemetrySettings::parse(config)?;
+    let endpoint = settings.otlp_traces_endpoint.trim();
     let exporter = (!endpoint.is_empty())
         .then(|| make_exporter(endpoint))
         .flatten();

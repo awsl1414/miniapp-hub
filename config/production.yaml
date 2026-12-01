@@ -36,7 +36,7 @@ database:
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
-  auto_migrate: <%= get_env(name="DB_AUTO_MIGRATE", default="true") %>
+  auto_migrate: false
   dangerously_truncate: false
   dangerously_recreate: false
 

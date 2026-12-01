@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/api/v1/apps/precision-speed/community/posts
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts
   body: json
   auth: none
 }
@@ -35,6 +35,6 @@ tests {
   test("校验文字社区契约", function () {
     const body = res.getBody();
     expect(body.code).to.equal("invalid_input");
-    expect(body.details.issues).to.deep.equal([{field:"imageIds",reason:"unsupported"}]);
+    expect(body.details.issues).to.deep.equal([{field:"input",reason:"invalid"}]);
   });
 }

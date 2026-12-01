@@ -17,9 +17,9 @@ impl Task for MiniappPrivateFileReap {
         if !vars.args().is_empty() {
             return Err(Error::string("私有文件回收不接受参数"));
         }
-        let settings = PlatformSettings::parse(&ctx.config)?;
-        let files = PrivateFiles::prepare(ctx, settings.private_files)?
-            .ok_or_else(|| Error::string("私有文件未启用"))?;
+        PlatformSettings::validate_reap(&ctx.config)?;
+        let files =
+            PrivateFiles::prepare(ctx, true)?.ok_or_else(|| Error::string("私有文件未启用"))?;
         let batch = files
             .reap(8)
             .await

@@ -96,11 +96,8 @@ async fn http_ack_requires_committed_program_text_or_durable_equivalent() {
         (400, String::new())
     );
     let id = row_id(db, 1, u64::MAX).await;
-    let row = read_unexpired(db, app(1), id, wire::now())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.content_for_authorized_delivery(), "程序首条合成正文");
+    let row = persisted_inbox(db, app(1), id).await.unwrap();
+    assert!(row.content.as_deref() == Some("程序首条合成正文"));
     assert_eq!(count(db, "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE conflict_seconds IS NOT NULL").await, 1);
 
     db.execute_unprepared("CREATE TABLE wire_commit_gate (id text PRIMARY KEY);
@@ -126,81 +123,19 @@ async fn http_ack_requires_committed_program_text_or_durable_equivalent() {
     }).await.unwrap();
 }
 
-struct Job {
-    app: AppId,
-    id: i64,
-    action: Action,
-    checks: AtomicUsize,
-    allow_recheck: AtomicBool,
-    deliveries: AtomicUsize,
-}
-
-#[async_trait::async_trait]
-impl TrustedInboxJob for Job {
-    fn app(&self) -> AppId {
-        self.app
-    }
-    fn read_id(&self) -> Option<i64> {
-        Some(self.id)
-    }
-    async fn authorized(&self, app: AppId, action: Action) -> bool {
-        let count = self.checks.fetch_add(1, Ordering::SeqCst);
-        self.app == app
-            && self.action == action
-            && (count == 0 || self.allow_recheck.load(Ordering::SeqCst))
-    }
-    async fn deliver(
-        &self,
-        entry: miniapp_hub::platform::customer_service::inbox::InboxEntry,
-        deadline: tokio::time::Instant,
-    ) -> bool {
-        assert!(deadline > tokio::time::Instant::now());
-        assert!(deadline <= tokio::time::Instant::now() + std::time::Duration::from_secs(5));
-        assert_eq!(entry.app(), self.app);
-        assert_eq!(entry.local_id(), self.id);
-        assert!(entry.content_for_authorized_delivery() == "隔离输出合成正文");
-        self.deliveries.fetch_add(1, Ordering::SeqCst);
-        true
-    }
-}
-
-async fn task(ctx: &loco_rs::app::AppContext, args: &[&str]) -> loco_rs::Result<()> {
-    boot::run_task::<App>(
-        ctx,
-        Some(&"miniapp_customer_service_inbox".to_owned()),
-        &Vars::from_args(args.iter().map(|arg| (*arg).to_owned()).collect()),
-    )
-    .await
-}
-
-fn bind(
-    ctx: &loco_rs::app::AppContext,
-    application: u8,
-    id: i64,
-    action: Action,
-    recheck: bool,
-) -> Arc<Job> {
-    let job = Arc::new(Job {
-        app: app(application),
-        id,
-        action,
-        checks: 0.into(),
-        allow_recheck: recheck.into(),
-        deliveries: 0.into(),
-    });
-    ctx.shared_store
-        .insert(Arc::new(JobBinding::new(job.clone())));
-    job
-}
-
 #[tokio::test]
-async fn tasks_require_current_app_action_and_expiry_before_isolated_delivery() {
+async fn retired_tasks_are_unregistered_and_cannot_touch_inbox_rows() {
     crate::common::db::Scope::run(async |scope| {
+        let db = scope.db();
+        assert_eq!(count(db, "SELECT count(*) AS n FROM seaql_migrations WHERE version = 'm20261130_120425_miniapp_trusted_job_clean'").await, 1);
+        for table in ["authority", "logins", "issues", "claims", "effects", "prepared"] {
+            assert_eq!(count(db, &format!("SELECT count(*) AS n FROM trusted_clean_{table}")).await, 0);
+        }
         let s = Isolation::open(scope).await;
         let ctx = wire::context(&s, &["customer-k1-1", "customer-k1-2"], true).await;
         App::before_run(&ctx).await.unwrap();
         let now = wire::now();
-        for (app, id, time) in [
+        for (app, msg, time) in [
             (1, 51, now),
             (1, 52, now - WEEK - 2),
             (2, 53, now - WEEK - 2),
@@ -208,53 +143,31 @@ async fn tasks_require_current_app_action_and_expiry_before_isolated_delivery() 
             assert_eq!(
                 deliver(
                     &s.db,
-                    &envelope(app, id, time, time, "隔离输出合成正文"),
+                    &envelope(app, msg, time, time, "隔离收件合成正文"),
                     time
                 )
                 .await,
                 Ok(ReceiveOutcome::Stored)
             );
         }
-        let id = row_id(&s.db, 1, 51).await;
-        let expired = row_id(&s.db, 1, 52).await;
-        assert!(task(&ctx, &["read"]).await.is_err());
-        assert!(task(&ctx, &["read", "actor:operator"]).await.is_err());
-        assert!(task(&ctx, &["read", "bearer:session"]).await.is_err());
-        let cross = bind(&ctx, 2, id, Action::Read, true);
-        assert!(task(&ctx, &["read"]).await.is_err());
-        assert_eq!(cross.deliveries.load(Ordering::SeqCst), 0);
-        let revoked = bind(&ctx, 1, id, Action::Read, false);
-        assert!(task(&ctx, &["read"]).await.is_err());
-        assert_eq!(revoked.checks.load(Ordering::SeqCst), 2);
-        assert_eq!(revoked.deliveries.load(Ordering::SeqCst), 0);
-        let old = bind(&ctx, 1, expired, Action::Read, true);
-        assert!(task(&ctx, &["read"]).await.is_err());
-        assert_eq!(old.deliveries.load(Ordering::SeqCst), 0);
-        bind(&ctx, 1, id, Action::Read, true);
-        assert!(task(&ctx, &["clean"]).await.is_err());
-        let valid = bind(&ctx, 1, id, Action::Read, true);
-        assert!(task(&ctx, &["read"]).await.is_ok());
-        assert!(task(&ctx, &["read"]).await.is_err());
-        assert_eq!(valid.deliveries.load(Ordering::SeqCst), 1);
-        let clean = bind(&ctx, 1, 0, Action::Clean, true);
-        assert!(task(&ctx, &["clean"]).await.is_ok());
-        assert_eq!(clean.deliveries.load(Ordering::SeqCst), 0);
-        assert_eq!(
-            count(
-                &s.db,
-                "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE message_id = '52'"
-            )
-            .await,
-            0
-        );
-        assert_eq!(
-            count(
-                &s.db,
-                "SELECT count(*) AS n FROM miniapp_customer_service_inboxes WHERE message_id = '53'"
-            )
-            .await,
-            1
-        );
+        let name = "miniapp_customer_service_inbox".to_owned();
+        for args in [
+            &["read"][..],
+            &["read", "actor:operator"],
+            &["read", "bearer:session"],
+            &["clean"],
+        ] {
+            let vars = Vars::from_args(args.iter().map(|arg| (*arg).to_owned()).collect());
+            assert!(matches!(
+                boot::run_task::<App>(&ctx, Some(&name), &vars).await,
+                Err(loco_rs::Error::TaskNotFound(task)) if task == name
+            ));
+        }
+        for (application, message) in [(1, 51), (1, 52), (2, 53)] {
+            let id = row_id(&s.db, application, message).await;
+            let row = persisted_inbox(&s.db, app(application), id).await.unwrap();
+            assert!(row.content.as_deref() == Some("隔离收件合成正文"));
+        }
         Ok(())
     })
     .await

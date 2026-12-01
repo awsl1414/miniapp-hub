@@ -13,17 +13,81 @@ use loco_rs::{
     task::Tasks,
 };
 use migration::Migrator;
+use serde::Deserialize;
 use std::{path::Path, sync::Arc};
 
 use crate::{
-    controllers,
-    platform::runtime::{PlatformRuntime, StartupGate},
+    controllers::{
+        self,
+        miniapps::precision_speed_community::{self, BindingUnavailable},
+    },
+    miniapps::precision_speed::startup::{self, CommunityStartup},
+    platform::{
+        applications::{AppId, Product},
+        runtime::{PlatformRuntime, StartupGate},
+        settings::{Object, PlatformSettings, TelemetrySettings, ValidatedPlatform},
+    },
     tasks, telemetry,
 };
 #[allow(unused_imports)]
 use loco_rs::bgworker::BackgroundWorker;
 
 use crate::middleware::access_log::AccessLog;
+
+#[derive(Clone, Copy)]
+pub enum ConfigCheckTarget {
+    Start,
+    PrivateFileReap,
+}
+
+tokio::task_local! {
+    static CONFIG_CHECK_TARGET: ConfigCheckTarget;
+}
+
+impl ConfigCheckTarget {
+    // Loco 在解析 CLI 后、连接运行依赖前加载配置，但加载钩子拿不到子命令。
+    pub async fn scope<T>(self, run: impl std::future::Future<Output = T>) -> T {
+        CONFIG_CHECK_TARGET.scope(self, run).await
+    }
+
+    fn validate(self, config: &Config) -> Result<()> {
+        TelemetrySettings::parse(config)?;
+        match self {
+            Self::Start => {
+                let (platform, _) = start_settings(config)?;
+                platform.validate_standard_callbacks()
+            }
+            Self::PrivateFileReap => {
+                PlatformSettings::validate_reap_with_products::<ProductSettings>(config)
+            }
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ProductSettings {
+    precision_speed: Object<startup::Settings>,
+}
+
+fn start_settings(config: &Config) -> Result<(ValidatedPlatform, CommunityStartup)> {
+    let (platform, products) = PlatformSettings::parse_with_products::<ProductSettings>(config)?;
+    platform.validate_start(config)?;
+    let community = products.precision_speed.0.validate(&platform)?;
+    Ok((platform, community))
+}
+
+fn resolve_community(
+    ctx: &AppContext,
+    key: &str,
+) -> std::result::Result<Option<AppId>, BindingUnavailable> {
+    let runtime = PlatformRuntime::get(ctx).ok_or(BindingUnavailable)?;
+    Ok(runtime.products.resolve(key, Product::PrecisionSpeed))
+}
+
+#[cfg(test)]
+#[path = "app/startup_tests.rs"]
+mod startup_tests;
 
 pub struct App;
 #[async_trait]
@@ -52,9 +116,13 @@ impl Hooks for App {
 
     async fn load_config(environment: &Environment) -> Result<Config> {
         // 框架的 YAML 与模板错误可能带入渲染后的配置文本。
-        environment
+        let config = environment
             .load()
-            .map_err(|_| loco_rs::Error::string("无法加载应用配置，请检查 YAML、模板和重复键"))
+            .map_err(|_| loco_rs::Error::string("无法加载应用配置，请检查 YAML、模板和重复键"))?;
+        if let Ok(target) = CONFIG_CHECK_TARGET.try_with(|target| *target) {
+            target.validate(&config)?;
+        }
+        Ok(config)
     }
 
     fn init_logger(ctx: &AppContext) -> Result<bool> {
@@ -67,7 +135,15 @@ impl Hooks for App {
     }
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
-        PlatformRuntime::assemble(ctx).await
+        let (platform, community) = start_settings(&ctx.config)?;
+        let community = PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review| {
+            community.prepare(secrets, clock, review)
+        })
+        .await?;
+        if let Some(community) = community {
+            ctx.shared_store.insert(community);
+        }
+        Ok(())
     }
 
     async fn after_context(ctx: AppContext) -> Result<AppContext> {
@@ -109,19 +185,15 @@ impl Hooks for App {
         stack
     }
 
-    fn routes(ctx: &AppContext) -> AppRoutes {
-        let routes = AppRoutes::with_default_routes()
+    fn routes(_ctx: &AppContext) -> AppRoutes {
+        AppRoutes::with_default_routes()
+            .add_route(precision_speed_community::routes(resolve_community))
             .add_route(controllers::webhooks::wechat_media_read::routes())
             .add_route(controllers::miniapps::precision_speed::routes())
             .add_route(controllers::platform::miniapp_sessions::routes())
             .add_route(controllers::platform::profile_privacy::routes())
             .add_route(controllers::platform::private_files::routes())
-            .add_route(controllers::webhooks::wechat_callback::routes());
-        if crate::miniapps::precision_speed::community::Community::get(ctx).is_some() {
-            routes.add_route(controllers::miniapps::precision_speed_community::routes())
-        } else {
-            routes
-        }
+            .add_route(controllers::webhooks::wechat_callback::routes())
     }
 
     #[allow(unused_variables)]
@@ -133,7 +205,6 @@ impl Hooks for App {
         tasks.register(tasks::purge_miniapp_sessions::PurgeMiniappSessions);
         tasks.register(tasks::miniapp_privacy_purge::MiniappPrivacyPurge);
         tasks.register(tasks::miniapp_phone_purge::MiniappPhonePurge);
-        tasks.register(tasks::miniapp_customer_service_inbox::MiniappCustomerServiceInbox);
         tasks.register(tasks::miniapp_private_file_reap::MiniappPrivateFileReap);
         tasks.register(tasks::precision_speed_sync::PrecisionSpeedSync);
         tasks.register(tasks::precision_speed_import::PrecisionSpeedImport);

@@ -10,6 +10,8 @@ pub(crate) mod miniapp_private_files;
 pub(crate) mod miniapp_profile;
 pub(crate) mod miniapp_profile_avatars;
 pub mod miniapp_sessions;
+#[cfg(test)]
+pub(crate) mod miniapp_trusted_jobs;
 mod precision_speed_admissions;
 mod precision_speed_catalogs;
 pub mod precision_speed_community_moderation_actions;

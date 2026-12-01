@@ -2,7 +2,10 @@ use std::{collections::HashSet, fmt};
 
 use sea_orm::prelude::Uuid;
 
+mod products;
+
 pub use crate::models::miniapp_applications::ensure_bindings;
+pub use products::{Product, ProductBindings, UnknownProduct};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AppId(Uuid);
@@ -34,7 +37,10 @@ impl Binding {
         if !is_valid_key(&key) {
             return Err(BindingError::InvalidKey);
         }
-        if wechat_app_id.trim().is_empty() || wechat_app_id.contains('\0') {
+        if wechat_app_id.is_empty()
+            || wechat_app_id.trim() != wechat_app_id
+            || wechat_app_id.contains('\0')
+        {
             return Err(BindingError::InvalidWechatAppId);
         }
         Ok(Self {
@@ -72,6 +78,12 @@ pub fn is_valid_key(key: &str) -> bool {
 }
 
 pub fn validate_bindings(bindings: &[Binding]) -> Result<(), BindingError> {
+    validate_binding_iter(bindings.iter())
+}
+
+fn validate_binding_iter<'a>(
+    bindings: impl ExactSizeIterator<Item = &'a Binding>,
+) -> Result<(), BindingError> {
     let mut ids = HashSet::with_capacity(bindings.len());
     let mut keys = HashSet::with_capacity(bindings.len());
     let mut wechat_app_ids = HashSet::with_capacity(bindings.len());
@@ -104,7 +116,7 @@ impl fmt::Display for BindingError {
         formatter.write_str(match self {
             Self::NilId => "应用 UUID 不能为 nil",
             Self::InvalidKey => "应用键格式无效",
-            Self::InvalidWechatAppId => "微信 AppID 无效",
+            Self::InvalidWechatAppId => "微信 AppID 无效：不得为空、含首尾空白或 NUL",
             Self::DuplicateId => "应用 UUID 重复",
             Self::DuplicateKey => "应用键重复",
             Self::DuplicateWechatAppId => "微信 AppID 重复",
@@ -126,5 +138,30 @@ impl Application {
         match self {
             Self::PrecisionSpeed => "precision-speed",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wechat_app_id_is_rejected_instead_of_trimmed() {
+        let id = AppId::new(Uuid::from_u128(1)).unwrap();
+        for bad in [
+            "",
+            " ",
+            " wxExample",
+            "wxExample\t",
+            "wxExample\u{3000}",
+            "wx\0Example",
+        ] {
+            assert_eq!(
+                Binding::new(id, "example".into(), bad.into()),
+                Err(BindingError::InvalidWechatAppId),
+            );
+        }
+        let binding = Binding::new(id, "example".into(), "wxExample".into()).unwrap();
+        assert_eq!(binding.wechat_app_id(), "wxExample");
     }
 }

@@ -228,7 +228,7 @@ async fn p2_real_upload_review_projection_and_release() {
             reply(stream,"200 OK",&json!({"errcode":0,"phone_info":{"phoneNumber":"2025550107","purePhoneNumber":"2025550107","countryCode":"1","watermark":{"appid":"wxFixtureM1App1","timestamp":timestamp}}}).to_string()).await;
         });
         assert_eq!(bound.unwrap().status(),200);
-        let copy = client.own("alpha",&a,"/me/personal-data").await;
+        let copy = client.own("alpha",&a,"/me/profile-data").await;
         assert_eq!(copy["phone"]["number"],"+12025550107");
         assert_eq!(copy["phone"]["purpose"],"phone");
         assert_eq!(copy["profile"]["avatar"],json!({"state":"active","readPath":"/api/v1/apps/alpha/me/profile/avatar"}));
@@ -267,7 +267,7 @@ async fn p2_real_upload_review_projection_and_release() {
         assert_eq!(client.request(Method::DELETE,"alpha","/me/privacy-consents/avatar",&a).send().await.unwrap().status(),204);
         assert_eq!(client.complete(&a,&old).await.status(),404);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a).send().await.unwrap().status(),404);
-        let copy = client.own("alpha",&a,"/me/personal-data").await;
+        let copy = client.own("alpha",&a,"/me/profile-data").await;
         assert_eq!(copy["phone"]["number"],"+12025550107");
         assert!(copy["profile"].get("avatar").is_none());
         client.grant("alpha",&a,"p2-v1").await;
@@ -281,11 +281,11 @@ async fn p2_real_upload_review_projection_and_release() {
         let (_, _) = client.candidate(&a).await;
         let _ = decision(&client,&ctx,&upstream,"p2-erased",None).await;
         let vars = Vars::default();
-        let (settled, erase) = tokio::join!(ReconcileProfileAvatars.run(&ctx,&vars),client.request(Method::DELETE,"alpha","/me/personal-data",&a).header("X-Confirm-Erase","profile-privacy").send());
+        let (settled, erase) = tokio::join!(ReconcileProfileAvatars.run(&ctx,&vars),client.request(Method::DELETE,"alpha","/me/profile-data",&a).header("X-Confirm-Erase","profile-privacy").send());
         settled.unwrap();
         assert_eq!(erase.unwrap().status(),204);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a).send().await.unwrap().status(),404);
-        let erased = client.own("alpha",&a,"/me/personal-data").await;
+        let erased = client.own("alpha",&a,"/me/profile-data").await;
         assert!(erased["profile"].get("avatar").is_none());
         assert!(erased.get("phone").is_none());
         assert_eq!(callback(&client.http,&client.base,1,"alpha","p2-erased","pass",100).await,200);
@@ -306,7 +306,7 @@ async fn p2_real_upload_review_projection_and_release() {
         let next = boot(db,root.path(),stable.addr(),upstream.addr(),Some("https://media-fixture.example.invalid"),Some("p2-v2")).await;
         assert_eq!(client.upload(&prior_notice).await.status(),404);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a_second).send().await.unwrap().status(),404);
-        assert!(client.own("alpha",&a_second,"/me/personal-data").await["profile"].get("avatar").is_none());
+        assert!(client.own("alpha",&a_second,"/me/profile-data").await["profile"].get("avatar").is_none());
         db.execute_unprepared("UPDATE miniapp_profile_avatars SET next_check_at=clock_timestamp()").await?;
         reconcile(&next.app_context).await;
         db.execute_unprepared("DO $$ BEGIN IF EXISTS (SELECT FROM miniapp_profile_avatars) THEN RAISE EXCEPTION '未释放过版引用'; END IF; END $$;").await?;

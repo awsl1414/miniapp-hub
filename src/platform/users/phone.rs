@@ -26,7 +26,7 @@ use crate::{
         applications::AppId,
         auth::{Authenticated, EnabledApp},
         runtime::PlatformRuntime,
-        settings::{EnabledSettings, Object, SecretRef},
+        settings::{EnabledSettings, Object, SecretRef, WechatSettings},
     },
 };
 
@@ -54,6 +54,29 @@ struct EncryptionKey {
     key_env: SecretRef,
 }
 
+impl PhoneSettings {
+    pub(crate) fn validate_keyring(&self, wechat: &WechatSettings) -> loco_rs::Result<()> {
+        let valid_ref = |reference: &SecretRef| {
+            reference.is_uppercase()
+                && reference != &wechat.secret_env
+                && wechat.callback.as_ref().is_none_or(|callback| {
+                    reference != &callback.token_env && reference != &callback.encoding_aes_key_env
+                })
+        };
+        let mut versions = std::collections::HashSet::new();
+        if !valid_ref(&self.claim_key_env)
+            || !(1..=8).contains(&self.encryption_keys.len())
+            || !self.encryption_keys.iter().all(|Object(entry)| {
+                entry.version > 0 && versions.insert(entry.version) && valid_ref(&entry.key_env)
+            })
+            || !versions.contains(&self.current_key_version)
+        {
+            return Err(Error::string("手机号能力密钥配置无效"));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct Phones {
     apps: HashMap<AppId, PhoneApp>,
     wechat: Option<WechatPhone>,
@@ -79,15 +102,6 @@ impl Phones {
             };
             let unavailable = || Error::string("手机号能力密钥配置无效");
             let mut key = |reference: &SecretRef| -> loco_rs::Result<[u8; 32]> {
-                if !reference.is_uppercase()
-                    || reference == &app.wechat.secret_env
-                    || app.wechat.callback.as_ref().is_some_and(|callback| {
-                        reference == &callback.token_env
-                            || reference == &callback.encoding_aes_key_env
-                    })
-                {
-                    return Err(unavailable());
-                }
                 let encoded = reference.read(secrets, "手机号能力密钥不可用")?;
                 let decoded: [u8; 32] = URL_SAFE_NO_PAD
                     .decode(encoded)
@@ -101,9 +115,6 @@ impl Phones {
                 Ok(decoded)
             };
             let claim = key(&settings.claim_key_env)?;
-            if !(1..=8).contains(&settings.encryption_keys.len()) {
-                return Err(unavailable());
-            }
             let ring = settings
                 .encryption_keys
                 .iter()

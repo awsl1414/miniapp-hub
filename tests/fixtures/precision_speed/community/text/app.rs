@@ -4,25 +4,19 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
 };
 
 use async_trait::async_trait;
-use loco_rs::{
-    Error, Result,
-    app::Hooks,
-    boot::{self, StartMode},
-    environment::Environment,
-};
+use loco_rs::{Error, Result, app::Hooks, environment::Environment};
 use miniapp_hub::platform::runtime::ControlledDependencies;
 use miniapp_hub::{
     app::App,
+    controllers::miniapps::precision_speed_community::{self as wire, BindingUnavailable},
     integrations::wechat::{
         CodeSession, CodeSessionExchange, ExchangeError, SecretReadError, SecretReader,
         WechatCredentials,
     },
-    miniapps::precision_speed::community::{Community, moderation::text::TextReviewer},
-    platform::{applications::AppId, auth::Dependencies},
+    platform::{applications::AppId, auth::Dependencies, content_safety::text::TextSafety},
 };
 use sea_orm::{DatabaseConnection, prelude::Uuid};
 use serde_json::json;
@@ -40,9 +34,16 @@ struct Wechat(Mutex<HashSet<(&'static str, &'static str)>>);
 
 impl SecretReader for Wechat {
     fn read(&self, name: &str) -> std::result::Result<String, SecretReadError> {
-        (name == "TEXT_FIXTURE_SECRET")
-            .then(|| "synthetic-text".into())
-            .ok_or(SecretReadError)
+        match name {
+            "TEXT_FIXTURE_SECRET" => Ok("synthetic-text".into()),
+            "TEXT_FIXTURE_CURSOR" => {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                let mut key = [0; 32];
+                getrandom::fill(&mut key).map_err(|_| SecretReadError)?;
+                Ok(STANDARD.encode(key))
+            }
+            _ => Err(SecretReadError),
+        }
     }
 }
 
@@ -80,6 +81,21 @@ impl CodeSessionExchange for Wechat {
     }
 }
 
+pub fn binding(
+    _: &loco_rs::app::AppContext,
+    key: &str,
+) -> std::result::Result<Option<AppId>, BindingUnavailable> {
+    match key {
+        "precision-speed" => AppId::new(Uuid::from_u128(1))
+            .map(Some)
+            .map_err(|_| BindingUnavailable),
+        "text-other" => AppId::new(Uuid::from_u128(2))
+            .map(Some)
+            .map_err(|_| BindingUnavailable),
+        _ => Ok(None),
+    }
+}
+
 pub struct Isolation {
     pub db: DatabaseConnection,
 }
@@ -90,10 +106,11 @@ impl Isolation {
         Ok(Self { db })
     }
 
+    #[allow(dead_code)]
     pub async fn router(
         &self,
         clock: Arc<AtomicU64>,
-        reviewer: Arc<dyn TextReviewer>,
+        reviewer: Arc<dyn TextSafety>,
         enable: bool,
     ) -> Result<axum::Router> {
         let environment = Environment::Test;
@@ -101,11 +118,41 @@ impl Isolation {
             .await
             .map_err(|_| Error::string("无法加载测试配置"))?;
         config.database.enable_logging = false;
-        config.settings = Some(
-            json!({"platform": {"apps": APPS.iter().enumerate().map(|(i, (key, appid, enabled))| json!({
-            "key": key, "id": Uuid::from_u128(i as u128 + 1).to_string(), "wechat": {"app_id": appid, "secret_env": "TEXT_FIXTURE_SECRET"}, "enabled": enabled,
-        })).collect::<Vec<_>>()}}),
-        );
+        config.settings = Some(app_settings(enable, true));
+        self.router_with_cases(config, clock, reviewer, false).await
+    }
+
+    #[allow(dead_code)]
+    pub async fn without_t1(
+        &self,
+        clock: Arc<AtomicU64>,
+        reviewer: Arc<dyn TextSafety>,
+    ) -> Result<axum::Router> {
+        let mut config = App::load_config(&Environment::Test).await?;
+        config.database.enable_logging = false;
+        config.settings = Some(app_settings(true, false));
+        self.router_with_cases(config, clock, reviewer, false).await
+    }
+
+    #[allow(dead_code)]
+    pub async fn cases(
+        &self,
+        clock: Arc<AtomicU64>,
+        reviewer: Arc<dyn TextSafety>,
+    ) -> Result<axum::Router> {
+        let mut config = App::load_config(&Environment::Test).await?;
+        config.database.enable_logging = false;
+        config.settings = Some(app_settings(true, true));
+        self.router_with_cases(config, clock, reviewer, true).await
+    }
+
+    async fn router_with_cases(
+        &self,
+        config: loco_rs::config::Config,
+        clock: Arc<AtomicU64>,
+        reviewer: Arc<dyn TextSafety>,
+        cases: bool,
+    ) -> Result<axum::Router> {
         let ctx = crate::common::db::context::<App>(config, self.db.clone())
             .await
             .map_err(|_| Error::string("无法初始化社区测试应用"))?;
@@ -117,24 +164,31 @@ impl Isolation {
             exchange: wechat,
             unix_millis: clock.clone(),
         })
+        .with_text_review(reviewer)
         .stage(&ctx)?;
-        if enable {
-            let apps =
-                [1, 2].map(|id| AppId::new(Uuid::from_u128(id)).expect("合成应用 UUID 非 nil"));
-            let mut cursor_secret = [0; 32];
-            getrandom::fill(&mut cursor_secret)
-                .map_err(|_| Error::string("无法生成社区测试游标密钥"))?;
-            ctx.shared_store.insert(Arc::new(Community::controlled(
-                apps,
-                clock,
-                cursor_secret,
-                reviewer,
-                Duration::from_millis(700),
-            )));
+        App::before_run(&ctx).await?;
+        let mut routes = App::routes(&ctx);
+        if cases {
+            routes = routes.add_route(wire::cases_fixture_routes(&ctx, binding)?);
         }
-        boot::run_app::<App>(&StartMode::ServerOnly, ctx)
-            .await?
-            .router
-            .ok_or_else(|| Error::string("未生成社区 HTTP 路由"))
+        routes.to_router::<App>(ctx, axum::Router::new())
     }
+}
+
+fn app_settings(product: bool, text_safety: bool) -> serde_json::Value {
+    let apps: Vec<_> = APPS.iter().enumerate().map(|(i, (key, appid, enabled))| {
+        let mut app = json!({
+            "key": key, "id": Uuid::from_u128(i as u128 + 1).to_string(),
+            "wechat": {"app_id": appid, "secret_env": "TEXT_FIXTURE_SECRET"}, "enabled": enabled,
+        });
+        if product && i < 3 {
+            app["product"] = json!("precision-speed");
+            if *enabled && text_safety {
+                app["wechat"]["stable_token"] = json!(true);
+                app["capabilities"] = json!({"text_safety": true});
+            }
+        }
+        app
+    }).collect();
+    json!({"platform": {"apps": apps}, "products": {"precision_speed": {"community_cursor_key_env": "TEXT_FIXTURE_CURSOR"}}})
 }

@@ -1,17 +1,26 @@
-use std::{fmt, marker::PhantomData, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+    marker::PhantomData,
+    time::Duration,
+};
 
 use loco_rs::{Error, Result, config::Config};
 use sea_orm::prelude::Uuid;
-use serde::{Deserialize, Deserializer, de};
+use serde::{
+    Deserialize, Deserializer,
+    de::{self, DeserializeOwned},
+};
 
 use super::{
-    applications::{AppId, Binding, validate_bindings},
+    applications::{AppId, Binding, Product, ProductBindings, validate_bindings},
     notifications::settings::NotificationSettings,
     users::{phone::PhoneSettings, privacy::PrivacySettings},
 };
 use crate::{
     integrations::{
         redis::RedisFailure,
+        storage::local::private_root,
         wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader, media_safety::ReviewOrigin},
     },
     miniapps::precision_speed::candidates::CandidateSettings,
@@ -19,13 +28,35 @@ use crate::{
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct Settings {
+struct Settings<P: Default> {
+    products: Object<P>,
     #[serde(deserialize_with = "object")]
     platform: PlatformSettings,
     #[serde(deserialize_with = "object")]
     precision_speed_catalog: PrecisionSpeedCatalogSettings,
     #[serde(rename = "telemetry")]
     _telemetry: Option<de::IgnoredAny>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct TelemetrySettings {
+    pub otlp_traces_endpoint: String,
+}
+
+impl TelemetrySettings {
+    pub(crate) fn parse(config: &Config) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Settings {
+            #[serde(default)]
+            telemetry: TelemetrySettings,
+        }
+
+        config
+            .settings::<Settings>()
+            .map(|settings| settings.telemetry)
+            .map_err(|_| Error::string("链路追踪配置格式无效"))
+    }
 }
 
 #[derive(Deserialize)]
@@ -79,7 +110,7 @@ struct RedisSettings {
     uri_env: Option<SecretRef>,
 }
 
-fn present_secret_ref<'de, D: Deserializer<'de>>(
+pub(crate) fn present_secret_ref<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<SecretRef>, D::Error> {
     SecretRef::deserialize(deserializer).map(Some)
@@ -115,9 +146,19 @@ struct AppSettings {
     key: String,
     id: Uuid,
     enabled: bool,
+    #[serde(default, deserialize_with = "present_product")]
+    product: Option<Product>,
     wechat: Object<WechatDeclaration>,
     #[serde(default, deserialize_with = "object")]
     capabilities: Capabilities,
+}
+
+fn present_product<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Product>, D::Error> {
+    Product::try_from(String::deserialize(deserializer)?.as_str())
+        .map(Some)
+        .map_err(de::Error::custom)
 }
 
 #[derive(Deserialize)]
@@ -167,6 +208,8 @@ pub(crate) struct MediaReviewSettings {
 
 pub(crate) struct ValidatedPlatform {
     pub bindings: Vec<Binding>,
+    pub products: ProductBindings,
+    app_secret_refs: HashSet<SecretRef>,
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
     pub notifications: NotificationSettings,
@@ -185,7 +228,7 @@ pub(crate) struct EnabledSettings {
     pub capabilities: Capabilities,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, PartialEq, Eq, Hash)]
 #[serde(try_from = "String")]
 pub(crate) struct SecretRef(String);
 
@@ -220,30 +263,91 @@ impl SecretRef {
     }
 }
 
-impl PlatformSettings {
-    pub fn parse(config: &Config) -> Result<ValidatedPlatform> {
-        let Settings {
-            platform,
-            precision_speed_catalog,
-            ..
-        } = match config.settings.as_ref() {
+// 平台任务不选择产品；标准启动由 App 提供具体类型并严格校验产品字段。
+type UnselectedProducts = BTreeMap<String, serde_json::Value>;
+
+impl<P: Default + DeserializeOwned> Settings<P> {
+    fn parse(config: &Config) -> Result<(Self, Vec<Binding>)> {
+        let settings = match config.settings.as_ref() {
             None => Settings::default(),
             Some(raw) => object(raw).map_err(|_| Error::string("平台设置格式无效"))?,
         };
+        let bindings = settings
+            .platform
+            .apps
+            .iter()
+            .map(|Object(app)| {
+                AppId::new(app.id)
+                    .and_then(|id| Binding::new(id, app.key.clone(), app.wechat.0.app_id.clone()))
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|err| Error::string(&err.to_string()))?;
+        validate_bindings(&bindings).map_err(|err| Error::string(&err.to_string()))?;
+        Ok((settings, bindings))
+    }
+}
+
+impl PlatformSettings {
+    pub fn validate_reap(config: &Config) -> Result<()> {
+        Self::validate_reap_with_products::<UnselectedProducts>(config)
+    }
+
+    pub(crate) fn validate_reap_with_products<P: Default + DeserializeOwned>(
+        config: &Config,
+    ) -> Result<()> {
+        let (settings, _) = Settings::<P>::parse(config)?;
+        if !settings.platform.private_files.enabled {
+            return Err(Error::string("私有文件未启用"));
+        }
+        validate_private_root(config)
+    }
+
+    pub fn parse(config: &Config) -> Result<ValidatedPlatform> {
+        Self::parse_with_products::<UnselectedProducts>(config).map(|(platform, _)| platform)
+    }
+
+    pub(crate) fn parse_with_products<P: Default + DeserializeOwned>(
+        config: &Config,
+    ) -> Result<(ValidatedPlatform, P)> {
+        let (
+            Settings {
+                platform,
+                products: Object(product_settings),
+                precision_speed_catalog,
+                ..
+            },
+            bindings,
+        ) = Settings::<P>::parse(config)?;
+        let declarations: Vec<_> = platform
+            .apps
+            .iter()
+            .zip(&bindings)
+            .map(|(Object(app), binding)| (binding.clone(), app.enabled, app.product))
+            .collect();
+        let products = ProductBindings::register(&declarations)
+            .map_err(|err| Error::string(&err.to_string()))?;
+        let mut app_secret_refs = HashSet::new();
+        for Object(app) in &platform.apps {
+            let wechat = &app.wechat.0;
+            app_secret_refs.insert(wechat.secret_env.clone());
+            if let Some(callback) = &wechat.callback {
+                app_secret_refs.insert(callback.token_env.clone());
+                app_secret_refs.insert(callback.encoding_aes_key_env.clone());
+            }
+            if let Some(phone) = &app.capabilities.phone_verification {
+                app_secret_refs.insert(phone.claim_key_env.clone());
+            }
+        }
         let redis = platform.redis.validate()?;
         platform.notifications.validate()?;
-        let mut bindings = Vec::with_capacity(platform.apps.len());
         let mut enabled = Vec::new();
-        for Object(app) in platform.apps {
+        for (Object(app), binding) in platform.apps.into_iter().zip(&bindings) {
             let Object(WechatDeclaration {
-                app_id,
                 secret_env,
                 stable_token,
                 callback,
+                ..
             }) = app.wechat;
-            let binding = AppId::new(app.id)
-                .and_then(|id| Binding::new(id, app.key, app_id))
-                .map_err(|err| Error::string(&err.to_string()))?;
             let wechat = WechatSettings {
                 secret_env,
                 stable_token,
@@ -311,34 +415,72 @@ impl PlatformSettings {
                     "手机号能力需要同应用稳定凭证、隐私声明和独立秘密引用",
                 ));
             }
-            bindings.push(binding.clone());
             if app.enabled {
                 enabled.push(EnabledSettings {
-                    binding,
+                    binding: binding.clone(),
                     wechat,
                     capabilities,
                 });
             }
         }
-        validate_bindings(&bindings).map_err(|err| Error::string(&err.to_string()))?;
-        Ok(ValidatedPlatform {
-            bindings,
-            enabled,
-            private_files: platform.private_files.enabled,
-            redis,
-            notifications: platform.notifications,
-            speed_test_candidates: platform.speed_test_candidates,
-            precision_speed_catalog_sync_enabled: precision_speed_catalog.sync_enabled,
-            precision_speed_catalog_health_enabled: precision_speed_catalog.health_enabled,
-            precision_speed_catalog_health_slot: precision_speed_catalog.health_slot,
-            precision_speed_catalog_health_endpoints: precision_speed_catalog.health_endpoints,
-            code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
-        })
+        Ok((
+            ValidatedPlatform {
+                bindings,
+                products,
+                app_secret_refs,
+                enabled,
+                private_files: platform.private_files.enabled,
+                redis,
+                notifications: platform.notifications,
+                speed_test_candidates: platform.speed_test_candidates,
+                precision_speed_catalog_sync_enabled: precision_speed_catalog.sync_enabled,
+                precision_speed_catalog_health_enabled: precision_speed_catalog.health_enabled,
+                precision_speed_catalog_health_slot: precision_speed_catalog.health_slot,
+                precision_speed_catalog_health_endpoints: precision_speed_catalog.health_endpoints,
+                code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
+            },
+            product_settings,
+        ))
     }
 }
 
+fn validate_private_root(config: &Config) -> Result<()> {
+    private_root(&config.storage)
+        .map(|_| ())
+        .map_err(|_| Error::string("私有文件需要独占绝对 Local 根目录"))
+}
+
 impl ValidatedPlatform {
-    pub fn exchange_budget(&self, config: &Config) -> Result<Option<Duration>> {
+    pub(crate) fn is_independent_app_secret(&self, reference: &SecretRef) -> bool {
+        reference.is_uppercase() && !self.app_secret_refs.contains(reference)
+    }
+
+    pub fn validate_start(&self, config: &Config) -> Result<Option<Duration>> {
+        let budget = self.exchange_budget(config)?;
+        if self.private_files {
+            validate_private_root(config)?;
+        }
+        self.speed_test_candidates.validate()?;
+        for app in &self.enabled {
+            if let Some(phone) = &app.capabilities.phone_verification {
+                phone.validate_keyring(&app.wechat)?;
+            }
+        }
+        Ok(budget)
+    }
+
+    pub fn validate_standard_callbacks(&self) -> Result<()> {
+        if self.enabled.iter().any(|app| {
+            app.wechat.callback.is_some()
+                && !app.capabilities.customer_service_inbox
+                && app.capabilities.media_review.is_none()
+        }) {
+            return Err(Error::string("已启用的微信回调应用缺少消费者"));
+        }
+        Ok(())
+    }
+
+    fn exchange_budget(&self, config: &Config) -> Result<Option<Duration>> {
         if self.enabled.is_empty() {
             return Ok(None);
         }
@@ -359,6 +501,7 @@ impl ValidatedPlatform {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Object<T>(pub T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {

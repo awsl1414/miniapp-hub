@@ -32,7 +32,6 @@ pub(crate) enum Target {
 pub(crate) struct TargetEvidence {
     pub(crate) post: Option<(Uuid, Category, String)>,
     pub(crate) body: String,
-    pub(crate) revision: i64,
 }
 
 pub(crate) enum LockedTarget {
@@ -83,6 +82,7 @@ impl Target {
         }
     }
 
+    // 已公开文字不可修订；下架和作者墓碑保留原文字供同目标案件取证。
     pub(crate) async fn evidence(
         self,
         db: &impl ConnectionTrait,
@@ -94,7 +94,6 @@ impl Target {
                 Ok(TargetEvidence {
                     post: Some((row.id, row.category()?, row.title)),
                     body: row.body,
-                    revision: row.revision,
                 })
             }
             Self::Reply(id) => {
@@ -102,7 +101,6 @@ impl Target {
                 Ok(TargetEvidence {
                     post: None,
                     body: row.body,
-                    revision: 1,
                 })
             }
         }
@@ -164,16 +162,10 @@ impl LockedTarget {
                 if row.deleted() {
                     return Err(Error::NotFound);
                 }
-                if row.state == "takenDown" {
-                    return Err(Error::Conflict);
-                }
                 let precondition = match mode {
                     RemovalMode::Author { unpublished_only } => {
                         !unpublished_only
-                            || matches!(
-                                row.state.as_str(),
-                                "pending" | "rejected" | "reviewUnavailable"
-                            )
+                            || matches!(row.state.as_str(), "rejected" | "reviewUnavailable")
                     }
                     RemovalMode::Maintainer => row.public_time().is_some(),
                 };
@@ -189,11 +181,11 @@ impl LockedTarget {
                 change.update(tx).await?;
             }
             Self::Reply { row, parent } => {
-                if author_remove && matches!(row.state.as_str(), "deleted" | "takenDown") {
-                    return Ok(());
-                }
                 if expected != 1 || (!author_remove && row.public_time().is_none()) {
                     return Err(Error::Conflict);
+                }
+                if author_remove && row.state == "deleted" {
+                    return Ok(());
                 }
                 // 父帖移除时已归零；独立回复案件仍可下架同一回复，不再扣减。
                 if row.public_time().is_some() && parent.public_time().is_some() {

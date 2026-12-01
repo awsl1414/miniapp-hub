@@ -5,14 +5,14 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use tokio::sync::Mutex;
 
 use super::{
-    applications::Binding,
-    auth::{Dependencies, Sessions},
+    applications::{Binding, ProductBindings},
+    auth::{Clock, Dependencies, Sessions},
     content_safety::{
         media::MediaReviews,
         text::{TextReviewers, TextSafety},
     },
-    customer_service::ProgramApps,
-    settings::{PlatformSettings, ValidatedRedis},
+    customer_service::register_program_consumers,
+    settings::{PlatformSettings, ValidatedPlatform, ValidatedRedis},
     storage::PrivateFiles,
     users::{
         phone::Phones,
@@ -35,9 +35,9 @@ use crate::{
 pub(crate) struct StartupGate(Mutex<bool>);
 
 pub(crate) struct PlatformRuntime {
+    pub products: ProductBindings,
     pub sessions: Option<Arc<Sessions>>,
     pub callbacks: Arc<Callbacks>,
-    pub programs: ProgramApps,
     pub text_review: Option<Arc<dyn TextSafety>>,
     pub media_reviews: Option<Arc<MediaReviews>>,
     pub privacy: Arc<Privacy>,
@@ -120,9 +120,26 @@ impl PlatformRuntime {
     }
 
     pub async fn assemble(ctx: &AppContext) -> Result<()> {
-        Self::assemble_with(ctx, persist).await
+        Self::assemble_inner(
+            ctx,
+            || PlatformSettings::parse(&ctx.config),
+            |_, _, _| Ok(()),
+            persist,
+        )
+        .await
     }
 
+    // 先构造但不发布附属运行态；只有平台登记提交确认后，App 才取得它。
+    pub(crate) async fn assemble_app<T: Send>(
+        ctx: &AppContext,
+        settings: ValidatedPlatform,
+        prepare: impl FnOnce(&dyn SecretReader, Option<Clock>, Option<Arc<dyn TextSafety>>) -> Result<T>
+        + Send,
+    ) -> Result<T> {
+        Self::assemble_inner(ctx, || Ok(settings), prepare, persist).await
+    }
+
+    #[cfg(test)]
     async fn assemble_with(
         ctx: &AppContext,
         persist_candidate: impl AsyncFnOnce(
@@ -133,6 +150,28 @@ impl PlatformRuntime {
         ) -> Result<()>
         + Send,
     ) -> Result<()> {
+        Self::assemble_inner(
+            ctx,
+            || PlatformSettings::parse(&ctx.config),
+            |_, _, _| Ok(()),
+            persist_candidate,
+        )
+        .await
+    }
+
+    async fn assemble_inner<T: Send>(
+        ctx: &AppContext,
+        settings: impl FnOnce() -> Result<ValidatedPlatform> + Send,
+        prepare: impl FnOnce(&dyn SecretReader, Option<Clock>, Option<Arc<dyn TextSafety>>) -> Result<T>
+        + Send,
+        persist_candidate: impl AsyncFnOnce(
+            &DatabaseConnection,
+            &[Binding],
+            &[Publication],
+            &Phones,
+        ) -> Result<()>
+        + Send,
+    ) -> Result<T> {
         let gate = ctx
             .shared_store
             .get::<Arc<StartupGate>>()
@@ -146,8 +185,8 @@ impl PlatformRuntime {
             .shared_store
             .remove::<StagedDependencies>()
             .map(|deps| deps.0);
-        let settings = PlatformSettings::parse(&ctx.config)?;
-        let budget = settings.exchange_budget(&ctx.config)?;
+        let settings = settings()?;
+        let budget = settings.validate_start(&ctx.config)?;
         let private_files = PrivateFiles::prepare(ctx, settings.private_files)?;
         let env = EnvSecretReader;
         let secrets = controlled
@@ -169,7 +208,7 @@ impl PlatformRuntime {
             .as_ref()
             .map(|deps| deps.callbacks.clone())
             .unwrap_or_default();
-        let programs = ProgramApps::prepare(&ctx.db, &settings.enabled, &mut handlers)?;
+        register_program_consumers(&ctx.db, &settings.enabled, &mut handlers)?;
         let media_reviews = MediaReviews::prepare(
             &ctx.db,
             &settings.enabled,
@@ -188,6 +227,10 @@ impl PlatformRuntime {
             #[cfg(test)]
             controlled.as_ref().and_then(|deps| deps.text_review_addr),
         )?;
+        let clock = controlled
+            .as_ref()
+            .map(|deps| Arc::clone(&deps.auth.unix_millis));
+        let product = prepare(secrets, clock, text_review.clone())?;
         let redis = match settings.redis {
             ValidatedRedis::Disabled => None,
             ValidatedRedis::Enabled(reference) => {
@@ -227,9 +270,9 @@ impl PlatformRuntime {
             .collect();
         publications.sort_by_key(|p| p.app);
         let candidate = Arc::new(Self {
+            products: settings.products,
             sessions,
             callbacks,
-            programs,
             text_review,
             media_reviews,
             privacy: Arc::new(Privacy::prepare(&publications)),
@@ -241,7 +284,7 @@ impl PlatformRuntime {
         persist_candidate(&ctx.db, &settings.bindings, &publications, &phones).await?;
         ctx.shared_store.insert(candidate);
         tracing::debug!(redis_status, "平台运行态已发布");
-        Ok(())
+        Ok(product)
     }
 }
 

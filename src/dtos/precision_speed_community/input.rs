@@ -1,10 +1,9 @@
 use serde::{Deserialize, Deserializer};
-use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::miniapps::precision_speed::community::{
     policy::{Field, Issue, MAX_SAFE_INTEGER, Result, decimal},
-    posts::submission::{Category, Draft, expected_revision, reply_text},
+    posts::submission::{Category, Draft, RevisionMode, TextPatch, expected_revision, reply_text},
 };
 
 #[derive(Deserialize, IntoParams)]
@@ -75,83 +74,59 @@ pub(crate) struct CreatePost {
     /// 裁剪及 NFC 后为 1–1000 个扩展字素。
     #[schema(min_length = 1)]
     body: String,
-    #[schema(max_items = 0)]
-    image_ids: Vec<String>,
-    #[serde(default, deserialize_with = "present")]
-    #[schema(max_items = 0)]
-    topics: Option<Vec<Value>>,
-    #[serde(default, deserialize_with = "present")]
-    /// 文字阶段不接受此字段。
-    score_report: Option<Value>,
-    #[serde(default, deserialize_with = "present")]
-    #[schema(ignore)]
-    score_evidence: Option<Value>,
 }
 
 impl CreatePost {
     pub(crate) fn validated(self) -> Result<Draft> {
-        validate_rich_fields(
-            self.image_ids,
-            self.topics,
-            self.score_report,
-            self.score_evidence,
-        )?;
         Draft::new(self.draft_id, self.category, &self.title, &self.body)
     }
 }
 
 #[derive(Deserialize, ToSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct RevisePost {
-    draft_id: String,
-    category: Category,
-    /// 裁剪及 NFC 后为 1–40 个扩展字素。
-    #[schema(min_length = 1)]
-    title: String,
-    /// 裁剪及 NFC 后为 1–1000 个扩展字素。
-    #[schema(min_length = 1)]
-    body: String,
-    #[schema(max_items = 0)]
-    image_ids: Vec<String>,
-    #[serde(default, deserialize_with = "present")]
-    #[schema(max_items = 0)]
-    topics: Option<Vec<Value>>,
-    #[serde(default, deserialize_with = "present")]
-    /// 文字阶段不接受此字段。
-    score_report: Option<Value>,
-    #[serde(default, deserialize_with = "present")]
-    #[schema(ignore)]
-    score_evidence: Option<Value>,
-    #[schema(minimum = 1, maximum = 9007199254740991i64)]
-    expected_revision: i64,
-    #[serde(default, deserialize_with = "present")]
-    /// 文字阶段不接受此字段。
-    reuse_confirmed_attachment: Option<bool>,
-    #[serde(default, deserialize_with = "present")]
-    /// 出现时只允许 true，并且不能同时传 topics。
-    retry_unchanged: Option<bool>,
+#[serde(
+    tag = "mode",
+    deny_unknown_fields,
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum RevisePost {
+    RetryUnchanged {
+        #[serde(rename = "expectedRevision")]
+        #[schema(minimum = 1, maximum = 9007199254740991i64)]
+        expected_revision: i64,
+    },
+    Revise {
+        #[serde(rename = "expectedRevision")]
+        #[schema(minimum = 1, maximum = 9007199254740991i64)]
+        expected_revision: i64,
+        #[serde(default, deserialize_with = "present")]
+        #[schema(nullable = false)]
+        category: Option<Category>,
+        #[serde(default, deserialize_with = "present")]
+        #[schema(nullable = false, min_length = 1)]
+        title: Option<String>,
+        #[serde(default, deserialize_with = "present")]
+        #[schema(nullable = false, min_length = 1)]
+        body: Option<String>,
+    },
 }
 
 impl RevisePost {
-    pub(crate) fn validated(self) -> Result<(Draft, i64, bool)> {
-        if self.reuse_confirmed_attachment.is_some() {
-            return Err(Issue::unsupported(Field::ReuseConfirmedAttachment));
+    pub(crate) fn validated(self) -> Result<(i64, RevisionMode)> {
+        match self {
+            Self::RetryUnchanged {
+                expected_revision: revision,
+            } => Ok((expected_revision(revision)?, RevisionMode::RetryUnchanged)),
+            Self::Revise {
+                expected_revision: revision,
+                category,
+                title,
+                body,
+            } => Ok((
+                expected_revision(revision)?,
+                RevisionMode::Revise(TextPatch::new(category, title.as_deref(), body.as_deref())?),
+            )),
         }
-        let has_topics = self.topics.is_some();
-        validate_rich_fields(
-            self.image_ids,
-            self.topics,
-            self.score_report,
-            self.score_evidence,
-        )?;
-        if self.retry_unchanged == Some(false) || (self.retry_unchanged.is_some() && has_topics) {
-            return Err(Issue::invalid(Field::RetryUnchanged));
-        }
-        Ok((
-            Draft::new(self.draft_id, self.category, &self.title, &self.body)?,
-            expected_revision(self.expected_revision)?,
-            self.retry_unchanged.is_some(),
-        ))
     }
 }
 
@@ -173,23 +148,4 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<Option<T>, D::Error> {
     T::deserialize(input).map(Some)
-}
-
-fn validate_rich_fields(
-    image_ids: Vec<String>,
-    topics: Option<Vec<Value>>,
-    score_report: Option<Value>,
-    score_evidence: Option<Value>,
-) -> Result<()> {
-    for (provided, field) in [
-        (!image_ids.is_empty(), Field::ImageIds),
-        (topics.is_some_and(|list| !list.is_empty()), Field::Topics),
-        (score_report.is_some(), Field::ScoreReport),
-        (score_evidence.is_some(), Field::ScoreEvidence),
-    ] {
-        if provided {
-            return Err(Issue::unsupported(field));
-        }
-    }
-    Ok(())
 }

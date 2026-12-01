@@ -68,6 +68,9 @@ pub(crate) fn draft_id(id: String) -> Result<String> {
     Ok(id)
 }
 
+const MAX_TEXT_SCALARS: usize = 2_500;
+const MAX_TEXT_BYTES: usize = 4 * MAX_TEXT_SCALARS;
+
 pub(crate) fn reply_text(body: &str) -> Result<String> {
     text(body, Field::Body, 500)
 }
@@ -77,7 +80,11 @@ fn text(value: &str, field: Field, max: usize) -> Result<String> {
         .trim_matches(|c: char| c == '﻿' || (c.is_whitespace() && c != ''))
         .nfc()
         .collect::<String>();
-    if normalized.is_empty() || normalized.graphemes(true).take(max + 1).count() > max {
+    if normalized.is_empty()
+        || normalized.len() > MAX_TEXT_BYTES
+        || normalized.chars().take(MAX_TEXT_SCALARS + 1).count() > MAX_TEXT_SCALARS
+        || normalized.graphemes(true).take(max + 1).count() > max
+    {
         return Err(Error::Invalid(Issue {
             field,
             reason: Reason::Length,
@@ -107,24 +114,67 @@ pub(crate) fn next_revision(value: i64) -> Result<i64> {
         .ok_or(Error::Conflict)
 }
 
-pub(crate) fn validate_revision(
-    before: &PostText,
-    after: &PostText,
-    failure: &ReviewFailure,
-    retry_unchanged: bool,
-) -> Result<()> {
-    let allowed = match failure {
-        ReviewFailure::Unavailable(_) => before == after,
-        ReviewFailure::Rejected(fields) => {
-            !retry_unchanged
-                && fields.iter().all(|field| match field {
-                    Field::Title => before.title != after.title,
-                    Field::Body => before.body != after.body,
-                    _ => false,
-                })
+#[derive(Debug, Serialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub(crate) enum RevisionMode {
+    RetryUnchanged,
+    Revise(TextPatch),
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct TextPatch {
+    category: Option<Category>,
+    title: Option<String>,
+    body: Option<String>,
+}
+
+impl TextPatch {
+    pub(crate) fn new(
+        category: Option<Category>,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<Self> {
+        if category.is_none() && title.is_none() && body.is_none() {
+            return Err(Issue::invalid(Field::Input));
         }
-    };
-    allowed.then_some(()).ok_or(Error::Conflict)
+        Ok(Self {
+            category,
+            title: title
+                .map(|value| text(value, Field::Title, 40))
+                .transpose()?,
+            body: body
+                .map(|value| text(value, Field::Body, 1000))
+                .transpose()?,
+        })
+    }
+}
+
+impl RevisionMode {
+    pub(crate) fn apply(&self, before: PostText, failure: &ReviewFailure) -> Result<PostText> {
+        match (self, failure) {
+            (Self::RetryUnchanged, ReviewFailure::Unavailable(_)) => Ok(before),
+            (Self::Revise(patch), ReviewFailure::Rejected(fields))
+                if fields.iter().all(|field| match field {
+                    Field::Title => patch
+                        .title
+                        .as_ref()
+                        .is_some_and(|value| *value != before.title),
+                    Field::Body => patch
+                        .body
+                        .as_ref()
+                        .is_some_and(|value| *value != before.body),
+                    _ => false,
+                }) =>
+            {
+                Ok(PostText {
+                    category: patch.category.unwrap_or(before.category),
+                    title: patch.title.clone().unwrap_or(before.title),
+                    body: patch.body.clone().unwrap_or(before.body),
+                })
+            }
+            _ => Err(Error::Conflict),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +192,8 @@ mod tests {
         assert_eq!(draft.text.body, "é");
         assert!(Draft::new("d".into(), CATEGORY, &family.repeat(41), "有效").is_err());
         assert!(reply_text(&family.repeat(501)).is_err());
+        assert!(reply_text(&family.repeat(400)).is_err());
+        assert!(reply_text(&family.repeat(350)).is_ok());
         assert_eq!(
             excerpt(&family.repeat(121)),
             format!("{}…", family.repeat(120))
@@ -153,20 +205,21 @@ mod tests {
         let before = Draft::new("d".into(), CATEGORY, "标题", "正文")
             .unwrap()
             .text;
-        let after = PostText {
-            title: "新标题".into(),
-            ..before.clone()
-        };
+        let revision = RevisionMode::Revise(TextPatch::new(None, Some("新标题"), None).unwrap());
         let rejected = ReviewFailure::Rejected(vec![Field::Title]);
-        assert_eq!(
-            validate_revision(&before, &before, &rejected, false),
-            Err(Error::Conflict)
+        assert!(revision.apply(before.clone(), &rejected).is_ok());
+        assert!(
+            RevisionMode::RetryUnchanged
+                .apply(before.clone(), &rejected)
+                .is_err()
         );
-        assert!(validate_revision(&before, &after, &rejected, false).is_ok());
-        assert!(validate_revision(&before, &after, &rejected, true).is_err());
         let unavailable = ReviewFailure::Unavailable(vec![Field::Body]);
-        assert!(validate_revision(&before, &before, &unavailable, true).is_ok());
-        assert!(validate_revision(&before, &before, &unavailable, false).is_ok());
-        assert!(validate_revision(&before, &after, &unavailable, false).is_err());
+        assert_eq!(
+            RevisionMode::RetryUnchanged
+                .apply(before.clone(), &unavailable)
+                .unwrap(),
+            before
+        );
+        assert!(revision.apply(before, &unavailable).is_err());
     }
 }

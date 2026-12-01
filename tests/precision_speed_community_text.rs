@@ -142,8 +142,8 @@ use loco_rs::TestServer;
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
-const ROOT: &str = "/api/v1/apps/precision-speed/community";
-const OTHER: &str = "/api/v1/apps/text-other/community";
+const ROOT: &str = "/api/v1/apps/precision-speed/precision-speed/community";
+const OTHER: &str = "/api/v1/apps/text-other/precision-speed/community";
 
 macro_rules! check {
     ($response:expr, $status:expr) => {{
@@ -254,7 +254,7 @@ fn token(viewer: &Value) -> &str {
 }
 
 fn draft(id: &str, title: &str, body: &str) -> Value {
-    json!({ "draftId": id, "category": "networkExperience", "title": title, "body": body, "imageIds": [] })
+    json!({ "draftId": id, "category": "networkExperience", "title": title, "body": body })
 }
 
 #[tokio::test]
@@ -275,7 +275,7 @@ async fn actor_scope_privacy_capability_and_lazy_context() {
         for app in ["text-disabled", "text-no-capability", "unknown"] {
             assert_eq!(
                 t.read(
-                    &format!("/api/v1/apps/{app}/community/me/context"),
+                    &format!("/api/v1/apps/{app}/precision-speed/community/me/context"),
                     None,
                     404
                 )
@@ -295,19 +295,33 @@ async fn actor_scope_privacy_capability_and_lazy_context() {
         let id = post["postId"].as_str().unwrap();
         let public = format!("{ROOT}/posts/{id}");
         let guest = t.read(&public, None, 200).await;
-        assert_eq!(guest.as_object().unwrap().len(), 13);
-        assert_eq!(guest["imageIds"], json!([]));
-        assert_eq!(guest["topics"], json!([]));
+        assert_eq!(guest.as_object().unwrap().len(), 9);
+        for field in [
+            "imageIds",
+            "imageCount",
+            "topics",
+            "moreTopics",
+            "attachment",
+        ] {
+            assert!(guest.get(field).is_none());
+        }
         assert!(guest.get("ownerId").is_none());
         assert!(guest.get("draftId").is_none());
         assert!(guest["nickname"].as_str().unwrap().starts_with("测速用户"));
         assert_eq!(t.read(&public, Some(&a), 200).await["mine"], true);
         assert_eq!(t.read(&public, Some(&b), 200).await, guest);
-        assert_eq!(t.read(&public, Some(&other), 200).await, guest);
+        assert_eq!(
+            t.read(&public, Some(&other), 401).await["code"],
+            "unauthorized"
+        );
         t.read(&format!("{OTHER}/posts/{id}"), Some(&other), 404)
             .await;
         let owner = format!("{ROOT}/me/posts/{id}");
-        assert_eq!(t.read(&owner, Some(&a), 200).await["body"], "正文");
+        let own = t.read(&owner, Some(&a), 200).await;
+        assert_eq!(own["body"], "正文");
+        for field in ["imageIds", "imageCount", "topics", "attachment"] {
+            assert!(own.get(field).is_none());
+        }
         t.read(&owner, Some(&b), 404).await;
         assert_eq!(
             t.read(&format!("{ROOT}/me/drafts/scope/submission"), Some(&b), 200)
@@ -333,6 +347,98 @@ async fn actor_scope_privacy_capability_and_lazy_context() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn missing_t1_keeps_reads_available_and_rejects_publication() {
+    common::db::Scope::run(async |scope| {
+        let mut t = Test::start(scope).await;
+        let router = t
+            .isolated
+            .without_t1(t.clock.clone(), t.reviewer.clone())
+            .await?;
+        t.server = TestServer::builder()
+            .mock_transport()
+            .build(router)
+            .unwrap();
+        let a = t.login("precision-speed", "text-login-a").await;
+        let posts = format!("{ROOT}/posts");
+        assert_eq!(t.read(&posts, None, 200).await["items"], json!([]));
+        let result = t
+            .write(
+                &posts,
+                &a,
+                "missing-t1",
+                &draft("missing-t1", "标题", "正文"),
+                503,
+            )
+            .await;
+        assert_eq!(result["details"]["kind"], "review_unavailable");
+        assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), 0);
+        assert_eq!(t.read(&posts, None, 200).await["items"], json!([]));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn product_gate_and_strict_wire_rejections() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let a = t.login("precision-speed", "text-login-a").await;
+        let other = t.login("text-other", "text-login-other").await;
+        for suffix in ["posts", "posts/missing", "posts/missing/replies"] {
+            let path = format!("{ROOT}/{suffix}");
+            for value in ["", "Basic ignored", "Bearer invalid", "Bearer invalid, Bearer invalid"] {
+                let response = t.server.get(&path).add_header("authorization", value).await;
+                assert_eq!(check!(response, 401)["details"], Value::Null);
+            }
+            let response = t.server.get(&path)
+                .authorization_bearer(token(&a))
+                .add_header("authorization", format!("Bearer {}", token(&a))).await;
+            assert_eq!(check!(response, 401)["code"], "unauthorized");
+            t.read(&path, Some(&other), 401).await;
+        }
+        for (app, status) in [("unknown", 404), ("text-disabled", 404), ("text-no-capability", 404), ("INVALID", 404)] {
+            let response = t.server.post(&format!("/api/v1/apps/{app}/precision-speed/community/posts"))
+                .add_header("authorization", "invalid").text("{").await;
+            assert_eq!(check!(response, status)["details"], Value::Null);
+        }
+        for path in ["/api/v1/apps/precision-speed/community/posts", "/api/v1/apps/precision-speed/precision-speed/community/reports", "/api/v1/apps/precision-speed/test-community-cases/reports"] {
+            assert_eq!(t.server.post(path).authorization_bearer(token(&a)).await.status_code().as_u16(), 404);
+        }
+        let posts = format!("{ROOT}/posts");
+        for (query, status, code) in [
+            ("limit=%FF", 400, "bad_request"), ("limit=%GG", 400, "bad_request"),
+            ("%6cimit=1&limit=2", 422, "invalid_input"), ("extra=1", 422, "invalid_input"),
+        ] {
+            assert_eq!(t.read(&format!("{posts}?{query}"), None, status).await["code"], code);
+        }
+        for (body, status, code) in [
+            (r#"{"draftId":"draft","body":}"#, 400, "bad_request"),
+            (r#"{"draftId":"draft","body":"\uD800"}"#, 400, "bad_request"),
+            (r#"{"unknown":{"nested":"\uD800"}}"#, 400, "bad_request"),
+            (r#"{"draftId":"draft","category":"networkExperience","title":"章节","body":1e9999}"#, 422, "invalid_input"),
+            (r#"{"draftId":"draft","category":"networkExperience","title":"标题","body":"甲","\u0062ody":"乙"}"#, 422, "invalid_input"),
+            (r#"{"draftId":"draft","category":"networkExperience","title":"标题","body":{"x":1,"x":2}}"#, 422, "invalid_input"),
+            ("[]", 422, "invalid_input"),
+        ] {
+            let response = t.server.post(&posts)
+                .authorization_bearer(token(&a))
+                .add_header("Idempotency-Key", "wire-rejected")
+                .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
+                .text(body).content_type("application/json").await;
+            assert_eq!(check!(response, status)["code"], code);
+        }
+        let feed = t.read(&posts, None, 200).await;
+        assert_eq!(feed["items"], json!([]));
+        assert_eq!(t.read(&format!("{ROOT}/me/context"), Some(&a), 200).await["nickname"], Value::Null);
+        for path in ["/api/v1/apps/precision-speed/community/posts", &format!("{ROOT}/moderation/reports"), &format!("{ROOT}/topics")] {
+            assert_eq!(t.server.get(path).await.status_code().as_u16(), 404);
+        }
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
@@ -366,18 +472,20 @@ async fn review_failures_revision_and_strict_input() {
     t.read(&format!("{posts}/{id}/replies"), Some(&a), 404)
         .await;
     let revise = format!("{posts}/{id}/submissions");
-    let mut revised = bad.clone();
-    revised["expectedRevision"] = json!(1);
+    let mut revised = json!({"mode":"revise","expectedRevision":1,"body":"改错字段"});
     t.write(&revise, &a, "same-txt", &revised, 409).await;
-    revised["title"] = json!("修订");
+    revised = json!({"mode":"revise","expectedRevision":1,"title":"修订"});
     assert_eq!(
         t.write(&revise, &a, "new-txt", &revised, 201).await["revision"],
         2
     );
-    assert_eq!(
-        t.write(&posts, &a, "submit-r", &bad, 200).await["revision"],
-        2
-    );
+    let calls = t.reviewer.calls.load(Ordering::Relaxed);
+    let superseded = t.write(&posts, &a, "submit-r", &bad, 409).await;
+    assert_eq!(superseded["code"], "conflict");
+    assert_eq!(superseded["details"], json!({"kind":"submission_superseded"}));
+    assert_eq!(superseded.as_object().unwrap().len(), 3);
+    assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
+    assert_eq!(t.write(&revise, &a, "new-txt", &revised, 200).await["revision"], 2);
     t.write(&revise, &a, "old-txt", &revised, 409).await;
     t.remove(
         &format!("{posts}/{id}?expectedRevision=2&unpublishedOnly=true"),
@@ -421,14 +529,35 @@ async fn review_failures_revision_and_strict_input() {
     assert_eq!(status["post"]["state"], "reviewUnavailable");
     let id = status["post"]["postId"].as_str().unwrap();
     let rev = format!("{posts}/{id}/submissions");
-    let mut retry = failing.clone();
-    retry["expectedRevision"] = json!(1);
-    retry["title"] = json!("换内容");
-    t.write(&rev, &a, "changed", &retry, 409).await;
-    retry["title"] = failing["title"].clone();
-    retry["retryUnchanged"] = json!(true);
+    let retry = json!({"mode":"retryUnchanged","expectedRevision":1});
+    t.write(&rev, &a, "changed", &json!({"mode":"revise","expectedRevision":1,"title":"换内容"}), 409).await;
+    let calls = t.reviewer.calls.load(Ordering::Relaxed);
+    for (field, value) in [
+        ("title", json!("混合")), ("draftId", json!("unavailable")),
+        ("retryUnchanged", json!(true)), ("imageIds", json!([])),
+        ("topics", json!([])), ("scoreReport", Value::Null),
+    ] {
+        let mut invalid = retry.clone();
+        invalid[field] = value;
+        assert_eq!(t.write(&rev, &a, "strict-revision", &invalid, 422).await["code"], "invalid_input");
+    }
+    let legacy = json!({"retryUnchanged":true,"expectedRevision":1});
+    assert_eq!(t.write(&rev, &a, "strict-revision", &legacy, 422).await["code"], "invalid_input");
+    assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
+    let retry_unavailable = t.write(&rev, &a, "retry", &retry, 503).await;
+    assert_eq!(retry_unavailable["details"]["kind"], "review_unavailable");
     t.reviewer.allow_retry.store(true, Ordering::Release);
-    t.write(&rev, &a, "retry", &retry, 201).await;
+    let calls = t.reviewer.calls.load(Ordering::Relaxed);
+    assert_eq!(t.write(&rev, &a, "retry", &retry, 503).await, retry_unavailable);
+    assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
+    let latest = json!({"mode":"retryUnchanged","expectedRevision":2});
+    let result = t.write(&rev, &a, "retry-again", &latest, 201).await;
+    assert_eq!(result["revision"], 3);
+    assert_eq!(result["postId"], id);
+    assert_eq!(t.read(&format!("{posts}/{id}"), None, 200).await["body"], "不可用样本");
+    assert_eq!(t.write(&rev, &a, "retry-again", &latest, 200).await, result);
+    assert_eq!(t.write(&rev, &a, "retry", &retry, 409).await["details"], json!({"kind":"submission_superseded"}));
+    t.write(&rev, &a, "retry-again", &json!({"mode":"revise","expectedRevision":2,"body":"不可用样本"}), 409).await;
     let timed = t
         .write(
             &posts,
@@ -440,22 +569,160 @@ async fn review_failures_revision_and_strict_input() {
         .await;
     assert_eq!(timed["details"]["kind"], "review_unavailable");
     for (field, value) in [
-        ("imageIds", json!(["image"])),
-        ("topics", json!([{"name":"话题"}])),
+        ("imageIds", json!([])),
+        ("topics", json!([])),
         ("scoreReport", Value::Null),
     ] {
         let mut rich = draft("rich", "标题", "正文");
         rich[field] = value;
         let response = t.write(&posts, &a, field, &rich, 422).await;
-        assert_eq!(
-            response["details"]["issues"],
-            json!([{"field":field,"reason":"unsupported"}])
-        );
+        assert_eq!(response["code"], "invalid_input");
     }
     let duplicated = t.server.post(&posts).authorization_bearer(token(&a)).add_header("Idempotency-Key", "duplicate")
         .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
-        .text(r#"{"draftId":"duplicated","category":"networkExperience","title":"甲","title":"乙","body":"正文","imageIds":[]}"#).content_type("application/json").await;
+        .text(r#"{"draftId":"duplicated","category":"networkExperience","title":"甲","title":"乙","body":"正文"}"#).content_type("application/json").await;
     assert_eq!(check!(&duplicated, 422)["code"], "invalid_input");
+        Ok(())
+    }).await.unwrap();
+}
+
+struct BeforeR7;
+
+#[async_trait::async_trait]
+impl migration::MigratorTrait for BeforeR7 {
+    fn migrations() -> Vec<Box<dyn migration::MigrationTrait>> {
+        let mut migrations = <migration::Migrator as migration::MigratorTrait>::migrations();
+        let last = migrations.pop().unwrap();
+        assert_eq!(
+            last.name(),
+            "m20261130_112725_precision_speed_community_text_no_pending"
+        );
+        migrations
+    }
+}
+
+#[tokio::test]
+async fn clean_migration_ledger_appends_r7_after_r4() {
+    common::db::Scope::run(async |scope| {
+        use migration::{Migrator, MigratorTrait};
+        let versions = migration_ledger(scope.db()).await;
+        assert_eq!(
+            &versions[versions.len() - 2..],
+            [
+                "m20261130_120425_miniapp_trusted_job_clean",
+                "m20261130_112725_precision_speed_community_text_no_pending",
+            ]
+        );
+        assert!(
+            Migrator::get_pending_migrations(scope.db())
+                .await?
+                .is_empty()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn migration_ledger(db: &sea_orm::DatabaseConnection) -> Vec<String> {
+    db.query_one_raw(sea_orm::Statement::from_string(
+        sea_orm::DbBackend::Postgres,
+        "SELECT ARRAY(SELECT version FROM seaql_migrations ORDER BY ctid) AS versions",
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "versions")
+    .unwrap()
+}
+
+#[tokio::test]
+async fn legacy_pending_is_not_a_text_confirmation_or_silently_migrated() {
+    common::db::Scope::run_with::<BeforeR7, _>(async |scope| {
+        let t = Test::start(scope).await;
+        let db = &t.isolated.db;
+        use migration::{Migrator, MigratorTrait};
+        let ledger = || migration_ledger(db);
+        let before_ledger = ledger().await;
+        assert_eq!(before_ledger.last().unwrap(), "m20261130_120425_miniapp_trusted_job_clean");
+        let a = t.login("precision-speed", "text-login-a").await;
+        let path = format!("{ROOT}/posts");
+        let input = draft("legacy-pending", "旧合成标题", "旧合成正文");
+        let created = t.write(&path, &a, "legacy-submit", &input, 201).await;
+        let id = created["postId"].as_str().unwrap();
+        db.execute_unprepared("UPDATE precision_speed_community_text_posts
+            SET state = 'pending', published_at_ms = NULL WHERE draft_id = 'legacy-pending'")
+            .await.unwrap();
+        let snapshot = async |db: &sea_orm::DatabaseConnection| {
+            db.query_one_raw(sea_orm::Statement::from_string(sea_orm::DbBackend::Postgres,
+                "SELECT to_jsonb(p) AS post FROM precision_speed_community_text_posts p WHERE draft_id = 'legacy-pending'" )).await
+        };
+        let before = snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap();
+        let failure = Migrator::up(db, Some(1)).await.unwrap_err();
+        assert!(failure.to_string().contains("ps_community_text_posts_no_pending"));
+        assert_eq!(ledger().await, before_ledger);
+        let after = snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap();
+        assert_eq!(after, before);
+        let found = db.query_one_raw(sea_orm::Statement::from_string(sea_orm::DbBackend::Postgres,
+            "SELECT state FROM precision_speed_community_text_posts WHERE draft_id = 'legacy-pending'"))
+            .await.unwrap().unwrap();
+        assert_eq!(found.try_get::<String>("", "state").unwrap(), "pending");
+        t.read(&format!("{path}/{id}"), None, 404).await;
+        t.read(&format!("{ROOT}/me/drafts/legacy-pending/submission"), Some(&a), 503).await;
+        assert!(t.write(&path, &a, "legacy-submit", &input, 503).await["details"].is_null());
+        db.execute_unprepared("UPDATE precision_speed_community_text_posts SET state = 'rejected' WHERE draft_id = 'legacy-pending'").await.unwrap();
+        let clean = snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap();
+        Migrator::up(db, Some(1)).await.unwrap();
+        assert_eq!(snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap(), clean);
+        let constraints = async |db: &sea_orm::DatabaseConnection| {
+            db.query_one_raw(sea_orm::Statement::from_string(sea_orm::DbBackend::Postgres,
+                "SELECT ARRAY(SELECT conname::text FROM pg_constraint WHERE connamespace = current_schema()::regnamespace ORDER BY conname) AS names")).await
+        };
+        let expected = constraints(db).await.unwrap().unwrap().try_get::<Vec<String>>("", "names").unwrap();
+        assert_eq!(expected.iter().filter(|name| *name == "ps_community_text_posts_no_pending").count(), 1);
+        assert!(db.execute_unprepared("UPDATE precision_speed_community_text_posts SET state = 'pending'").await.is_err());
+        let mut expected_ledger = before_ledger;
+        expected_ledger.push("m20261130_112725_precision_speed_community_text_no_pending".into());
+        assert_eq!(ledger().await, expected_ledger);
+        assert_eq!(snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap(), clean);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn legacy_submit_receipts_are_not_attributed_or_overwritten() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let a = t.login("precision-speed", "text-login-a").await;
+        let posts = format!("{ROOT}/posts");
+        let input = draft("legacy-action", "旧合成标题", "拒绝样本");
+        t.write(&posts, &a, "legacy-action", &input, 422).await;
+        let owner = t.read(&format!("{ROOT}/me/drafts/legacy-action/submission"), Some(&a), 200).await;
+        let id = owner["post"]["postId"].as_str().unwrap();
+        let db = &t.isolated.db;
+        db.execute_unprepared("UPDATE precision_speed_community_text_receipts
+            SET result = jsonb_build_object('Target', result #>> '{SubmissionVersion,post_id}')
+            WHERE action_key = 'legacy-action'").await.unwrap();
+        let calls = t.reviewer.calls.load(Ordering::Relaxed);
+        let old = t.write(&posts, &a, "legacy-action", &input, 409).await;
+        assert_eq!(old["code"], "conflict");
+        assert_eq!(old["details"], json!({"kind":"action_unattributed"}));
+        assert_eq!(old.as_object().unwrap().len(), 3);
+        assert!(t.write(&posts, &a, "legacy-other-key", &input, 409).await["details"].is_null());
+        assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
+        let record = db.query_one_raw(sea_orm::Statement::from_string(sea_orm::DbBackend::Postgres,
+            "SELECT result, count(*) OVER () AS count FROM precision_speed_community_text_receipts"))
+            .await.unwrap().unwrap();
+        assert_eq!(record.try_get::<Value>("", "result").unwrap(), json!({"Target":id}));
+        assert_eq!(record.try_get::<i64>("", "count").unwrap(), 1);
+        db.execute_unprepared("UPDATE precision_speed_community_text_receipts
+            SET result = '{\"ReplyRejected\":true}' WHERE action_key = 'legacy-action'").await.unwrap();
+        assert!(t.write(&posts, &a, "legacy-action", &input, 503).await["details"].is_null());
+        t.remove(&format!("{posts}/{id}?expectedRevision=1"), &a, "legacy-delete", 200).await;
+        db.execute_unprepared("UPDATE precision_speed_community_text_receipts
+            SET result = (SELECT jsonb_build_object('Target', id) FROM precision_speed_community_text_posts WHERE draft_id = 'legacy-action')
+            WHERE action_key = 'legacy-action'").await.unwrap();
+        t.write(&posts, &a, "legacy-action", &input, 404).await;
         Ok(())
     }).await.unwrap();
 }
@@ -491,9 +758,22 @@ async fn concurrent_nickname_draft_receipt_and_parent_removal() {
         let (r1, r2) = tokio::join!(request(&a, "parallel-1"), request(&a2, "parallel-2"));
         let mut codes = [r1.status_code().as_u16(), r2.status_code().as_u16()];
         codes.sort_unstable();
-        assert_eq!(codes, [200, 201]);
-        assert_eq!(r1.json::<Value>(), r2.json::<Value>());
-        t.write(&posts, &a, "parallel-1", &one, 409).await;
+        assert_eq!(codes, [201, 409]);
+        let (winner, loser) = if r1.status_code().as_u16() == 201 {
+            ("parallel-1", "parallel-2")
+        } else {
+            ("parallel-2", "parallel-1")
+        };
+        t.write(&posts, &a, winner, &same, 200).await;
+        assert!(t.write(&posts, &a, loser, &same, 409).await["details"].is_null());
+        let rows = t.isolated.db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "SELECT count(*) AS count FROM precision_speed_community_text_receipts WHERE action_key IN ('parallel-1', 'parallel-2')",
+        )).await.unwrap().unwrap();
+        assert_eq!(rows.try_get::<i64>("", "count").unwrap(), 1);
+        t.write(&posts, &a, winner, &one, 409).await;
+        let (same_key_a, same_key_b) = tokio::join!(request(&a, "same-key"), request(&a2, "same-key"));
+        assert_eq!([same_key_a.status_code().as_u16(), same_key_b.status_code().as_u16()], [409, 409]);
         t.write(
             &posts,
             &a,
@@ -502,6 +782,16 @@ async fn concurrent_nickname_draft_receipt_and_parent_removal() {
             409,
         )
         .await;
+
+        let same_key_input = draft("same-key-draft", "合成标题", "正文");
+        let repeat = |actor| t.server.post(&posts).authorization_bearer(token(actor))
+            .add_header("Idempotency-Key", "same-key-create")
+            .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string()).json(&same_key_input);
+        let (x, y) = tokio::join!(repeat(&a), repeat(&a2));
+        let mut status = [x.status_code().as_u16(), y.status_code().as_u16()];
+        status.sort_unstable();
+        assert_eq!(status, [200, 201]);
+        assert_eq!(x.json::<Value>(), y.json::<Value>());
 
         let post = format!("{posts}/{}", p1["postId"].as_str().unwrap());
         let replies = format!("{post}/replies");
@@ -597,6 +887,36 @@ async fn session_revoked_during_review_cannot_commit() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn reply_review_finishing_at_action_deadline_does_not_commit() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let author = t.login("precision-speed", "text-login-b").await;
+        let actor = t.login("precision-speed", "text-login-a").await;
+        let post = t.write(&format!("{ROOT}/posts"), &author, "parent", &draft("parent", "标题", "正文"), 201).await;
+        let parent = format!("{ROOT}/posts/{}", post["postId"].as_str().unwrap());
+        let path = format!("{parent}/replies");
+        let body = json!({"body":"暂停样本"});
+        let finish_review = async {
+            t.reviewer.ready.notified().await;
+            t.clock.store(fixture::NOW + 7 * 24 * 60 * 60 * 1000, Ordering::Release);
+            t.reviewer.resume.notify_one();
+        };
+        let (result, ()) = tokio::join!(t.write(&path, &actor, "deadline", &body, 409), finish_review);
+        assert_eq!(result["code"], "request_expired");
+        assert_eq!(t.read(&parent, None, 200).await["replyCount"], 0);
+        assert_eq!(t.read(&path, None, 200).await["items"], json!([]));
+        assert_eq!(t.read(&format!("{ROOT}/me/context"), Some(&actor), 200).await["nickname"], Value::Null);
+        let db = scope.reconnect().await.unwrap();
+        let receipt = db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "SELECT count(*) AS count FROM precision_speed_community_text_receipts WHERE action_key = 'deadline'",
+        )).await.unwrap().unwrap();
+        assert_eq!(receipt.try_get::<i64>("", "count").unwrap(), 0);
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]

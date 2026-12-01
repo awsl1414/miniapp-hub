@@ -7,7 +7,7 @@ pub(crate) mod workflow;
 pub use policy::Author;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -16,15 +16,14 @@ use loco_rs::app::AppContext;
 use sea_orm::prelude::Uuid;
 use tokio::sync::Semaphore;
 
-use crate::platform::{applications::AppId, auth::Clock};
-use moderation::text::{TextReview, TextReviewer};
+use crate::platform::{applications::AppId, auth::Clock, content_safety::text::TextSafety};
+use moderation::text::TextReview;
 use policy::{Error, MAX_SAFE_INTEGER, Result, Viewer};
 use posts::CursorKey;
 
 const MINUTE_MS: i64 = 60_000;
 
 pub struct Community {
-    apps: HashSet<AppId>,
     pub(crate) clock: Clock,
     pub(crate) cursors: CursorKey,
     pub(crate) review: TextReview,
@@ -39,15 +38,13 @@ struct QuotaWindow {
 }
 
 impl Community {
-    pub fn controlled(
-        apps: impl IntoIterator<Item = AppId>,
+    pub fn new(
         clock: Clock,
         cursor_secret: [u8; 32],
-        reviewer: Arc<dyn TextReviewer>,
+        reviewer: Option<Arc<dyn TextSafety>>,
         review_timeout: Duration,
     ) -> Self {
         Self {
-            apps: apps.into_iter().collect(),
             clock,
             cursors: CursorKey::new(cursor_secret),
             review: TextReview::new(reviewer, review_timeout),
@@ -58,10 +55,6 @@ impl Community {
 
     pub(crate) fn get(ctx: &AppContext) -> Option<Arc<Self>> {
         ctx.shared_store.get::<Arc<Self>>()
-    }
-
-    pub(crate) fn enabled(&self, app: AppId) -> bool {
-        self.apps.contains(&app)
     }
 
     pub(crate) fn now(&self) -> Result<i64> {

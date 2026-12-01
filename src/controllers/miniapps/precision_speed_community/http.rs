@@ -18,48 +18,58 @@ use crate::{
         receipts::Action,
         workflow::Writes,
     },
-    platform::auth::{AuthError, Authenticated, Sessions, bearer},
+    platform::{
+        applications::AppId,
+        auth::{AuthError, Authenticated, EnabledApp, Sessions, bearer},
+    },
 };
 
 pub(super) struct Access {
     pub(super) community: Arc<Community>,
     pub(super) viewer: Viewer,
+    sessions: Arc<Sessions>,
+    key: String,
     session: Option<Authenticated>,
 }
 
 impl Access {
     pub(super) async fn resolve(
         ctx: &AppContext,
+        app_id: AppId,
         key: &str,
         headers: &HeaderMap,
         required: bool,
     ) -> Result<Self> {
-        let community = Community::get(ctx).ok_or(Error::NotFound)?;
-        let sessions = Sessions::get(ctx).ok_or(Error::NotFound)?;
-        let app = sessions
-            .resolve(key)
-            .filter(|app| community.enabled(app.id()))
-            .ok_or(Error::NotFound)?;
-        let session = if let Some(token) = bearer(headers) {
-            match app.authenticate(&ctx.db, token).await {
-                Ok(session) => Some(session),
-                Err(AuthError::Unauthorized) => None,
-                Err(_) => return Err(Error::Storage),
-            }
+        let sessions = Sessions::get(ctx).ok_or(Error::Storage)?;
+        let app = session_app(&sessions, key, app_id)?;
+        let community = Community::get(ctx).ok_or(Error::Storage)?;
+        let token = if required || headers.contains_key(header::AUTHORIZATION) {
+            Some(bearer(headers).ok_or(Error::Unauthorized)?)
         } else {
             None
         };
-        if required && session.is_none() {
-            return Err(Error::Unauthorized);
-        }
+        let session = if let Some(token) = token {
+            Some(
+                app.authenticate(&ctx.db, token)
+                    .await
+                    .map_err(|error| match error {
+                        AuthError::Unauthorized => Error::Unauthorized,
+                        _ => Error::Storage,
+                    })?,
+            )
+        } else {
+            None
+        };
         let viewer = Viewer {
-            app: app.id(),
+            app: app_id,
             user: session.as_ref().map(Authenticated::user_id),
         };
         community.admit(viewer)?;
         Ok(Self {
             community,
             viewer,
+            sessions,
+            key: key.to_owned(),
             session,
         })
     }
@@ -75,9 +85,17 @@ impl Access {
         Ok(Writes {
             db: &ctx.db,
             community: &self.community,
+            app: session_app(&self.sessions, &self.key, self.viewer.app)?,
             session: self.session.ok_or(Error::Unauthorized)?,
         })
     }
+}
+
+fn session_app<'a>(sessions: &'a Sessions, key: &str, id: AppId) -> Result<&'a EnabledApp> {
+    sessions
+        .resolve(key)
+        .filter(|app| app.id() == id)
+        .ok_or(Error::Storage)
 }
 
 pub(super) fn action(headers: &HeaderMap) -> Result<Action> {
@@ -118,11 +136,37 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &str, field: Field) -> Result
 pub(super) async fn query<T: DeserializeOwned>(
     ctx: &AppContext,
     request: &mut axum::http::request::Parts,
-) -> Result<T> {
+) -> std::result::Result<T, HttpError> {
+    // 表单查询解码会容忍坏百分号和无效 UTF-8，接口需要区分编码坏与字段不合法。
+    if request
+        .uri
+        .query()
+        .is_some_and(|raw| !valid_query_encoding(raw))
+    {
+        return Err(HttpError::Status(StatusCode::BAD_REQUEST));
+    }
     Query::<T>::from_request_parts(request, ctx)
         .await
         .map(|Query(query)| query)
-        .map_err(|_| Issue::invalid(Field::Input))
+        .map_err(|_| Issue::invalid(Field::Input).into())
+}
+
+fn valid_query_encoding(raw: &str) -> bool {
+    let mut bytes = raw.bytes();
+    let mut decoded = Vec::with_capacity(raw.len());
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' {
+            decoded.push(byte);
+        } else if let (Some(high), Some(low)) = (
+            bytes.next().and_then(|b| (b as char).to_digit(16)),
+            bytes.next().and_then(|b| (b as char).to_digit(16)),
+        ) {
+            decoded.push((high * 16 + low) as u8);
+        } else {
+            return false;
+        }
+    }
+    std::str::from_utf8(&decoded).is_ok()
 }
 
 pub(super) async fn json_body<T: DeserializeOwned>(
@@ -139,10 +183,19 @@ pub(super) async fn json_body<T: DeserializeOwned>(
     let Json(raw) = Json::<Box<RawValue>>::from_request(request, ctx)
         .await
         .map_err(|err| HttpError::Status(err.status()))?;
-    if !raw.get().starts_with('{') {
-        return Err(Issue::invalid(Field::Input).into());
+    if raw.get().starts_with('{')
+        && let Ok(value) = serde_json::from_str(raw.get())
+    {
+        return Ok(value);
     }
-    serde_json::from_str(raw.get()).map_err(|_| Issue::invalid(Field::Input).into())
+    // 类型解析可在遇到坏字符串前因未知字段而停止；只用值解析复核语法，不能从会吞掉重复键的值构造 DTO。
+    if let Err(error) = serde_json::from_str::<serde_json::Value>(raw.get()) {
+        let exceeds_representation = error.to_string().starts_with("number out of range");
+        if !exceeds_representation {
+            return Err(HttpError::Status(StatusCode::BAD_REQUEST));
+        }
+    }
+    Err(Issue::invalid(Field::Input).into())
 }
 
 pub(super) async fn empty_body(
@@ -173,7 +226,7 @@ impl From<Error> for HttpError {
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         match self {
-            Self::Status(status) => status.into_response(),
+            Self::Status(status) => status_response(status, None),
             Self::Domain(error) => error_response(error),
         }
     }
@@ -210,32 +263,69 @@ fn error_response(error: Error) -> Response {
             Some(json!({"issues": failure.issues()})),
         ),
         Error::Review(failure @ ReviewFailure::Unavailable(_)) => {
-            let mut response = StatusCode::SERVICE_UNAVAILABLE.into_response();
-            response.extensions_mut().insert(ReviewUnavailable {
+            let unavailable = ReviewUnavailable {
                 issues: failure.issues(),
-            });
+            };
+            let mut response = status_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                Some(unavailable.safe_details()),
+            );
+            response.extensions_mut().insert(unavailable);
             return response;
         }
         Error::Unauthorized => {
             return (
                 [(header::WWW_AUTHENTICATE, "Bearer")],
-                StatusCode::UNAUTHORIZED,
+                status_response(StatusCode::UNAUTHORIZED, None),
             )
                 .into_response();
         }
-        Error::NotFound => return StatusCode::NOT_FOUND.into_response(),
-        Error::Conflict => return StatusCode::CONFLICT.into_response(),
-        Error::Forbidden => return StatusCode::FORBIDDEN.into_response(),
+        Error::NotFound => return status_response(StatusCode::NOT_FOUND, None),
+        Error::Conflict => return status_response(StatusCode::CONFLICT, None),
+        Error::SubmissionSuperseded => {
+            return status_response(
+                StatusCode::CONFLICT,
+                Some(json!({"kind":"submission_superseded"})),
+            );
+        }
+        Error::ActionUnattributed => {
+            return status_response(
+                StatusCode::CONFLICT,
+                Some(json!({"kind":"action_unattributed"})),
+            );
+        }
+        Error::Forbidden => return status_response(StatusCode::FORBIDDEN, None),
         Error::Storage | Error::RetryTransaction => {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            return status_response(StatusCode::SERVICE_UNAVAILABLE, None);
         }
         Error::RateLimited(seconds) => {
             return (
                 [(header::RETRY_AFTER, HeaderValue::from(seconds))],
-                StatusCode::TOO_MANY_REQUESTS,
+                status_response(StatusCode::TOO_MANY_REQUESTS, None),
             )
                 .into_response();
         }
+    };
+    ApiError {
+        code: code.into(),
+        message: message.into(),
+        details,
+    }
+    .respond(status)
+}
+
+fn status_response(status: StatusCode, details: Option<serde_json::Value>) -> Response {
+    let (code, message) = match status {
+        StatusCode::BAD_REQUEST => ("bad_request", "请求格式错误"),
+        StatusCode::UNAUTHORIZED => ("unauthorized", "请先登录"),
+        StatusCode::FORBIDDEN => ("forbidden", "无权执行此操作"),
+        StatusCode::NOT_FOUND => ("not_found", "接口或资源不存在"),
+        StatusCode::CONFLICT => ("conflict", "请求与当前资源状态冲突"),
+        StatusCode::PAYLOAD_TOO_LARGE => ("payload_too_large", "请求体过大"),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => ("unsupported_media_type", "不支持此请求格式"),
+        StatusCode::TOO_MANY_REQUESTS => ("too_many_requests", "请求过于频繁"),
+        StatusCode::SERVICE_UNAVAILABLE => ("service_unavailable", "服务暂不可用"),
+        _ => ("request_failed", "请求未完成"),
     };
     ApiError {
         code: code.into(),

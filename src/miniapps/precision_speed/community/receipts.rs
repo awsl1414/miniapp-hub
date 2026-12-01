@@ -43,6 +43,7 @@ impl Operation {
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub(crate) enum Recorded {
     Target(Uuid),
+    SubmissionVersion { post_id: Uuid, revision: i64 },
     ReplyRejected,
     ReplyUnavailable,
     ReportSubmitted(Uuid),
@@ -76,10 +77,7 @@ impl Action {
         now: i64,
         payload: &impl Serialize,
     ) -> Result<Receipt<'_>> {
-        if self.started_at_ms <= now - ACTION_WINDOW_MS || self.started_at_ms > now + FUTURE_SKEW_MS
-        {
-            return Err(Error::Expired);
-        }
+        self.validate_window(now)?;
         let bytes =
             serde_json::to_vec(&(self.started_at_ms, payload)).map_err(|_| Error::Storage)?;
         Ok(Receipt {
@@ -89,10 +87,38 @@ impl Action {
             digest: Sha256::digest(bytes).into(),
         })
     }
+
+    fn validate_window(&self, now: i64) -> Result<()> {
+        if self.started_at_ms <= now - ACTION_WINDOW_MS || self.started_at_ms > now + FUTURE_SKEW_MS
+        {
+            return Err(Error::Expired);
+        }
+        Ok(())
+    }
 }
 
 impl Receipt<'_> {
     pub(crate) async fn lock(&self, tx: &DatabaseTransaction) -> Result<Option<Recorded>> {
+        self.lock_record(tx, None::<fn() -> Result<i64>>).await
+    }
+
+    pub(crate) fn validate_window(&self, now: i64) -> Result<()> {
+        self.action.validate_window(now)
+    }
+
+    pub(crate) async fn lock_reviewed(
+        &self,
+        tx: &DatabaseTransaction,
+        now: impl FnOnce() -> Result<i64>,
+    ) -> Result<Option<Recorded>> {
+        self.lock_record(tx, Some(now)).await
+    }
+
+    async fn lock_record(
+        &self,
+        tx: &DatabaseTransaction,
+        clock: Option<impl FnOnce() -> Result<i64>>,
+    ) -> Result<Option<Recorded>> {
         lock_key(
             tx,
             self.author,
@@ -107,8 +133,13 @@ impl Receipt<'_> {
             .filter(records::Column::ActionKey.eq(&self.action.key))
             .one(tx)
             .await?;
+        let now = clock.map(|now| now()).transpose()?;
+        if let Some(now) = now {
+            self.validate_window(now)?;
+        }
         match row {
             Some(row) if row.payload_digest != self.digest => Err(Error::Conflict),
+            Some(row) if now.is_some_and(|now| row.purge_at_ms <= now) => Err(Error::Expired),
             Some(row) => serde_json::from_value(row.result)
                 .map(Some)
                 .map_err(|_| Error::Storage),

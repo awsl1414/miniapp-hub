@@ -19,30 +19,37 @@ use crate::{
 #[derive(OpenApi)]
 #[openapi(
     version = "3.1.0",
-    info(title = "Miniapp Hub API", description = "多微信小程序后端的 HTTP 接口契约。"),
+    info(title = "Miniapp Hub 小程序客户端 API", description = "标准装配提供的小程序客户端接口；按应用启用相应能力。"),
     paths(
         private_files::upload, miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
         profile_privacy::notice, profile_privacy::read_profile, profile_privacy::patch_profile,
         profile_privacy::consents, profile_privacy::grant, profile_privacy::withdraw,
         profile_privacy::copy, profile_privacy::erase, profile_privacy::verify_phone, profile_privacy::unlink_phone,
         profile_privacy::avatar_http::reserve, profile_privacy::avatar_http::complete, profile_privacy::avatar_http::read, profile_privacy::avatar_http::head, profile_privacy::avatar_http::delete,
+        candidates::candidates,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
-        community::owner_post, community::draft_status, community::context,
-        community::moderation::report, community::moderation::reports,
-        community::moderation::report_detail, community::moderation::resolve_report,
-        candidates::candidates, wechat_callback::challenge, wechat_callback::receive
+        community::owner_post, community::draft_status, community::context
     ),
-    components(schemas(ApiError), responses(ApiError)),
-    modifiers(&PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CommunityContract, &CallbackContract, &CandidateContract),
+    components(schemas(ApiError)),
+    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract),
     tags(
         (name = "platform", description = "平台公共接口"),
-        (name = "wechat-callback", description = "微信服务端安全模式消息推送，不用于小程序用户请求"),
         (name = "precision-speed", description = "Precision Speed 匿名候选；按应用启用，默认关闭"),
-        (name = "precision-speed-community", description = "Precision Speed 社区文字、举报及维护能力；仅受控环境启用")
+        (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用")
     )
 )]
 pub struct ApiDoc;
+
+#[derive(OpenApi)]
+#[openapi(
+    version = "3.1.0",
+    info(title = "Miniapp Hub 服务间 API", description = "微信服务端安全模式回调；按应用启用，默认关闭，不用于小程序客户端请求。"),
+    paths(wechat_callback::challenge, wechat_callback::receive),
+    modifiers(&CallbackContract),
+    tags((name = "wechat-callback", description = "微信服务端安全模式消息推送"))
+)]
+pub struct ServiceApiDoc;
 
 struct CandidateContract;
 
@@ -107,6 +114,10 @@ struct ProfilePrivacyContract;
 
 impl Modify for ProfilePrivacyContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        if let Some(components) = &mut api.components {
+            // 派生会自动收录候选头像审核状态，但该字段内联枚举，不引用独立组件。
+            components.schemas.remove("Review");
+        }
         use profile_privacy::{
             CONSENTS_PATH, DATA_PATH, NOTICE_PATH, PHONE_PATH, PROFILE_PATH, PURPOSE_PATH,
             VERIFY_PHONE_PATH,
@@ -252,14 +263,21 @@ impl Modify for CallbackContract {
     }
 }
 
-struct SessionContract;
+struct SessionBearer;
 
-impl Modify for SessionContract {
+impl Modify for SessionBearer {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
         api.components.get_or_insert_default().add_security_scheme(
             "sessionBearer",
             SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
         );
+    }
+}
+
+struct SessionContract;
+
+impl Modify for SessionContract {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
         for (path, operation) in &mut api.paths.paths {
             if path == miniapp_sessions::LOGIN_PATH
                 && let Some(login) = &mut operation.post
@@ -334,8 +352,7 @@ struct CommunityContract;
 
 impl Modify for CommunityContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
-        for (path, item) in &mut api.paths.paths {
-            let reports = path.contains("/reports");
+        for item in api.paths.paths.values_mut() {
             for (method, operation) in [
                 ("get", &mut item.get),
                 ("post", &mut item.post),
@@ -354,27 +371,14 @@ impl Modify for CommunityContract {
                     ("429", "too_many_requests"),
                     ("503", "service_unavailable"),
                 ];
-                let optional_bearer = op
-                    .security
-                    .as_ref()
-                    .is_some_and(|security| security.len() > 1);
-                if !optional_bearer {
-                    errors.push(("401", "unauthorized"));
-                }
+                errors.push(("401", "unauthorized"));
                 match method {
                     "post" => errors.extend([
                         ("400", "bad_request"),
                         ("409", "conflict / request_expired"),
                         ("413", "payload_too_large"),
                         ("415", "unsupported_media_type"),
-                        (
-                            "422",
-                            if reports {
-                                "invalid_input"
-                            } else {
-                                "invalid_input / content_rejected"
-                            },
-                        ),
+                        ("422", "invalid_input / content_rejected"),
                     ]),
                     "delete" => errors.extend([
                         ("409", "conflict / request_expired"),
@@ -395,7 +399,7 @@ impl Modify for CommunityContract {
                     if status == "429" {
                         response = response.header("Retry-After", retry_after(status));
                     }
-                    if status == "503" && method == "post" && !reports {
+                    if status == "503" && method == "post" {
                         response = response.description("service_unavailable；文字审核暂不可用时 details.kind 为 review_unavailable，并附脱敏字段问题");
                     }
                     op.responses

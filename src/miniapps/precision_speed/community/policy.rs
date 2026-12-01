@@ -16,6 +16,8 @@ pub(crate) enum Error {
     Unauthorized,
     Forbidden,
     Conflict,
+    SubmissionSuperseded,
+    ActionUnattributed,
     Expired,
     Review(ReviewFailure),
     RateLimited(u64),
@@ -48,12 +50,6 @@ pub enum Field {
     Category,
     Title,
     Body,
-    ImageIds,
-    Topics,
-    ScoreReport,
-    ScoreEvidence,
-    ReuseConfirmedAttachment,
-    RetryUnchanged,
     ExpectedRevision,
     ExpectedTargetRevision,
     UnpublishedOnly,
@@ -66,7 +62,6 @@ pub enum Field {
 #[serde(rename_all = "camelCase")]
 pub enum Reason {
     Invalid,
-    Unsupported,
     Length,
     Rejected,
     Unavailable,
@@ -83,13 +78,6 @@ impl Issue {
         Error::Invalid(Self {
             field,
             reason: Reason::Invalid,
-        })
-    }
-
-    pub(crate) const fn unsupported(field: Field) -> Error {
-        Error::Invalid(Self {
-            field,
-            reason: Reason::Unsupported,
         })
     }
 }

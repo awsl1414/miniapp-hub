@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/api/v1/apps/precision-speed/community/posts/{{textPost}}/submissions
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts/{{textPost}}/submissions
   body: json
   auth: none
 }
@@ -18,7 +18,7 @@ headers {
 }
 
 body:json {
-  {"draftId":"bruno-draft","title":"修订标题","body":"正文","imageIds":[],"category":"networkExperience","expectedRevision":1}
+  {"mode":"revise","title":"修订标题","expectedRevision":1}
 }
 
 assert {

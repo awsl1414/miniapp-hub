@@ -5,7 +5,7 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/api/v1/apps/precision-speed/community/moderation/reports/{{modReport}}
+  url: {{baseUrl}}/api/v1/apps/precision-speed/test-community-cases/moderation/reports/{{modReport}}
   body: none
   auth: none
 }
@@ -27,6 +27,6 @@ tests {
 
   test("举报与维护契约", function () {
     const body = res.getBody();
-    expect(body.body).to.equal("合成证据"); expect(body.targetRevision).to.equal(1); expect(body.imageIds).to.deep.equal([]); expect(body).not.to.have.any.keys("reporterId", "userId", "openId", "caseId", "objectKey");
+    expect(body.body).to.equal("合成证据"); expect(body.targetRevision).to.equal(1); expect(body).not.to.have.property("imageIds"); expect(body).not.to.have.any.keys("reporterId", "userId", "openId", "caseId", "objectKey");
   });
 }

@@ -3,10 +3,7 @@ use sea_orm::{
     Statement, TransactionTrait,
 };
 
-use crate::platform::{
-    applications::AppId,
-    customer_service::inbox::{CustomerText, InboxError, ReceiveOutcome},
-};
+use crate::platform::customer_service::inbox::{CustomerText, InboxError, ReceiveOutcome};
 
 pub(crate) async fn store(
     db: &DatabaseConnection,
@@ -104,54 +101,5 @@ struct SeenRow {
     equivalent: bool,
 }
 
-#[derive(FromQueryResult)]
-pub(crate) struct ReadRow {
-    pub id: i64,
-    pub message_id: String,
-    pub created_seconds: i64,
-    pub received_seconds: i64,
-    pub expires_seconds: i64,
-    pub content: String,
-}
-
-pub(crate) async fn read_unexpired(
-    db: &DatabaseConnection,
-    app: AppId,
-    local_id: i64,
-    now: i64,
-) -> Result<Option<ReadRow>, InboxError> {
-    db.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT id, message_id, created_seconds, received_seconds, expires_seconds, content
-         FROM miniapp_customer_service_inboxes
-         WHERE app_id = $1 AND id = $2 AND received_seconds <= $3 AND expires_seconds > $3
-           AND created_seconds IS NOT NULL",
-        [app.as_uuid().into(), local_id.into(), now.into()],
-    ))
-    .await
-    .map_err(|_| InboxError::Storage)?
-    .map(|row| ReadRow::from_query_result(&row, "").map_err(|_| InboxError::Storage))
-    .transpose()
-}
-
-pub(crate) async fn clean_expired(
-    db: &DatabaseConnection,
-    app: AppId,
-    now: i64,
-    batch: u32,
-) -> Result<u64, InboxError> {
-    Ok(db
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "WITH batch AS (
-             SELECT id FROM miniapp_customer_service_inboxes
-             WHERE app_id = $1 AND expires_seconds <= $2 ORDER BY expires_seconds, id
-             LIMIT $3 FOR UPDATE SKIP LOCKED
-         ) DELETE FROM miniapp_customer_service_inboxes AS inbox
-         USING batch WHERE inbox.id = batch.id",
-            [app.as_uuid().into(), now.into(), i64::from(batch).into()],
-        ))
-        .await
-        .map_err(|_| InboxError::Storage)?
-        .rows_affected())
-}
+#[cfg(test)]
+pub(crate) mod trusted_clean;

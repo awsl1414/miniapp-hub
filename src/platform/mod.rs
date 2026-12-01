@@ -8,4 +8,5 @@ pub(crate) mod notifications;
 pub mod runtime;
 pub(crate) mod settings;
 pub mod storage;
+pub mod trusted_jobs;
 pub(crate) mod users;

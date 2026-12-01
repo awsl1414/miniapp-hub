@@ -21,19 +21,14 @@ pub(crate) struct PrivateLocalObjects {
 impl PrivateLocalObjects {
     /// 仅在启用 F1 并确认根目录不由静态路由、外部进程或不可信用户写入/提供时装配。
     pub(crate) fn from_context(ctx: &AppContext) -> Result<Self, ObjectError> {
-        match &ctx.config.storage {
-            StorageConfig::Local(config)
-                if config.path.as_deref().is_some_and(|root| {
-                    has_private_root(root) && disjoint_from_static(ctx, Path::new(root))
-                }) =>
-            {
-                Ok(Self {
-                    storage: Arc::clone(&ctx.storage),
-                    root: config.path.as_ref().ok_or(ObjectError::Unavailable)?.into(),
-                })
-            }
-            _ => Err(ObjectError::Unavailable),
+        let root = private_root(&ctx.config.storage)?;
+        if !disjoint_from_static(ctx, root) {
+            return Err(ObjectError::Unavailable);
         }
+        Ok(Self {
+            storage: Arc::clone(&ctx.storage),
+            root: root.into(),
+        })
     }
 
     /// Loco Local 会截断目标；消费一次性许可，且失败后的重试必须另分配代次并回收旧键。
@@ -124,6 +119,18 @@ impl PrivateLocalObjects {
             Err(err) if read_error(&err) == ObjectError::Missing => Ok(()),
             Err(_) => Err(ObjectError::Unavailable),
         }
+    }
+}
+
+pub(crate) fn private_root(storage: &StorageConfig) -> Result<&Path, ObjectError> {
+    match storage {
+        StorageConfig::Local(config) => config
+            .path
+            .as_deref()
+            .filter(|root| has_private_root(root))
+            .map(Path::new)
+            .ok_or(ObjectError::Unavailable),
+        _ => Err(ObjectError::Unavailable),
     }
 }
 
