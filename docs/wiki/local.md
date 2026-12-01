@@ -90,7 +90,7 @@ APP_PORT=15150 POSTGRES_PORT=15432 docker compose -p hub-wiki-local down
 
 ## API 契约与 Bruno
 
-[接口范围](../api/README.md#接口范围)区分标准和仅受控注册的路径；[OpenAPI](../api/openapi.json)可查两者的请求与响应结构。只验证刚启动的实例，用上面的两条探针，不需要专库或 Bruno。
+[接口范围](../api/README.md#接口范围)给出客户端册（标准启动注册与文字社区）和服务间回调册的完整路径表；[OpenAPI](../api/openapi.json)可查小程序客户端的请求与响应结构。只验证刚启动的实例，用上面的两条探针，不需要专库或 Bruno。
 
 要离线试登录、隐私、文件等操作，准备 PATH 上的 `bru`、Python 3 和[隔离专库](#postgresql-与隔离验证)，再从仓库根目录运行：
 

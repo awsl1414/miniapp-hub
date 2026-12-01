@@ -4,6 +4,8 @@
 
 为已启用的 Precision Speed 应用提供匿名国内测速候选。Hub 只发布已准入且健康的节点元数据，不转发手机测速流量。
 
+本规格记录已交付的候选契约：响应字段是 `snapshot_version`，每个候选含 `ping_url`、`download_url`、`upload_url`，查询键含 `network_type`。未完成的[选站契约改造](../../changes/add-precision-speed-testing/proposal.md)改用 `version`/`snapshotVersion`/`asOfMs`/`expiresAtMs` 与 `socketUrl`/`control`/`budget`、WSS 传输和只两个查询键；该变更归档前不要把这两套字段混写进本规格。
+
 ## Requirements
 
 ### Requirement: 候选来自已准入的国内免费节点

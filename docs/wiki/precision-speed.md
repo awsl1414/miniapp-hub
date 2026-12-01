@@ -41,7 +41,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public
 
 ## 匿名选站
 
-以下为当前 `dev` 的操作，不适用于新版候选。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中，与 `wechat` 同级加入 `capabilities.speed_test_candidates: true`；已有 `capabilities` 就在其下新增该键。重启后可请求（把 `precision-speed` 换成部署的应用键）：
+以下为当前 `dev` 的操作，不适用于新版候选。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中，与 `wechat` 同级加入 `capabilities.speed_test_candidates: true`；已有 `capabilities` 就在其下新增该键。重启后可请求（把 `precision-speed` 换成部署的应用键）。可选查询参数只有 `network_type`、`has_system_proxy` 和 `use_ip_hint` 三个，每键最多一次，不接收其他键：
 
 ```sh
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates

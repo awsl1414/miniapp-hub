@@ -96,7 +96,9 @@ Hub 侧接口都已导出到标准册，小程序没有任何对应调用；现�
 | `config-check` | **成立且已合入。** [`src/bin/main.rs:94`](../../../src/bin/main.rs#L94) 提供 `config-check`，按 `--target` 的 `start` 或 `miniapp_private_file_reap` 校验生效配置，不建数据库连接、不取秘密、不联网；用例见 [`tests/config_check_cli.rs`](../../../tests/config_check_cli.rs)。`docs/wiki/configuration.md:51` 仍把它写成「候选」，属文档滞后。 |
 | 上一版保留的准确判断 | 逐条复核后仍成立：匿名选站已接且 V0 已过；会话/资料/隐私/手机号/头像 Hub 有接口、前端未接；成绩上报、榜单、比较无正式接口（进一步：成绩代码根本不在 `dev`）；话题搜索与聚合仍无正式接口；社区配图、附件、客服回复、反馈、订阅未交付；`src/platform/wechat/cloud-runtime.ts` 仍是全部旧云端点入口。 |
 
-**其余文档滞后（本轮未改，供后续同步）：** [`docs/api/README.md`](../../api/README.md) 仍以 `dev@f045c4d` 为准，列 `/me/personal-data` 和「仅受控注册：13 路径、16 操作」；[`docs/wiki/precision-speed.md:5`](../../wiki/precision-speed.md#L5) 仍称社区为候选；[`stage-handoff.md`](stage-handoff.md) 第三节是 2026-12-01 的冻结快照，写「仅在注入受控 B1 实例时有社区路由」，早于 `38dd283` 的标准装配，须按本文对账后再引用。
+**其余文档滞后（本轮未改，供后续同步）：** [`docs/api/README.md`](../../api/README.md) 当时仍以 `dev@f045c4d` 为准，列旧资料路径 `/me/personal-data`（已改为 `/me/profile-data`，旧路径 `404`） 和「仅受控注册：13 路径、16 操作」；[`docs/wiki/precision-speed.md:5`](../../wiki/precision-speed.md#L5) 当时仍称社区为候选；[`stage-handoff.md`](stage-handoff.md) 第三节是 2026-12-01 的冻结快照，写「仅在注入受控 B1 实例时有社区路由」，早于 `38dd283` 的标准装配，须按本文对账后再引用。
+
+**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 24 路径/32 操作、服务间册 1 路径/2 操作）、`/me/profile-data` 和标准装配的 9 路径/12 操作社区；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
 
 ## 六、核对方式与通过项
 

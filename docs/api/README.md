@@ -10,76 +10,88 @@ make docs
 
 `make docs` 先运行 `cargo api-docs --check`，校验通过后用 [Scalar CLI](https://scalar.com/tools/cli/getting-started) 预览现有 JSON 并监听文件变动，不会自动重写文件。打开 `http://127.0.0.1:8081`。不启动 Hub 或连接 PostgreSQL；需要 Node.js 和 `npx`，首次运行或更新 CLI 可能需要联网。Scalar CLI 的预览命令不提供绑定地址参数，仅在可信开发环境使用，不要把文档端口加到 FRP 或公网反代。端口占用时可运行 `make docs DOCS_PORT=8082`；以 `Ctrl+C` 停止。没有 Make 时可运行 `cargo api-docs --check && npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port 8081 --no-input`。
 
-`make openapi` 封装 `cargo api-docs`，从 Rust 源码导出 OpenAPI 3.1 JSON，不需要数据库。接口变更时，将生成的 [`openapi.json`](openapi.json) 随 Rust 源码一起提交。只核对是否同步用 `make openapi-check`，不会重写文件。
+`make openapi` 封装 `cargo api-docs`，从 Rust 源码导出 OpenAPI 3.1 JSON，不需要数据库。接口变更时，将生成的 [`openapi.json`](openapi.json) 与 [`openapi-service.json`](openapi-service.json) 随 Rust 源码一起提交。只核对是否同步用 `make openapi-check`，不会重写文件。
 
 ## 接口范围
 
-下文按标准启动和受控装配区分入口，最终以[本页生成的 OpenAPI JSON](openapi.json) 为准。该 JSON 不包含 Loco 探针、框架隐式 HEAD 或仅供微信抓取审核图片的内部路由。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 25 条路径、34 个操作；`cargo api-docs --check` 校验它们是否与源码同步。
 
-**未合入的标准社区候选 `a6fb957`：** 客户端标准册收录 `/api/v1/apps/{app}/precision-speed/community` 下 14 个操作，含话题搜索及聚合。微信回调单独导出到候选的 `docs/api/openapi-service.json`；旧社区根返回 `404`，举报和维护仅在合成夹具内。用[候选启停说明](../wiki/precision-speed.md#标准文字社区候选)在独享环境验证；不要把下方旧路径用于新客户端。
+### 两册分工
 
-**未合入的公网自查候选 `4c40f51`：** `GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` 与隐式 HEAD 纯匿名。成功只返回 `ipAddress`；畸形查询 `400`、合法但有参数 `422`、限额 `429` 带正秒 `Retry-After`、关闭或来源无法确认 `503`。HEAD 同状态与配额，无正文。参见[自查用法及默认关闭验证](../wiki/precision-speed.md#自查本次连接的公网出口)。
+| 册 | 文件 | 面向 | 规模 |
+| --- | --- | --- | --- |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 24 条路径、32 个操作 |
+| 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
-**未合入的 V1 匿名选站候选 `6f7677e`：** 仅 `GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy`。旧根返回 `404`。标准装配无合格发布源时返回 `503`；合成 `200` 只由 Rust 验证，不代表客户可用。演练见[新版选站候选](../wiki/precision-speed.md#新版选站候选)。
+- 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
+- 服务间册只有 `GET/POST /webhooks/wechat/apps/{app}`，不在 `/api/v1/apps/{app}` 前缀下，不接受小程序 Bearer。它是唯一微信消息回调路径，按应用显式绑定、默认关闭；可为该应用挂载客服文本或媒体审核回执等实际持久消费者。GET 原样回显挑战；POST 对已注册消费者只在提交或持久等价后回 `text/plain success`；被明确忽略的已验类型不等于业务收件，未注册且未标记忽略的类型不确认。A2 不使用 Bearer 或 JSON 错误信封；K1 不新增客服 HTTP。[回调用法](../wiki/wechat.md#安全回调)
+- 两册都不含 Loco 探针和 `/internal/` 前缀（微信取图审核路由属于后者）。`/me/profile/avatar` 的 HEAD 是显式声明并导出的操作，不属于框架隐式 HEAD。
+- `docs/api/openapi-controlled.json` 已删除；导出器发现该文件会直接报错并要求先移除。
 
-### 标准启动注册
+### 客户端册：标准启动注册
 
-除回调外，路径相对 `/api/v1/apps/{app}`。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
+除社区分组外，路径相对 `/api/v1/apps/{app}`，共 15 条路径、20 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
 
-| 路径 | 方法 |
-| --- | --- |
-| `/me` | GET |
-| `/me/personal-data` | DELETE, GET |
-| `/me/phone` | DELETE |
-| `/me/phone-verifications` | POST |
-| `/me/privacy-consents` | GET, POST |
-| `/me/privacy-consents/{purpose}` | DELETE |
-| `/me/profile` | GET, PATCH |
-| `/me/profile/avatar` | DELETE, GET, HEAD |
-| `/me/profile/avatar-uploads` | POST |
-| `/me/profile/avatar-uploads/{id}/completion` | POST |
-| `/privacy-notice` | GET |
-| `/private-file-uploads/{upload}` | POST |
-| `/sessions` | POST |
-| `/sessions/current` | DELETE |
-| `/precision-speed/speed-tests/candidates` | GET |
-| `/webhooks/wechat/apps/{app}` | GET, POST |
+| 路径 | 方法 | 操作数 |
+| --- | --- | --- |
+| `/me` | GET | 1 |
+| `/me/phone` | DELETE | 1 |
+| `/me/phone-verifications` | POST | 1 |
+| `/me/privacy-consents` | GET, POST | 2 |
+| `/me/privacy-consents/{purpose}` | DELETE | 1 |
+| `/me/profile` | GET, PATCH | 2 |
+| `/me/profile-data` | DELETE, GET | 2 |
+| `/me/profile/avatar` | DELETE, GET, HEAD | 3 |
+| `/me/profile/avatar-uploads` | POST | 1 |
+| `/me/profile/avatar-uploads/{id}/completion` | POST | 1 |
+| `/privacy-notice` | GET | 1 |
+| `/private-file-uploads/{upload}` | POST | 1 |
+| `/sessions` | POST | 1 |
+| `/sessions/current` | DELETE | 1 |
+| `/precision-speed/speed-tests/candidates` | GET | 1 |
 
+- 资料副本与擦除只走 `/me/profile-data`。旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不重定向，也不保留别名。[本人资料用法](../wiki/privacy.md)
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。
-- 资料功能要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。普通资料返回昵称和修订；启用头像时，`avatar` 分别表达当前有效图和在途候选。手机号验证与解绑、头像默认关闭；完整手机号只在有合法绑定的本人副本中返回。[本人资料用法](../wiki/privacy.md)
+- 资料功能要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。普通资料返回昵称和修订；启用头像时，`avatar` 分别表达当前有效图和在途候选。手机号验证与解绑、头像默认关闭；完整手机号只在有合法绑定的本人副本中返回。
 - F1 默认关闭，启用要求独占私有 Local 根。上传使用先 grant 后 file 的 multipart，无额外 Bearer；204 仅表示暂存。没有通用签发、完成、下载或列表 HTTP。
-- `GET/POST /webhooks/wechat/apps/{app}` 是唯一微信消息回调路径，按应用显式绑定、默认关闭；可为该应用挂载客服文本或媒体审核回执等实际持久消费者。GET 原样回显挑战；POST 对已注册消费者只在提交或持久等价后回 `text/plain success`；被明确忽略的已验类型不等于业务收件，未注册且未标记忽略的类型不确认。A2 不使用 Bearer 或 JSON 错误信封；K1 不新增客服 HTTP。[回调用法](../wiki/wechat.md#安全回调)
-- `precision-speed` 仅含匿名候选 GET，且按应用显式启用。`precision-speed-community` 独立展示受控社区操作。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
+- 匿名选站只有 `GET /precision-speed/speed-tests/candidates` 一个操作；开关是应用的 `capabilities.speed_test_candidates`，与 `product` 绑定无关。旧 `/speed-test-candidates` 已退役并返回 `404`，无别名。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
 - K2 客服回复、W1/W2 反馈、S1/S2 订阅尚未正式接线。M1 的审核图字节入口只供微信，不属于小程序客户端路由。
 
-### 仅受控注册：13 路径、16 操作
+### 客户端册：标准装配的文字社区
 
-路径相对 `/api/v1/apps/{app}/community`。标准 Hooks 不构造社区实例；受控示例和夹具注入社区、文本替身和合成权限。B1 已验文字帖、回复、作者状态、删除、举报与维护；OpenAPI 的 202 和空富字段不证明待审帖子、话题、图片或附件已交付。举报待处理已有独立实现。
+路径相对 `/api/v1/apps/{app}/precision-speed/community`，共 9 条路径、12 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
 
-| 路径 | 方法 |
-| --- | --- |
-| `/me/context` | GET |
-| `/me/drafts/{draftId}/submission` | GET |
-| `/me/posts` | GET |
-| `/me/posts/{postId}` | GET |
-| `/moderation/reports` | GET |
-| `/moderation/reports/{reportId}` | GET |
-| `/moderation/reports/{reportId}/resolution` | POST |
-| `/posts` | GET, POST |
-| `/posts/{postId}` | DELETE, GET |
-| `/posts/{postId}/replies` | GET, POST |
-| `/posts/{postId}/submissions` | POST |
-| `/replies/{replyId}` | DELETE |
-| `/reports` | POST |
+| 路径 | 方法 | 操作数 |
+| --- | --- | --- |
+| `/me/context` | GET | 1 |
+| `/me/drafts/{draftId}/submission` | GET | 1 |
+| `/me/posts` | GET | 1 |
+| `/me/posts/{postId}` | GET | 1 |
+| `/posts` | GET, POST | 2 |
+| `/posts/{postId}` | DELETE, GET | 2 |
+| `/posts/{postId}/replies` | GET, POST | 2 |
+| `/posts/{postId}/submissions` | POST | 1 |
+| `/replies/{replyId}` | DELETE | 1 |
+
+- 已交付的是文字帖、回复、作者状态、删除与修订。OpenAPI 的 `202` 和空富字段不证明待审帖子、话题、图片或附件已交付；提交 DTO 不接受 `imageIds`，携带即 `422`。
+- 举报与维护不在两册之内：`/reports`、`/moderation/reports`、`/moderation/reports/{reportId}`、`/moderation/reports/{reportId}/resolution` 只注册在仅测试环境可用的 `/api/v1/apps/{app}/test-community-cases` 夹具上，`/me/context` 固定返回 `can_moderate: false`。
+
+### 未合入的候选
+
+以下内容不在上述两册的标准契约内，只用于独享环境的候选核对：
+
+- **社区话题（`a6fb957`）：** 在 12 个社区操作之上增加话题搜索与聚合，合计 14 个操作。按[候选启停说明](../wiki/precision-speed.md#标准文字社区候选)在独享环境验证。
+- **公网出口自查（`4c40f51`）：** `GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` 与隐式 HEAD 纯匿名。成功只返回 `ipAddress`；畸形查询 `400`、合法但有参数 `422`、限额 `429` 带正秒 `Retry-After`、关闭或来源无法确认 `503`。HEAD 同状态与配额，无正文。参见[自查用法及默认关闭验证](../wiki/precision-speed.md#自查本次连接的公网出口)。
+- **选站契约改造（`add-precision-speed-testing`）：** 把候选响应换成 `version`/`snapshotVersion`/`asOfMs`/`expiresAtMs` 与 `socketUrl`/`control`/`budget`，改用 WSS 传输并去掉 `network_type`。该变更的任务仍未勾选，现行契约仍以本页表格为准，见[变更提案](../../openspec/changes/add-precision-speed-testing/proposal.md)。
 
 [交付与验证覆盖](../miniapp-platform-roadmap.md#交付与验证覆盖)区分冻结实测、静态对照和生产签收。
 
 ## 新增接口
 
-1. 用 Loco 注册 `/api` 下的接口。在 handler 上使用 `#[utoipa::path]` 声明 HTTP 方法、完整路径、参数和响应。平台能力使用 `platform` 标签；精准测速候选与受控社区分别使用 `precision-speed` 和 `precision-speed-community` 标签。
+1. 用 Loco 注册 `/api` 下的接口。在 handler 上使用 `#[utoipa::path]` 声明 HTTP 方法、完整路径、参数和响应。平台能力使用 `platform` 标签；精准测速候选与文字社区分别使用 `precision-speed` 和 `precision-speed-community` 标签，微信回调使用服务间册的 `wechat-callback` 标签。
 2. 请求和响应 DTO 从 `utoipa::ToSchema` 生成 schema。分页响应引用具体的 `Page<T>` 类型。错误响应可用 `(status = 404, response = ApiError)` 引用共享定义，其中 `x-request-id` 是响应头。
-3. 将标注后的 handler 放入 [`ApiDoc` 的 `paths(...)`](../../src/openapi.rs) 清单，再运行 `cargo api-docs` 更新 JSON。接口行为和验收场景继续记录在 OpenSpec。
+3. 将标注后的 handler 放入 [`ApiDoc` 的 `paths(...)`](../../src/openapi.rs) 清单，客户端操作进 `ApiDoc`，服务间回调进 `ServiceApiDoc`；再运行 `cargo api-docs` 同时更新两册 JSON。接口行为和验收场景继续记录在 OpenSpec。
 
-CI 使用 `cargo api-docs --check` 检查导出文件是否同步。[路由请求测试](../../tests/requests/openapi.rs)在独立测试库先断言默认不注册社区，再显式注入受控社区，比较 `/api` 及其子路径和唯一微信回调的显式方法/路径差集。同时要求每个展示标签至少挂一个实际操作。候选真实回环测试另验条件 `Retry-After`、超时、HEAD、Allow 和 JSON，其他操作的协议由各自用例覆盖。
+CI 使用 `cargo api-docs --check` 检查两册导出文件是否同步。[路由请求测试](../../tests/requests/openapi.rs)比较标准启动注册的方法/路径集合与两册之并集，断言两册不相交、每个 `operationId` 全局唯一、每个展示标签至少挂一个实际操作，并对退役路径（旧社区根、`/precision-speed/community/reports`、`/test-community-cases/reports`）断言 `404`。候选真实回环测试另验条件 `Retry-After`、超时、HEAD、Allow 和 JSON，其他操作的协议由各自用例覆盖。
 
 修改接口行为时，按 OpenSpec 验收场景补充或更新适用的 Bruno 用例，并与接口和 OpenAPI 一起提交。通过运行中的服务检查状态码、稳定错误码和关键响应字段。[Bruno 用例目录与运行方式](../../tests/bruno/README.md)
