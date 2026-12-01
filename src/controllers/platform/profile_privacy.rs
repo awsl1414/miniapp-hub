@@ -189,7 +189,7 @@ async fn parse<T: DeserializeOwned>(ctx: &AppContext, request: Request) -> Http<
     serde_json::from_str(raw.get()).map_err(|_| PrivacyError::InvalidInput.into())
 }
 
-#[utoipa::path(get, path = "/api/v1/apps/{app}/privacy-notice", tag = "platform",
+#[utoipa::path(get, operation_id = "readPrivacyNotice", path = "/api/v1/apps/{app}/privacy-notice", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     responses((status = 200, description = "当前应用用途声明", body = PrivacyNotice)))]
 async fn notice(
@@ -202,7 +202,7 @@ async fn notice(
     Ok(Json(privacy.notice(&ctx.db, app.id()).await?))
 }
 
-#[utoipa::path(get, path = "/api/v1/apps/{app}/me/profile", tag = "platform",
+#[utoipa::path(get, operation_id = "readProfile", path = "/api/v1/apps/{app}/me/profile", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 200, description = "本人资料，未设置时返回空态", body = Profile)))]
@@ -217,7 +217,7 @@ async fn read_profile(
     Ok(Json(profile::read(&ctx, &actor).await?))
 }
 
-#[utoipa::path(patch, path = "/api/v1/apps/{app}/me/profile", tag = "platform", request_body = PatchProfile,
+#[utoipa::path(patch, operation_id = "patchProfile", path = "/api/v1/apps/{app}/me/profile", tag = "platform", request_body = PatchProfile,
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 200, description = "已保存的新资料", body = Profile)))]
@@ -244,7 +244,7 @@ async fn patch_profile(
     ))
 }
 
-#[utoipa::path(get, path = "/api/v1/apps/{app}/me/privacy-consents", tag = "platform",
+#[utoipa::path(get, operation_id = "listPrivacyConsents", path = "/api/v1/apps/{app}/me/privacy-consents", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 200, description = "本人对当前声明各用途的授权状态", body = Consents)))]
@@ -259,7 +259,7 @@ async fn consents(
     Ok(Json(privacy.consents(&ctx, &actor).await?))
 }
 
-#[utoipa::path(post, path = "/api/v1/apps/{app}/me/privacy-consents", tag = "platform", request_body = GrantConsent,
+#[utoipa::path(post, operation_id = "grantPrivacyConsent", path = "/api/v1/apps/{app}/me/privacy-consents", tag = "platform", request_body = GrantConsent,
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "已同意当前声明用途")))]
@@ -286,7 +286,7 @@ async fn grant(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[utoipa::path(delete, path = "/api/v1/apps/{app}/me/privacy-consents/{purpose}", tag = "platform",
+#[utoipa::path(delete, operation_id = "withdrawPrivacyConsent", path = "/api/v1/apps/{app}/me/privacy-consents/{purpose}", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("purpose" = String, Path, description = "已配置用途 nickname、phone 或 avatar")),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "对应处理用途未获授权")))]
@@ -302,7 +302,7 @@ async fn withdraw(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[utoipa::path(get, path = "/api/v1/apps/{app}/me/profile-data", tag = "platform",
+#[utoipa::path(get, operation_id = "copyProfileData", path = "/api/v1/apps/{app}/me/profile-data", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 200, description = "同应用本人在此域的数据副本；合法绑定时才附完整手机号", body = PersonalData)))]
@@ -317,7 +317,7 @@ async fn copy(
     Ok(Json(privacy.copy(&ctx, &actor).await?))
 }
 
-#[utoipa::path(delete, path = "/api/v1/apps/{app}/me/profile-data", tag = "platform",
+#[utoipa::path(delete, operation_id = "eraseProfileData", path = "/api/v1/apps/{app}/me/profile-data", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("X-Confirm-Erase" = String, Header, pattern = "^profile-privacy$", description = "必须显式确认为 profile-privacy")),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "本域数据已断读，不撤销会话")))]
@@ -397,7 +397,7 @@ async fn parse_phone(request: Request) -> Http<DedicatedPhoneCode> {
     DedicatedPhoneCode::parse(input.code).map_err(|_| PrivacyError::InvalidInput.into())
 }
 
-#[utoipa::path(post, path = "/api/v1/apps/{app}/me/phone-verifications", tag = "platform", request_body = VerifyPhone,
+#[utoipa::path(post, operation_id = "verifyPhone", path = "/api/v1/apps/{app}/me/phone-verifications", tag = "platform", request_body = VerifyPhone,
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     description = "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪。不接受查询参数：带查询键返回 422 并在 `details.issues[].key` 指明键名。失败后不得重发该码。",
@@ -435,7 +435,7 @@ fn phone_error(error: PrivacyError) -> HttpError {
     }
 }
 
-#[utoipa::path(delete, path = "/api/v1/apps/{app}/me/phone", tag = "platform",
+#[utoipa::path(delete, operation_id = "unlinkPhone", path = "/api/v1/apps/{app}/me/phone", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "本人手机号已解绑，重复解绑亦成功")))]

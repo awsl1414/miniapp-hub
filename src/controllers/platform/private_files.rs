@@ -16,7 +16,7 @@ pub fn routes() -> Routes {
     Routes::new().add(UPLOAD_PATH, post(upload))
 }
 
-#[utoipa::path(post, path = "/api/v1/apps/{app}/private-file-uploads/{upload}", tag = "platform",
+#[utoipa::path(post, operation_id = "uploadPrivateFile", path = "/api/v1/apps/{app}/private-file-uploads/{upload}", tag = "platform",
     params(("app" = String, Path, description = "已登记的小程序"), ("upload" = String, Path, format = "uuid", description = "写入槽位")),
     request_body(content = crate::dtos::private_files::UploadMultipart, content_type = "multipart/form-data", description = "先传 uploadGrant，再传唯一的 file；不使用 Bearer。"),
     responses((status=204, description="仅表示暂存完成"), (status=404, description="槽位或写入授权无效"),

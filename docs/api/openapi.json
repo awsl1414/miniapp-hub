@@ -14,7 +14,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "me",
+        "operationId": "readSession",
         "parameters": [
           {
             "name": "app",
@@ -185,7 +185,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "unlink_phone",
+        "operationId": "unlinkPhone",
         "parameters": [
           {
             "name": "app",
@@ -350,7 +350,7 @@
           "platform"
         ],
         "description": "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪。不接受查询参数：带查询键返回 422 并在 `details.issues[].key` 指明键名。失败后不得重发该码。",
-        "operationId": "verify_phone",
+        "operationId": "verifyPhone",
         "parameters": [
           {
             "name": "app",
@@ -666,7 +666,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "consents",
+        "operationId": "listPrivacyConsents",
         "parameters": [
           {
             "name": "app",
@@ -835,7 +835,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "grant",
+        "operationId": "grantPrivacyConsent",
         "parameters": [
           {
             "name": "app",
@@ -1144,7 +1144,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "withdraw",
+        "operationId": "withdrawPrivacyConsent",
         "parameters": [
           {
             "name": "app",
@@ -1344,7 +1344,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "read_profile",
+        "operationId": "readProfile",
         "parameters": [
           {
             "name": "app",
@@ -1513,7 +1513,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "patch_profile",
+        "operationId": "patchProfile",
         "parameters": [
           {
             "name": "app",
@@ -1856,7 +1856,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "copy",
+        "operationId": "copyProfileData",
         "parameters": [
           {
             "name": "app",
@@ -2052,7 +2052,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "erase",
+        "operationId": "eraseProfileData",
         "parameters": [
           {
             "name": "app",
@@ -2281,7 +2281,7 @@
           "platform"
         ],
         "description": "仅经有效本人会话读取当前有权的净化图，最多 5 MiB。不接受查询参数，带查询键返回 422 并在 `details.issues[].key` 指明键名。无重定向，不支持 HEAD。",
-        "operationId": "read",
+        "operationId": "readProfileAvatar",
         "parameters": [
           {
             "name": "app",
@@ -2558,7 +2558,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "delete",
+        "operationId": "deleteProfileAvatar",
         "parameters": [
           {
             "name": "app",
@@ -2746,7 +2746,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "avatarHeadNotAllowed",
+        "operationId": "headProfileAvatar",
         "parameters": [
           {
             "name": "app",
@@ -2779,7 +2779,7 @@
           "platform"
         ],
         "description": "仅接受不超过 4096 字节的 JSON，不接受查询参数；带查询键返回 422，`details.issues[].key` 指明键名。返回的同源地址用于现有 F1 multipart 接口，先提交 uploadGrant 再提交 file。",
-        "operationId": "reserve",
+        "operationId": "reserveAvatarUpload",
         "parameters": [
           {
             "name": "app",
@@ -3122,7 +3122,7 @@
           "platform"
         ],
         "description": "不接受正文或查询参数；带查询键返回 422，`details.issues[].key` 指明键名。同一有效完成重放返回原头像与修订快照，不重新提交审核。",
-        "operationId": "complete",
+        "operationId": "completeAvatarUpload",
         "parameters": [
           {
             "name": "app",
@@ -7056,6 +7056,7 @@
         "tags": [
           "precision-speed-community"
         ],
+        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunityListReports",
         "parameters": [
           {
@@ -9468,7 +9469,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "notice",
+        "operationId": "readPrivacyNotice",
         "parameters": [
           {
             "name": "app",
@@ -9598,7 +9599,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "upload",
+        "operationId": "uploadPrivateFile",
         "parameters": [
           {
             "name": "app",
@@ -9795,7 +9796,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "create",
+        "operationId": "createSession",
         "parameters": [
           {
             "name": "app",
@@ -10194,7 +10195,7 @@
         "tags": [
           "platform"
         ],
-        "operationId": "revoke",
+        "operationId": "revokeSession",
         "parameters": [
           {
             "name": "app",

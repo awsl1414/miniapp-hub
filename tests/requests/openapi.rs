@@ -160,6 +160,37 @@ fn operations_tags_and_components_are_consistent_in_all_documents() {
     }
 }
 
+#[test]
+fn every_client_operation_uses_explicit_camel_case_domain_naming() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let ids = operations(&doc)
+        .map(|(method, path, op)| {
+            (
+                method.to_owned(),
+                path.to_owned(),
+                op["operationId"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    // 数量由操作清单决定，新增接口不应让本断言失败；这里只保证非空。
+    assert!(!ids.is_empty());
+    for (method, path, id) in ids {
+        let mut chars = id.chars();
+        assert!(
+            matches!(chars.next(), Some(first) if first.is_ascii_lowercase()),
+            "操作 ID 必须以小写字母开头：{method} {path} ({id})"
+        );
+        assert!(
+            chars.all(|character| character.is_ascii_alphanumeric()),
+            "操作 ID 只允许 ASCII 字母和数字：{method} {path} ({id})"
+        );
+        assert!(
+            !id.contains('_'),
+            "操作 ID 不得使用下划线：{method} {path} ({id})"
+        );
+    }
+}
+
 fn assert_component_usage(doc: &Value) {
     let mut reached = BTreeSet::new();
     visit_component_references(doc, &doc["paths"], &mut reached);

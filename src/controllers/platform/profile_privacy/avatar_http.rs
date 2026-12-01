@@ -12,7 +12,7 @@ pub(crate) const COMPLETE_PATH: &str =
     "/api/v1/apps/{app}/me/profile/avatar-uploads/{id}/completion";
 pub(crate) const AVATAR_PATH: &str = "/api/v1/apps/{app}/me/profile/avatar";
 
-#[utoipa::path(post, path = "/api/v1/apps/{app}/me/profile/avatar-uploads", tag = "platform",
+#[utoipa::path(post, operation_id = "reserveAvatarUpload", path = "/api/v1/apps/{app}/me/profile/avatar-uploads", tag = "platform",
     params(("app" = String, Path, description = "已启用头像的小程序")),
     security(("sessionBearer" = [])), request_body = ReserveAvatar,
     description = "仅接受不超过 4096 字节的 JSON，不接受查询参数；带查询键返回 422，`details.issues[].key` 指明键名。返回的同源地址用于现有 F1 multipart 接口，先提交 uploadGrant 再提交 file。",
@@ -62,7 +62,7 @@ fn body_error(error: axum::Error) -> HttpError {
     }
 }
 
-#[utoipa::path(post, path = "/api/v1/apps/{app}/me/profile/avatar-uploads/{id}/completion", tag = "platform",
+#[utoipa::path(post, operation_id = "completeAvatarUpload", path = "/api/v1/apps/{app}/me/profile/avatar-uploads/{id}/completion", tag = "platform",
     params(("app" = String, Path, description="已启用头像的小程序"), ("id" = String, Path, format="uuid", description="本人预留标识")),
     security(("sessionBearer" = [])),
     description="不接受正文或查询参数；带查询键返回 422，`details.issues[].key` 指明键名。同一有效完成重放返回原头像与修订快照，不重新提交审核。",
@@ -89,7 +89,7 @@ pub(crate) async fn complete(
     ))
 }
 
-#[utoipa::path(get, path = "/api/v1/apps/{app}/me/profile/avatar", tag = "platform",
+#[utoipa::path(get, operation_id = "readProfileAvatar", path = "/api/v1/apps/{app}/me/profile/avatar", tag = "platform",
     params(("app" = String, Path, description="已启用头像的小程序"), ("Range" = Option<String>, Header, description="不支持部分读取；有权限时返回 416")),
     security(("sessionBearer" = [])),
     description="仅经有效本人会话读取当前有权的净化图，最多 5 MiB。不接受查询参数，带查询键返回 422 并在 `details.issues[].key` 指明键名。无重定向，不支持 HEAD。",
@@ -112,7 +112,7 @@ pub(crate) async fn read(
 }
 
 #[utoipa::path(head, path = "/api/v1/apps/{app}/me/profile/avatar", tag = "platform",
-    operation_id = "avatarHeadNotAllowed", params(("app" = String, Path, description="应用键")),
+    operation_id = "headProfileAvatar", params(("app" = String, Path, description="应用键")),
     responses((status=405, description="不支持 HEAD，不检查会话或对象存在性",
         headers(("Allow" = String, description="GET, DELETE")))))]
 pub(crate) async fn head() -> impl IntoResponse {
@@ -122,7 +122,7 @@ pub(crate) async fn head() -> impl IntoResponse {
     )
 }
 
-#[utoipa::path(delete, path = "/api/v1/apps/{app}/me/profile/avatar", tag = "platform",
+#[utoipa::path(delete, operation_id = "deleteProfileAvatar", path = "/api/v1/apps/{app}/me/profile/avatar", tag = "platform",
     params(("app" = String, Path, description="已启用头像的小程序")), security(("sessionBearer" = [])),
     responses((status=204, description="已断读并登记释放，重复清除同样返回 204")))]
 pub(crate) async fn delete(

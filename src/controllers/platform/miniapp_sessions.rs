@@ -29,7 +29,7 @@ pub fn routes() -> Routes {
         .add(REVOKE_PATH, delete(revoke))
 }
 
-#[utoipa::path(post, path = "/api/v1/apps/{app}/sessions", tag = "platform", request_body = LoginRequest,
+#[utoipa::path(post, operation_id = "createSession", path = "/api/v1/apps/{app}/sessions", tag = "platform", request_body = LoginRequest,
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     responses((status = 201, description = "新会话已签发", body = LoginResponse)))]
 #[debug_handler]
@@ -65,7 +65,7 @@ async fn create(
     }
 }
 
-#[utoipa::path(get, path = "/api/v1/apps/{app}/me", tag = "platform",
+#[utoipa::path(get, operation_id = "readSession", path = "/api/v1/apps/{app}/me", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 200, description = "当前会话的用户", body = CurrentUser)))]
@@ -93,7 +93,7 @@ async fn me(
     }
 }
 
-#[utoipa::path(delete, path = "/api/v1/apps/{app}/sessions/current", tag = "platform",
+#[utoipa::path(delete, operation_id = "revokeSession", path = "/api/v1/apps/{app}/sessions/current", tag = "platform",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "当前会话已撤销")))]
