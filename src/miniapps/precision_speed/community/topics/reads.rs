@@ -76,10 +76,6 @@ impl PostTopics {
         (&self.0[..shown], self.0.len() - shown)
     }
 
-    pub(crate) fn detail(&self) -> &[PublicTopic] {
-        &self.0
-    }
-
     pub(crate) fn into_summary(mut self) -> (Vec<PublicTopic>, usize) {
         let (shown, remaining) = self.summary();
         self.0.truncate(shown.len());

@@ -1,5 +1,6 @@
 mod http;
 mod moderation;
+pub(crate) mod topics;
 
 use axum::{
     Extension,
@@ -15,8 +16,10 @@ use crate::{
     dtos::precision_speed_community::*,
     miniapps::precision_speed::community::{
         policy::Error,
-        posts::{PageScope, Post, Reply as StoredReply, nickname, submission::draft_id},
-        workflow::{Mutation, Revision, SubmissionInput},
+        posts::{
+            PageScope, Post, Reply as StoredReply, nickname, submission::draft_id, topic_reads,
+        },
+        workflow::{Mutation, topics::TopicSubmission},
     },
     platform::applications::AppId,
 };
@@ -43,6 +46,8 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add("/me/posts/{postId}", get(owner_post))
         .add("/me/drafts/{draftId}/submission", get(draft_status))
         .add("/me/context", get(context))
+        .add("/topics", get(topics::search))
+        .add("/topics/{topicId}/posts", get(topics::posts))
         .layer(Extension(resolve_binding))
         .layer(from_fn(no_store))
 }
@@ -86,7 +91,19 @@ async fn resolve(
     resource: bool,
     authenticated: bool,
 ) -> Result<(Access, Option<String>), HttpError> {
-    let (app, id) = if resource {
+    let (app, app_id, id) = bound_app(ctx, parts, resource).await?;
+    Ok((
+        Access::resolve(ctx, app_id, &app, &parts.headers, authenticated).await?,
+        id,
+    ))
+}
+
+async fn bound_app(
+    ctx: &AppContext,
+    parts: &mut axum::http::request::Parts,
+    resource: bool,
+) -> Result<(String, AppId, Option<String>), HttpError> {
+    let (app, id): (String, Option<String>) = if resource {
         let Path((app, id)) = Path::<(String, String)>::from_request_parts(parts, ctx)
             .await
             .map_err(|_| Error::NotFound)?;
@@ -104,10 +121,7 @@ async fn resolve(
     let app_id = binding(ctx, &app)
         .map_err(|BindingUnavailable| Error::Storage)?
         .ok_or(Error::NotFound)?;
-    Ok((
-        Access::resolve(ctx, app_id, &app, &parts.headers, authenticated).await?,
-        id,
-    ))
+    Ok((app, app_id, id))
 }
 
 fn resource_id(id: Option<String>) -> Result<Uuid, HttpError> {
@@ -146,14 +160,17 @@ pub(crate) async fn feed(
         cursor: None,
     }
     .limit()?;
-    let scan = access.community.cursors.scan(
-        PageScope::Feed(category),
+    let page = topic_reads::feed_with_topics(
+        &ctx.db,
         access.viewer,
+        &access.community.cursors,
+        category,
         access.community.now()?,
         limit,
         cursor.as_deref(),
-    )?;
-    Ok(ok(Post::feed(&ctx.db, access.viewer, category, scan).await?))
+    )
+    .await?;
+    Ok(ok(page))
 }
 
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityGetPost", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}", tag = "precision-speed-community",
@@ -169,7 +186,7 @@ pub(crate) async fn show(
     reject_action(&parts.headers)?;
     query::<NoQuery>(&ctx, &mut parts).await?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
-    Ok(ok(Post::public_post(
+    Ok(ok(topic_reads::detail_with_topics(
         &ctx.db,
         access.viewer,
         resource_id(id)?,
@@ -220,9 +237,17 @@ pub(crate) async fn submit(
     let action = action(&parts.headers)?;
     query::<NoQuery>(&ctx, &mut parts).await?;
     let input: CreatePost = json_body(&ctx, Request::from_parts(parts, body)).await?;
-    let submission = SubmissionInput::First(input.validated()?);
+    let (draft, topics) = input.validated()?;
+    let choices = topics.as_deref().map(topic_choices);
+    let submission = match choices.as_deref() {
+        Some(items) => TopicSubmission::First(draft, items),
+        None => TopicSubmission::FirstOmitted(draft),
+    };
     Ok(created(
-        access.writes(&ctx)?.submit(action, submission).await?,
+        access
+            .writes(&ctx)?
+            .submit_topics(action, submission)
+            .await?,
     ))
 }
 
@@ -240,14 +265,13 @@ pub(crate) async fn revise(
     let post_id = resource_id(id)?;
     query::<NoQuery>(&ctx, &mut parts).await?;
     let input: RevisePost = json_body(&ctx, Request::from_parts(parts, body)).await?;
-    let (expected, mode) = input.validated()?;
-    let submission = SubmissionInput::Revision(Revision {
-        post_id,
-        expected,
-        mode,
-    });
+    let choices = input.choices();
+    let submission = input.validated(post_id, choices.as_deref())?;
     Ok(created(
-        access.writes(&ctx)?.submit(action, submission).await?,
+        access
+            .writes(&ctx)?
+            .submit_topics(action, submission)
+            .await?,
     ))
 }
 
@@ -289,7 +313,7 @@ pub(crate) async fn remove_post(
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(access
         .writes(&ctx)?
-        .remove_post(action, id, expected, unpublished_only)
+        .remove_topic_post(action, id, expected, unpublished_only)
         .await?))
 }
 

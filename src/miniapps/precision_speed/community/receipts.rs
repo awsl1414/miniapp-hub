@@ -99,7 +99,8 @@ impl Action {
 
 impl Receipt<'_> {
     pub(crate) async fn lock(&self, tx: &DatabaseTransaction) -> Result<Option<Recorded>> {
-        self.lock_record(tx, None::<fn() -> Result<i64>>).await
+        self.lock_record(tx, None::<fn() -> Result<i64>>, None)
+            .await
     }
 
     pub(crate) fn validate_window(&self, now: i64) -> Result<()> {
@@ -111,14 +112,35 @@ impl Receipt<'_> {
         tx: &DatabaseTransaction,
         now: impl FnOnce() -> Result<i64>,
     ) -> Result<Option<Recorded>> {
-        self.lock_record(tx, Some(now)).await
+        self.lock_record(tx, Some(now), None).await
+    }
+
+    pub(crate) async fn lock_submission(
+        &self,
+        tx: &DatabaseTransaction,
+        now: impl FnOnce() -> Result<i64>,
+        legacy: Option<&Self>,
+    ) -> Result<Option<(Recorded, bool)>> {
+        self.lock_record_with_origin(tx, Some(now), legacy).await
     }
 
     async fn lock_record(
         &self,
         tx: &DatabaseTransaction,
         clock: Option<impl FnOnce() -> Result<i64>>,
+        legacy: Option<&Self>,
     ) -> Result<Option<Recorded>> {
+        self.lock_record_with_origin(tx, clock, legacy)
+            .await
+            .map(|row| row.map(|(record, _)| record))
+    }
+
+    async fn lock_record_with_origin(
+        &self,
+        tx: &DatabaseTransaction,
+        clock: Option<impl FnOnce() -> Result<i64>>,
+        legacy: Option<&Self>,
+    ) -> Result<Option<(Recorded, bool)>> {
         lock_key(
             tx,
             self.author,
@@ -138,11 +160,18 @@ impl Receipt<'_> {
             self.validate_window(now)?;
         }
         match row {
-            Some(row) if row.payload_digest != self.digest => Err(Error::Conflict),
-            Some(row) if now.is_some_and(|now| row.purge_at_ms <= now) => Err(Error::Expired),
-            Some(row) => serde_json::from_value(row.result)
-                .map(Some)
-                .map_err(|_| Error::Storage),
+            Some(row) => {
+                let old = row.payload_digest != self.digest;
+                if old && !legacy.is_some_and(|legacy| row.payload_digest == legacy.digest) {
+                    return Err(Error::Conflict);
+                }
+                if now.is_some_and(|now| row.purge_at_ms <= now) {
+                    return Err(Error::Expired);
+                }
+                serde_json::from_value(row.result)
+                    .map(|record| Some((record, old)))
+                    .map_err(|_| Error::Storage)
+            }
             None => Ok(None),
         }
     }

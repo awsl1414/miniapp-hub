@@ -24,6 +24,8 @@ pub async fn truncate_platform_fixtures(scope: &db::Scope) {
          miniapp_profile_avatars, miniapp_phone_claims, miniapp_phone_attempts, miniapp_phone_bindings,
          miniapp_phone_key_versions, miniapp_phone_policies, miniapp_media_review_attempts, miniapp_media_review_receipts,
          miniapp_private_files, miniapp_private_file_generations, precision_speed_community_text_replies, precision_speed_community_text_posts,
+         precision_speed_community_topic_links, precision_speed_community_topic_snapshots,
+         precision_speed_community_topic_names,
          precision_speed_community_text_profiles, precision_speed_community_text_receipts,
          precision_speed_community_moderation_actions, precision_speed_community_moderation_reports,
          precision_speed_community_moderation_cases, precision_speed_community_moderation_maintainers,

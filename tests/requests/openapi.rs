@@ -83,7 +83,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let standard = public_contract_routes(&ctx);
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
-    assert_eq!(client.len(), 32);
+    assert_eq!(client.len(), 34);
     assert!(
         client
             .iter()
@@ -306,6 +306,38 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
     let path = |suffix: &str| format!("/api/v1/apps/{{app}}/precision-speed/community{suffix}");
     let paths = &spec["paths"];
+    let operations = paths
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(key, _)| key.starts_with(&path("/")))
+        .flat_map(|(key, value)| {
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(move |method| (key.as_str(), method.as_str()))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(operations.len(), 14);
+    assert!(!operations.iter().any(|(key, _)| key.contains("reports")
+        || key.contains("images")
+        || key.contains("attachment")));
+    let search = &paths[path("/topics")]["get"];
+    assert_eq!(search["security"], json!([{}]));
+    assert!(search["responses"].get("401").is_none());
+    for status in ["200", "400", "404", "422", "429", "503"] {
+        assert_eq!(
+            search["responses"][status]["headers"]["Cache-Control"]["schema"]["enum"],
+            json!(["no-store"])
+        );
+    }
+    let topic_posts = &paths[path("/topics/{topicId}/posts")]["get"];
+    assert_eq!(topic_posts["security"], json!([{}, {"sessionBearer": []}]));
+    assert_eq!(
+        topic_posts["responses"]["401"]["headers"]["WWW-Authenticate"]["schema"]["enum"],
+        json!(["Bearer"])
+    );
     let feed = &paths[path("/posts")]["get"];
     assert_eq!(feed["security"], json!([{}, {"sessionBearer": []}]));
     assert_eq!(
@@ -359,7 +391,24 @@ fn documents_community_scope_mutations_and_private_confirmation() {
         schemas["Context"]["properties"]["nickname"]["type"],
         json!(["string", "null"])
     );
-    assert!(schemas["PostSummary"]["properties"].get("userId").is_none());
+    assert!(schemas["PublicPost"]["properties"].get("userId").is_none());
+    assert_eq!(
+        schemas["Page_PostSummary"]["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/PostSummary"
+    );
+    assert_eq!(
+        schemas["PostSummary"]["allOf"][1]["properties"]["topics"]["maxItems"],
+        2
+    );
+    assert_eq!(
+        schemas["PostDetail"]["allOf"][1]["properties"]["topics"]["maxItems"],
+        5
+    );
+    assert_eq!(
+        schemas["TopicSearch"]["properties"]["exactTopicId"]["type"],
+        "string"
+    );
+    assert_eq!(schemas["TopicSearch"]["required"], json!(["items"]));
 }
 
 #[tokio::test]

@@ -36,20 +36,9 @@ impl From<ReadError> for PublicReadError {
 
 type Result<T> = std::result::Result<T, PublicReadError>;
 
-pub(crate) struct SummaryWithTopics {
-    pub(crate) post: PostSummary,
-    pub(crate) topics: Vec<PublicTopic>,
-    pub(crate) remaining_topic_count: usize,
-}
-
-pub(crate) struct DetailWithTopics {
-    pub(crate) post: PostDetail,
-    pub(crate) topics: Vec<PublicTopic>,
-}
-
 pub(crate) struct TopicFeed {
     pub(crate) topic: PublicTopic,
-    pub(crate) page: Page<SummaryWithTopics>,
+    pub(crate) page: Page<PostSummary>,
 }
 
 pub(crate) async fn topic_feed(
@@ -86,7 +75,7 @@ async fn project_topic_page(
     snapshot: &ReadSnapshot,
     viewer: Viewer,
     page: TopicPage,
-) -> Result<(PublicTopic, Vec<SummaryWithTopics>, Option<Position>)> {
+) -> Result<(PublicTopic, Vec<PostSummary>, Option<Position>)> {
     let db = snapshot.connection();
     let app = snapshot.app();
     if viewer.app != app {
@@ -129,7 +118,7 @@ pub(crate) async fn feed_with_topics(
     now: i64,
     limit: usize,
     cursor: Option<&str>,
-) -> Result<Page<SummaryWithTopics>> {
+) -> Result<Page<PostSummary>> {
     if !(1..=reads::MAX_PAGE).contains(&limit) {
         return Err(Issue::invalid(Field::Limit).into());
     }
@@ -168,7 +157,7 @@ pub(crate) async fn detail_with_topics(
     db: &DatabaseConnection,
     viewer: Viewer,
     id: Uuid,
-) -> Result<DetailWithTopics> {
+) -> Result<PostDetail> {
     let snapshot = ReadSnapshot::begin(db, viewer.app).await?;
     let (post, name) = Post::public_detail_source(snapshot.connection(), viewer, id).await?;
     let key = public_key(&post)?;
@@ -178,9 +167,9 @@ pub(crate) async fn detail_with_topics(
         .remove(&key)
         .ok_or(Error::Storage)?
         .into_detail();
-    let post = post.public_detail(viewer, name)?;
+    let post = post.public_detail(viewer, name, topics.into_iter().map(Into::into).collect())?;
     snapshot.finish().await?;
-    Ok(DetailWithTopics { post, topics })
+    Ok(post)
 }
 
 fn public_key(post: &Post) -> Result<PublicPostKey> {
@@ -196,11 +185,11 @@ fn summary(
     viewer: Viewer,
     names: &PostNicknames,
     labels: reads::PostTopics,
-) -> Result<SummaryWithTopics> {
+) -> Result<PostSummary> {
     let (topics, remaining_topic_count) = labels.into_summary();
-    Ok(SummaryWithTopics {
+    Ok(PostSummary {
         post: post.public_summary(viewer, names.for_post(post)?)?,
-        topics,
+        topics: topics.into_iter().map(Into::into).collect(),
         remaining_topic_count,
     })
 }

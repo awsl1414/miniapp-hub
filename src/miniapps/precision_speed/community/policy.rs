@@ -54,6 +54,8 @@ pub enum Field {
     ExpectedTargetRevision,
     UnpublishedOnly,
     Limit,
+    Query,
+    Topics,
     IdempotencyKey,
     MutationStartedAtMs,
 }
@@ -71,6 +73,25 @@ pub enum Reason {
 pub struct Issue {
     pub field: Field,
     pub reason: Reason,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub(crate) struct LocatedIssue {
+    pub(crate) field: Field,
+    pub(crate) reason: Reason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, minimum = 0, maximum = 4)]
+    pub(crate) index: Option<usize>,
+}
+
+impl From<Issue> for LocatedIssue {
+    fn from(issue: Issue) -> Self {
+        Self {
+            field: issue.field,
+            reason: issue.reason,
+            index: None,
+        }
+    }
 }
 
 impl Issue {

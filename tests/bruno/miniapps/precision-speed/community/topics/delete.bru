@@ -1,0 +1,31 @@
+meta {
+  name: delete
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts/{{topicPost}}?expectedRevision=1
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-b2-delete
+  Authorization: Bearer {{topicToken}}
+  Idempotency-Key: topic-delete
+  X-Mutation-Started-At-Ms: 1800000000000
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("核对响应和不可缓存约束", function () {
+    const body = res.getBody();
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-b2-delete");
+    expect(body.removed).to.equal(true);
+  });
+}

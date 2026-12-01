@@ -115,7 +115,11 @@ async fn b2_workflow_versions_receipts_and_atomic_removal() {
         let writes = Writes { db, community: &community, app: &app, session: actor };
         let legacy = Draft::new("legacy".into(), Category::NetworkExperience, "标题", "稍后审核").unwrap();
         assert!(matches!(writes.submit(action("legacy"), SubmissionInput::First(legacy.clone())).await, Err(Error::Review(ReviewFailure::Unavailable(_)))));
-        assert!(matches!(writes.submit(action("legacy"), SubmissionInput::First(legacy)).await, Err(Error::Review(ReviewFailure::Unavailable(_)))));
+        let calls_before_replay = reviewer.calls.load(Ordering::Relaxed);
+        assert!(matches!(writes.submit_topics(action("legacy"), TopicSubmission::First(draft("legacy"), &[])).await, Err(TopicError::Domain(Error::Conflict))));
+        assert!(matches!(writes.submit_topics(action("legacy"), TopicSubmission::FirstOmitted(legacy.clone())).await,
+            Err(TopicError::Review(PostReviewFailure::Unavailable(fields))) if fields == [PostLocation::Body]));
+        assert_eq!(reviewer.calls.load(Ordering::Relaxed), calls_before_replay);
         let legacy_id = id(db, "legacy").await;
         assert!(matches!(writes.submit_topics(action("legacy-retry"), TopicSubmission::Retry { post_id: legacy_id, expected: 1 }).await, Err(TopicError::Domain(Error::Conflict))));
         let revision = |topics| TopicSubmission::Revise {

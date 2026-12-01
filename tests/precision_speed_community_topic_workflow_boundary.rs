@@ -83,7 +83,7 @@ async fn seed_post(db: &impl ConnectionTrait, failed: bool) -> PostVersion {
 
 #[tokio::test]
 async fn actual_r7_upgrade_preserves_legacy_without_approved_topic_evidence() {
-    Scope::run_with::<Migrator, _>(async |scope| {
+    Scope::run_with::<migrations::BeforeTopics, _>(async |scope| {
         let db = scope.db();
         let published = seed_post(db, false).await;
         let failed = seed_post(db, true).await;

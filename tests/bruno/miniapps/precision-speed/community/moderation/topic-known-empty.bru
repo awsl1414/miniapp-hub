@@ -1,0 +1,28 @@
+meta {
+  name: topic-known-empty
+  type: http
+  seq: 21
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/topics/{{modTopic}}/posts
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-mod-topic-known-empty
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("下架移除公开话题关联", function () {
+    const body = res.getBody();
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-mod-topic-known-empty");
+    expect(body.items).to.deep.equal([]); expect(body.topic.publicPostCount).to.equal(0);
+  });
+}

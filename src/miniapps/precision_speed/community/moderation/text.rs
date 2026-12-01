@@ -9,9 +9,12 @@ use crate::platform::{
     content_safety::text::{TextSafety, TextScene, TextVerdict},
 };
 
-use super::super::policy::{Error, Field, Result, ReviewFailure};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+use super::super::policy::{Error, Field, LocatedIssue, Reason, Result, ReviewFailure};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum PostLocation {
     Title,
     Body,
@@ -22,6 +25,30 @@ pub(crate) enum PostLocation {
 pub(crate) enum PostReviewFailure {
     Rejected(Vec<PostLocation>),
     Unavailable(Vec<PostLocation>),
+}
+
+impl PostReviewFailure {
+    pub(crate) fn issues(&self) -> Vec<LocatedIssue> {
+        let (fields, reason) = match self {
+            Self::Rejected(fields) => (fields, Reason::Rejected),
+            Self::Unavailable(fields) => (fields, Reason::Unavailable),
+        };
+        fields
+            .iter()
+            .map(|location| {
+                let (field, index) = match location {
+                    PostLocation::Title => (Field::Title, None),
+                    PostLocation::Body => (Field::Body, None),
+                    PostLocation::Topic(index) => (Field::Topics, Some(*index)),
+                };
+                LocatedIssue {
+                    field,
+                    reason,
+                    index,
+                }
+            })
+            .collect()
+    }
 }
 
 pub(crate) struct TextReview {
@@ -54,6 +81,7 @@ impl TextReview {
         .unwrap_or(TextVerdict::Unavailable)
     }
 
+    #[cfg(test)]
     pub(crate) async fn post(
         &self,
         db: &DatabaseConnection,
@@ -70,7 +98,6 @@ impl TextReview {
         failure([(Field::Title, title), (Field::Body, body)])
     }
 
-    #[allow(dead_code, reason = "等待 B2 版本事务组合，文字入口不接收话题")]
     pub(crate) async fn post_with_topics<'a>(
         &self,
         db: &DatabaseConnection,

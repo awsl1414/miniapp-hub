@@ -4,8 +4,7 @@ use sea_orm::{ConnectionTrait, QueryOrder, QuerySelect, prelude::*, sea_query::E
 
 use crate::{
     dtos::precision_speed_community::{
-        AuthorDetail, AuthorSummary, DraftStatus, Page, PostDetail, PostSummary,
-        Reply as PublicReply,
+        AuthorDetail, AuthorSummary, DraftStatus, Page, Reply as PublicReply,
     },
     models::{
         precision_speed_community_text_posts as posts,
@@ -29,15 +28,6 @@ impl Post {
             .one(db)
             .await?
             .ok_or(Error::NotFound)
-    }
-
-    pub(crate) async fn public_post(
-        db: &impl ConnectionTrait,
-        viewer: Viewer,
-        id: Uuid,
-    ) -> Result<PostDetail> {
-        let (post, name) = Self::public_detail_source(db, viewer, id).await?;
-        post.public_detail(viewer, name)
     }
 
     pub(super) async fn public_detail_source(
@@ -82,12 +72,13 @@ impl Post {
         Ok(DraftStatus { post })
     }
 
+    #[cfg(test)]
     pub(crate) async fn feed(
         db: &impl ConnectionTrait,
         viewer: Viewer,
         category: Option<Category>,
         scan: Scan<'_>,
-    ) -> Result<Page<PostSummary>> {
+    ) -> Result<Page<crate::dtos::precision_speed_community::PublicPost>> {
         let page = Self::feed_rows(db, viewer, category, scan).await?;
         let names = PostNicknames::load(db, viewer, page.items.iter()).await?;
         let items = page

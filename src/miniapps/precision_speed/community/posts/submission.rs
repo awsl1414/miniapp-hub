@@ -3,9 +3,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 use utoipa::ToSchema;
 
-use super::super::policy::{
-    Error, Field, Issue, MAX_SAFE_INTEGER, Reason, Result, ReviewFailure, range,
-};
+use super::super::policy::{Error, Field, Issue, MAX_SAFE_INTEGER, Reason, Result, range};
 
 #[derive(Debug, Eq, PartialEq, Clone, Copy, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +112,9 @@ pub(crate) fn next_revision(value: i64) -> Result<i64> {
         .ok_or(Error::Conflict)
 }
 
+#[cfg(test)]
+use super::super::policy::ReviewFailure;
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub(crate) enum RevisionMode {
@@ -121,7 +122,7 @@ pub(crate) enum RevisionMode {
     Revise(TextPatch),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct TextPatch {
     pub(crate) category: Option<Category>,
     pub(crate) title: Option<String>,
@@ -150,6 +151,7 @@ impl TextPatch {
 }
 
 impl RevisionMode {
+    #[cfg(test)]
     pub(crate) fn apply(&self, before: PostText, failure: &ReviewFailure) -> Result<PostText> {
         match (self, failure) {
             (Self::RetryUnchanged, ReviewFailure::Unavailable(_)) => Ok(before),
@@ -183,6 +185,7 @@ pub(crate) struct VersionReview {
 }
 
 impl VersionReview {
+    #[cfg(test)]
     pub(super) fn text(failure: Option<&ReviewFailure>) -> Result<Self> {
         let (state, fields) = match failure {
             None => ("published", &[][..]),

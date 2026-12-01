@@ -7047,6 +7047,590 @@
         ]
       }
     },
+    "/api/v1/apps/{app}/precision-speed/community/topics": {
+      "get": {
+        "tags": [
+          "precision-speed-community"
+        ],
+        "operationId": "precisionSpeedCommunitySearchTopics",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20,
+              "maximum": 20,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "匿名搜索公开话题",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicSearch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/precision-speed/community/topics/{topicId}/posts": {
+      "get": {
+        "tags": [
+          "precision-speed-community"
+        ],
+        "operationId": "precisionSpeedCommunityListTopicPosts",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "topicId",
+            "in": "path",
+            "description": "不透明话题标识",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "话题及公开帖子；已知零帖返回空页",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicFeed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input / cursor_invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/apps/{app}/precision-speed/speed-tests/candidates": {
       "get": {
         "tags": [
@@ -8188,7 +8772,7 @@
               "null"
             ],
             "items": {
-              "$ref": "#/components/schemas/Issue"
+              "$ref": "#/components/schemas/LocatedIssue"
             }
           },
           "publishedAtMs": {
@@ -8655,6 +9239,13 @@
             "type": "string",
             "description": "裁剪及 NFC 后为 1–40 个扩展字素。",
             "minLength": 1
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopicChoice"
+            },
+            "maxItems": 5
           }
         },
         "additionalProperties": false
@@ -8727,6 +9318,8 @@
           "expectedTargetRevision",
           "unpublishedOnly",
           "limit",
+          "query",
+          "topics",
           "idempotencyKey",
           "mutationStartedAtMs"
         ]
@@ -8756,7 +9349,7 @@
           "image/webp"
         ]
       },
-      "Issue": {
+      "LocatedIssue": {
         "type": "object",
         "required": [
           "field",
@@ -8765,6 +9358,11 @@
         "properties": {
           "field": {
             "$ref": "#/components/schemas/Field"
+          },
+          "index": {
+            "type": "integer",
+            "maximum": 4,
+            "minimum": 0
           },
           "reason": {
             "$ref": "#/components/schemas/Reason"
@@ -8894,47 +9492,7 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "postId",
-                "category",
-                "title",
-                "excerpt",
-                "nickname",
-                "publishedAtMs",
-                "replyCount"
-              ],
-              "properties": {
-                "category": {
-                  "$ref": "#/components/schemas/Category"
-                },
-                "excerpt": {
-                  "type": "string"
-                },
-                "mine": {
-                  "type": [
-                    "boolean",
-                    "null"
-                  ]
-                },
-                "nickname": {
-                  "type": "string"
-                },
-                "postId": {
-                  "type": "string"
-                },
-                "publishedAtMs": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "replyCount": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "title": {
-                  "type": "string"
-                }
-              }
+              "$ref": "#/components/schemas/PostSummary"
             }
           },
           "nextCursor": {
@@ -9062,21 +9620,35 @@
       "PostDetail": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/PostSummary"
+            "$ref": "#/components/schemas/PublicPost"
           },
           {
             "type": "object",
             "required": [
               "body",
-              "revision"
+              "revision",
+              "topics",
+              "remainingTopicCount"
             ],
             "properties": {
               "body": {
                 "type": "string"
               },
+              "remainingTopicCount": {
+                "type": "integer",
+                "maximum": 0,
+                "minimum": 0
+              },
               "revision": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "topics": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TopicTag"
+                },
+                "maxItems": 5
               }
             }
           }
@@ -9092,47 +9664,32 @@
         ]
       },
       "PostSummary": {
-        "type": "object",
-        "required": [
-          "postId",
-          "category",
-          "title",
-          "excerpt",
-          "nickname",
-          "publishedAtMs",
-          "replyCount"
-        ],
-        "properties": {
-          "category": {
-            "$ref": "#/components/schemas/Category"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PublicPost"
           },
-          "excerpt": {
-            "type": "string"
-          },
-          "mine": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "nickname": {
-            "type": "string"
-          },
-          "postId": {
-            "type": "string"
-          },
-          "publishedAtMs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "replyCount": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "title": {
-            "type": "string"
+          {
+            "type": "object",
+            "required": [
+              "topics",
+              "remainingTopicCount"
+            ],
+            "properties": {
+              "remainingTopicCount": {
+                "type": "integer",
+                "maximum": 3,
+                "minimum": 0
+              },
+              "topics": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TopicTag"
+                },
+                "maxItems": 2
+              }
+            }
           }
-        }
+        ]
       },
       "PrivacyNotice": {
         "type": "object",
@@ -9173,6 +9730,49 @@
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0
+          }
+        }
+      },
+      "PublicPost": {
+        "type": "object",
+        "required": [
+          "postId",
+          "category",
+          "title",
+          "excerpt",
+          "nickname",
+          "publishedAtMs",
+          "replyCount"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "mine": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "postId": {
+            "type": "string"
+          },
+          "publishedAtMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "replyCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -9327,6 +9927,13 @@
               "title": {
                 "type": "string",
                 "minLength": 1
+              },
+              "topics": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TopicChoice"
+                },
+                "maxItems": 5
               }
             }
           }
@@ -9392,6 +9999,103 @@
         "enum": [
           "Bearer"
         ]
+      },
+      "Topic": {
+        "type": "object",
+        "required": [
+          "topicId",
+          "name",
+          "publicPostCount"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "publicPostCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "topicId": {
+            "type": "string"
+          }
+        }
+      },
+      "TopicChoice": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "topicId"
+            ],
+            "properties": {
+              "topicId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "TopicFeed": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Page_PostSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "topic"
+            ],
+            "properties": {
+              "topic": {
+                "$ref": "#/components/schemas/Topic"
+              }
+            }
+          }
+        ]
+      },
+      "TopicSearch": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "exactTopicId": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            }
+          }
+        }
+      },
+      "TopicTag": {
+        "type": "object",
+        "required": [
+          "topicId",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "topicId": {
+            "type": "string"
+          }
+        }
       },
       "UploadMultipart": {
         "type": "object",

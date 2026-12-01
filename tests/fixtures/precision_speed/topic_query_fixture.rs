@@ -1,5 +1,4 @@
 use loco_rs::Result;
-use migration::{DbErr, MigrationTrait, Migrator, MigratorTrait, SchemaManager};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value, prelude::Uuid};
 
 use crate::{
@@ -7,45 +6,7 @@ use crate::{
     topics::reads::{Position, PublicPostKey, sql},
 };
 
-pub(super) struct QueryMigrator;
-
-#[async_trait::async_trait]
-impl MigratorTrait for QueryMigrator {
-    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        let mut migrations = Migrator::migrations();
-        migrations.push(Box::new(B2));
-        migrations
-    }
-}
-
-struct B2;
-
-impl migration::MigrationName for B2 {
-    fn name(&self) -> &str {
-        "m20261201_020019_precision_speed_community_topics"
-    }
-}
-
-#[async_trait::async_trait]
-impl MigrationTrait for B2 {
-    async fn up(&self, m: &SchemaManager) -> std::result::Result<(), DbErr> {
-        m.get_connection()
-            .execute_unprepared(include_str!(
-                "../../../migration/src/m20261201_020019_precision_speed_community_topics.up.sql"
-            ))
-            .await?;
-        Ok(())
-    }
-
-    async fn down(&self, m: &SchemaManager) -> std::result::Result<(), DbErr> {
-        m.get_connection()
-            .execute_unprepared(include_str!(
-                "../../../migration/src/m20261201_020019_precision_speed_community_topics.down.sql"
-            ))
-            .await?;
-        Ok(())
-    }
-}
+pub(super) type QueryMigrator = migration::Migrator;
 
 pub(super) async fn execute(db: &impl ConnectionTrait, sql: &str, args: Vec<Value>) -> Result<()> {
     db.execute_raw(Statement::from_sql_and_values(

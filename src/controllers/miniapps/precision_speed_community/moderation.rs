@@ -78,6 +78,6 @@ pub(crate) async fn resolve_report(
     let input: ResolveReport = json_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(access
         .writes(&ctx)?
-        .resolve_report(action, resource_id(id)?, input.revision()?)
+        .resolve_topic_report(action, resource_id(id)?, input.revision()?)
         .await?))
 }

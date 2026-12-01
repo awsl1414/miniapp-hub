@@ -1,5 +1,5 @@
 use crate::dtos::precision_speed_community::{
-    AuthorContent, AuthorDetail, AuthorSummary, PostDetail, PostState, PostSummary,
+    AuthorContent, AuthorDetail, AuthorSummary, PostDetail, PostState, PublicPost,
     Reply as PublicReply, RevisionDraft, Submission,
 };
 
@@ -17,8 +17,8 @@ impl Post {
         })
     }
 
-    pub(super) fn public_summary(&self, viewer: Viewer, nickname: String) -> Result<PostSummary> {
-        Ok(PostSummary {
+    pub(super) fn public_summary(&self, viewer: Viewer, nickname: String) -> Result<PublicPost> {
+        Ok(PublicPost {
             post_id: self.id.to_string(),
             title: self.title.clone(),
             excerpt: excerpt(&self.body),
@@ -30,11 +30,18 @@ impl Post {
         })
     }
 
-    pub(super) fn public_detail(self, viewer: Viewer, nickname: String) -> Result<PostDetail> {
+    pub(super) fn public_detail(
+        self,
+        viewer: Viewer,
+        nickname: String,
+        topics: Vec<crate::dtos::precision_speed_community::TopicTag>,
+    ) -> Result<PostDetail> {
         Ok(PostDetail {
-            summary: self.public_summary(viewer, nickname)?,
+            post: self.public_summary(viewer, nickname)?,
             body: self.body,
             revision: self.revision,
+            topics,
+            remaining_topic_count: 0,
         })
     }
 
@@ -54,7 +61,7 @@ impl Post {
         let content = if matches!(summary.state, PostState::TakenDown) {
             None
         } else {
-            let issues = self.failure()?.map(|failure| failure.issues());
+            let issues = self.post_review()?.map(|failure| failure.issues());
             let revision_draft = issues.as_ref().map(|_| RevisionDraft {
                 draft_id: self.draft_id.clone(),
             });

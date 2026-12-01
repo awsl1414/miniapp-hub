@@ -16,8 +16,9 @@ SUITES = {
     'callback': ('bruno_wechat_callback', ['platform/wechat_callback'], 5),
     'privacy': ('bruno_profile_privacy', ['platform/profile_privacy'], 60),
     'files': ('bruno_private_files', ['platform/private_files'], 7),
+    'topics': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/topics'], 10),
     'text': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/text'], 27),
-    'moderation': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/moderation'], 19),
+    'moderation': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/moderation'], 22),
     'candidates': ('bruno_precision_speed_candidates', ['miniapps/precision-speed/candidates'], 12),
 }
 

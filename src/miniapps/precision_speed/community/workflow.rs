@@ -1,3 +1,5 @@
+pub(crate) mod topics;
+
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use sea_orm::{
@@ -39,6 +41,7 @@ pub(crate) struct Revision {
 
 #[derive(Serialize)]
 pub(crate) enum SubmissionInput {
+    #[cfg(test)]
     First(Draft),
     Revision(Revision),
 }
@@ -58,6 +61,7 @@ pub(crate) struct Writes<'a> {
 }
 
 impl Writes<'_> {
+    #[cfg(test)]
     pub(crate) async fn submit(
         &self,
         action: Action,
@@ -223,17 +227,6 @@ impl Writes<'_> {
         .await?
     }
 
-    pub(crate) async fn remove_post(
-        &self,
-        action: Action,
-        id: Uuid,
-        revision: i64,
-        unpublished_only: bool,
-    ) -> Result<Removal> {
-        self.remove_post_with(action, id, revision, unpublished_only, no_post_cleanup)
-            .await
-    }
-
     async fn remove_post_with(
         &self,
         action: Action,
@@ -358,16 +351,6 @@ impl Writes<'_> {
             })
         })
         .await
-    }
-
-    pub(crate) async fn resolve_report(
-        &self,
-        action: Action,
-        id: Uuid,
-        expected: i64,
-    ) -> Result<Resolution> {
-        self.resolve_report_with(action, id, expected, no_post_cleanup)
-            .await
     }
 
     async fn resolve_report_with(
@@ -529,12 +512,14 @@ enum Authorization {
     Write,
 }
 
+#[cfg(test)]
 enum SubmissionTarget {
     Fresh(Draft),
     Revise(Post, Draft),
     Replay(Post),
 }
 
+#[cfg(test)]
 async fn submission_target(
     tx: &DatabaseTransaction,
     author: Author,
@@ -582,6 +567,7 @@ enum SubmissionBinding<'a> {
     Revision(Uuid, i64),
 }
 
+#[cfg(test)]
 async fn replay_submission(
     tx: &DatabaseTransaction,
     author: Author,
@@ -639,6 +625,7 @@ async fn replay_bound_submission(
     }
 }
 
+#[cfg(test)]
 fn submission_result(post: &Post, replayed: bool) -> Result<Mutation<Submission>> {
     let data = post.confirmation()?;
     if matches!(

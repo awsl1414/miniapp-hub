@@ -13,3 +13,6 @@ pub mod precision_speed_community_text_posts;
 pub mod precision_speed_community_text_profiles;
 pub mod precision_speed_community_text_receipts;
 pub mod precision_speed_community_text_replies;
+pub mod precision_speed_community_topic_links;
+pub mod precision_speed_community_topic_names;
+pub mod precision_speed_community_topic_snapshots;

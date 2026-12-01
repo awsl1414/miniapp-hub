@@ -1,5 +1,3 @@
-use serde::Deserialize;
-
 use super::*;
 use crate::miniapps::precision_speed::community::{
     moderation::text::{PostLocation, PostReviewFailure},
@@ -27,6 +25,7 @@ impl From<Error> for TopicError {
 type TopicResult<T> = std::result::Result<T, TopicError>;
 
 pub(crate) enum TopicSubmission<'a> {
+    FirstOmitted(Draft),
     First(Draft, &'a [SelectionInput<'a>]),
     Retry {
         post_id: Uuid,
@@ -38,14 +37,6 @@ pub(crate) enum TopicSubmission<'a> {
         text: Option<super::super::posts::submission::TextPatch>,
         topics: Option<&'a [SelectionInput<'a>]>,
     },
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "camelCase")]
-enum Location {
-    Title,
-    Body,
-    Topic(usize),
 }
 
 fn domain(error: storage::Error) -> Error {
@@ -74,41 +65,10 @@ fn cleanup_topics<'a>(
     })
 }
 
-fn locations(post: &Post) -> Result<Option<(bool, Vec<Location>)>> {
-    let rejected = match post.state.as_str() {
-        "reviewUnavailable" => false,
-        "rejected" => true,
-        _ => return Ok(None),
-    };
-    let fields: Vec<Location> =
-        serde_json::from_value(post.review_fields.clone()).map_err(|_| Error::Storage)?;
-    if fields.is_empty()
-        || fields.windows(2).any(|pair| pair[0] >= pair[1])
-        || fields
-            .iter()
-            .any(|field| matches!(field, Location::Topic(index) if *index >= 5))
-    {
-        return Err(Error::Storage);
-    }
-    Ok(Some((rejected, fields)))
-}
-
 fn review_result(post: Post, replayed: bool) -> TopicResult<Mutation<Submission>> {
     let data = post.confirmation()?;
-    if let Some((rejected, fields)) = locations(&post)? {
-        let fields = fields
-            .into_iter()
-            .map(|field| match field {
-                Location::Title => PostLocation::Title,
-                Location::Body => PostLocation::Body,
-                Location::Topic(index) => PostLocation::Topic(index),
-            })
-            .collect();
-        return Err(TopicError::Review(if rejected {
-            PostReviewFailure::Rejected(fields)
-        } else {
-            PostReviewFailure::Unavailable(fields)
-        }));
+    if let Some(failure) = post.post_review()? {
+        return Err(TopicError::Review(failure));
     }
     Ok(Mutation { data, replayed })
 }
@@ -119,14 +79,6 @@ fn stored_review(failure: Option<&PostReviewFailure>) -> Result<VersionReview> {
         Some(PostReviewFailure::Rejected(fields)) => ("rejected", fields.as_slice()),
         Some(PostReviewFailure::Unavailable(fields)) => ("reviewUnavailable", fields.as_slice()),
     };
-    let fields = fields
-        .iter()
-        .map(|field| match field {
-            PostLocation::Title => Location::Title,
-            PostLocation::Body => Location::Body,
-            PostLocation::Topic(index) => Location::Topic(*index),
-        })
-        .collect::<Vec<_>>();
     Ok(VersionReview {
         state,
         fields: serde_json::to_value(fields).map_err(|_| Error::Storage)?,
@@ -136,7 +88,7 @@ fn stored_review(failure: Option<&PostReviewFailure>) -> Result<VersionReview> {
 #[derive(PartialEq, Eq)]
 struct RevisionSource {
     before: Draft,
-    fields: Vec<Location>,
+    fields: Vec<PostLocation>,
     rejected: bool,
     prior: Option<PreparedSelections>,
 }
@@ -154,7 +106,10 @@ async fn revision_source(
     if post.revision != expected {
         return Err(Error::Conflict);
     }
-    let (rejected, fields) = locations(post)?.ok_or(Error::Conflict)?;
+    let (rejected, fields) = match post.post_review()?.ok_or(Error::Conflict)? {
+        PostReviewFailure::Rejected(fields) => (true, fields),
+        PostReviewFailure::Unavailable(fields) => (false, fields),
+    };
     let prior = match storage::load_unapproved_snapshot(
         tx,
         PostVersion {
@@ -169,13 +124,13 @@ async fn revision_source(
         Err(storage::Error::MissingSnapshot)
             if !fields
                 .iter()
-                .any(|field| matches!(field, Location::Topic(_))) =>
+                .any(|field| matches!(field, PostLocation::Topic(_))) =>
         {
             None
         }
         Err(error) => return Err(domain(error)),
     };
-    if fields.iter().any(|field| matches!(field, Location::Topic(index) if !prior.as_ref().is_some_and(|prior| prior.new_names_for_review().any(|(position, _)| position == *index)))) {
+    if fields.iter().any(|field| matches!(field, PostLocation::Topic(index) if !prior.as_ref().is_some_and(|prior| prior.new_names_for_review().any(|(position, _)| position == *index)))) {
         return Err(Error::Storage);
     }
     Ok(RevisionSource {
@@ -203,19 +158,28 @@ async fn target(
     tx: &DatabaseTransaction,
     author: Author,
     receipt: &Receipt<'_>,
+    legacy: Option<&Receipt<'_>>,
     input: &TopicSubmission<'_>,
     community: &Community,
 ) -> Result<Target> {
-    let recorded = receipt.lock_reviewed(tx, || community.now()).await?;
-    if let Some(recorded) = recorded {
+    let recorded = receipt
+        .lock_submission(tx, || community.now(), legacy)
+        .await?;
+    if let Some((recorded, legacy)) = recorded {
         let binding = match input {
-            TopicSubmission::First(draft, _) => SubmissionBinding::Draft(&draft.id),
+            TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft) => {
+                SubmissionBinding::Draft(&draft.id)
+            }
             TopicSubmission::Retry { post_id, expected }
             | TopicSubmission::Revise {
                 post_id, expected, ..
             } => SubmissionBinding::Revision(*post_id, *expected),
         };
         let row = replay_bound_submission(tx, author, binding, recorded).await?;
+        // 旧回执只确认已记录的动作，不推断话题选择或补写快照。
+        if legacy {
+            return Ok(Target::Replay(row));
+        }
         if row.public_time().is_some() {
             storage::load_approved_snapshot(
                 tx,
@@ -237,7 +201,7 @@ async fn target(
         return Ok(Target::Replay(row));
     }
     match input {
-        TopicSubmission::First(draft, _) => {
+        TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft) => {
             require_unused_draft(tx, author, draft).await?;
             Ok(Target::Fresh)
         }
@@ -259,7 +223,9 @@ fn prepare_draft(
     prepared: &PreparedSelections,
 ) -> TopicResult<Draft> {
     let draft = match (input, before) {
-        (TopicSubmission::First(draft, _), None) => draft.clone(),
+        (TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft), None) => {
+            draft.clone()
+        }
         (TopicSubmission::Retry { .. }, Some(source)) if !source.rejected => source.before.clone(),
         (TopicSubmission::Revise { text, .. }, Some(source)) => {
             let mut draft = source.before.clone();
@@ -278,9 +244,9 @@ fn prepare_draft(
             if source.rejected {
                 for field in &source.fields {
                     let fixed = match field {
-                        Location::Title => draft.text.title != source.before.text.title,
-                        Location::Body => draft.text.body != source.before.text.body,
-                        Location::Topic(index) => source
+                        PostLocation::Title => draft.text.title != source.before.text.title,
+                        PostLocation::Body => draft.text.body != source.before.text.body,
+                        PostLocation::Topic(index) => source
                             .prior
                             .as_ref()
                             .ok_or(Error::Storage)?
@@ -293,9 +259,9 @@ fn prepare_draft(
                 }
             } else if source.prior.is_none()
                 && !source.fields.iter().any(|field| match field {
-                    Location::Title => draft.text.title != source.before.text.title,
-                    Location::Body => draft.text.body != source.before.text.body,
-                    Location::Topic(_) => false,
+                    PostLocation::Title => draft.text.title != source.before.text.title,
+                    PostLocation::Body => draft.text.body != source.before.text.body,
+                    PostLocation::Topic(_) => false,
                 })
             {
                 return Err(Error::Conflict.into());
@@ -318,6 +284,7 @@ impl Writes<'_> {
         let generic =
             |error: super::super::topics::SelectionError| TopicError::Selection(error.index);
         let explicit = match &input {
+            TopicSubmission::FirstOmitted(_) => Some(Vec::new()),
             TopicSubmission::First(_, topics) => {
                 Some(validate_selections(topics).map_err(generic)?)
             }
@@ -327,16 +294,20 @@ impl Writes<'_> {
                 .map_err(generic)?,
             TopicSubmission::Retry { .. } => None,
         };
-        let intent = explicit
-            .as_ref()
-            .map(|items| items.iter().map(RequestedChoice::from).collect::<Vec<_>>());
+        let intent = match &input {
+            TopicSubmission::FirstOmitted(_) => None,
+            _ => explicit
+                .as_ref()
+                .map(|items| items.iter().map(RequestedChoice::from).collect::<Vec<_>>()),
+        };
         let receipt = match &input {
-            TopicSubmission::First(draft, _) => action.receipt(
-                author,
-                Operation::Submit,
-                submitted,
-                &("topicsV1", "first", draft, &intent),
-            ),
+            TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft) => action
+                .receipt(
+                    author,
+                    Operation::Submit,
+                    submitted,
+                    &("topicsV1", "first", draft, &intent),
+                ),
             TopicSubmission::Retry { post_id, expected } => action.receipt(
                 author,
                 Operation::Submit,
@@ -355,11 +326,45 @@ impl Writes<'_> {
                 &("topicsV1", "revise", post_id, expected, text, &intent),
             ),
         }?;
+        let legacy = match &input {
+            TopicSubmission::FirstOmitted(draft) => Some(action.receipt(
+                author,
+                Operation::Submit,
+                submitted,
+                &(draft, Option::<()>::None),
+            )?),
+            TopicSubmission::Retry { post_id, expected } => Some(action.receipt(
+                author,
+                Operation::Submit,
+                submitted,
+                &SubmissionInput::Revision(Revision {
+                    post_id: *post_id,
+                    expected: *expected,
+                    mode: RevisionMode::RetryUnchanged,
+                }),
+            )?),
+            TopicSubmission::Revise {
+                post_id,
+                expected,
+                text: Some(text),
+                topics: None,
+            } => Some(action.receipt(
+                author,
+                Operation::Submit,
+                submitted,
+                &SubmissionInput::Revision(Revision {
+                    post_id: *post_id,
+                    expected: *expected,
+                    mode: RevisionMode::Revise(text.clone()),
+                }),
+            )?),
+            _ => None,
+        };
         let initial = self
             .transaction(Authorization::Write, |tx| {
-                let (receipt, input) = (&receipt, &input);
+                let (receipt, input, legacy) = (&receipt, &input, legacy.as_ref());
                 Box::pin(async move {
-                    let found = target(&tx, author, receipt, input, self.community).await?;
+                    let found = target(&tx, author, receipt, legacy, input, self.community).await?;
                     receipt.validate_window(self.community.now()?)?;
                     Ok(found)
                 })
@@ -419,10 +424,18 @@ impl Writes<'_> {
         };
         let (row, replayed) = self
             .transaction(Authorization::Write, |tx| {
-                let (receipt, input, before, draft, review, prepared) =
-                    (&receipt, &input, &before, &draft, &review, &prepared);
+                let (receipt, input, before, draft, review, prepared, legacy) = (
+                    &receipt,
+                    &input,
+                    &before,
+                    &draft,
+                    &review,
+                    &prepared,
+                    legacy.as_ref(),
+                );
                 Box::pin(async move {
-                    let current = target(&tx, author, receipt, input, self.community).await?;
+                    let current =
+                        target(&tx, author, receipt, legacy, input, self.community).await?;
                     let decided = self.community.now()?;
                     receipt.validate_window(decided)?;
                     let row = match current {

@@ -92,7 +92,7 @@ fn draft(key: &str, category: Category) -> Draft {
     Draft::new(key.into(), category, "合成标题", "合成正文").unwrap()
 }
 
-fn ids(topics: &[PublicTopic]) -> Vec<&str> {
+fn ids(topics: &[crate::dtos::precision_speed_community::TopicTag]) -> Vec<&str> {
     topics.iter().map(|topic| topic.name.as_str()).collect()
 }
 
@@ -237,8 +237,8 @@ async fn b2_read_composed_writes_cursor_with_unlink_and_shared_r7_projection() -
         assert_eq!(filtered.items[0].post.mine, None);
         let detail = detail_with_topics(db, guest, posted[0]).await.unwrap();
         assert_eq!(ids(&detail.topics), ["首位话题", "聚合话题", "末位话题"]);
-        assert_eq!(detail.post.summary.mine, None);
-        assert_eq!(detail.post.body, "合成正文");
+        assert_eq!(detail.post.mine, None);
+        assert_eq!(detail.body, "合成正文");
         assert!(
             detail_with_topics(db, guest, legacy_id)
                 .await
@@ -394,7 +394,7 @@ async fn b2_read_composed_snapshot_bounded_queries_and_stale_pages() -> TestResu
         let (head, items, _) = project_topic_page(&snapshot, viewer, candidates).await.unwrap();
         assert_eq!(head.public_post_count, 20);
         let seen = items.iter().find(|item| item.post.post_id == post.post_id).unwrap();
-        assert_eq!(seen.post.nickname, old.post.summary.nickname);
+        assert_eq!(seen.post.nickname, old.post.nickname);
         assert_eq!(ids(&seen.topics), ["聚合话题"]);
         snapshot.finish().await.unwrap();
         let page = topic_feed(db, viewer, &community.cursors, topic, NOW, 20, None).await.unwrap();

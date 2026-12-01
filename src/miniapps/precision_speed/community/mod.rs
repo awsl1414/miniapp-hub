@@ -2,6 +2,7 @@ pub mod moderation;
 pub(crate) mod policy;
 pub(crate) mod posts;
 pub(crate) mod receipts;
+pub(crate) mod topics;
 pub(crate) mod workflow;
 
 pub use policy::Author;

@@ -1,8 +1,8 @@
 use utoipa::openapi::{
-    Content, Ref, Response, ResponseBuilder,
+    Content, Ref, RefOr, Response, ResponseBuilder,
     header::HeaderBuilder,
     path::Operation,
-    schema::{ObjectBuilder, SchemaType, Type},
+    schema::{ArrayItems, ObjectBuilder, Schema, SchemaType, Type},
     security::{Http, HttpAuthScheme, SecurityScheme},
 };
 use utoipa::{Modify, OpenApi};
@@ -29,7 +29,8 @@ use crate::{
         candidates::candidates,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
-        community::owner_post, community::draft_status, community::context
+        community::owner_post, community::draft_status, community::context,
+        community::topics::search, community::topics::posts
     ),
     components(schemas(ApiError)),
     modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract),
@@ -337,6 +338,14 @@ struct CommunityContract;
 
 impl Modify for CommunityContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        if let Some(components) = api.components.as_mut()
+            && let Some(RefOr::T(Schema::Object(page))) =
+                components.schemas.get_mut("Page_PostSummary")
+            && let Some(RefOr::T(Schema::Array(items))) = page.properties.get_mut("items")
+        {
+            items.items =
+                ArrayItems::RefOrSchema(Box::new(Ref::from_schema_name("PostSummary").into()));
+        }
         for item in api.paths.paths.values_mut() {
             for (method, operation) in [
                 ("get", &mut item.get),
@@ -356,7 +365,11 @@ impl Modify for CommunityContract {
                     ("429", "too_many_requests"),
                     ("503", "service_unavailable"),
                 ];
-                errors.push(("401", "unauthorized"));
+                let search =
+                    op.operation_id.as_deref() == Some("precisionSpeedCommunitySearchTopics");
+                if !search {
+                    errors.push(("401", "unauthorized"));
+                }
                 match method {
                     "post" => errors.extend([
                         ("400", "bad_request"),
@@ -370,6 +383,20 @@ impl Modify for CommunityContract {
                         ("413", "payload_too_large"),
                         ("422", "invalid_input"),
                     ]),
+                    _ if search => errors.extend([
+                        ("400", "bad_request"),
+                        ("413", "payload_too_large"),
+                        ("422", "invalid_input"),
+                    ]),
+                    _ if op.operation_id.as_deref()
+                        == Some("precisionSpeedCommunityListTopicPosts") =>
+                    {
+                        errors.extend([
+                            ("400", "bad_request"),
+                            ("413", "payload_too_large"),
+                            ("422", "invalid_input / cursor_invalid"),
+                        ])
+                    }
                     _ => errors.push(("422", "invalid_input / cursor_invalid")),
                 }
                 for (status, codes) in errors {

@@ -11,10 +11,14 @@ use crate::models::{
 };
 use crate::platform::applications::AppId;
 
-use super::super::policy::{Author, Error, Field, Result, ReviewFailure};
+use super::super::policy::{Author, Error, Result};
+#[cfg(test)]
+use super::super::policy::{Field, ReviewFailure};
+#[cfg(test)]
+use super::submission::{PostText, RevisionMode};
 use super::{
     access,
-    submission::{Category, Draft, PostText, RevisionMode, VersionReview, next_revision},
+    submission::{Category, Draft, VersionReview, next_revision},
 };
 
 pub(crate) use posts::Model as Post;
@@ -102,6 +106,37 @@ impl Post {
         Category::try_from(self.category.as_str()).map_err(|_| Error::Storage)
     }
 
+    pub(crate) fn post_review(
+        &self,
+    ) -> Result<
+        Option<crate::miniapps::precision_speed::community::moderation::text::PostReviewFailure>,
+    > {
+        use crate::miniapps::precision_speed::community::moderation::text::{
+            PostLocation, PostReviewFailure,
+        };
+        let rejected = match self.state.as_str() {
+            "rejected" => true,
+            "reviewUnavailable" => false,
+            _ => return Ok(None),
+        };
+        let fields: Vec<PostLocation> =
+            serde_json::from_value(self.review_fields.clone()).map_err(|_| Error::Storage)?;
+        if fields.is_empty()
+            || fields.windows(2).any(|pair| pair[0] >= pair[1])
+            || fields
+                .iter()
+                .any(|field| matches!(field, PostLocation::Topic(index) if *index >= 5))
+        {
+            return Err(Error::Storage);
+        }
+        Ok(Some(if rejected {
+            PostReviewFailure::Rejected(fields)
+        } else {
+            PostReviewFailure::Unavailable(fields)
+        }))
+    }
+
+    #[cfg(test)]
     pub(crate) fn failure(&self) -> Result<Option<ReviewFailure>> {
         let constructor = match self.state.as_str() {
             "rejected" => ReviewFailure::Rejected as fn(Vec<Field>) -> ReviewFailure,
@@ -120,6 +155,7 @@ impl Post {
         Ok(Some(constructor(issues)))
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_revision(&self, expected: i64, mode: &RevisionMode) -> Result<Draft> {
         if self.deleted() || self.state == "takenDown" {
             return Err(Error::NotFound);
@@ -143,6 +179,7 @@ impl Post {
         })
     }
 
+    #[cfg(test)]
     pub(crate) async fn submit_in(
         tx: &DatabaseTransaction,
         author: Author,
@@ -184,6 +221,7 @@ impl Post {
         Ok(row.insert(tx).await?)
     }
 
+    #[cfg(test)]
     pub(crate) async fn revise_in(
         self,
         tx: &DatabaseTransaction,

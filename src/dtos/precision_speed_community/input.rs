@@ -3,8 +3,54 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::miniapps::precision_speed::community::{
     policy::{Field, Issue, MAX_SAFE_INTEGER, Result, decimal},
-    posts::submission::{Category, Draft, RevisionMode, TextPatch, expected_revision, reply_text},
+    posts::submission::{Category, Draft, TextPatch, expected_revision, reply_text},
+    topics::SelectionInput,
+    workflow::topics::TopicSubmission,
 };
+use sea_orm::prelude::Uuid;
+
+#[derive(Deserialize, ToSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum TopicChoice {
+    Existing {
+        #[serde(rename = "topicId")]
+        topic_id: String,
+    },
+    Name {
+        name: String,
+    },
+}
+
+pub(crate) fn topic_choices(items: &[TopicChoice]) -> Vec<SelectionInput<'_>> {
+    items
+        .iter()
+        .map(|item| match item {
+            TopicChoice::Existing { topic_id } => SelectionInput::Id(topic_id),
+            TopicChoice::Name { name } => SelectionInput::Name(name),
+        })
+        .collect()
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct TopicSearchQuery {
+    query: Option<String>,
+    #[param(value_type = Option<u8>, minimum = 1, maximum = 20, default = 20)]
+    limit: Option<String>,
+}
+
+impl TopicSearchQuery {
+    pub(crate) fn text(&self) -> &str {
+        self.query.as_deref().unwrap_or_default()
+    }
+
+    pub(crate) fn limit(&self) -> Result<usize> {
+        self.limit.as_deref().map_or(Ok(20), |raw| {
+            decimal(raw, 1, 20, Field::Limit).map(|n| n as usize)
+        })
+    }
+}
 
 #[derive(Deserialize, IntoParams)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -74,11 +120,17 @@ pub(crate) struct CreatePost {
     /// 裁剪及 NFC 后为 1–1000 个扩展字素。
     #[schema(min_length = 1)]
     body: String,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false, max_items = 5)]
+    topics: Option<Vec<TopicChoice>>,
 }
 
 impl CreatePost {
-    pub(crate) fn validated(self) -> Result<Draft> {
-        Draft::new(self.draft_id, self.category, &self.title, &self.body)
+    pub(crate) fn validated(self) -> Result<(Draft, Option<Vec<TopicChoice>>)> {
+        Ok((
+            Draft::new(self.draft_id, self.category, &self.title, &self.body)?,
+            self.topics,
+        ))
     }
 }
 
@@ -108,24 +160,57 @@ pub(crate) enum RevisePost {
         #[serde(default, deserialize_with = "present")]
         #[schema(nullable = false, min_length = 1)]
         body: Option<String>,
+        #[serde(default, deserialize_with = "present")]
+        #[schema(nullable = false, max_items = 5)]
+        topics: Option<Vec<TopicChoice>>,
     },
 }
 
 impl RevisePost {
-    pub(crate) fn validated(self) -> Result<(i64, RevisionMode)> {
+    pub(crate) fn choices(&self) -> Option<Vec<SelectionInput<'_>>> {
+        match self {
+            Self::Revise { topics, .. } => topics.as_deref().map(topic_choices),
+            Self::RetryUnchanged { .. } => None,
+        }
+    }
+
+    pub(crate) fn validated<'a>(
+        &self,
+        post_id: Uuid,
+        topics: Option<&'a [SelectionInput<'a>]>,
+    ) -> Result<TopicSubmission<'a>> {
         match self {
             Self::RetryUnchanged {
                 expected_revision: revision,
-            } => Ok((expected_revision(revision)?, RevisionMode::RetryUnchanged)),
+            } => Ok(TopicSubmission::Retry {
+                post_id,
+                expected: expected_revision(*revision)?,
+            }),
             Self::Revise {
                 expected_revision: revision,
                 category,
                 title,
                 body,
-            } => Ok((
-                expected_revision(revision)?,
-                RevisionMode::Revise(TextPatch::new(category, title.as_deref(), body.as_deref())?),
-            )),
+                ..
+            } => {
+                let text = if category.is_some() || title.is_some() || body.is_some() {
+                    Some(TextPatch::new(
+                        *category,
+                        title.as_deref(),
+                        body.as_deref(),
+                    )?)
+                } else if topics.is_some() {
+                    None
+                } else {
+                    return Err(Issue::invalid(Field::Input));
+                };
+                Ok(TopicSubmission::Revise {
+                    post_id,
+                    expected: expected_revision(*revision)?,
+                    text,
+                    topics,
+                })
+            }
         }
     }
 }

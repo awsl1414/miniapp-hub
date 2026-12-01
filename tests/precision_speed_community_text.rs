@@ -295,14 +295,10 @@ async fn actor_scope_privacy_capability_and_lazy_context() {
         let id = post["postId"].as_str().unwrap();
         let public = format!("{ROOT}/posts/{id}");
         let guest = t.read(&public, None, 200).await;
-        assert_eq!(guest.as_object().unwrap().len(), 9);
-        for field in [
-            "imageIds",
-            "imageCount",
-            "topics",
-            "moreTopics",
-            "attachment",
-        ] {
+        assert_eq!(guest.as_object().unwrap().len(), 11);
+        assert_eq!(guest["topics"], json!([]));
+        assert_eq!(guest["remainingTopicCount"], 0);
+        for field in ["imageIds", "imageCount", "moreTopics", "attachment"] {
             assert!(guest.get(field).is_none());
         }
         assert!(guest.get("ownerId").is_none());
@@ -343,6 +339,144 @@ async fn actor_scope_privacy_capability_and_lazy_context() {
             .build(default)
             .unwrap();
         assert_eq!(default.get(&public).await.status_code().as_u16(), 404);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn standard_topics_authentication_review_and_quota() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let a = t.login("precision-speed", "text-login-a").await;
+        let other = t.login("text-other", "text-login-other").await;
+        let posts = format!("{ROOT}/posts");
+        let search = format!("{ROOT}/topics");
+        let mut input = draft("topic-issues", "标题", "正文");
+        input["topics"] = json!([{"name":"合成话题"},{"name":"合成话题"},{"name":"拒绝样本"}]);
+        let rejected = t.write(&posts, &a, "topics-rejected", &input, 422).await;
+        let issues = json!([{"field":"topics","index":2,"reason":"rejected"}]);
+        assert_eq!(rejected["details"]["issues"], issues);
+        let calls = t.reviewer.calls.load(Ordering::Relaxed);
+        assert_eq!(
+            t.write(&posts, &a, "topics-rejected", &input, 422).await,
+            rejected
+        );
+        assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
+        let draft = t
+            .read(
+                &format!("{ROOT}/me/drafts/topic-issues/submission"),
+                Some(&a),
+                200,
+            )
+            .await;
+        let id = draft["post"]["postId"].as_str().unwrap();
+        let owner = t
+            .read(&format!("{ROOT}/me/posts/{id}"), Some(&a), 200)
+            .await;
+        assert_eq!(owner["issues"], issues);
+        assert!(owner.get("topics").is_none());
+        let inherited = json!({"mode":"revise","expectedRevision":1,"title":"修订标题"});
+        let revision = format!("{posts}/{id}/submissions");
+        t.write(&revision, &a, "leave-rejected", &inherited, 409)
+            .await;
+        assert_eq!(
+            t.write(
+                &revision,
+                &a,
+                "replace-rejected",
+                &json!({"mode":"revise","expectedRevision":1,"topics":[{"name":"合成话题"}]}),
+                201
+            )
+            .await["revision"],
+            2
+        );
+        let found = t.read(&search, Some(&other), 200).await;
+        let tid = found["items"][0]["topicId"].as_str().unwrap();
+        let aggregate = format!("{search}/{tid}/posts");
+        assert!(
+            t.read(&aggregate, None, 200).await["items"][0]
+                .get("mine")
+                .is_none()
+        );
+        assert_eq!(
+            t.read(&aggregate, Some(&a), 200).await["items"][0]["mine"],
+            true
+        );
+        let denied = t
+            .server
+            .get(&aggregate)
+            .authorization_bearer(token(&other))
+            .await;
+        assert_eq!(check!(&denied, 401)["code"], "unauthorized");
+        assert_eq!(
+            denied.headers().get_all("www-authenticate").iter().count(),
+            1
+        );
+        let malformed = t
+            .server
+            .get(&aggregate)
+            .add_header("Authorization", "invalid")
+            .await;
+        assert_eq!(check!(&malformed, 401)["code"], "unauthorized");
+        let invalid = t.read(&format!("{search}?query=%25"), None, 422).await;
+        assert_eq!(
+            invalid["details"]["issues"],
+            json!([{"field":"query","reason":"invalid"}])
+        );
+        t.read(
+            &format!("{search}/00000000-0000-0000-0000-000000000001/posts"),
+            None,
+            404,
+        )
+        .await;
+        assert_eq!(t.read(&format!("{OTHER}/topics"), None, 200).await, json!({"items":[]}));
+        t.read(&format!("{OTHER}/topics/{tid}/posts"), Some(&other), 404).await;
+        t.read("/api/v1/apps/text-no-capability/precision-speed/community/topics", None, 404).await;
+        t.remove(
+            &format!("{posts}/{id}?expectedRevision=2"),
+            &a,
+            "delete-topic",
+            200,
+        )
+        .await;
+        let known = t.read(&aggregate, None, 200).await;
+        assert_eq!(known["items"], json!([]));
+        assert_eq!(known["topic"]["publicPostCount"], 0);
+        assert_eq!(t.read(&search, None, 200).await, json!({"items":[]}));
+        let invalid_query = format!("{search}?query=%25");
+        for _ in 0..594 {
+            let response = t
+                .server
+                .get(&invalid_query)
+                .authorization_bearer(token(&a))
+                .await;
+            assert_eq!(response.status_code().as_u16(), 422);
+        }
+        let limited = t.server.get(&invalid_query).await;
+        assert_eq!(check!(&limited, 429)["code"], "too_many_requests");
+        assert!(
+            limited.headers()["retry-after"]
+                .to_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+                > 0
+        );
+        t.read(&aggregate, Some(&a), 200).await;
+        t.clock.fetch_add(60_000, Ordering::Release);
+        t.isolated.db.execute_unprepared("INSERT INTO precision_speed_community_topic_names
+            (app_id, id, normalized_name, display_name, public_post_count, last_published_at_ms)
+            SELECT '00000000-0000-0000-0000-000000000001', gen_random_uuid(), '预算' || n, '预算' || n, 1, 1800000000000
+            FROM generate_series(1,401) AS n").await?;
+        let query = format!("{search}?query=%E4%B8%8D%E5%8C%B9%E9%85%8D");
+        let budget = t.read(&query, None, 503).await;
+        assert_eq!(budget["code"], "service_unavailable");
+        assert!(budget["details"].is_null());
+        t.isolated.db.execute_unprepared("DROP TABLE precision_speed_community_topic_links; DROP TABLE precision_speed_community_topic_names").await?;
+        let dependency = t.read(&search, None, 503).await;
+        assert_eq!(dependency, budget);
         Ok(())
     })
     .await
@@ -434,7 +568,7 @@ async fn product_gate_and_strict_wire_rejections() {
         let feed = t.read(&posts, None, 200).await;
         assert_eq!(feed["items"], json!([]));
         assert_eq!(t.read(&format!("{ROOT}/me/context"), Some(&a), 200).await["nickname"], Value::Null);
-        for path in ["/api/v1/apps/precision-speed/community/posts", &format!("{ROOT}/moderation/reports"), &format!("{ROOT}/topics")] {
+        for path in ["/api/v1/apps/precision-speed/community/posts", &format!("{ROOT}/moderation/reports")] {
             assert_eq!(t.server.get(path).await.status_code().as_u16(), 404);
         }
         Ok(())
@@ -530,7 +664,7 @@ async fn review_failures_revision_and_strict_input() {
     let id = status["post"]["postId"].as_str().unwrap();
     let rev = format!("{posts}/{id}/submissions");
     let retry = json!({"mode":"retryUnchanged","expectedRevision":1});
-    t.write(&rev, &a, "changed", &json!({"mode":"revise","expectedRevision":1,"title":"换内容"}), 409).await;
+    t.write(&rev, &a, "changed", &json!({"mode":"revise","expectedRevision":1,"title":"标题"}), 409).await;
     let calls = t.reviewer.calls.load(Ordering::Relaxed);
     for (field, value) in [
         ("title", json!("混合")), ("draftId", json!("unavailable")),
@@ -570,7 +704,7 @@ async fn review_failures_revision_and_strict_input() {
     assert_eq!(timed["details"]["kind"], "review_unavailable");
     for (field, value) in [
         ("imageIds", json!([])),
-        ("topics", json!([])),
+        ("topics", Value::Null),
         ("scoreReport", Value::Null),
     ] {
         let mut rich = draft("rich", "标题", "正文");
@@ -586,31 +720,18 @@ async fn review_failures_revision_and_strict_input() {
     }).await.unwrap();
 }
 
-struct BeforeR7;
-
-#[async_trait::async_trait]
-impl migration::MigratorTrait for BeforeR7 {
-    fn migrations() -> Vec<Box<dyn migration::MigrationTrait>> {
-        let mut migrations = <migration::Migrator as migration::MigratorTrait>::migrations();
-        let last = migrations.pop().unwrap();
-        assert_eq!(
-            last.name(),
-            "m20261130_112725_precision_speed_community_text_no_pending"
-        );
-        migrations
-    }
-}
-
 #[tokio::test]
 async fn clean_migration_ledger_appends_r7_after_r4() {
     common::db::Scope::run(async |scope| {
         use migration::{Migrator, MigratorTrait};
         let versions = migration_ledger(scope.db()).await;
         assert_eq!(
-            &versions[versions.len() - 2..],
+            &versions[versions.len() - 4..],
             [
                 "m20261130_120425_miniapp_trusted_job_clean",
                 "m20261130_112725_precision_speed_community_text_no_pending",
+                "m20261201_020019_precision_speed_community_topics",
+                "m20261201_023912_precision_speed_community_topic_submissions",
             ]
         );
         assert!(
@@ -638,18 +759,20 @@ async fn migration_ledger(db: &sea_orm::DatabaseConnection) -> Vec<String> {
 
 #[tokio::test]
 async fn legacy_pending_is_not_a_text_confirmation_or_silently_migrated() {
-    common::db::Scope::run_with::<BeforeR7, _>(async |scope| {
+    common::db::Scope::run(async |scope| {
         let t = Test::start(scope).await;
         let db = &t.isolated.db;
         use migration::{Migrator, MigratorTrait};
         let ledger = || migration_ledger(db);
-        let before_ledger = ledger().await;
-        assert_eq!(before_ledger.last().unwrap(), "m20261130_120425_miniapp_trusted_job_clean");
         let a = t.login("precision-speed", "text-login-a").await;
         let path = format!("{ROOT}/posts");
         let input = draft("legacy-pending", "旧合成标题", "旧合成正文");
         let created = t.write(&path, &a, "legacy-submit", &input, 201).await;
         let id = created["postId"].as_str().unwrap();
+        db.execute_unprepared("DELETE FROM precision_speed_community_topic_snapshots").await.unwrap();
+        Migrator::down(db, Some(3)).await.unwrap();
+        let before_ledger = ledger().await;
+        assert_eq!(before_ledger.last().unwrap(), "m20261130_120425_miniapp_trusted_job_clean");
         db.execute_unprepared("UPDATE precision_speed_community_text_posts
             SET state = 'pending', published_at_ms = NULL WHERE draft_id = 'legacy-pending'")
             .await.unwrap();

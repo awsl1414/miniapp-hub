@@ -1,7 +1,9 @@
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::miniapps::precision_speed::community::{policy::Issue, posts::submission::Category};
+use crate::miniapps::precision_speed::community::{
+    policy::LocatedIssue, posts::submission::Category,
+};
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +24,7 @@ pub(crate) enum PostState {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PostSummary {
+pub(crate) struct PublicPost {
     pub(crate) post_id: String,
     pub(crate) category: Category,
     pub(crate) title: String,
@@ -38,9 +40,24 @@ pub(crate) struct PostSummary {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PostDetail {
     #[serde(flatten)]
-    pub(crate) summary: PostSummary,
+    pub(crate) post: PublicPost,
     pub(crate) body: String,
     pub(crate) revision: i64,
+    #[schema(max_items = 5)]
+    pub(crate) topics: Vec<super::TopicTag>,
+    #[schema(minimum = 0, maximum = 0)]
+    pub(crate) remaining_topic_count: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PostSummary {
+    #[serde(flatten)]
+    pub(crate) post: PublicPost,
+    #[schema(max_items = 2)]
+    pub(crate) topics: Vec<super::TopicTag>,
+    #[schema(minimum = 0, maximum = 3)]
+    pub(crate) remaining_topic_count: usize,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -81,7 +98,7 @@ pub(crate) struct AuthorContent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) published_at_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) issues: Option<Vec<Issue>>,
+    pub(crate) issues: Option<Vec<LocatedIssue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) revision_draft: Option<RevisionDraft>,
 }

@@ -29,6 +29,9 @@ tests {
     const body = res.getBody();
     expect(body.items.map(p=>p.postId)).to.deep.equal([bru.getVar("textPost")]);
     expect(body.items[0]).not.to.have.property("mine");
+    expect(body.items[0].topics).to.deep.equal([]);
+    expect(body.items[0].remainingTopicCount).to.equal(0);
+    expect(body.items[0]).not.to.have.property("moreTopics");
     expect(body.nextCursor).to.equal(null);
   });
 }

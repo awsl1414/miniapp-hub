@@ -14,9 +14,14 @@ use crate::{
     dtos::common::{ApiError, SafeDetails},
     miniapps::precision_speed::community::{
         Community,
-        policy::{Author, Error, Field, Issue, Result, ReviewFailure, Viewer},
+        moderation::text::PostReviewFailure,
+        policy::{
+            Author, Error, Field, Issue, LocatedIssue, Reason, Result, ReviewFailure, Viewer,
+        },
+        posts::topic_reads::PublicReadError,
         receipts::Action,
-        workflow::Writes,
+        topics::reads::ReadError,
+        workflow::{Writes, topics::TopicError},
     },
     platform::{
         applications::AppId,
@@ -215,6 +220,7 @@ pub(super) async fn empty_body(
 pub(crate) enum HttpError {
     Status(StatusCode),
     Domain(Error),
+    Topic(TopicError),
 }
 
 impl From<Error> for HttpError {
@@ -223,17 +229,64 @@ impl From<Error> for HttpError {
     }
 }
 
+impl From<TopicError> for HttpError {
+    fn from(value: TopicError) -> Self {
+        Self::Topic(value)
+    }
+}
+
+impl From<ReadError> for HttpError {
+    fn from(value: ReadError) -> Self {
+        let error = match value {
+            ReadError::Query(_) => Issue::invalid(Field::Query),
+            ReadError::Limit => Issue::invalid(Field::Limit),
+            ReadError::Position => Error::CursorInvalid,
+            ReadError::UnknownTopic => Error::NotFound,
+            ReadError::SearchBudget | ReadError::Db(_) => Error::Storage,
+        };
+        error.into()
+    }
+}
+
+impl From<PublicReadError> for HttpError {
+    fn from(value: PublicReadError) -> Self {
+        match value {
+            PublicReadError::Post(error) => error.into(),
+            PublicReadError::Topics(error) => error.into(),
+        }
+    }
+}
+
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         match self {
             Self::Status(status) => status_response(status, None),
-            Self::Domain(error) => error_response(error),
+            Self::Domain(error) | Self::Topic(TopicError::Domain(error)) => error_response(error),
+            Self::Topic(TopicError::Selection(index)) if index < 5 => ApiError {
+                code: "invalid_input".into(), message: "请求数据无效".into(),
+                details: Some(json!({"issues":[LocatedIssue { field: Field::Topics, reason: Reason::Invalid, index: Some(index) }]})),
+            }.respond(StatusCode::UNPROCESSABLE_ENTITY),
+            Self::Topic(TopicError::Selection(_)) => error_response(Issue::invalid(Field::Topics)),
+            Self::Topic(TopicError::Review(failure @ PostReviewFailure::Rejected(_))) => ApiError {
+                code: "content_rejected".into(), message: "文字未通过审核".into(),
+                details: Some(json!({"issues": failure.issues()})),
+            }.respond(StatusCode::UNPROCESSABLE_ENTITY),
+            Self::Topic(TopicError::Review(failure @ PostReviewFailure::Unavailable(_))) => review_unavailable(failure.issues()),
         }
     }
 }
 
 pub(super) fn ok<T: Serialize>(value: T) -> Response {
     Json(value).into_response()
+}
+
+/// 审核依赖不可用时，问题清单一律经 `SafeDetails` 交给统一错误信封；
+/// 直接写进 `details` 会被中间件当作不可公开内容整段丢弃。
+fn review_unavailable(issues: Vec<LocatedIssue>) -> Response {
+    let details = SafeDetails(json!({"kind": "review_unavailable", "issues": issues}));
+    let mut response = status_response(StatusCode::SERVICE_UNAVAILABLE, Some(details.0.clone()));
+    response.extensions_mut().insert(details);
+    response
 }
 
 fn error_response(error: Error) -> Response {

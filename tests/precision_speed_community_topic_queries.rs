@@ -182,17 +182,17 @@ async fn page_counts_candidates_and_only_exposes_current_public_posts() -> Resul
             .await
             .unwrap();
         assert_eq!(second.posts[0].0, p2);
-        let labels = &second.posts[0].1;
+        let labels = second.posts.into_iter().next().unwrap().1;
+        assert_eq!(labels.summary().0.len(), 2);
+        assert_eq!(labels.summary().1, 1);
         assert_eq!(
             labels
-                .detail()
+                .into_detail()
                 .iter()
                 .map(|t| t.topic_id)
                 .collect::<Vec<_>>(),
             [extra1, grouped, extra2]
         );
-        assert_eq!(labels.summary().0.len(), 2);
-        assert_eq!(labels.summary().1, 1);
         let third = snapshot
             .topic_page(grouped, 11, second.next, 1)
             .await
@@ -220,10 +220,10 @@ async fn page_counts_candidates_and_only_exposes_current_public_posts() -> Resul
             },
         ];
         keys.extend(hidden);
-        let labels = snapshot.public_topics(&keys).await.unwrap();
+        let mut labels = snapshot.public_topics(&keys).await.unwrap();
         assert_eq!(labels.len(), 3);
-        assert!(labels[&old].detail().is_empty());
-        assert_eq!(labels[&p2].detail().len(), 3);
+        assert!(labels.remove(&old).unwrap().into_detail().is_empty());
+        assert_eq!(labels.remove(&p2).unwrap().into_detail().len(), 3);
         snapshot.finish().await.unwrap();
         Ok(())
     })
@@ -258,7 +258,7 @@ async fn snapshot_survives_concurrent_unpublish_but_new_reads_see_it() -> Result
         let same = snapshot.topic_page(id, 10, None, 20).await.unwrap();
         assert_eq!(same.topic.public_post_count, 1);
         assert_eq!(same.posts[0].0, key);
-        assert_eq!(same.posts[0].1.detail()[0].topic_id, id);
+        assert_eq!(same.posts.into_iter().next().unwrap().1.into_detail()[0].topic_id, id);
         assert_eq!(snapshot.public_topics(&[key]).await.unwrap().len(), 1);
         snapshot.finish().await.unwrap();
         let fresh = ReadSnapshot::begin(db, actor.0).await.unwrap();
