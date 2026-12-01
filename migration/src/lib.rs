@@ -32,9 +32,11 @@ mod m20261130_112725_precision_speed_community_text_no_pending;
 mod m20261130_120425_miniapp_trusted_job_clean;
 mod m20261201_014642_create_precision_speed_private_results;
 mod m20261201_020019_precision_speed_community_topics;
+mod m20261201_020856_precision_speed_publication_facts;
 mod m20261201_021151_scope_precision_speed_private_claims;
 mod m20261201_023912_precision_speed_community_topic_submissions;
 mod m20261201_024618_store_precision_speed_public_results;
+mod m20261201_025205_precision_speed_domain_missing;
 mod m20261201_110000_scope_precision_speed_public_cohorts;
 mod m20261201_121500_precision_speed_web_job;
 mod m20261201_121600_retire_precision_speed_catalog_legacy;
@@ -70,10 +72,12 @@ impl MigratorTrait for Migrator {
             Box::new(m20261130_120425_miniapp_trusted_job_clean::Migration),
             Box::new(m20261130_112725_precision_speed_community_text_no_pending::Migration),
             Box::new(m20261201_020019_precision_speed_community_topics::Migration),
+            Box::new(m20261201_020856_precision_speed_publication_facts::Migration),
             Box::new(m20261201_023912_precision_speed_community_topic_submissions::Migration),
             Box::new(m20261201_014642_create_precision_speed_private_results::Migration),
             Box::new(m20261201_021151_scope_precision_speed_private_claims::Migration),
             Box::new(m20261201_024618_store_precision_speed_public_results::Migration),
+            Box::new(m20261201_025205_precision_speed_domain_missing::Migration),
             Box::new(m20261201_110000_scope_precision_speed_public_cohorts::Migration),
             Box::new(m20261201_121500_precision_speed_web_job::Migration),
             // 旧目录、准入、快照与探测预算在既有账本中已执行，只能向前退役。

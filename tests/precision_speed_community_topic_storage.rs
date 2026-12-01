@@ -404,7 +404,7 @@ async fn exercise_forward(scope: &Scope) -> loco_rs::Result<()> {
     );
     let app = seed_app(db, "storage-forward").await;
     let old = seed_post(db, app, true, 10).await;
-    ThroughSubmissions::up(db, Some(2)).await?;
+    ThroughSubmissions::up(db, Some(3)).await?;
     assert_eq!(effects(db).await, (0, 0, 0));
     assert!(matches!(
         load_approved_snapshot(db, old).await,
@@ -425,7 +425,7 @@ async fn exercise_forward(scope: &Scope) -> loco_rs::Result<()> {
     lock_post(&tx, old).await;
     unlink_in(&tx, old).await.unwrap();
     tx.commit().await.unwrap();
-    ThroughSubmissions::down(db, Some(2)).await?;
+    ThroughSubmissions::down(db, Some(3)).await?;
     assert_eq!(
         row(
             db,

@@ -728,11 +728,12 @@ async fn clean_b2_prefix_appends_r7_after_r4() {
         use migration::MigratorTrait;
         let versions = migration_ledger(scope.db()).await;
         assert_eq!(
-            &versions[versions.len() - 4..],
+            &versions[versions.len() - 5..],
             [
                 "m20261130_120425_miniapp_trusted_job_clean",
                 "m20261130_112725_precision_speed_community_text_no_pending",
                 "m20261201_020019_precision_speed_community_topics",
+                "m20261201_020856_precision_speed_publication_facts",
                 "m20261201_023912_precision_speed_community_topic_submissions",
             ]
         );
@@ -773,7 +774,7 @@ async fn legacy_pending_is_not_a_text_confirmation_or_silently_migrated() {
         let created = t.write(&path, &a, "legacy-submit", &input, 201).await;
         let id = created["postId"].as_str().unwrap();
         db.execute_unprepared("DELETE FROM precision_speed_community_topic_snapshots").await.unwrap();
-        Migrator::down(db, Some(3)).await.unwrap();
+        Migrator::down(db, Some(4)).await.unwrap();
         let before_ledger = ledger().await;
         assert_eq!(before_ledger.last().unwrap(), "m20261130_120425_miniapp_trusted_job_clean");
         db.execute_unprepared("UPDATE precision_speed_community_text_posts
