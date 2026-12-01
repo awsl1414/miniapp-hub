@@ -103,6 +103,14 @@
       "transport": "git",
       "ref": "main",
       "path": "skills"
+    },
+    {
+      "source": "usekaneo/kaneo",
+      "skills": [
+        "kaneo-cli"
+      ],
+      "ref": "main",
+      "path": "skills"
     }
   ],
   "outputRoots": ["."],

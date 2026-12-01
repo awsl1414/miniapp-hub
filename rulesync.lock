@@ -214,6 +214,20 @@
         "agents-md"
       ],
       "skillsPath": "skills"
+    },
+    "usekaneo/kaneo": {
+      "requestedRef": "main",
+      "resolvedRef": "4ddaf365409f81e88df495dd081b475cb00d6c79",
+      "resolvedAt": "2026-12-01T12:22:43.597Z",
+      "skills": {
+        "kaneo-cli": {
+          "integrity": "sha256-1672d873243e1590c2c164338787b399889a717bc50f9f4aea7edf1116932524"
+        }
+      },
+      "skillSelection": [
+        "kaneo-cli"
+      ],
+      "skillsPath": "skills"
     }
   }
 }
