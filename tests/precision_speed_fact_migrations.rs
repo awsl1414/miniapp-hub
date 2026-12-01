@@ -35,6 +35,19 @@ const FACT_TABLES: [&str; 3] = [
     "precision_speed_fact_batches",
     "precision_speed_fact_heads",
 ];
+/// 社区媒体四笔的账本顺序必须与时间戳一致。
+const COMMUNITY_MEDIA_MIGRATIONS: [&str; 4] = [
+    "m20261202_000100_precision_speed_community_media_reservations",
+    "m20261202_000200_precision_speed_community_media_admission",
+    "m20261202_000300_precision_speed_community_forum_claim",
+    "m20261202_000400_precision_speed_community_image_publication_fact",
+];
+const COMMUNITY_MEDIA_TABLES: [&str; 4] = [
+    "precision_speed_community_image_publication_facts",
+    "precision_speed_community_media_admissions",
+    "precision_speed_community_media_private_images",
+    "precision_speed_community_media_reservations",
+];
 
 /// 事实头为空时快照入口在取出成员前就返回，不应触达证据读取。
 struct NoEvidence;
@@ -123,6 +136,60 @@ async fn clean_migrator_registers_fact_tables_and_reports_no_publication() {
         };
         let publication = current(db, &source, &NoEvidence, &app, NOW_MS).await;
         assert!(matches!(publication, Ok(None)));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn clean_migrator_registers_community_media_tables() {
+    common::db::Scope::run(async |scope| {
+        let db = scope.db();
+        let registered = strings(
+            db,
+            "SELECT ARRAY(SELECT version FROM seaql_migrations
+                WHERE version LIKE 'm20261202_%' ORDER BY ctid)",
+        )
+        .await;
+        assert_eq!(registered, COMMUNITY_MEDIA_MIGRATIONS);
+        assert!(
+            Migrator::get_pending_migrations(db)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let tables = strings(
+            db,
+            "SELECT ARRAY(SELECT tablename::text FROM pg_tables
+                WHERE schemaname = current_schema()
+                AND tablename IN ('precision_speed_community_media_reservations',
+                    'precision_speed_community_media_admissions',
+                    'precision_speed_community_media_private_images',
+                    'precision_speed_community_image_publication_facts')
+                ORDER BY tablename)",
+        )
+        .await;
+        assert_eq!(tables, COMMUNITY_MEDIA_TABLES);
+        // 000300 只加列不建表，用两处领取列确认它也真的执行了。
+        let claim_columns = strings(
+            db,
+            "SELECT ARRAY(SELECT table_name || '.' || column_name
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                AND (table_name, column_name) IN (
+                    ('precision_speed_community_media_admissions', 'forum_group_seal'),
+                    ('miniapp_media_review_attempts', 'forum_claim_until_ms'))
+                ORDER BY 1)",
+        )
+        .await;
+        assert_eq!(
+            claim_columns,
+            [
+                "miniapp_media_review_attempts.forum_claim_until_ms",
+                "precision_speed_community_media_admissions.forum_group_seal",
+            ]
+        );
         Ok(())
     })
     .await

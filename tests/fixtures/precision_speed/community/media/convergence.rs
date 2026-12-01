@@ -52,18 +52,6 @@ use crate::{
     },
 };
 
-const SCHEMA: &str = include_str!(
-    "../../../../../migration/src/m20261202_000100_precision_speed_community_media_reservations.sql"
-);
-const ADMISSION: &str = include_str!(
-    "../../../../../migration/src/m20261202_000200_precision_speed_community_media_admission.sql"
-);
-const CLAIM: &str = include_str!(
-    "../../../../../migration/src/m20261202_000300_precision_speed_community_forum_claim.sql"
-);
-const FACT: &str = include_str!(
-    "../../../../../migration/src/m20261202_000400_precision_speed_community_image_publication_fact.sql"
-);
 const JPEG: &[u8] = include_bytes!("../../../miniapp_private_files_f1/images/progressive.jpg");
 const WECHAT_APP: &str = "wxFixtureM1App1";
 const CALLBACK_TOKEN: &str = "SyntheticM1SigningToken1";
@@ -482,10 +470,6 @@ async fn published_post(db: &impl ConnectionTrait, post: Uuid) -> bool {
 async fn exact_group_publication_and_independent_fact() {
     Scope::run(async |scope| {
         let db = scope.db();
-        db.execute_unprepared(SCHEMA).await?;
-        db.execute_unprepared(ADMISSION).await?;
-        db.execute_unprepared(CLAIM).await?;
-        db.execute_unprepared(FACT).await?;
         let observer = scope.reconnect().await?;
         let root = tempfile::tempdir().unwrap();
         let harness = Harness::boot(db, root.path()).await;
@@ -642,10 +626,6 @@ async fn exact_group_publication_and_independent_fact() {
 async fn refused_until_every_gate_passes_and_retire_is_one_transaction() {
     Scope::run(async |scope| {
         let db = scope.db();
-        db.execute_unprepared(SCHEMA).await?;
-        db.execute_unprepared(ADMISSION).await?;
-        db.execute_unprepared(CLAIM).await?;
-        db.execute_unprepared(FACT).await?;
         let observer = scope.reconnect().await?;
         let root = tempfile::tempdir().unwrap();
         let harness = Harness::boot(db, root.path()).await;
@@ -928,10 +908,6 @@ async fn refused_until_every_gate_passes_and_retire_is_one_transaction() {
 async fn claimed_variant_bytes_stop_with_that_claim() {
     Scope::run(async |scope| {
         let db = scope.db();
-        db.execute_unprepared(SCHEMA).await?;
-        db.execute_unprepared(ADMISSION).await?;
-        db.execute_unprepared(CLAIM).await?;
-        db.execute_unprepared(FACT).await?;
         let observer = scope.reconnect().await?;
         let root = tempfile::tempdir().unwrap();
         let harness = Harness::boot(db, root.path()).await;

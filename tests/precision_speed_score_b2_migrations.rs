@@ -47,6 +47,13 @@ const WEB: &[&str] = &[
     "m20261201_121500_precision_speed_web_job",
     "m20261201_121600_retire_precision_speed_catalog_legacy",
 ];
+// 社区媒体四笔只向前：回退会拒绝丢弃已交付的预留、受理与图片公开事实。
+const MEDIA: &[&str] = &[
+    "m20261202_000100_precision_speed_community_media_reservations",
+    "m20261202_000200_precision_speed_community_media_admission",
+    "m20261202_000300_precision_speed_community_forum_claim",
+    "m20261202_000400_precision_speed_community_image_publication_fact",
+];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -70,8 +77,14 @@ async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_t
     );
 }
 
-fn full_tail() -> Vec<&'static str> {
+/// 可回退的账本段：回退步数不能越过社区媒体四笔。
+fn reversible_tail() -> Vec<&'static str> {
     [SCORE, WEB].concat()
+}
+
+/// B2 之后的完整账本，含只向前的社区媒体四笔。
+fn full_tail() -> Vec<&'static str> {
+    [SCORE, WEB, MEDIA].concat()
 }
 
 struct Empty;
@@ -127,7 +140,9 @@ INSERT INTO precision_speed_community_text_receipts (app_id,user_id,operation,ac
 async fn b2_rows(db: &DatabaseConnection) -> Value {
     scalar(
         db,
-        "SELECT jsonb_build_array(to_jsonb(p),to_jsonb(t),to_jsonb(l),to_jsonb(s),to_jsonb(r))
+        // 000200 给帖子表补两个媒体生成列（已发布行为 NULL）；快照只比 B2 字段，减列后各阶段可比。
+        "SELECT jsonb_build_array(to_jsonb(p) - 'media_pending_revision' - 'media_pending_approved',
+            to_jsonb(t),to_jsonb(l),to_jsonb(s),to_jsonb(r))
          FROM precision_speed_community_text_posts p
          JOIN precision_speed_community_topic_links l ON l.app_id=p.app_id AND l.post_id=p.id
          JOIN precision_speed_community_topic_names t ON t.app_id=l.app_id AND t.id=l.topic_id
@@ -159,12 +174,13 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
         assert_eq!(original[1]["public_post_count"], 1);
         assert_eq!(original[4]["result"]["SubmissionVersion"]["revision"], 1);
 
-        Migrator::up(db, None).await?;
-        assert_ledger(db, &full_tail(), &[]).await;
+        // 只向前的社区媒体四笔不进回退步数，回退前先只应用到可逆段。
+        Migrator::up(db, Some(reversible_tail().len().try_into().unwrap())).await?;
+        assert_ledger(db, &reversible_tail(), MEDIA).await;
         assert_eq!(b2_rows(db).await, original);
         assert!(score_tables_present(db).await);
 
-        Migrator::down(db, Some(full_tail().len().try_into().unwrap())).await?;
+        Migrator::down(db, Some(reversible_tail().len().try_into().unwrap())).await?;
         assert_ledger(db, &[], &full_tail()).await;
         assert_eq!(b2_rows(db).await, original);
         assert!(!score_tables_present(db).await);
@@ -235,7 +251,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
         seed_b2(db).await;
         let community = b2_rows(db).await;
         Migrator::up(db, Some(3)).await?;
-        assert_ledger(db, &SCORE[..3], &[&SCORE[3..], WEB].concat()).await;
+        assert_ledger(db, &SCORE[..3], &[&SCORE[3..], WEB, MEDIA].concat()).await;
         seed_old_score(db).await;
         for (corrupt, repair, code, constraint) in [
             (
@@ -268,7 +284,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
             assert_eq!(error.code().as_deref(), Some(code));
             assert_eq!(error.constraint(), Some(constraint));
             // 迁移逐笔独立提交：排在前面的域名缺失建表已落库，失败的候选口径迁移自身回滚。
-            assert_ledger(db, &SCORE[..4], &[&SCORE[4..], WEB].concat()).await;
+            assert_ledger(db, &SCORE[..4], &[&SCORE[4..], WEB, MEDIA].concat()).await;
             assert_eq!(score_state(db).await, before);
             assert_eq!(b2_rows(db).await, community);
             db.execute_unprepared(repair).await?;

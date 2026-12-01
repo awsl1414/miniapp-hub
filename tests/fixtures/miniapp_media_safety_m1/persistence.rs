@@ -3,7 +3,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use migration::{Migrator, MigratorTrait};
+use migration::{MigrationTrait, Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 
 use super::*;
@@ -15,6 +15,22 @@ use crate::{
 #[allow(clippy::duplicate_mod, reason = "内联测试复用专库护栏，不增加应用入口")]
 #[path = "../../common/db.rs"]
 mod db_guard;
+
+/// 媒体审核之后的迁移（含只向前的社区媒体四笔）拒绝回退，回退只到媒体审核这一笔为止。
+struct ThroughMediaReviews;
+
+impl MigratorTrait for ThroughMediaReviews {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        let mut migrations = Migrator::migrations();
+        let last = migrations
+            .iter()
+            .position(|migration| migration.name().ends_with("_miniapp_media_reviews"))
+            .expect("媒体审核迁移必须登记在标准账本里");
+        migrations.truncate(last + 1);
+        migrations
+    }
+}
+
 const TRACE: &str = "Case-Sensitive-fixture-Trace-7_9";
 
 fn app(n: u128) -> AppId {
@@ -45,7 +61,14 @@ fn binding(n: u128) -> ImageBinding {
 async fn isolated<F: Future<Output = ()> + Send + 'static>(
     test: impl FnOnce(DatabaseConnection) -> F + Send + 'static,
 ) {
-    db_guard::Scope::run(async |scope| {
+    isolated_with::<Migrator, F>(test).await;
+}
+
+/// 回退媒体审核的用例从止于该笔的账本起步：其后的迁移含只向前的社区媒体四笔，不能回退。
+async fn isolated_with<M: MigratorTrait, F: Future<Output = ()> + Send + 'static>(
+    test: impl FnOnce(DatabaseConnection) -> F + Send + 'static,
+) {
+    db_guard::Scope::run_with::<M, _>(async |scope| {
             let db = scope.db().clone();
             let apps = [1, 2].map(|n| {
                 Binding::new(
@@ -172,14 +195,14 @@ async fn publish_in_rollback(db: &DatabaseConnection, b: ImageBinding) -> bool {
 
 #[tokio::test]
 async fn migration_round_trip_and_rolled_back_domain_version_leave_no_claim() {
-    isolated(|db| async move {
-        let steps = Migrator::migrations()
+    isolated_with::<ThroughMediaReviews, _>(|db| async move {
+        let steps = ThroughMediaReviews::migrations()
             .iter()
             .rev()
             .position(|migration| migration.name().ends_with("_miniapp_media_reviews"))
             .unwrap()
             + 1;
-        Migrator::down(&db, Some(steps.try_into().unwrap()))
+        ThroughMediaReviews::down(&db, Some(steps.try_into().unwrap()))
             .await
             .unwrap();
         assert_eq!(

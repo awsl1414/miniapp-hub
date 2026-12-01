@@ -27,15 +27,6 @@ use crate::{
     platform::{applications::AppId, auth::Dependencies, settings::PlatformSettings},
 };
 
-const SCHEMA: &str = include_str!(
-    "../../../../../migration/src/m20261202_000100_precision_speed_community_media_reservations.sql"
-);
-const ADMISSION: &str = include_str!(
-    "../../../../../migration/src/m20261202_000200_precision_speed_community_media_admission.sql"
-);
-const CLAIM: &str = include_str!(
-    "../../../../../migration/src/m20261202_000300_precision_speed_community_forum_claim.sql"
-);
 const JPEG: &[u8] = include_bytes!("../../../miniapp_private_files_f1/images/progressive.jpg");
 
 struct Review;
@@ -104,9 +95,6 @@ async fn count(db: &DatabaseConnection, query: &str) -> i64 {
 async fn original_order_empty_replacement_and_concurrent_ninth() {
     Scope::run(async |scope| {
         let db = scope.db();
-        db.execute_unprepared(SCHEMA).await?;
-        db.execute_unprepared(ADMISSION).await?;
-        db.execute_unprepared(CLAIM).await?;
         let observer = scope.reconnect().await?;
         let app_id = AppId::new(Uuid::new_v4()).unwrap();
         db.execute_raw(sql("INSERT INTO miniapp_applications VALUES ($1,'alpha','wx-synthetic')", [app_id.as_uuid().into()])).await?;

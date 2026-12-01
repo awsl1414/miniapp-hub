@@ -148,22 +148,27 @@ pub(super) async fn plans(
     topic: Uuid,
     key: PublicPostKey,
 ) -> Result<()> {
-    for (query, index, rows) in [
-        (sql::prefix(app, "za", "zb", 20), "ps_topic_active_keys", 2),
+    // 帖子版本键与媒体受理的唯一约束同前缀，验证查询走哪个索引都算受限；每条列出可接受的索引。
+    for (query, indexes, rows) in [
+        (
+            sql::prefix(app, "za", "zb", 20),
+            &["ps_topic_active_keys"][..],
+            2,
+        ),
         (
             sql::probe(app, "za", true, 401),
-            "ps_topic_active_keys",
+            &["ps_topic_active_keys"][..],
             401,
         ),
         (
             sql::probe(app, "zb", false, 401),
-            "ps_topic_active_keys",
+            &["ps_topic_active_keys"][..],
             401,
         ),
-        (sql::recent(app, 20), "ps_topic_active_recent", 20),
+        (sql::recent(app, 20), &["ps_topic_active_recent"][..], 20),
         (
             sql::candidates(app, topic, 6000, None, 6),
-            "ps_topic_public_feed",
+            &["ps_topic_public_feed"][..],
             6,
         ),
         (
@@ -177,11 +182,19 @@ pub(super) async fn plans(
                 }),
                 6,
             ),
-            "ps_topic_public_feed",
+            &["ps_topic_public_feed"][..],
             6,
         ),
-        (sql::verify(app, &[key]), "ps_topic_post_revision", 1),
-        (sql::labels(app, &[key]), "_app_id_post_id_position_key", 1),
+        (
+            sql::verify(app, &[key]),
+            &["ps_topic_post_revision", "ps_community_media_post_owner"][..],
+            1,
+        ),
+        (
+            sql::labels(app, &[key]),
+            &["_app_id_post_id_position_key"][..],
+            1,
+        ),
     ] {
         let mut query = query;
         query.sql = format!("EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) {}", query.sql);
@@ -194,7 +207,7 @@ pub(super) async fn plans(
             .join("\n");
         println!("{plan}\n");
         assert!(!plan.contains("Seq Scan"), "{plan}");
-        assert!(plan.contains(index), "{plan}");
+        assert!(indexes.iter().any(|index| plan.contains(index)), "{plan}");
         assert!(plan.contains(&format!("rows={rows} loops=1")), "{plan}");
     }
     Ok(())
