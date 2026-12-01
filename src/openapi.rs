@@ -9,7 +9,10 @@ use utoipa::{Modify, OpenApi};
 
 use crate::{
     controllers::{
-        miniapps::{precision_speed as candidates, precision_speed_community as community},
+        miniapps::{
+            precision_speed as candidates, precision_speed_community as community,
+            precision_speed_results as results,
+        },
         platform::{miniapp_sessions, private_files, profile_privacy},
         webhooks::wechat_callback,
     },
@@ -32,14 +35,18 @@ use crate::{
         community::owner_post, community::draft_status, community::context,
         community::topics::search, community::topics::posts,
         community::moderation::report, community::moderation::reports,
-        community::moderation::report_detail, community::moderation::resolve_report
+        community::moderation::report_detail, community::moderation::resolve_report,
+        results::list, results::show, results::remove, results::publication_preview,
+        results::publish, results::withdraw, results::claim_preview, results::claim,
+        results::receipt, results::leaderboard, results::comparison
     ),
     components(schemas(ApiError, candidates::PublicEgressResponse)),
-    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract),
+    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ResultsContract),
     tags(
         (name = "platform", description = "平台公共接口"),
         (name = "precision-speed", description = "Precision Speed 匿名候选；仅显式绑定且启用的应用"),
-        (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用")
+        (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用"),
+        (name = "precision-speed-results", description = "Precision Speed 成绩私存、公开、认领与匿名榜单；写入需已批准用途登记")
     )
 )]
 pub struct ApiDoc;
@@ -332,6 +339,83 @@ fn response_headers(operation: &mut Operation) {
                 "x-request-id".into(),
                 header("用于关联请求日志的标识", None).into(),
             );
+        }
+    }
+}
+
+/// 成绩路由的公共约束：no-store、x-request-id、认证失败挑战头，以及 503 语义。
+struct ResultsContract;
+
+impl Modify for ResultsContract {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        // 回执的 result 以自由对象发布；派生出的具体载荷组件不再单独引用。
+        if let Some(components) = &mut api.components {
+            components.schemas.remove("ClaimAppliedView");
+            components.schemas.remove("Deleted");
+            components.schemas.remove("SaveReceipt");
+            components.schemas.remove("PublicationChange");
+        }
+        use results::*;
+        for path in [
+            RESULTS_PATH,
+            RESULT_PATH,
+            PUBLICATION_PREVIEW_PATH,
+            PUBLICATION_PATH,
+            CLAIM_PREVIEWS_PATH,
+            CLAIM_PATH,
+            RECEIPT_PATH,
+            LEADERBOARD_PATH,
+            COMPARISON_PATH,
+        ] {
+            let Some(item) = api.paths.paths.get_mut(path) else {
+                continue;
+            };
+            for (method, operation) in [
+                ("get", &mut item.get),
+                ("post", &mut item.post),
+                ("put", &mut item.put),
+                ("delete", &mut item.delete),
+            ] {
+                let Some(op) = operation else {
+                    continue;
+                };
+                let mut errors = vec![
+                    ("400", "bad_request"),
+                    ("413", "payload_too_large"),
+                    ("415", "unsupported_media_type"),
+                    ("422", "invalid_input"),
+                    ("503", "service_unavailable；用途登记或依赖暂不可用"),
+                ];
+                let authenticated = !matches!(path, LEADERBOARD_PATH | COMPARISON_PATH);
+                if authenticated {
+                    errors.push(("401", "unauthorized"));
+                }
+                if matches!(method, "put" | "post" | "delete") && !matches!(path, COMPARISON_PATH) {
+                    errors.extend([
+                        ("403", "consent_required"),
+                        ("409", "idempotency_conflict / revision_conflict / claim_conflict / notice_changed"),
+                    ]);
+                }
+                errors.push(("404", "not_found"));
+                errors.push(("429", "too_many_requests"));
+                for (status, code) in errors {
+                    let mut builder = ResponseBuilder::new().description(code).content(
+                        "application/json",
+                        Content::new(Some(Ref::from_schema_name("ApiError"))),
+                    );
+                    if status == "401" {
+                        builder =
+                            builder.header("WWW-Authenticate", header("Bearer", Some("Bearer")));
+                    }
+                    if status == "429" {
+                        builder = builder.header("Retry-After", retry_after("429"));
+                    }
+                    op.responses
+                        .responses
+                        .insert(status.into(), builder.build().into());
+                }
+                response_headers(op);
+            }
         }
     }
 }

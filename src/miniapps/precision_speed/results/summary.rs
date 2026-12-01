@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub(super) const MAX_SAFE: u64 = (1 << 53) - 1;
+pub(crate) const MAX_SAFE: u64 = (1 << 53) - 1;
 
-pub(super) fn valid_token(value: &str) -> bool {
+pub(crate) fn valid_token(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value
             .bytes()
@@ -12,7 +12,7 @@ pub(super) fn valid_token(value: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", try_from = "SummaryFields")]
-pub(super) struct Summary {
+pub(crate) struct Summary {
     node_id: String,
     method_id: String,
     completed_at_ms: u64,
@@ -57,32 +57,32 @@ impl TryFrom<SummaryFields> for Summary {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SummaryDigest([u8; 32]);
+pub(crate) struct SummaryDigest([u8; 32]);
 
 impl SummaryDigest {
-    pub(super) fn from_bytes(bytes: [u8; 32]) -> Self {
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 
-    pub(super) fn bytes(self) -> [u8; 32] {
+    pub(crate) fn bytes(self) -> [u8; 32] {
         self.0
     }
 }
 
 impl Summary {
-    pub(super) fn node_method(&self) -> (&str, &str) {
+    pub(crate) fn node_method(&self) -> (&str, &str) {
         (&self.node_id, &self.method_id)
     }
 
-    pub(super) fn readings(&self) -> [u64; 3] {
+    pub(crate) fn readings(&self) -> [u64; 3] {
         [self.download_bps, self.upload_bps, self.latency_ms]
     }
 
-    pub(super) fn completed_at_ms(&self) -> u64 {
+    pub(crate) fn completed_at_ms(&self) -> u64 {
         self.completed_at_ms
     }
 
-    pub(super) fn digest(&self) -> SummaryDigest {
+    pub(crate) fn digest(&self) -> SummaryDigest {
         // 持久化防重依赖此编码；JSON 的字段顺序与空白不能改变同一原动作的身份。
         let mut hash = Sha256::new();
         hash.update(b"precision-speed/result-summary/v1\0");

@@ -12,45 +12,45 @@ use crate::{
     platform::applications::AppId,
 };
 
-const MAX_PAGE_SIZE: usize = 50;
+pub(crate) const MAX_PAGE_SIZE: usize = 50;
 const CANDIDATE_LIMIT: usize = 1024;
 const READ_BUDGET: Duration = Duration::from_secs(2);
 type ReadResult<T> = std::result::Result<T, ReadError>;
-type OrderKey = (u64, u64, Uuid);
+pub(crate) type OrderKey = (u64, u64, Uuid);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Domain {
-    deployment: Uuid,
-    app: AppId,
+pub(crate) struct Domain {
+    pub(crate) deployment: Uuid,
+    pub(crate) app: AppId,
 }
 
 #[derive(Clone, Copy)]
-struct Boundary {
-    domain: Domain,
-    key: OrderKey,
+pub(crate) struct Boundary {
+    pub(crate) domain: Domain,
+    pub(crate) key: OrderKey,
 }
 
-struct Page {
-    as_of_ms: u64,
-    items: Vec<serde_json::Value>,
-    next: Option<Boundary>,
+pub(crate) struct Page {
+    pub(crate) as_of_ms: u64,
+    pub(crate) items: Vec<serde_json::Value>,
+    pub(crate) next: Option<Boundary>,
 }
 
-struct Qualification<'a> {
-    node: &'a str,
-    method: &'a str,
-    revision: &'a str,
+pub(crate) struct Qualification<'a> {
+    pub(crate) node: &'a str,
+    pub(crate) method: &'a str,
+    pub(crate) revision: &'a str,
 }
 
 #[derive(Clone, Copy)]
-enum Eligibility {
+pub(crate) enum Eligibility {
     Current,
     Ended,
     Unknown,
 }
 
 // 权威实现只可查所给事务的本库事实，不可从缓存、另一连接或外部服务取值。
-trait ReadAuthority {
+pub(crate) trait ReadAuthority {
     // 用首条读取取权威时点并建立快照；之后不得另取时点。
     async fn anchor(&self, tx: &DatabaseTransaction) -> ReadResult<TransactionTime>;
 
@@ -73,7 +73,7 @@ trait ReadAuthority {
 }
 
 // 调用方须另有本轮仅在本机的依据，不能从缺少用途键推出此事实。
-enum Round<'a> {
+pub(crate) enum Round<'a> {
     KnownLocal,
     Unresolved,
     Key(&'a str),
@@ -423,7 +423,7 @@ fn serialize(item: impl Serialize) -> ReadResult<serde_json::Value> {
     serde_json::to_value(item).map_err(unavailable)
 }
 
-async fn leaderboard(
+pub(crate) async fn leaderboard(
     db: &DatabaseConnection,
     authority: &impl ReadAuthority,
     domain: Domain,
@@ -441,7 +441,7 @@ async fn leaderboard(
     .await
 }
 
-async fn anonymous_comparison(
+pub(crate) async fn anonymous_comparison(
     db: &DatabaseConnection,
     authority: &impl ReadAuthority,
     domain: Domain,
@@ -456,11 +456,12 @@ async fn anonymous_comparison(
     .await
 }
 
-async fn bounded<T>(read: impl Future<Output = ReadResult<T>>) -> ReadResult<T> {
+pub(crate) async fn bounded<T>(read: impl Future<Output = ReadResult<T>>) -> ReadResult<T> {
     tokio::time::timeout(READ_BUDGET, read)
         .await
         .map_err(unavailable)?
 }
 
+#[cfg(test)]
 #[path = "public_read_tests.rs"]
 mod tests;

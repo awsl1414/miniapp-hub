@@ -208,7 +208,13 @@ pub(super) async fn plans(
         println!("{plan}\n");
         assert!(!plan.contains("Seq Scan"), "{plan}");
         assert!(indexes.iter().any(|index| plan.contains(index)), "{plan}");
-        assert!(plan.contains(&format!("rows={rows} loops=1")), "{plan}");
+        // PostgreSQL 18 起 EXPLAIN ANALYZE 的实际行数按两位小数输出（rows=2.00），
+        // 旧版是整数；两种写法都表达同一真实行数。
+        assert!(
+            plan.contains(&format!("rows={rows} loops=1"))
+                || plan.contains(&format!("rows={rows}.00 loops=1")),
+            "{plan}"
+        );
     }
     Ok(())
 }

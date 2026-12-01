@@ -7,18 +7,18 @@ use super::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SaveKey {
+pub(crate) struct SaveKey {
     pub origin: Scope,
     pub round: Uuid,
 }
 
-pub(super) struct SaveInput<'a> {
+pub(crate) struct SaveInput<'a> {
     pub round: Uuid,
     pub consent_revision: &'a Revision,
     pub summary: &'a Summary,
 }
 
-pub(super) struct ReportingRegistration<'a> {
+pub(crate) struct ReportingRegistration<'a> {
     pub deployment: Uuid,
     pub app: crate::platform::applications::AppId,
     pub node: &'a str,
@@ -29,14 +29,14 @@ pub(super) struct ReportingRegistration<'a> {
     pub max_readings: [u64; 3],
 }
 
-pub(super) struct ReportingPolicy {
+pub(crate) struct ReportingPolicy {
     pub notice: ApprovedNotice,
     pub retention_ms: u64,
     pub max_future_skew_ms: u64,
     pub max_submit_age_ms: u64,
 }
 
-pub(super) struct SaveContext<'a> {
+pub(crate) struct SaveContext<'a> {
     pub now: TransactionTime,
     pub actor: &'a CurrentActor<'a>,
     pub consent: &'a ReportingConsent,
@@ -44,7 +44,7 @@ pub(super) struct SaveContext<'a> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct ProposedSave<'a> {
+pub(crate) struct ProposedSave<'a> {
     pub key: SaveKey,
     pub generation: &'a Generation,
     pub summary: &'a Summary,
@@ -55,7 +55,7 @@ pub(super) struct ProposedSave<'a> {
     pub retained_until_ms: u64,
 }
 
-pub(super) struct PrivateRecord {
+pub(crate) struct PrivateRecord {
     pub owner: Scope,
     pub result_id: Uuid,
     pub revision: Revision,
@@ -71,7 +71,7 @@ impl PrivateRecord {
     }
 }
 
-pub(super) struct OriginalSave<'a> {
+pub(crate) struct OriginalSave<'a> {
     pub key: SaveKey,
     pub generation: &'a Generation,
     pub digest: SummaryDigest,
@@ -82,7 +82,7 @@ pub(super) struct OriginalSave<'a> {
     pub current_record: Option<&'a PrivateRecord>,
 }
 
-pub(super) enum SaveSlot<'a> {
+pub(crate) enum SaveSlot<'a> {
     // 只有事务能证明没有落地且没有防重墓碑时，才能使用 Vacant；查不到回执不等于空槽。
     Vacant(SaveKey),
     Applied(&'a OriginalSave<'a>),
@@ -91,7 +91,7 @@ pub(super) enum SaveSlot<'a> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum ReceiptView {
+pub(crate) enum ReceiptView {
     // 完整回执的字段由持久层从原效果读取，不能用请求或当前摘要重新合成。
     OriginalEffect,
     Redacted,
@@ -99,7 +99,7 @@ pub(super) enum ReceiptView {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum SaveDecision<'a> {
+pub(crate) enum SaveDecision<'a> {
     Propose(ProposedSave<'a>),
     ReturnOriginal(ReceiptView),
     Unresolved,
@@ -118,7 +118,7 @@ impl SaveContext<'_> {
             && original.applied_at_ms <= self.now.ms()
     }
 
-    pub(super) fn receipt(&self, key: SaveKey, slot: SaveSlot<'_>) -> ReceiptView {
+    pub(crate) fn receipt(&self, key: SaveKey, slot: SaveSlot<'_>) -> ReceiptView {
         // 读原动作不要求新收政策或重放窗仍开放，但仍需原代次及回执读取窗。
         let SaveSlot::Applied(original) = slot else {
             return ReceiptView::Unresolved;
@@ -135,7 +135,7 @@ impl SaveContext<'_> {
         }
     }
 
-    pub(super) fn decide_save<'a>(
+    pub(crate) fn decide_save<'a>(
         &'a self,
         input: &SaveInput<'a>,
         slot: SaveSlot<'_>,
@@ -242,7 +242,7 @@ fn add_ms(start: u64, duration: u64) -> Result<u64, Denial> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct AttachmentFact<'a> {
+pub(crate) struct AttachmentFact<'a> {
     pub result_id: Uuid,
     pub revision: &'a Revision,
     pub summary: &'a Summary,
@@ -250,7 +250,7 @@ pub(super) struct AttachmentFact<'a> {
     pub method_revision: &'a Revision,
 }
 
-pub(super) fn attachment<'a>(
+pub(crate) fn attachment<'a>(
     actor: &CurrentActor<'_>,
     now: TransactionTime,
     result_id: Uuid,

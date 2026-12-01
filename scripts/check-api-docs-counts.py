@@ -45,6 +45,7 @@ GROUP_KEYWORDS = (
     ("total", ("合计",)),
     ("service", ("服务间", "openapi-service.json")),
     ("community", ("community", "社区")),
+    ("precision_speed_results", ("成绩榜单", "precision-speed-results")),
     ("precision_speed", ("精准测速", "precision-speed")),
     ("platform", ("平台能力", "platform")),
     ("client", ("客户端", "openapi.json")),
@@ -128,6 +129,7 @@ def groups(client: dict, service: dict) -> dict[str, tuple[int, int]]:
         ),
         "platform": summarize(tag_paths(client, "platform")),
         "precision_speed": summarize(tag_paths(client, "precision-speed")),
+        "precision_speed_results": summarize(tag_paths(client, "precision-speed-results")),
         "community": summarize(tag_paths(client, "precision-speed-community")),
     }
 
@@ -345,6 +347,7 @@ def main(argv: list[str]) -> int:
             f"  客户端册 {truth['client'][0]} 路径 / {truth['client'][1]} 操作"
             f"（平台能力 {truth['platform'][0]}/{truth['platform'][1]}、"
             f"精准测速 {truth['precision_speed'][0]}/{truth['precision_speed'][1]}、"
+            f"成绩榜单 {truth['precision_speed_results'][0]}/{truth['precision_speed_results'][1]}、"
             f"文字社区 {truth['community'][0]}/{truth['community'][1]}）",
             f"  服务间册 {truth['service'][0]} 路径 / {truth['service'][1]} 操作",
             f"  两册合计 {truth['total'][0]} 路径 / {truth['total'][1]} 操作",

@@ -213,10 +213,16 @@ impl Hooks for App {
         } else {
             None
         };
-        let community = PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review| {
-            product.community.prepare(secrets, clock, review)
-        })
-        .await?;
+        let (community, results) =
+            PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review| {
+                let results = product.results.prepare(secrets)?;
+                let community = product.community.prepare(secrets, clock, review)?;
+                Ok((community, results))
+            })
+            .await?;
+        if let Some(results) = results {
+            results.install(ctx)?;
+        }
         if let Some(community) = community {
             ctx.shared_store.insert(community);
         }
@@ -236,7 +242,7 @@ impl Hooks for App {
 
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
         // 产品路由在自己的模块里声明中间件策略，通用层只读取这份声明。
-        let policies = controllers::miniapps::precision_speed::ROUTE_POLICIES;
+        let policies = controllers::miniapps::ROUTE_POLICIES;
         let mut stack = default_middleware_stack(ctx);
         stack.replace("logger", Box::new(ScopedFrameworkLog::new(ctx, policies)));
         stack.insert_before("request_id", Box::new(AccessLog { policies }));
@@ -275,6 +281,7 @@ impl Hooks for App {
             .add_route(precision_speed_community::routes(resolve_community))
             .add_route(controllers::webhooks::wechat_media_read::routes())
             .add_route(controllers::miniapps::precision_speed::routes())
+            .add_route(controllers::miniapps::precision_speed_results::routes())
             .add_route(controllers::platform::miniapp_sessions::routes())
             .add_route(controllers::platform::profile_privacy::routes())
             .add_route(controllers::platform::private_files::routes())

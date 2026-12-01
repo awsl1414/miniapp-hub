@@ -45,6 +45,7 @@ mod m20261202_000200_precision_speed_community_media_admission;
 mod m20261202_000300_precision_speed_community_forum_claim;
 mod m20261202_000400_precision_speed_community_image_publication_fact;
 mod m20261202_010000_precision_speed_publication_evidence;
+mod m20261202_010000_precision_speed_result_registration;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -92,6 +93,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_000300_precision_speed_community_forum_claim::Migration),
             Box::new(m20261202_000400_precision_speed_community_image_publication_fact::Migration),
             Box::new(m20261202_010000_precision_speed_publication_evidence::Migration),
+            // 成绩用途登记只建结构，不含批准数据；排在所有成绩数据面迁移之后。
+            Box::new(m20261202_010000_precision_speed_result_registration::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

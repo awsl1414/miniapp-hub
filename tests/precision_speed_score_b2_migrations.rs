@@ -56,6 +56,8 @@ const MEDIA: &[&str] = &[
 ];
 // 发布证据三表可回退：它们是候选投影的读取证据，尚未接入真实健康/计量写口。
 const EVIDENCE: &[&str] = &["m20261202_010000_precision_speed_publication_evidence"];
+// 成绩用途登记只建结构、可回退；排在社区媒体与发布证据之后。
+const RESULT_REGISTRATION: &[&str] = &["m20261202_010000_precision_speed_result_registration"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -79,14 +81,14 @@ async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_t
     );
 }
 
-/// 可回退的账本段：回退步数不能越过社区媒体四笔。
+/// 可回退的账本段：成绩登记可回退，社区媒体四笔不能。
 fn reversible_tail() -> Vec<&'static str> {
     [SCORE, WEB].concat()
 }
 
-/// B2 之后的完整账本，含只向前的社区媒体四笔与发布证据三表。
+/// B2 之后的完整账本，含只向前的社区媒体四笔、发布证据三表与可回退的成绩登记。
 fn full_tail() -> Vec<&'static str> {
-    [SCORE, WEB, MEDIA, EVIDENCE].concat()
+    [SCORE, WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION].concat()
 }
 
 struct Empty;
@@ -178,7 +180,12 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
 
         // 只向前的社区媒体四笔不进回退步数，回退前先只应用到可逆段。
         Migrator::up(db, Some(reversible_tail().len().try_into().unwrap())).await?;
-        assert_ledger(db, &reversible_tail(), &[MEDIA, EVIDENCE].concat()).await;
+        assert_ledger(
+            db,
+            &reversible_tail(),
+            &[MEDIA, EVIDENCE, RESULT_REGISTRATION].concat(),
+        )
+        .await;
         assert_eq!(b2_rows(db).await, original);
         assert!(score_tables_present(db).await);
 
@@ -253,7 +260,12 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
         seed_b2(db).await;
         let community = b2_rows(db).await;
         Migrator::up(db, Some(3)).await?;
-        assert_ledger(db, &SCORE[..3], &[&SCORE[3..], WEB, MEDIA, EVIDENCE].concat()).await;
+        assert_ledger(
+            db,
+            &SCORE[..3],
+            &[&SCORE[3..], WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION].concat(),
+        )
+        .await;
         seed_old_score(db).await;
         for (corrupt, repair, code, constraint) in [
             (
@@ -286,7 +298,12 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
             assert_eq!(error.code().as_deref(), Some(code));
             assert_eq!(error.constraint(), Some(constraint));
             // 迁移逐笔独立提交：排在前面的域名缺失建表已落库，失败的候选口径迁移自身回滚。
-            assert_ledger(db, &SCORE[..4], &[&SCORE[4..], WEB, MEDIA, EVIDENCE].concat()).await;
+            assert_ledger(
+                db,
+                &SCORE[..4],
+                &[&SCORE[4..], WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION].concat(),
+            )
+            .await;
             assert_eq!(score_state(db).await, before);
             assert_eq!(b2_rows(db).await, community);
             db.execute_unprepared(repair).await?;

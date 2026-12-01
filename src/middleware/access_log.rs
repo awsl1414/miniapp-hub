@@ -294,7 +294,7 @@ async fn log_request(policies: RoutePolicies, mut request: Request, next: Next) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controllers::miniapps::precision_speed::{PUBLIC_EGRESS_PATH, ROUTE_POLICIES};
+    use crate::controllers::miniapps::{ROUTE_POLICIES, precision_speed::PUBLIC_EGRESS_PATH};
     use crate::middleware::private_file_limits::PrivateFileTimeout;
     use axum::{body::to_bytes, routing::get};
     use loco_rs::controller::middleware::timeout::TimeOut;

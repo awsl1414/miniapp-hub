@@ -1,16 +1,15 @@
-// 成绩领域已进入模块树但尚无生产消费者与 HTTP 入口；接入调用方后删除本豁免，
-// 让仍未接线的实现重新暴露为 dead_code 告警。
-#![allow(dead_code, reason = "成绩领域尚无生产消费者")]
+// 成绩领域已进入模块树；生产适配见 `production`，仍只被隔离测试使用的构造函数
+// 保留本豁免，避免把测试准备误报成生产入口。
+#![allow(dead_code, reason = "部分构造函数与读辅助只由隔离测试或后续接缝使用")]
 
-mod consent;
-mod consent_receipt;
-#[cfg(test)]
-mod private_store;
-#[cfg(test)]
-mod public_projection;
-mod records;
-mod scope;
-mod summary;
+pub(crate) mod consent;
+pub(crate) mod consent_receipt;
+pub(crate) mod private_store;
+pub(crate) mod production;
+pub(crate) mod public_projection;
+pub(crate) mod records;
+pub(crate) mod scope;
+pub(crate) mod summary;
 
 #[cfg(test)]
 mod tests;

@@ -6,7 +6,7 @@
 
 - **按当前版本操作：** [匿名选站与小程序配置](#匿名选站)、[节点健康检查](#节点健康检查)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
 - **核对隔离候选：** [目录调度和发现通知](#目录调度与发现通知候选)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
-- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩接口、WebSocket 测速传输和游客成绩都还没有交付；成绩接口的差距分析与分阶段规格见后端规划。
+- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由，但写入在缺已批准用途登记时返回 `503`；游客认领仍闭锁。见[成绩与榜单接口](#成绩与榜单接口)。WebSocket 测速传输和游客成绩上报仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
 
 ## 新版选站候选
@@ -69,6 +69,32 @@ pnpm build
 [去重主机清单](../miniapps/precision-speed/speedtest-node-domains.txt)包含 HTTP 域名且已去端口，仅供盘点；[单行 HTTPS 清单](../miniapps/precision-speed/speedtest-request-origins.txt)保留非默认端口，仅代表上游快照中符合格式的候选。不整批当作已准入，可从中选取测试 Hub 实际会下发且已获准的节点。见[域名与端口依据](../miniapps/precision-speed/wechat-domain-monitoring-research.md#配额生效范围与匹配)。
 
 未配置或值无效时不会发请求。先确认首页空闲无候选请求，主动开始才获取候选，并从同一站完成上传与下载。现行匿名直连版只展示本轮结果，不新增本机历史；既有历史不受影响。只有用户选择归属推荐时才传归属同意。关闭调试后在 iOS/Android 的 Wi-Fi 和蜂窝网络验收。要停止选站，先关闭服务侧能力；清空这两个构建值后重新构建可去掉客户端接入，但不会停用已发布旧包。客户端发布说明见 `src/platform/speed-test/README.md`。
+
+## 成绩与榜单接口
+
+成绩与榜单已从仅测试编译单元接入标准 HTTP，路径在 `/api/v1/apps/{app}/precision-speed` 下，随 `product: precision-speed` 应用挂载。本人结果读取、删除、公开预览与撤回复用既有 `Authorization: Bearer` 会话；匿名榜单与比较不消费会话。契约以 [`docs/api/openapi.json`](../api/openapi.json) 为准，标签为 `precision-speed-results`。
+
+前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。写入口还要求该应用在 `precision_speed_result_purposes`、`precision_speed_result_policies` 与 `precision_speed_result_registrations` 中有已批准的用途政策与节点登记。
+
+```sh
+HUB=http://127.0.0.1:5150
+APP=precision-speed
+# 匿名榜单：无需会话，默认 20 条，可带 limit 与 cursor
+curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=20"
+```
+
+- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、节点标签、原始 bit/s 读数和固定 168 小时截止，不含轮次、主体或设备字段。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
+- 本人列表 `GET /me/results` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
+- 缺少已批准用途登记时，保存、公开、撤回与匿名比较都返回 `503 service_unavailable`；这是显式闭锁，不是空结果，也不能据此推断「没有样本」或「已经写入」。
+- 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；对应回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
+
+用隔离专库验证读路径与错误语义：按[隔离验证](local.md#postgresql-与隔离验证)注入 `TEST_DATABASE_URL` 后运行
+
+```sh
+cargo test --locked --test precision_speed_results_http
+```
+
+五个用例覆盖匿名榜单空页、缺登记的 `503`、跨应用与未知应用、本人/他人结果隔离，以及未知字段与重复键。完整生产启用仍需真实用途登记与批准输入，不随本页自动放开。
 
 ## 查询参数被拒绝时
 

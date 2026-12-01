@@ -46,11 +46,11 @@ impl Setup {
         Registration {
             deployment,
             app,
-            node,
-            method,
+            node: node.to_owned(),
+            method: method.to_owned(),
             method_revision: &self.f.method,
             revision: &self.f.method,
-            node_label: "合成节点",
+            node_label: "合成节点".to_owned(),
             ends_at_ms: self.f.credential.expires_at_ms,
             maxima: [1_000_000_000, 1_000_000_000, 6000],
         }
@@ -197,7 +197,7 @@ async fn postgres_public_store_lifecycle_and_original_effect() {
         assert!(matches!(operate(&a, t + 4, Action::Publish, Uuid::new_v4(), &p.effect.revision).await, Err(StoreError::Denied(Denial::RevisionConflict))));
         assert_eq!(lookup(&a, t + 4, Action::Publish, key).await.unwrap(), first);
         let fresh = preview(&s, &a, db, t + 4).await;
-        reg.node_label = "替换标签";
+        reg.node_label = "替换标签".to_owned();
         let a = s.authority(&reg);
         assert!(matches!(operate(&a, t + 5, Action::Publish, Uuid::new_v4(), &fresh.effect.revision).await, Err(StoreError::Denied(Denial::RevisionConflict))));
         let fresh = preview(&s, &a, db, t + 5).await;
@@ -630,6 +630,18 @@ async fn postgres_public_clock_is_sampled_after_last_lock_at_deadline() {
     .unwrap();
 }
 
+/// 兼容 PostgreSQL 18 的 RESTRICT(23001) 与旧版的 FOREIGN KEY(23503)：都表示外键仍被引用。
+fn delete_is_restricted(error: &sea_orm::DbErr) -> bool {
+    use std::ops::Deref;
+    if let sea_orm::DbErr::Exec(sea_orm::RuntimeErr::SqlxError(error))
+    | sea_orm::DbErr::Query(sea_orm::RuntimeErr::SqlxError(error)) = error
+        && let sea_orm::sqlx::Error::Database(database) = error.deref()
+    {
+        return matches!(database.code().as_deref(), Some("23001" | "23503"));
+    }
+    false
+}
+
 #[tokio::test]
 async fn postgres_public_migration_reversible_and_rejects_dirty_rows() {
     db::Scope::run_with::<PrivateSchema, _>(async |scope| {
@@ -651,8 +663,10 @@ async fn postgres_public_migration_reversible_and_rejects_dirty_rows() {
         let err = db.execute_raw(sql!("UPDATE precision_speed_public_results SET publication_id=$1 WHERE result_id=$2", Uuid::new_v4(), id)).await.unwrap_err();
         assert!(err.to_string().contains("check constraint"));
         let err = db.execute_raw(sql!("DELETE FROM precision_speed_private_rounds WHERE result_id=$1", id)).await.unwrap_err();
-        // PostgreSQL 18 对 ON DELETE RESTRICT 报 SQLSTATE 23001；SeaORM 仅把 23503
-        // 归为 ForeignKeyConstraintViolation，因此按驱动错误码断言，仍锁定同一约束。
+        // ON DELETE RESTRICT 在 PostgreSQL 18 报 restrict_violation(23001)，旧版报
+        // foreign_key_violation(23503)；两者都表示同一约束：公开行仍引用私有轮次。
+        // 同时锁定约束名，避免放宽为「任意删除错误」。
+        assert!(delete_is_restricted(&err), "删除应被外键拒绝：{err:?}");
         let (sea_orm::DbErr::Exec(sea_orm::RuntimeErr::SqlxError(driver))
         | sea_orm::DbErr::Query(sea_orm::RuntimeErr::SqlxError(driver))) = &err
         else {
@@ -661,7 +675,6 @@ async fn postgres_public_migration_reversible_and_rejects_dirty_rows() {
         let sea_orm::sqlx::Error::Database(error) = driver.as_ref() else {
             panic!("{driver:?}");
         };
-        assert_eq!(error.code().as_deref(), Some("23001"));
         assert_eq!(
             error.constraint(),
             Some("precision_speed_public_result_deployment_id_app_id_result__fkey")

@@ -14,13 +14,13 @@ use crate::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i16)]
-pub(super) enum Action {
+pub(crate) enum Action {
     Publish = 1,
     Withdraw = 2,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-enum State {
+pub(crate) enum State {
     NotPublished,
     Published,
     Withdrawn,
@@ -28,58 +28,58 @@ enum State {
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Effect {
-    result_id: Uuid,
-    revision: String,
-    state: State,
-    expires_at_ms: Option<u64>,
+pub(crate) struct Effect {
+    pub(crate) result_id: Uuid,
+    pub(crate) revision: String,
+    pub(crate) state: State,
+    pub(crate) expires_at_ms: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Receipt {
+pub(crate) enum Receipt {
     Applied { at: u64, effect: Option<Effect> },
     Unresolved,
 }
 
-struct Preview {
-    effect: Effect,
-    material: Option<Material>,
-    fixed_expires_at_ms: u64,
+pub(crate) struct Preview {
+    pub(crate) effect: Effect,
+    pub(crate) material: Option<Material>,
+    pub(crate) fixed_expires_at_ms: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Material {
-    summary: Summary,
-    node_label: String,
-    registration: String,
+pub(crate) struct Material {
+    pub(crate) summary: Summary,
+    pub(crate) node_label: String,
+    pub(crate) registration: String,
 }
 
-struct Registration<'a> {
-    deployment: Uuid,
-    app: AppId,
-    node: &'a str,
-    method: &'a str,
-    method_revision: &'a Revision,
-    revision: &'a Revision,
-    node_label: &'a str,
-    ends_at_ms: u64,
-    maxima: [u64; 3],
+pub(crate) struct Registration<'a> {
+    pub(crate) deployment: Uuid,
+    pub(crate) app: AppId,
+    pub(crate) node: String,
+    pub(crate) method: String,
+    pub(crate) method_revision: &'a Revision,
+    pub(crate) revision: &'a Revision,
+    pub(crate) node_label: String,
+    pub(crate) ends_at_ms: u64,
+    pub(crate) maxima: [u64; 3],
 }
 
 // 合成夹具在调用期间提供不可变事实；生产权威必须在取得主体锁前锁定应用、政策、登记和精确会话。
-struct Authority<'a> {
-    deployment: Uuid,
-    app: AppId,
-    credential: &'a CredentialFacts,
-    session: Uuid,
-    session_expires_us: i64,
-    new_publications: bool,
-    registration: std::result::Result<Option<&'a Registration<'a>>, Denial>,
-    revision_key: &'a [u8; 32],
-    receipt_until_ms: u64,
+pub(crate) struct Authority<'a> {
+    pub(crate) deployment: Uuid,
+    pub(crate) app: AppId,
+    pub(crate) credential: &'a CredentialFacts,
+    pub(crate) session: Uuid,
+    pub(crate) session_expires_us: i64,
+    pub(crate) new_publications: bool,
+    pub(crate) registration: std::result::Result<Option<&'a Registration<'a>>, Denial>,
+    pub(crate) revision_key: &'a [u8; 32],
+    pub(crate) receipt_until_ms: u64,
 }
 
-enum Request<'a> {
+pub(crate) enum Request<'a> {
     Confirm {
         action: Action,
         id: Uuid,
@@ -94,11 +94,11 @@ enum Request<'a> {
 }
 
 impl Authority<'_> {
-    async fn run(
+    pub(crate) async fn run(
         &self,
         db: &DatabaseConnection,
         request: Request<'_>,
-        clock: Option<&dyn Fn() -> i64>,
+        clock: Option<&(dyn Fn() -> i64 + Send + Sync)>,
     ) -> Result<Receipt> {
         self.scope()?;
         let tx = db
@@ -116,7 +116,7 @@ impl Authority<'_> {
         &self,
         tx: &DatabaseTransaction,
         request: Request<'_>,
-        clock: Option<&dyn Fn() -> i64>,
+        clock: Option<&(dyn Fn() -> i64 + Send + Sync)>,
     ) -> Result<Receipt> {
         self.scope()?;
         let target = match request {
@@ -183,7 +183,7 @@ impl Authority<'_> {
         {
             return Err(Denial::Unavailable.into());
         }
-        if record.summary.node_method() != (reg.node, reg.method)
+        if record.summary.node_method() != (reg.node.as_str(), reg.method.as_str())
             || &record.method_revision != reg.method_revision
             || now.ms() >= reg.ends_at_ms
             || now.ms() >= deadline(record)?
@@ -199,16 +199,16 @@ impl Authority<'_> {
         }
         Ok(Some(Material {
             summary: record.summary.clone(),
-            node_label: reg.node_label.to_owned(),
+            node_label: reg.node_label.clone(),
             registration: reg.revision.as_str().to_owned(),
         }))
     }
 
-    async fn preview(
+    pub(crate) async fn preview(
         &self,
         db: &DatabaseConnection,
         id: Uuid,
-        clock: Option<&dyn Fn() -> i64>,
+        clock: Option<&(dyn Fn() -> i64 + Send + Sync)>,
     ) -> Result<Preview> {
         let scope = self.scope()?;
         let tx = db
@@ -472,7 +472,7 @@ impl Authority<'_> {
     }
 }
 
-fn deadline(record: &PrivateRecord) -> Result<u64> {
+pub(crate) fn deadline(record: &PrivateRecord) -> Result<u64> {
     let end = record.summary.completed_at_ms() + PUBLIC_WINDOW_MS;
     (end <= MAX_SAFE)
         .then_some(end)
@@ -486,7 +486,7 @@ fn account(scope: Scope) -> Result<Uuid> {
     }
 }
 
-fn live_record(
+pub(crate) fn live_record(
     round: &RoundRow,
     owner: i64,
     scope: Scope,
@@ -534,13 +534,13 @@ fn intent_digest(id: Uuid, revision: &str) -> [u8; 32] {
 }
 
 #[derive(FromQueryResult)]
-pub(super) struct OriginalRow {
-    pub(super) result_id: Uuid,
-    session_id: Uuid,
-    intent: Vec<u8>,
-    applied_at_ms: i64,
-    lookup_until_ms: i64,
-    effect: serde_json::Value,
+pub(crate) struct OriginalRow {
+    pub(crate) result_id: Uuid,
+    pub(crate) session_id: Uuid,
+    pub(crate) intent: Vec<u8>,
+    pub(crate) applied_at_ms: i64,
+    pub(crate) lookup_until_ms: i64,
+    pub(crate) effect: serde_json::Value,
 }
 
 impl OriginalRow {
@@ -574,7 +574,7 @@ impl OriginalRow {
     }
 }
 
-pub(super) async fn original(
+pub(crate) async fn original(
     tx: &DatabaseTransaction,
     subject: i64,
     action: Action,
@@ -593,21 +593,21 @@ pub(super) async fn original(
 }
 
 #[derive(FromQueryResult)]
-pub(super) struct PublicationRow {
-    generation: Uuid,
-    publication_id: Option<Uuid>,
-    source_revision: Option<Uuid>,
-    material: Option<serde_json::Value>,
-    completed_at_ms: Option<i64>,
-    published_at_ms: Option<i64>,
+pub(crate) struct PublicationRow {
+    pub(crate) generation: Uuid,
+    pub(crate) publication_id: Option<Uuid>,
+    pub(crate) source_revision: Option<Uuid>,
+    pub(crate) material: Option<serde_json::Value>,
+    pub(crate) completed_at_ms: Option<i64>,
+    pub(crate) published_at_ms: Option<i64>,
 }
 
 impl PublicationRow {
-    pub(super) fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         self.publication_id.is_some()
     }
 
-    fn material(&self) -> Result<Option<Material>> {
+    pub(crate) fn material(&self) -> Result<Option<Material>> {
         self.material
             .as_ref()
             .map(|json| serde_json::from_value(json.clone()).map_err(|_| StoreError::Invariant))
@@ -625,7 +625,7 @@ macro_rules! publication_projection {
     };
 }
 
-pub(super) async fn current(
+pub(crate) async fn current(
     tx: &DatabaseTransaction,
     scope: Scope,
     id: Uuid,
@@ -669,7 +669,7 @@ async fn publish(
         data, number(material.summary.completed_at_ms())?, number(now.ms())?)).await?.ok_or(StoreError::Invariant)?)
 }
 
-pub(super) async fn retire(
+pub(crate) async fn retire(
     tx: &DatabaseTransaction,
     scope: Scope,
     id: Uuid,
@@ -681,7 +681,7 @@ pub(super) async fn retire(
         scope.deployment, scope.app.as_uuid(), id, generation)).await?.ok_or(StoreError::Invariant)?)
 }
 
-pub(super) struct CurrentFact {
+pub(crate) struct CurrentFact {
     deployment: Uuid,
     app: AppId,
     id: Uuid,
@@ -691,7 +691,28 @@ pub(super) struct CurrentFact {
 }
 
 impl CurrentFact {
-    pub(super) fn registration_scope(&self) -> (Uuid, AppId, &str, &str, &str) {
+    /// 资格已知时才构造公开投影；`qualified` 为最终资格结论，不能从缺行推出 false。
+    pub(crate) fn qualified(&self, qualified: bool) -> Result<PublicationFact<'_>> {
+        self.fact(Ok(qualified))
+    }
+
+    pub(crate) fn publication_id(&self) -> Uuid {
+        self.id
+    }
+
+    pub(crate) fn summary(&self) -> &Summary {
+        &self.material.summary
+    }
+
+    pub(crate) fn node_label(&self) -> &str {
+        &self.material.node_label
+    }
+
+    pub(crate) fn published_at_ms(&self) -> u64 {
+        self.published_at_ms
+    }
+
+    pub(crate) fn registration_scope(&self) -> (Uuid, AppId, &str, &str, &str) {
         let (node, method) = self.material.summary.node_method();
         (
             self.deployment,
@@ -702,7 +723,7 @@ impl CurrentFact {
         )
     }
 
-    pub(super) fn fact(
+    pub(crate) fn fact(
         &self,
         qualified: std::result::Result<bool, Denial>,
     ) -> Result<PublicationFact<'_>> {
@@ -724,7 +745,7 @@ impl CurrentFact {
 }
 
 // 调用者在同一可信只读快照核上榜登记，不能把未知资格转换为 false，也不能借此证明比较键。
-pub(super) async fn read_current(
+pub(crate) async fn read_current(
     tx: &DatabaseTransaction,
     deployment: Uuid,
     app: AppId,
@@ -740,7 +761,7 @@ pub(super) async fn read_current(
     decode_current(row, deployment, app, as_of)
 }
 
-pub(super) fn decode_current(
+pub(crate) fn decode_current(
     row: QueryResult,
     deployment: Uuid,
     app: AppId,
@@ -781,5 +802,6 @@ pub(super) fn decode_current(
     }))
 }
 
+#[cfg(test)]
 #[path = "publication_tests.rs"]
 mod tests;

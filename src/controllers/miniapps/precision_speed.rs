@@ -8,7 +8,7 @@ use axum::{
 use loco_rs::prelude::*;
 
 use crate::{
-    dtos::common::{ApiError, RoutePolicies, RoutePolicy},
+    dtos::common::ApiError,
     miniapps::precision_speed::{
         candidates::{CandidateError, CandidateRuntime},
         catalog::publication_gate::CandidatePublication,
@@ -28,29 +28,6 @@ const TAG: &str = "precision-speed";
 
 /// 本路由对平台中间件的声明：匿名公开入口，不继承调用方请求 ID，响应不缓存，超时按不可用返回，错误统一信封化。
 /// 公网自查对外报告的是本次连接的出口地址，额外要求不留可重验证副本、不记录原始 URI 和 UA。
-pub(crate) const ROUTE_POLICIES: RoutePolicies = &[
-    (
-        CANDIDATES_PATH,
-        RoutePolicy {
-            no_store: true,
-            force_request_id: true,
-            timeout_as_unavailable: true,
-            normalize_errors: true,
-            public_egress: false,
-        },
-    ),
-    (
-        PUBLIC_EGRESS_PATH,
-        RoutePolicy {
-            no_store: true,
-            force_request_id: true,
-            timeout_as_unavailable: true,
-            normalize_errors: true,
-            public_egress: true,
-        },
-    ),
-];
-
 pub fn routes() -> Routes {
     Routes::new()
         .get(CANDIDATES_PATH, candidates)

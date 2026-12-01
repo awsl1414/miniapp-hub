@@ -147,13 +147,19 @@ async fn clean_migrator_registers_fact_tables_and_reports_no_publication() {
 async fn clean_migrator_registers_community_media_tables() {
     common::db::Scope::run(async |scope| {
         let db = scope.db();
+        // 000100–000400 是社区媒体四笔；010000 是成绩用途登记，同样在 20261202 下。
         let registered = strings(
             db,
             "SELECT ARRAY(SELECT version FROM seaql_migrations
                 WHERE version LIKE 'm20261202_%' ORDER BY ctid)",
         )
         .await;
-        assert_eq!(registered, COMMUNITY_MEDIA_MIGRATIONS);
+        let expected = [
+            COMMUNITY_MEDIA_MIGRATIONS.as_slice(),
+            &["m20261202_010000_precision_speed_result_registration"],
+        ]
+        .concat();
+        assert_eq!(registered, expected);
         assert!(
             Migrator::get_pending_migrations(db)
                 .await

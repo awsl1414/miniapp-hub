@@ -4,31 +4,31 @@ use super::{
 };
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Generation {
+pub(crate) struct Generation {
     pub sequence: u64,
     pub revision: Revision,
 }
 
-pub(super) struct Grant {
+pub(crate) struct Grant {
     pub notice: Revision,
     pub granted_at_ms: u64,
     pub expires_at_ms: u64,
 }
 
-pub(super) enum ConsentState {
+pub(crate) enum ConsentState {
     NotGranted,
     Granted(Grant),
     Withdrawn,
 }
 
-pub(super) struct ReportingConsent {
+pub(crate) struct ReportingConsent {
     pub scope: Scope,
     pub generation: Generation,
     pub state: ConsentState,
 }
 
-#[derive(PartialEq, Eq)]
-pub(super) struct ApprovedNotice {
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ApprovedNotice {
     pub deployment: sea_orm::prelude::Uuid,
     pub app: crate::platform::applications::AppId,
     pub revision: Revision,
@@ -42,13 +42,13 @@ impl ApprovedNotice {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ExplicitConsent<'a> {
+pub(crate) enum ExplicitConsent<'a> {
     Grant(&'a Revision),
     Withdraw,
 }
 
 impl ReportingConsent {
-    pub(super) fn decide_change(
+    pub(crate) fn decide_change(
         &self,
         actor: &CurrentActor<'_>,
         expected: &Revision,
@@ -82,7 +82,7 @@ impl ReportingConsent {
             .ok_or(Denial::Unavailable)
     }
 
-    pub(super) fn active_grant(
+    pub(crate) fn active_grant(
         &self,
         actor: &CurrentActor<'_>,
         revision: &Revision,

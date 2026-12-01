@@ -6,16 +6,16 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-struct Secret([u8; 32]);
+pub(crate) struct Secret([u8; 32]);
 
 impl Secret {
-    fn issue() -> Result<Self> {
+    pub(crate) fn issue() -> Result<Self> {
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).map_err(|_| Denial::Unavailable)?;
         Ok(Self(bytes))
     }
 
-    fn verifier(&self, purpose: &[u8]) -> Vec<u8> {
+    pub(crate) fn verifier(&self, purpose: &[u8]) -> Vec<u8> {
         let mut hash = Sha256::new();
         hash.update(purpose);
         hash.update(self.0);
@@ -23,10 +23,10 @@ impl Secret {
     }
 }
 
-const GUEST: &[u8] = b"precision-speed/guest/v1\0";
-const TICKET: &[u8] = b"precision-speed/claim/v1\0";
+pub(crate) const GUEST: &[u8] = b"precision-speed/guest/v1\0";
+pub(crate) const TICKET: &[u8] = b"precision-speed/claim/v1\0";
 
-async fn issue_guest(
+pub(crate) async fn issue_guest(
     db: &DatabaseConnection,
     deployment: Uuid,
     app: AppId,
@@ -39,11 +39,11 @@ async fn issue_guest(
     Ok(secret)
 }
 
-struct ClaimAuthority<'a> {
-    deployment: Uuid,
-    app: AppId,
-    account: &'a Authenticated,
-    guest: &'a Secret,
+pub(crate) struct ClaimAuthority<'a> {
+    pub(crate) deployment: Uuid,
+    pub(crate) app: AppId,
+    pub(crate) account: &'a Authenticated,
+    pub(crate) guest: &'a Secret,
 }
 
 #[derive(FromQueryResult)]
@@ -74,13 +74,13 @@ struct Applied {
     retained_until_ms: i64,
 }
 
-struct ClaimPolicy {
-    ends_at_ms: u64,
-    ticket_ttl_ms: u64,
-    receipt_ttl_ms: u64,
+pub(crate) struct ClaimPolicy {
+    pub(crate) ends_at_ms: u64,
+    pub(crate) ticket_ttl_ms: u64,
+    pub(crate) receipt_ttl_ms: u64,
 }
 
-enum ClaimInput<'a> {
+pub(crate) enum ClaimInput<'a> {
     Preview(Uuid),
     Confirm {
         result: Uuid,
@@ -99,20 +99,20 @@ impl ClaimInput<'_> {
     }
 }
 
-struct Preview {
-    secret: Secret,
-    expires_at_ms: u64,
-    record: PrivateRecord,
+pub(crate) struct Preview {
+    pub(crate) secret: Secret,
+    pub(crate) expires_at_ms: u64,
+    pub(crate) record: PrivateRecord,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Receipt {
+pub(crate) enum Receipt {
     Applied(SaveEffect),
     Redacted(u64),
     Unresolved,
 }
 
-enum ClaimReply {
+pub(crate) enum ClaimReply {
     Preview(Preview),
     Receipt(Receipt),
 }
@@ -182,12 +182,12 @@ impl ClaimAuthority<'_> {
         }
     }
 
-    async fn run(
+    pub(crate) async fn run(
         &self,
         db: &DatabaseConnection,
         input: ClaimInput<'_>,
         policy: Option<&ClaimPolicy>,
-        clock: Option<&dyn Fn() -> i64>,
+        clock: Option<&(dyn Fn() -> i64 + Send + Sync)>,
     ) -> Result<ClaimReply> {
         let tx = db
             .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
@@ -205,7 +205,7 @@ impl ClaimAuthority<'_> {
         tx: &DatabaseTransaction,
         input: ClaimInput<'_>,
         policy: Option<&ClaimPolicy>,
-        clock: Option<&dyn Fn() -> i64>,
+        clock: Option<&(dyn Fn() -> i64 + Send + Sync)>,
     ) -> Result<ClaimReply> {
         let setup = tx.begin().await?;
         let result = self.prepare(&setup, &input, clock).await;
@@ -235,7 +235,7 @@ impl ClaimAuthority<'_> {
         &self,
         tx: &DatabaseTransaction,
         input: &ClaimInput<'_>,
-        clock: Option<&dyn Fn() -> i64>,
+        clock: Option<&(dyn Fn() -> i64 + Send + Sync)>,
     ) -> Result<(PreparedClaim, TransactionTime)> {
         let (locked, session_expires) = self.lock(tx).await?;
         let prior = match input.action() {
@@ -515,5 +515,6 @@ impl PreparedClaim {
     }
 }
 
+#[cfg(test)]
 #[path = "claim_tests.rs"]
 mod tests;

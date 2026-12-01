@@ -10,23 +10,23 @@ use super::{
     summary::{MAX_SAFE, Summary},
 };
 
-pub(super) const PUBLIC_WINDOW_MS: u64 = 168 * 60 * 60 * 1_000;
+pub(crate) const PUBLIC_WINDOW_MS: u64 = 168 * 60 * 60 * 1_000;
 const MIN_SAMPLE_COUNT: u64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ReadError {
+pub(crate) enum ReadError {
     InvalidComparison,
     Unavailable,
 }
 
-pub(super) enum PublicationState<'a> {
+pub(crate) enum PublicationState<'a> {
     Confirmed(ConfirmedPublication<'a>),
     Withdrawn,
     PrivateDeleted,
     QualificationEnded,
 }
 
-pub(super) struct ConfirmedPublication<'a> {
+pub(crate) struct ConfirmedPublication<'a> {
     pub summary: &'a Summary,
     pub node_label: &'a str,
     pub published_at_ms: u64,
@@ -34,43 +34,43 @@ pub(super) struct ConfirmedPublication<'a> {
 }
 
 // 只接收可信读事务中成绩榜单的事实；同意私存、候选登记和社区快照均不构成公开事实。
-pub(super) struct PublicationFact<'a> {
+pub(crate) struct PublicationFact<'a> {
     pub app: AppId,
     pub publication_id: Uuid,
     pub state: PublicationState<'a>,
 }
 
 // 时钟及所需范围的完整读取必须来自同一事务快照；缺行只有在读取成功时才能解释为空。
-pub(super) struct PublicSnapshot<'a> {
+pub(crate) struct PublicSnapshot<'a> {
     pub app: AppId,
     pub as_of: TransactionTime,
     pub publications: &'a [PublicationFact<'a>],
 }
 
 #[derive(Serialize)]
-enum PublicSource {
+pub(crate) enum PublicSource {
     #[serde(rename = "userShare")]
     UserShare,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct PublicItem<'a> {
-    publication_id: Uuid,
-    node_id: &'a str,
-    node_label: &'a str,
-    method_id: &'a str,
-    completed_at_ms: u64,
-    download_bps: u64,
-    upload_bps: u64,
-    latency_ms: u64,
-    published_at_ms: u64,
-    expires_at_ms: u64,
-    source: PublicSource,
+pub(crate) struct PublicItem<'a> {
+    pub(crate) publication_id: Uuid,
+    pub(crate) node_id: &'a str,
+    pub(crate) node_label: &'a str,
+    pub(crate) method_id: &'a str,
+    pub(crate) completed_at_ms: u64,
+    pub(crate) download_bps: u64,
+    pub(crate) upload_bps: u64,
+    pub(crate) latency_ms: u64,
+    pub(crate) published_at_ms: u64,
+    pub(crate) expires_at_ms: u64,
+    pub(crate) source: PublicSource,
 }
 
 impl PublicItem<'_> {
-    pub(super) fn order_key(&self) -> (u64, u64, Uuid) {
+    pub(crate) fn order_key(&self) -> (u64, u64, Uuid) {
         (
             self.completed_at_ms,
             self.published_at_ms,
@@ -133,7 +133,7 @@ fn visible_publications<'a>(
     })
 }
 
-pub(super) fn ordered_items(
+pub(crate) fn ordered_items(
     app: AppId,
     snapshot: Result<PublicSnapshot<'_>, ReadError>,
 ) -> Result<Vec<PublicItem<'_>>, ReadError> {
@@ -148,13 +148,13 @@ pub(super) fn ordered_items(
     Ok(items)
 }
 
-pub(super) struct ComparisonRegistration<'a> {
-    pub app: AppId,
-    pub node_id: &'a str,
-    pub method_id: &'a str,
-    pub max_download_bps: u64,
-    pub max_upload_bps: u64,
-    pub max_latency_ms: u64,
+pub(crate) struct ComparisonRegistration<'a> {
+    pub(crate) app: AppId,
+    pub(crate) node_id: &'a str,
+    pub(crate) method_id: &'a str,
+    pub(crate) max_download_bps: u64,
+    pub(crate) max_upload_bps: u64,
+    pub(crate) max_latency_ms: u64,
 }
 
 impl ComparisonRegistration<'_> {
@@ -180,14 +180,14 @@ impl ComparisonRegistration<'_> {
     }
 }
 
-pub(super) enum SameRoundExclusion {
+pub(crate) enum SameRoundExclusion {
     ConfirmedNoCurrentSample,
     CurrentSample(Uuid),
     InvalidKey,
     Unresolved,
 }
 
-pub(super) struct ComparisonSnapshot<'a> {
+pub(crate) struct ComparisonSnapshot<'a> {
     pub public: PublicSnapshot<'a>,
     pub registration: Option<ComparisonRegistration<'a>>,
     // 同一快照先验证用途键与应用及不可变摘要的绑定，再解析本轮是否有当前样本。
@@ -197,14 +197,14 @@ pub(super) struct ComparisonSnapshot<'a> {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Comparison {
-    as_of_ms: u64,
-    sample_count: u64,
-    download_percentile: Option<u64>,
-    upload_percentile: Option<u64>,
+pub(crate) struct Comparison {
+    pub(crate) as_of_ms: u64,
+    pub(crate) sample_count: u64,
+    pub(crate) download_percentile: Option<u64>,
+    pub(crate) upload_percentile: Option<u64>,
 }
 
-pub(super) fn compare(
+pub(crate) fn compare(
     app: AppId,
     target: &Summary,
     snapshot: Result<ComparisonSnapshot<'_>, ReadError>,

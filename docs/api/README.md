@@ -14,13 +14,13 @@ make docs
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 31 条路径、41 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 40 条路径、52 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
 | 册 | 文件 | 面向 | 规模 |
 | --- | --- | --- | --- |
-| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 30 条路径、39 个操作 |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 39 条路径、50 个操作 |
 | 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
@@ -106,6 +106,28 @@ make docs
 - 已交付的是文字帖、回复、作者状态、删除与修订，以及话题搜索与话题聚合读。话题只能随发帖提交（`topics` 最多 5 条，可给已有 `topicId` 或新名字），在帖子摘要里最多返回 2 条、详情里最多 5 条；没有独立的话题创建、改名或删除 HTTP。
 - OpenAPI 的空富字段不证明待审帖子、图片或附件已交付；提交 DTO 不接受 `imageIds`，携带即 `422`。
 - 举报与维护已在标准册内：`POST /reports` 供已登录用户举报他人公开文字，`GET /reports`、`GET /reports/{reportId}` 与 `POST /reports/{reportId}/resolution` 只对当前应用的维护者开放，非维护者得 `403`。维护者判定读 `precision_speed_community_moderation_maintainers` 角色表，不依赖 `/me/context`；`/me/context` 目前仍固定返回 `can_moderate: false`，前端不能据此进入维护流程。详情返回举报时的公开版正文与 `targetRevision`；已公开文字不可修订，下架与作者墓碑保留原文字，因此取证内容不会随后续状态漂移。处置按 `expectedTargetRevision` 校验并在幂等键下重放，队列默认只列未处理案件。旧测试夹具前缀 `/api/v1/apps/{app}/test-community-cases/**` 已退役，标准装配返回 `404`。
+
+### 客户端册：精准测速成绩与榜单
+
+路径相对 `/api/v1/apps/{app}/precision-speed`，带 `precision-speed-results` 标签，共 9 条路径、11 个操作。应用必须显式绑定并启用 `product: precision-speed`；读取使用既有 `Authorization: Bearer`，匿名榜单与比较不消费会话。
+
+| 路径 | 方法 | 操作数 |
+| --- | --- | --- |
+| `/leaderboard` | GET | 1 |
+| `/leaderboard/comparisons` | POST | 1 |
+| `/me/results` | GET | 1 |
+| `/me/results/receipts/{action}/{key}` | GET | 1 |
+| `/me/results/{resultId}` | GET, DELETE | 2 |
+| `/me/results/{resultId}/claim` | PUT | 1 |
+| `/me/results/{resultId}/claim-previews` | POST | 1 |
+| `/me/results/{resultId}/publication` | DELETE, PUT | 2 |
+| `/me/results/{resultId}/publication-preview` | GET | 1 |
+
+- 本人结果读、删、公开与撤回复用应用会话和 `CredentialFacts`；未认证、跨应用或撤权按既有错误语义拒绝，不回退成匿名或游客。列表按完成时间与结果 ID 倒序，`limit` 1–50，`cursor` 为服务端签名的不透明游标。
+- 保存、删除、公开与撤回依赖 `precision_speed_result_purposes`、`precision_speed_result_policies` 与 `precision_speed_result_registrations` 中已批准的用途政策；缺任一登记时写入口返回 `503 service_unavailable`，不伪造批准数据。匿名比较同样要求比较用途登记，缺登记时返回 `503`，而不是把缺样本误报为 0 条。
+- 匿名榜单无 `roundId`、主体、设备或网络字段，`source` 固定为 `userShare`；比较使用 POST 避免读数进入 URL，少于 20 条时两个百分位均为 `null`。
+- 游客认领（`claim-previews`、`claim`）的游客凭证服务端 verifier 解析尚未接线，标准路由显式返回 `503`；`consent-grant`、`consent-withdraw`、`claim` 的回执查询返回 `outcome: "unresolved"`，不伪造已应用。
+- 该接口的正式启用仍需真实用途登记与生产批准输入；当前 `cargo api-docs` 只声明契约，派生自控制器签名与上述政策表。
 
 ### 候选契约现状
 

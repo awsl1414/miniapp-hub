@@ -10,15 +10,17 @@ use super::{
         decide_consent_action,
     },
     records::{
-        OriginalSave, PrivateRecord, ReceiptView, ReportingPolicy, ReportingRegistration,
-        SaveContext, SaveDecision, SaveInput, SaveKey, SaveSlot,
+        OriginalSave, PrivateRecord, ReportingPolicy, ReportingRegistration, SaveContext,
+        SaveDecision, SaveKey,
     },
     scope::{CredentialFacts, CurrentActor, Denial, Revision, Scope, Subject, TransactionTime},
     summary::{MAX_SAFE, Summary, SummaryDigest},
 };
 
+pub(crate) use super::records::{ReceiptView, SaveInput, SaveSlot};
+
 #[derive(Debug, thiserror::Error)]
-enum StoreError {
+pub(crate) enum StoreError {
     #[error("成绩私存操作未获准：{0:?}")]
     Denied(Denial),
     #[error("成绩私存状态不一致")]
@@ -33,7 +35,7 @@ impl From<Denial> for StoreError {
     }
 }
 
-type Result<T> = std::result::Result<T, StoreError>;
+pub(crate) type Result<T> = std::result::Result<T, StoreError>;
 
 macro_rules! sql {
     ($text:expr $(, $value:expr)* $(,)?) => {
@@ -107,18 +109,18 @@ impl SubjectRow {
     }
 }
 
-struct LockedSubject<'a> {
-    tx: &'a DatabaseTransaction,
-    id: i64,
-    actor: CurrentActor<'a>,
-    consent: ReportingConsent,
-    now: TransactionTime,
+pub(crate) struct LockedSubject<'a> {
+    pub(crate) tx: &'a DatabaseTransaction,
+    pub(crate) id: i64,
+    pub(crate) actor: CurrentActor<'a>,
+    pub(crate) consent: ReportingConsent,
+    pub(crate) now: TransactionTime,
     target: Target,
-    round: Option<RoundRow>,
-    publication: Option<publication::PublicationRow>,
+    pub(crate) round: Option<RoundRow>,
+    pub(crate) publication: Option<publication::PublicationRow>,
 }
 
-async fn on_subject<T>(
+pub(crate) async fn on_subject<T>(
     db: &DatabaseConnection,
     credential: &CredentialFacts,
     deployment: Uuid,
@@ -140,7 +142,7 @@ async fn on_subject<T>(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Target {
+pub(crate) enum Target {
     Consent,
     OriginRound(Uuid),
     OwnerResult(Uuid),
@@ -259,7 +261,7 @@ async fn on_subject_tx_clock<T>(
 
 async fn locked_time_us(
     tx: &DatabaseTransaction,
-    fixture: Option<&dyn Fn() -> i64>,
+    fixture: Option<&(dyn Fn() -> i64 + Send + Sync)>,
 ) -> Result<i64> {
     match fixture {
         Some(clock) => Ok(clock()),
@@ -315,16 +317,16 @@ async fn lock_subject(tx: &DatabaseTransaction, scope: Scope) -> Result<SubjectR
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ConsentEffect {
-    generation: u64,
-    revision: Revision,
-    notice: Option<Revision>,
-    expires_at_ms: Option<u64>,
-    applied_at_ms: u64,
+pub(crate) struct ConsentEffect {
+    pub(crate) generation: u64,
+    pub(crate) revision: Revision,
+    pub(crate) notice: Option<Revision>,
+    pub(crate) expires_at_ms: Option<u64>,
+    pub(crate) applied_at_ms: u64,
 }
 
 #[derive(FromQueryResult)]
-struct ActionRow {
+pub(crate) struct ActionRow {
     expected_revision: String,
     notice_version: Option<String>,
     target_result_id: Option<Uuid>,
@@ -336,7 +338,7 @@ struct ActionRow {
 }
 
 impl ActionRow {
-    fn consent_effect(&self) -> Result<ConsentEffect> {
+    pub(crate) fn consent_effect(&self) -> Result<ConsentEffect> {
         Ok(ConsentEffect {
             generation: u64::try_from(self.outcome_generation.ok_or(StoreError::Invariant)?)
                 .map_err(|_| StoreError::Invariant)?,
@@ -361,14 +363,14 @@ fn action_kind(action: ConsentAction) -> i16 {
 }
 
 impl LockedSubject<'_> {
-    async fn action(&self, action: i16, id: Uuid) -> Result<Option<ActionRow>> {
+    pub(crate) async fn action(&self, action: i16, id: Uuid) -> Result<Option<ActionRow>> {
         self.tx.query_one_raw(sql!("SELECT expected_revision, notice_version, target_result_id,
             outcome_revision, outcome_generation, outcome_expires_at_ms, applied_at_ms, lookup_until_ms
             FROM precision_speed_private_actions WHERE subject_scope_id = $1 AND action = $2 AND action_id = $3",
             self.id, action, id)).await?.map(decode).transpose()
     }
 
-    async fn update_consent(
+    pub(crate) async fn update_consent(
         self,
         input: ConsentInput<'_>,
         approved: Option<&ApprovedNotice>,
@@ -471,7 +473,7 @@ impl LockedSubject<'_> {
         })
     }
 
-    async fn consent_receipt(
+    pub(crate) async fn consent_receipt(
         &self,
         action: ConsentAction,
         id: Uuid,
@@ -486,16 +488,16 @@ impl LockedSubject<'_> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct SaveEffect {
-    result_id: Uuid,
-    private_revision: Revision,
-    retained_until_ms: u64,
-    comparison_key: Uuid,
-    applied_at_ms: u64,
+pub(crate) struct SaveEffect {
+    pub(crate) result_id: Uuid,
+    pub(crate) private_revision: Revision,
+    pub(crate) retained_until_ms: u64,
+    pub(crate) comparison_key: Uuid,
+    pub(crate) applied_at_ms: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum StoredSave {
+pub(crate) enum StoredSave {
     Created(SaveEffect),
     Original(SaveEffect),
     Redacted { applied_at_ms: u64 },
@@ -508,6 +510,10 @@ enum RoundKey {
     OwnerResult(Uuid),
     OriginResult(Uuid),
 }
+
+/// 私有行投影；含 owner 列，供登记查询与领域事务共用同一列序。
+pub(crate) const ROUND_COLUMNS: &str = "owner_id, result_id, private_revision, consent_generation, consent_revision, summary_digest, \
+     summary, method_revision, comparison_key, saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms";
 
 macro_rules! round_projection {
     ($prefix:literal $(, $suffix:literal)?) => {
@@ -544,29 +550,39 @@ async fn lock_round(
     tx.query_one_raw(statement).await?.map(decode).transpose()
 }
 
+// 生产适配按 owner 过滤读行，行本身不带 owner 列；测试夹具用 `with_owner` 回填。
 #[derive(FromQueryResult)]
-struct RoundRow {
-    owner_id: i64,
-    result_id: Uuid,
-    private_revision: Uuid,
-    consent_generation: i64,
-    consent_revision: Uuid,
-    summary_digest: Vec<u8>,
-    summary: Option<serde_json::Value>,
-    method_revision: Option<String>,
-    comparison_key: Option<Uuid>,
-    saved_at_ms: i64,
-    retained_until_ms: i64,
-    replay_until_ms: i64,
-    receipt_until_ms: i64,
+pub(crate) struct RoundRow {
+    pub(crate) owner_id: i64,
+    pub(crate) result_id: Uuid,
+    pub(crate) private_revision: Uuid,
+    pub(crate) consent_generation: i64,
+    pub(crate) consent_revision: Uuid,
+    pub(crate) summary_digest: Vec<u8>,
+    pub(crate) summary: Option<serde_json::Value>,
+    pub(crate) method_revision: Option<String>,
+    pub(crate) comparison_key: Option<Uuid>,
+    pub(crate) saved_at_ms: i64,
+    pub(crate) retained_until_ms: i64,
+    pub(crate) replay_until_ms: i64,
+    pub(crate) receipt_until_ms: i64,
 }
 
 impl RoundRow {
-    fn owner_record(&self, subject: &LockedSubject<'_>) -> Result<Option<PrivateRecord>> {
+    /// 生产查询已按部署/应用/本人筛选，回填 owner 后交给领域层复核版本与期限。
+    pub(crate) fn with_owner(mut self, owner_id: i64) -> Self {
+        self.owner_id = owner_id;
+        self
+    }
+
+    pub(crate) fn owner_record(
+        &self,
+        subject: &LockedSubject<'_>,
+    ) -> Result<Option<PrivateRecord>> {
         self.scoped_record(subject.id, subject.actor.scope(), subject.now)
     }
 
-    fn scoped_record(
+    pub(crate) fn scoped_record(
         &self,
         owner: i64,
         scope: Scope,
@@ -593,7 +609,7 @@ impl RoundRow {
         }))
     }
 
-    fn effect(&self) -> Result<SaveEffect> {
+    pub(crate) fn effect(&self) -> Result<SaveEffect> {
         Ok(SaveEffect {
             result_id: self.result_id,
             private_revision: token(&self.private_revision.to_string())?,
@@ -603,7 +619,7 @@ impl RoundRow {
         })
     }
 
-    fn original<'a>(
+    pub(crate) fn original<'a>(
         &self,
         key: SaveKey,
         generation: &'a Generation,
@@ -626,14 +642,14 @@ impl RoundRow {
         })
     }
 
-    fn generation(&self) -> Result<Generation> {
+    pub(crate) fn generation(&self) -> Result<Generation> {
         Ok(Generation {
             sequence: u64::try_from(self.consent_generation).map_err(|_| StoreError::Invariant)?,
             revision: token(&self.consent_revision.to_string())?,
         })
     }
 
-    fn receipt(&self, view: ReceiptView) -> Result<StoredSave> {
+    pub(crate) fn receipt(&self, view: ReceiptView) -> Result<StoredSave> {
         match view {
             ReceiptView::OriginalEffect => self.effect().map(StoredSave::Original),
             ReceiptView::Redacted => Ok(StoredSave::Redacted {
@@ -645,7 +661,10 @@ impl RoundRow {
 }
 
 impl LockedSubject<'_> {
-    fn save_context<'a>(&'a self, notice: Option<&'a ApprovedNotice>) -> SaveContext<'a> {
+    pub(crate) fn save_context<'a>(
+        &'a self,
+        notice: Option<&'a ApprovedNotice>,
+    ) -> SaveContext<'a> {
         SaveContext {
             now: self.now,
             actor: &self.actor,
@@ -654,18 +673,18 @@ impl LockedSubject<'_> {
         }
     }
 
-    fn round(&self, round: Uuid) -> Result<Option<&RoundRow>> {
+    pub(crate) fn round(&self, round: Uuid) -> Result<Option<&RoundRow>> {
         self.prelocked(Target::OriginRound(round))
     }
 
-    fn prelocked(&self, target: Target) -> Result<Option<&RoundRow>> {
+    pub(crate) fn prelocked(&self, target: Target) -> Result<Option<&RoundRow>> {
         if self.target != target {
             return Err(StoreError::Invariant);
         }
         Ok(self.round.as_ref())
     }
 
-    async fn save(
+    pub(crate) async fn save(
         self,
         input: &SaveInput<'_>,
         notice: Option<&ApprovedNotice>,
@@ -709,7 +728,7 @@ impl LockedSubject<'_> {
         }
     }
 
-    async fn save_receipt(
+    pub(crate) async fn save_receipt(
         &self,
         round: Uuid,
         notice: Option<&ApprovedNotice>,
@@ -730,12 +749,12 @@ impl LockedSubject<'_> {
         )
     }
 
-    async fn own(&self, result_id: Uuid) -> Result<Option<PrivateRecord>> {
+    pub(crate) async fn own(&self, result_id: Uuid) -> Result<Option<PrivateRecord>> {
         let row = self.prelocked(Target::OwnerResult(result_id))?;
         Ok(row.map(|r| r.owner_record(self)).transpose()?.flatten())
     }
 
-    async fn delete(
+    pub(crate) async fn delete(
         self,
         action_id: Uuid,
         result_id: Uuid,
@@ -791,7 +810,7 @@ impl LockedSubject<'_> {
         Ok(Some(self.now.ms()))
     }
 
-    async fn delete_receipt(&self, action_id: Uuid) -> Result<Option<(Uuid, u64)>> {
+    pub(crate) async fn delete_receipt(&self, action_id: Uuid) -> Result<Option<(Uuid, u64)>> {
         let now = number(self.now.ms())?;
         self.action(3, action_id)
             .await?
@@ -810,9 +829,10 @@ impl LockedSubject<'_> {
 mod claim;
 
 #[path = "private_store/public_read.rs"]
-mod public_read;
+pub(crate) mod public_read;
 #[path = "private_store/publication.rs"]
-mod publication;
+pub(crate) mod publication;
 
+#[cfg(test)]
 #[path = "private_store/tests.rs"]
 mod tests;

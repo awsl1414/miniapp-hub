@@ -6,19 +6,19 @@ use super::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ConsentAction {
+pub(crate) enum ConsentAction {
     Grant,
     Withdraw,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ConsentKey {
+pub(crate) struct ConsentKey {
     pub scope: Scope,
     pub action: ConsentAction,
     pub id: Uuid,
 }
 
-pub(super) struct OriginalConsent<'a> {
+pub(crate) struct OriginalConsent<'a> {
     pub key: ConsentKey,
     pub intent: ExplicitConsent<'a>,
     pub expected: &'a Revision,
@@ -29,7 +29,7 @@ pub(super) struct OriginalConsent<'a> {
 }
 
 impl OriginalConsent<'_> {
-    pub(super) fn visible_to(
+    pub(crate) fn visible_to(
         &self,
         actor: &CurrentActor<'_>,
         key: ConsentKey,
@@ -43,14 +43,14 @@ impl OriginalConsent<'_> {
     }
 }
 
-pub(super) enum ConsentSlot<'a> {
+pub(crate) enum ConsentSlot<'a> {
     Vacant(ConsentKey),
     Applied(&'a OriginalConsent<'a>),
     UnknownOrTombstone,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum ConsentDecision {
+pub(crate) enum ConsentDecision {
     Propose {
         key: ConsentKey,
         next_generation: u64,
@@ -59,13 +59,13 @@ pub(super) enum ConsentDecision {
     Unresolved,
 }
 
-pub(super) struct ConsentInput<'a> {
+pub(crate) struct ConsentInput<'a> {
     pub id: Uuid,
     pub expected: &'a Revision,
     pub intent: ExplicitConsent<'a>,
 }
 
-pub(super) fn decide_consent_action(
+pub(crate) fn decide_consent_action(
     actor: &CurrentActor<'_>,
     consent: &ReportingConsent,
     input: ConsentInput<'_>,
