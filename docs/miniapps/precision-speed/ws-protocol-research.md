@@ -307,8 +307,9 @@ p.onmessage = (t) => {
 - 环境：本机 Linux，TLS 由系统信任库校验，节点为公开节点池中的 `node-103-27-27-20`、`node-116-77-75-235`、`node-111-20-163-124`。
 - 强度：每类不超过 5 轮，单帧不超过 64 KiB；另有一次 1 MiB 单帧回显和一次 256 KiB 回显，用于确认单帧分帧行为，均只读、无写入。
 - 前端产物：`www.speedtest.cn` 首页 + 235 个懒加载 chunk，反混淆脚本与节选见 fixtures。反混淆结果只保留协议相关片段，未修改任何线上资源。
-- 报告与 `fixtures/` 的提交为 `22968237a220cc94116be5186a8cdf213f147374`（`docs: 逆向 speedtest.cn ver=2 节点测速协议`）。
-- 本次只提交文档与观测样本，没有 Rust 代码改动，因此未运行 `cargo fmt` / `clippy` / `test` / `api-docs --check`。脚本只做了 `python3 -I -m py_compile` 语法检查，`sha256sum -c SHA256SUMS` 校验通过。
+- 内容提交：`d833b5ef4190cf917bbbc18418aa4aee9bf0349e`（报告、样本与脚本；用 `git show d833b5e --stat` 核对 35 个文件）。
+- 补记提交：只追加内容提交的 SHA 与本节，不改报告结论。用 `git log -- docs/miniapps/precision-speed/ws-protocol-research.md` 可看到两条。
+- 验证：`python3 -I -m py_compile` 通过（全部探测脚本）；`sha256sum -c SHA256SUMS` 通过（32 个文件）；报告与 fixtures README 的相对链接逐条解析存在。本次没有 Rust 代码改动，因此未运行 `cargo fmt` / `clippy` / `test` / `api-docs --check`。
 
 ## 十、需要下游更正的既有表述
 
