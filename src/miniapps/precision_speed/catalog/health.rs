@@ -271,7 +271,7 @@ fn node_plan(
     })
 }
 
-async fn endpoint_facts(
+pub(crate) async fn endpoint_facts(
     txn: &DatabaseTransaction,
     app: sea_orm::prelude::Uuid,
     catalog_revision: &str,

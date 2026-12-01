@@ -63,6 +63,7 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                 assert!(tasks.status.success());
                 let task_list = String::from_utf8_lossy(&tasks.stdout);
                 assert!(task_list.contains("precision_speed_health_measure"));
+                assert!(task_list.contains("precision_speed_domain_sync"));
                 for name in [
                     "precision_speed_import",
                     "precision_speed_sync",
@@ -82,12 +83,19 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                 let listed = String::from_utf8_lossy(&schedule.stdout);
                 assert!(listed.contains("precision_speed_web_job"));
                 assert!(listed.contains("precision_speed_catalog_bridge"));
+                assert!(listed.contains("precision_speed_domain_sync"));
                 // 健康测量条目默认关闭：列出时 `run_on_start` 必须是 false。
                 let health_line = listed
                     .lines()
                     .find(|line| line.contains("precision_speed_health_measure"))
                     .expect("健康测量作业应登记在调度里");
                 assert!(health_line.contains("false"), "{health_line}");
+                // 双栏同步同样默认关闭。
+                let domain_line = listed
+                    .lines()
+                    .find(|line| line.contains("precision_speed_domain_sync"))
+                    .expect("双栏同步作业应登记在调度里");
+                assert!(domain_line.contains("false"), "{domain_line}");
                 for name in [
                     "precision_speed_import",
                     "precision_speed_sync",

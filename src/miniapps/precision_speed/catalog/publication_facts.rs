@@ -11,7 +11,7 @@ use super::{DomainEvidence, Domains, MAX_SAFE_INTEGER, active_deadline, display_
 use crate::platform::applications::Binding;
 
 const CATALOG: &str = "catalog";
-const DOMAINS: &str = "domains";
+pub(crate) const DOMAINS: &str = "domains";
 const HEAD: &str = "SELECT b.*, h.payload FROM precision_speed_fact_heads h
     JOIN precision_speed_fact_batches b USING (app_id, stream, generation)
     WHERE h.app_id = $1";
@@ -280,6 +280,39 @@ pub(crate) async fn observed_generation(
         Ok(stored.meta.batch.generation)
     })
     .transpose()
+}
+
+/// 只读当前目录代次，要求目录流已有实际载荷且仍在有效期内。
+///
+/// 目录被撤销（`payload` 为空）或已过期时返回 `None`：没有可对账的成员，
+/// 双栏写入没有缺失事件可重建。调用方据此在建立外部请求之前放弃本轮。
+pub(crate) async fn current_catalog(
+    db: &DatabaseConnection,
+    authority: &Authority<'_>,
+    now_ms: u64,
+) -> Result<Option<i64>, StoreError> {
+    let row = db
+        .query_one_raw(sql(
+            &format!("{HEAD} AND h.stream = $2"),
+            [authority.binding.id().as_uuid().into(), CATALOG.into()],
+        ))
+        .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let stored = Stored::decode(&row)?;
+    if !stored.matches(authority, CATALOG)
+        || stored.meta.recorded_at_ms > now_ms
+        || stored
+            .meta
+            .batch
+            .expires_at_ms
+            .is_none_or(|deadline| active_deadline(now_ms, [deadline]).is_none())
+    {
+        return Ok(None);
+    }
+    let payload: Option<serde_json::Value> = row.try_get("", "payload")?;
+    Ok(payload.map(|_| stored.meta.batch.generation))
 }
 
 /// 只读当前目录批次的修订号，不要求双栏也已发布。

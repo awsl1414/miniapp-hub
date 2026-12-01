@@ -19,3 +19,10 @@ jobs:
     run: precision_speed_health_measure
     schedule: '0 5,35 * * * *'
     run_on_start: false
+  # 读取微信服务器域名双栏，推进候选的 domains 发布事实。
+  # 默认关闭：未显式启动调度或手动触发时不会运行，也不产生任何外部请求。
+  # 成功读取才推进代次；无凭证、微信错误或畸形响应不写事实，既有证据自然到期。
+  precision_speed_domain_sync:
+    run: precision_speed_domain_sync
+    schedule: '0 10,40 * * * *'
+    run_on_start: false

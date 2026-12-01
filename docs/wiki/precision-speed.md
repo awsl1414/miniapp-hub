@@ -2,9 +2,9 @@
 
 [返回使用指南](README.md)
 
-**当前开发基线：** Hub `dev@ba9ce86`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。候选生产链路还缺微信双栏读取，未接之前一律 `503`；健康与计量的真实测量写入口已在 T8 交付但默认关闭，且只在回环替身上验证过，未启用或未产生有效证据时同样 `503`；成绩写入口缺已批准用途登记时也 `503`。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、排行、社区文字读写、媒体与举报维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
+**当前开发基线：** Hub `dev@ba9ce86`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。微信双栏读取的写入口 `precision_speed_domain_sync` 已接入但默认关闭、只在回环替身上验证，真实 AppID 未启用前双栏仍缺失；健康与计量的真实测量写入口已在 T8 交付但默认关闭，且只在回环替身上验证过，未启用或未产生有效证据时同样 `503`；成绩写入口缺已批准用途登记时也 `503`。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、排行、社区文字读写、媒体与举报维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
 
-- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
+- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[微信双栏同步作业](#微信双栏同步作业)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
 - **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[历史节点健康检查](#历史节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
 - **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由，但写入在缺已批准用途登记时返回 `503`；游客认领仍闭锁。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器与游客成绩上报仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
@@ -25,7 +25,7 @@ cargo loco --environment development task precision_speed_catalog_bridge
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
 ```
 
-替换为本机测试应用键和端口。当前生产链路仍缺微信 `getDomainInfo` 的双栏读取；健康与计量的真实测量写入口由 `precision_speed_health_measure` 提供但默认关闭（见[健康测量作业](#健康测量作业)）。因此即使采集和桥接成功，缺双栏或健康证据时生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
+替换为本机测试应用键和端口。微信双栏的读取写入口由 `precision_speed_domain_sync` 提供但默认关闭、真实 AppID 未启用（见[微信双栏同步作业](#微信双栏同步作业)）；健康与计量的真实测量写入口由 `precision_speed_health_measure` 提供但默认关闭（见[健康测量作业](#健康测量作业)）。因此即使采集和桥接成功，缺双栏或健康证据时生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
 
 如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区与成绩路由。恢复原绑定只恢复路由，不能恢复节点资格。
 
@@ -57,7 +57,7 @@ curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-te
 
 有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和 1–3 条 `candidates`。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 与 `budget`；客户端按 T5 实测协议直连同一站：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
 
-当前 `dev` 的生产链路仍缺微信双栏读取和健康／计量写入，所以真实部署拿不到 `200`；`200` 只由隔离 Rust 用例用合成证据验证。[Bruno 候选套件](../../tests/bruno/README.md)只断言失败码、响应头和脱敏，不覆盖 `200`：执行 `python3 tests/bruno/run.py candidates` 需要[隔离专库](local.md#postgresql-与隔离验证)。
+当前 `dev` 的生产链路仍缺已启用的微信双栏读取与健康／计量写入，所以真实部署拿不到 `200`；`200` 只由隔离 Rust 用例用合成证据验证。[Bruno 候选套件](../../tests/bruno/README.md)只断言失败码、响应头和脱敏，不覆盖 `200`：执行 `python3 tests/bruno/run.py candidates` 需要[隔离专库](local.md#postgresql-与隔离验证)。
 
 - `404` 查应用与产品绑定；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 依次查当前目录版本、微信双栏事实、端点事实、健康与计量证据和数据库；不改用硬编码地址、不向旧云补站，也不把缺证据当成空结果。
 - 暂停整个应用的选站时去掉该项 `product` 并重启，复查候选与社区路径都返回 `404`。当前没有单独停用某个节点的普通 CLI 或 HTTP 端口：节点随下一轮采集不再返回，或端点变化使旧端点事实和健康证据一并失效。无合格节点时应保留 `503`。
@@ -188,6 +188,18 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 ## 目录切换与停止
 
 现行目录没有独立开关，采集作业与调度配置缺失时应直接报错，不静默跳过。停止时先停对应调度触发，等在途采集结束；采集失败只保留上一份有效目录，下一轮完整批次才会推进。撤销单节点依赖下一轮采集不再返回该节点，或端点变化让旧事实与健康一并失效；当前没有撤销单个节点的普通 CLI 或 HTTP 端口。恢复时保留批次记录，不补跑旧时点。旧固定 CSV 目录的 `sync_enabled` 开关已随上述任务退役。
+
+## 微信双栏同步作业
+
+`precision_speed_domain_sync` 是新版链路唯一的微信服务器域名双栏写入口，调度在 `config/scheduler.yaml`，**默认关闭**（`run_on_start: false`，排程不启动时不会运行，也不产生任何外部请求）。它调用官方只读接口 `getDomainInfo`（`POST https://api.weixin.qq.com/wxa/getwxadevinfo?access_token=…`，请求体 `{"action":"getserverdomain"}`），把目标 AppID 的 `requestdomain` / `wsrequestdomain` 原文推进为候选读取的 domains 发布事实。
+
+- **前置**：该应用已启用且绑定 `product: precision-speed`，`wechat.stable_token: true`，并且已有当前目录发布事实（先运行采集与桥接）。没有当前目录时任务记 `no_catalog`，不读微信也不写双栏。
+- **成功**：每轮成功读取推进一代 domains 发布事实，`generation = 当前域名代次 + 1`，截止 `now + 30min`；同一事务内写双栏并按当前端点事实重建 `precision_speed_domain_missing` 事件。
+- **失败不写**：无稳定凭证、`40001/40014/42001` 凭证被拒、限流、繁忙、畸形响应、超时都不写域名事实，既有双栏证据保持到自身截止时间后自然过期，读侧回到 `503`。只有端点明确拒绝凭证才反馈给稳定凭证缓存。
+- **运行**：`miniapp-hub --environment <env> task precision_speed_domain_sync`；无参数，无绑定应用时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
+- **真实启用条件**：目标 AppID 的 AppSecret 在服务进程环境，目录与端点事实已就绪，由有权限的责任人核对公众平台配置与接口实际返回并观察错误码（尤其 `45011`）；代管 AppID 需要权限集 18 与 `authorizer_access_token`，当前未实现。健康测量依赖双栏截止，双栏未推进时健康作业同样跳过。
+
+**启用条件**：真实 AppID 读数、代管支持与调度触发都须单独验收；回环替身结果不证明任何真实小程序的域名已配置或已生效。验收证据见 [T9 双栏同步验收](../miniapps/precision-speed/t9-domain-sync-verification.md)。
 
 ## 健康测量作业
 

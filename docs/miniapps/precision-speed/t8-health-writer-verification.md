@@ -107,7 +107,7 @@ TEST_DATABASE_URL=... cargo test --workspace --locked --no-fail-fast
 未完成：
 
 - 真实公网节点、境内出口与 DNS、运营额度的实测；本任务按任务红线**不声称**任何真实吞吐证据。
-- 微信 `getDomainInfo` 双栏读取仍未接入（既有缺口），缺双栏时候选仍 `503`。
+- 微信 `getDomainInfo` 双栏读取已由 T9 接入（`precision_speed_domain_sync`，默认关闭），但真实 AppID 未启用前双栏仍缺失，候选仍 `503`；见 [T9 双栏同步验收](t9-domain-sync-verification.md)。
 - 生产启用、调度实际触发与 Linux 进程监管验收未做。
 
 真实节点启用条件：

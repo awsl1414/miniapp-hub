@@ -110,7 +110,7 @@ TEST_DATABASE_URL='...' cargo test --locked --test precision_speed_candidate_cha
 ## 五、未完成项与依赖
 
 - **真实健康测量作业未实现。** 需要真实测量适配器（T3）与健康写入口；当前只有写口与读口，没有生产写方。解锁条件：T3 按 T5 协议实现延迟 + 下载 + 上传测量，并在 Hub 侧接入健康作业写入 `HealthRecord` 与 `MeteringRecord`。
-- **微信 `getDomainInfo` 读取器未实现。** 需按目标 AppID 读取 `requestdomain`/`wsrequestdomain`，写入发布事实的 domains 流；真实 AppID 验收留给用户。
+- **微信 `getDomainInfo` 读取器已由 T9 接入**（`precision_speed_domain_sync`，默认关闭）。它按目标 AppID 读取 `requestdomain`/`wsrequestdomain` 并写入发布事实的 domains 流；真实 AppID 读数与调度启用仍待用户验收，见 [T9 双栏同步验收](t9-domain-sync-verification.md)。
 - **真实节点公网联调未做。** 本工位未访问节点；公网候选仍应为 503，直到健康证据存在。
 - **生产开关语义：** `adapters` 默认登记 `speedtest-cn-v2`，但缺少健康与计量证据时生产仍闭锁。目录桥接作业默认 `run_on_start: false`，需部署方显式启用调度。
 
