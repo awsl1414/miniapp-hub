@@ -170,7 +170,7 @@ P95 命令针对 H3 输出的 JSON 完成事件；在正式测量前用隔离日
 ```sh
 seq 100 | xargs -P 2 -I '{}' curl --silent --show-error --noproxy '*' --max-time 5 \
   -H 'x-request-id: precision-speed-load-{}' -o /dev/null -w '%{http_code}\n' \
-  'http://127.0.0.1:15150/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates?use_ip_hint=false' | sort | uniq -c
+  'http://127.0.0.1:15150/api/v1/apps/precision-speed/speed-tests/candidates?network_type=wifi&use_ip_hint=false' | sort | uniq -c
 ```
 
 核对状态数与日志样本数均为 100；不足、超时或 `429` 均保留结果并单独解释，不能当成 100 次成功样本。另用启用归属的合成可信入口场景复测处理时延，境内真实入口取证单列。体验版上传和域名审核由有权限人按客户端手册完成；入口、协议和抓取位置未授权前没有可执行的真机命令。真机操作以步骤 1–3 的逐节点矩阵为验收，不以构建成功代替。

@@ -14,7 +14,7 @@
 本节仅适用于包含 `6f7677e` 的 Hub 候选，与下方[匿名选站](#匿名选站)的旧选站入口不兼容。按[标准文字社区候选](#标准文字社区候选)在独立回环库登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动。新版没有独立启用开关，不需要旧 CSV 目录、同步或健康任务；旧配置键会被预检拒绝，不要复制进新版。
 
 ```sh
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates?has_system_proxy=false'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
 ```
 
 替换为本机测试应用键和端口。没有合格发布源时，预期 `503 service_unavailable`，带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`；本次读取不访问节点或微信。未绑定应用返回 `404`；旧 `/speed-test-candidates` 路径已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`。只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待，不能补旧节点。合成发布的 `200` 由 Rust 验证，不是生产恢复步骤。
@@ -44,7 +44,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public
 以下为当前 `dev` 的操作，不适用于新版候选。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中，与 `wechat` 同级加入 `capabilities.speed_test_candidates: true`；已有 `capabilities` 就在其下新增该键。重启后可请求（把 `precision-speed` 换成部署的应用键）。可选查询参数只有 `network_type`、`has_system_proxy` 和 `use_ip_hint` 三个，每键最多一次，不接收其他键：
 
 ```sh
-curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates
+curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
 ```
 
 有获准且健康的节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `snapshot_version` 和 1–3 条 `candidates`。客户端从同站的 `ping_url`、`download_url`、`upload_url` 直接测速，Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。想离线看到 `200`，用[隔离专库](local.md#postgresql-与隔离验证)执行 `python3 tests/bruno/run.py candidates`；它准备合成目录、审批和健康结果，再发[匿名请求](../../tests/bruno/miniapps/precision-speed/candidates/get-candidates-a.bru)，其中的 `.invalid` 节点不能访问。
@@ -202,7 +202,7 @@ cargo loco config-check --environment development --target start
 将 `precision-speed` 和端口替换为测试应用键和本机实际端口：
 
 ```sh
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/community/posts?limit=1'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/posts?limit=1'
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/posts?limit=1'
 ```
 
@@ -219,7 +219,7 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/communi
 在 `a6fb957` 的候选环境沿用上方社区配置，不加话题开关。空库可匿名搜索；替换本机端口与测试应用键：
 
 ```sh
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/community/topics?query=%E5%AE%BD%E5%B8%A6&limit=20'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/topics?query=%E5%AE%BD%E5%B8%A6&limit=20'
 ```
 
 预期 `200 {"items":[]}`。在同一候选内用隔离库运行 `python3 tests/bruno/run.py topics`，依次验证合成发帖、搜索、聚合、删除和坏凭据。聚合路径是 `/topics/{topicId}/posts`；已知零帖为 `200` 空页，未知话题 `404`。聚合仅缺凭据时作为游客，坏凭据为 `401` 与单个 Bearer 挑战；搜索不读会话。非法查询 `422`，依赖或扫描预算失败 `503`，都不是空结果。公开概要显示前两项及 `remainingTopicCount`，详情保留全序；修订省略话题继承原选择，`[]` 清空。按[候选 OpenAPI](../api/README.md)核对请求形状。
