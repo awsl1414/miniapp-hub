@@ -20,4 +20,4 @@ python3 tests/bruno/run.py all
 
 全量包含一次冒烟；各套件的期望请求数由 [`run.py`](run.py) 校验。运行器保留 `--noproxy`、`--bail`、`--reporter-skip-all-headers` 和 `--reporter-skip-body`。即使 Bruno 返回成功，只要请求重复、漏跑、跳过或断言未通过，运行器仍失败。保留的 `target/bruno/<套件>-summary.json` 只含套件名和计数；原始 stdout/stderr 不转存，原始 JSON 和 F1 临时环境文件只存在于本轮私有临时目录，退出后删除。强杀后不上传临时文件，按 [验证环境](../README.md) 回收一次性实例。
 
-请求结构以 [OpenAPI](../../docs/api/openapi.json) 为准，按 OpenSpec 验收场景断言业务行为。事务、迁移、并发和受控依赖由 Rust 用例覆盖。不会调用真实微信或验证小程序真机。
+请求结构按套件查对应的 OpenAPI：`sessions`、`privacy`、`files`、`candidates` 查[标准客户端契约](../../docs/api/openapi.json)，`text`、`moderation` 查[受控社区夹具契约](../../docs/api/openapi-controlled.json)，`callback` 查[微信服务间回调契约](../../docs/api/openapi-service.json)。受控文档只描述夹具注册的路由，不能用来接入标准部署。Loco 探针和内部审核取图不在三册中。各套件按 OpenSpec 验收场景断言业务行为；事务、迁移、并发和受控依赖由 Rust 用例覆盖。不会调用真实微信或验证小程序真机。

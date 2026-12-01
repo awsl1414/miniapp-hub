@@ -1,10 +1,16 @@
 use std::collections::BTreeSet;
 
 use axum::http::{Method, StatusCode, header};
-use loco_rs::{TestServer, app::Hooks};
+use loco_rs::{
+    TestServer,
+    app::{AppContext, Hooks},
+    controller::AppRoutes,
+};
 use miniapp_hub::{
-    app::App, controllers::webhooks::wechat_callback,
-    miniapps::precision_speed::community::Community, openapi::ApiDoc,
+    app::App,
+    controllers::webhooks::{wechat_callback, wechat_media_read},
+    miniapps::precision_speed::community::Community,
+    openapi::{ApiDoc, ControlledApiDoc, ServiceApiDoc},
     platform::applications::AppId,
 };
 use sea_orm::prelude::Uuid;
@@ -16,105 +22,228 @@ use serde_json::{Value, json};
 use serial_test::serial;
 use utoipa::OpenApi;
 
-#[tokio::test]
-#[serial]
-async fn openapi_matches_registered_api_and_callback_routes() {
-    let boot = crate::common::boot(sea_orm::DatabaseConnection::default())
-        .await
-        .unwrap();
-    assert!(
-        App::routes(&boot.app_context)
-            .collect()
-            .iter()
-            .all(|route| !route.uri.contains("/community/"))
-    );
-    let app = AppId::new(Uuid::from_u128(1)).unwrap();
-    boot.app_context
-        .shared_store
-        .insert(Arc::new(Community::controlled(
-            [app],
-            Arc::new(|| 0),
-            [1; 32],
-            Arc::new(review::Reviewer::default()),
-            Duration::from_millis(100),
-        )));
-    use miniapp_hub::controllers::webhooks::wechat_media_read;
-    let routes = App::routes(&boot.app_context).collect();
-    assert_eq!(
-        routes
-            .iter()
-            .filter(|r| r.uri == wechat_media_read::PATH)
-            .count(),
-        1
-    );
-    let registered: BTreeSet<_> = routes
+type Operations = BTreeSet<(String, String)>;
+
+fn routed(routes: AppRoutes) -> Operations {
+    routes
+        .collect()
         .into_iter()
-        .filter(|route| {
-            route.uri == "/api"
-                || route.uri.starts_with("/api/")
-                || route.uri == wechat_callback::PATH
-        })
         .flat_map(|route| {
             route
                 .actions
                 .into_iter()
                 .map(move |method| (method.to_string(), route.uri.clone()))
         })
-        .collect();
+        .collect()
+}
 
-    let document = ApiDoc::openapi();
-    assert!(
-        !document
-            .paths
-            .paths
-            .keys()
-            .any(|path| path.starts_with("/internal/"))
+fn public_contract_routes(ctx: &AppContext) -> Operations {
+    let routes = App::routes(ctx);
+    assert_eq!(
+        routes
+            .collect()
+            .iter()
+            .filter(|route| route.uri == wechat_media_read::PATH)
+            .count(),
+        1
     );
-    let documented: BTreeSet<_> = document
-        .paths
-        .paths
-        .iter()
-        .flat_map(|(path, item)| {
-            [
-                ("GET", item.get.is_some()),
-                ("PUT", item.put.is_some()),
-                ("POST", item.post.is_some()),
-                ("DELETE", item.delete.is_some()),
-                ("OPTIONS", item.options.is_some()),
-                ("HEAD", item.head.is_some()),
-                ("PATCH", item.patch.is_some()),
-                ("TRACE", item.trace.is_some()),
-            ]
-            .into_iter()
-            .filter(|(_, present)| *present)
-            .map(move |(method, _)| (method.to_owned(), path.clone()))
-        })
-        .collect();
+    let framework = routed(AppRoutes::with_default_routes());
+    routed(routes)
+        .difference(&framework)
+        .filter(|(_, path)| path != wechat_media_read::PATH)
+        .cloned()
+        .collect()
+}
 
-    let exported = serde_json::to_value(&document).unwrap();
-    let operations = exported["paths"]
+fn operations(doc: &Value) -> impl Iterator<Item = (&str, &str, &Value)> {
+    doc["paths"]
         .as_object()
         .unwrap()
-        .values()
-        .flat_map(|path| path.as_object().unwrap().values())
-        .filter_map(|op| op["tags"].as_array());
-    let used: BTreeSet<_> = operations
-        .flatten()
-        .map(|tag| tag.as_str().unwrap())
-        .collect();
-    let tags: BTreeSet<_> = exported["tags"]
-        .as_array()
-        .unwrap()
         .iter()
-        .map(|tag| tag["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(tags, used, "所有展示分组都须包含实际操作");
-    let missing: Vec<_> = registered.difference(&documented).collect();
-    let stale: Vec<_> = documented.difference(&registered).collect();
+        .flat_map(|(path, item)| {
+            item.as_object()
+                .unwrap()
+                .iter()
+                .filter_map(move |(method, op)| {
+                    matches!(
+                        method.as_str(),
+                        "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace"
+                    )
+                    .then_some((method.as_str(), path.as_str(), op))
+                })
+        })
+}
+
+fn documented(doc: &Value) -> Operations {
+    operations(doc)
+        .map(|(method, path, _)| (method.to_ascii_uppercase(), path.to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn each_openapi_matches_its_actual_route_scope() {
+    let boot = crate::common::boot(sea_orm::DatabaseConnection::default())
+        .await
+        .unwrap();
+    let ctx = boot.app_context;
+    let standard = public_contract_routes(&ctx);
+    let client = documented(&json!(ApiDoc::openapi()));
+    let service = documented(&json!(ServiceApiDoc::openapi()));
+    assert_eq!(client.len(), 20);
     assert!(
-        missing.is_empty() && stale.is_empty(),
-        "OpenAPI 缺少的路由：{missing:?}，已失效的文档路由：{stale:?}"
+        client
+            .iter()
+            .all(|(_, path)| path.starts_with("/api/v1/apps/"))
     );
+    assert_eq!(
+        service,
+        ["GET", "POST"]
+            .into_iter()
+            .map(|method| (method.into(), wechat_callback::PATH.into()))
+            .collect()
+    );
+    assert!(client.is_disjoint(&service));
+    assert_eq!(standard, client.union(&service).cloned().collect());
+
+    let app = AppId::new(Uuid::from_u128(1)).unwrap();
+    ctx.shared_store.insert(Arc::new(Community::controlled(
+        [app],
+        Arc::new(|| 0),
+        [1; 32],
+        Arc::new(review::Reviewer::default()),
+        Duration::from_millis(100),
+    )));
+    let controlled = public_contract_routes(&ctx);
+    let fixture = documented(&json!(ControlledApiDoc::openapi()));
+    assert_eq!(fixture.len(), 16);
+    assert!(standard.is_disjoint(&fixture));
+    assert_eq!(controlled, standard.union(&fixture).cloned().collect());
+
+    let standard_server = TestServer::builder()
+        .mock_transport()
+        .build(boot.router.unwrap())
+        .unwrap();
+    let controlled_router = App::routes(&ctx)
+        .to_router::<App>(ctx, axum::Router::new())
+        .unwrap();
+    let controlled_server = TestServer::builder()
+        .mock_transport()
+        .build(controlled_router)
+        .unwrap();
+    let path = "/api/v1/apps/example/community/posts";
+    assert_eq!(
+        standard_server
+            .method(Method::OPTIONS, path)
+            .await
+            .status_code(),
+        StatusCode::NOT_FOUND
+    );
+    let routed = controlled_server.method(Method::OPTIONS, path).await;
+    assert_eq!(routed.status_code(), StatusCode::METHOD_NOT_ALLOWED);
+    let allowed = routed.headers()[header::ALLOW].to_str().unwrap();
+    assert!(allowed.split(',').any(|method| method.trim() == "GET"));
+    assert!(allowed.split(',').any(|method| method.trim() == "POST"));
+}
+
+#[test]
+fn operations_tags_and_components_are_consistent_in_all_documents() {
+    let mut ids = BTreeSet::new();
+    for doc in [
+        json!(ApiDoc::openapi()),
+        json!(ControlledApiDoc::openapi()),
+        json!(ServiceApiDoc::openapi()),
+    ] {
+        let mut used_tags = BTreeSet::new();
+        for (method, path, op) in operations(&doc) {
+            let id = op["operationId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .expect("操作必须有 ID");
+            assert!(
+                ids.insert(id.to_owned()),
+                "重复操作 ID：{method} {path} ({id})"
+            );
+            used_tags.extend(
+                op["tags"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|tag| tag.as_str().unwrap()),
+            );
+            assert!(!path.starts_with("/internal/"), "内部路径不得导出：{path}");
+        }
+        let mut declared_tags = BTreeSet::new();
+        for tag in doc["tags"].as_array().unwrap() {
+            assert!(
+                declared_tags.insert(tag["name"].as_str().unwrap()),
+                "重复分组：{tag}"
+            );
+        }
+        assert_eq!(declared_tags, used_tags);
+        assert_component_usage(&doc);
+    }
+}
+
+fn assert_component_usage(doc: &Value) {
+    let mut reached = BTreeSet::new();
+    visit_component_references(doc, &doc["paths"], &mut reached);
+    visit_security_requirements(doc, &doc["security"], &mut reached);
+    if let Some(components) = doc["components"].as_object() {
+        for (section, entries) in components {
+            for name in entries.as_object().unwrap().keys() {
+                let reference = format!("/components/{section}/{name}");
+                assert!(reached.contains(&reference), "未引用的组件：{reference}");
+            }
+        }
+    }
+}
+
+fn visit_component_references(doc: &Value, value: &Value, reached: &mut BTreeSet<String>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                visit_component_references(doc, item, reached);
+            }
+        }
+        Value::Object(entries) => {
+            for (name, item) in entries {
+                match name.as_str() {
+                    "$ref" => visit_component(
+                        doc,
+                        item.as_str().unwrap().strip_prefix('#').unwrap(),
+                        reached,
+                    ),
+                    "security" if item.is_array() => {
+                        visit_security_requirements(doc, item, reached)
+                    }
+                    _ => visit_component_references(doc, item, reached),
+                }
+            }
+        }
+        _ => (),
+    }
+}
+
+fn visit_security_requirements(doc: &Value, security: &Value, reached: &mut BTreeSet<String>) {
+    for requirement in security.as_array().into_iter().flatten() {
+        for scheme in requirement.as_object().unwrap().keys() {
+            visit_component(
+                doc,
+                &format!("/components/securitySchemes/{scheme}"),
+                reached,
+            );
+        }
+    }
+}
+
+fn visit_component(doc: &Value, pointer: &str, reached: &mut BTreeSet<String>) {
+    if reached.insert(pointer.to_owned()) {
+        let target = doc
+            .pointer(pointer)
+            .unwrap_or_else(|| panic!("组件引用缺失：{pointer}"));
+        visit_component_references(doc, target, reached);
+    }
 }
 
 #[test]
@@ -158,7 +287,8 @@ fn documents_upload_as_write_only_multipart() {
 
 #[test]
 fn documents_wechat_callback_wire_contract() {
-    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let doc = serde_json::to_value(ServiceApiDoc::openapi()).unwrap();
+    assert!(doc["components"]["securitySchemes"].is_null());
     let callback = &doc["paths"][wechat_callback::PATH];
     for method in ["get", "post"] {
         let op = &callback[method];
@@ -182,7 +312,7 @@ fn documents_wechat_callback_wire_contract() {
 
 #[test]
 fn documents_community_scope_mutations_and_private_confirmation() {
-    let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let spec = serde_json::to_value(ControlledApiDoc::openapi()).unwrap();
     let path = |suffix: &str| format!("/api/v1/apps/{{app}}/community{suffix}");
     let paths = &spec["paths"];
     let feed = &paths[path("/posts")]["get"];
