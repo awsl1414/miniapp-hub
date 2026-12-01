@@ -32,12 +32,14 @@ const B2: &[&str] = &[
     "m20261130_120425_miniapp_trusted_job_clean",
     "m20261130_112725_precision_speed_community_text_no_pending",
     "m20261201_020019_precision_speed_community_topics",
+    "m20261201_020856_precision_speed_publication_facts",
     "m20261201_023912_precision_speed_community_topic_submissions",
 ];
 const SCORE: &[&str] = &[
     "m20261201_014642_create_precision_speed_private_results",
     "m20261201_021151_scope_precision_speed_private_claims",
     "m20261201_024618_store_precision_speed_public_results",
+    "m20261201_025205_precision_speed_domain_missing",
     "m20261201_110000_scope_precision_speed_public_cohorts",
 ];
 // 目录采集账本与旧目录退役排在成绩迁移之后。
@@ -265,7 +267,8 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
             };
             assert_eq!(error.code().as_deref(), Some(code));
             assert_eq!(error.constraint(), Some(constraint));
-            assert_ledger(db, &SCORE[..3], &[&SCORE[3..], WEB].concat()).await;
+            // 迁移逐笔独立提交：排在前面的域名缺失建表已落库，失败的候选口径迁移自身回滚。
+            assert_ledger(db, &SCORE[..4], &[&SCORE[4..], WEB].concat()).await;
             assert_eq!(score_state(db).await, before);
             assert_eq!(b2_rows(db).await, community);
             db.execute_unprepared(repair).await?;

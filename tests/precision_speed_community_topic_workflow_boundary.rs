@@ -91,20 +91,21 @@ async fn actual_r7_upgrade_preserves_legacy_without_approved_topic_evidence() {
         let tail = names
             .iter()
             .rev()
-            .take(4)
+            .take(5)
             .map(|migration| migration.name())
             .collect::<Vec<_>>();
         assert_eq!(
             tail,
             [
                 "m20261201_023912_precision_speed_community_topic_submissions",
+                "m20261201_020856_precision_speed_publication_facts",
                 "m20261201_020019_precision_speed_community_topics",
                 "m20261130_112725_precision_speed_community_text_no_pending",
                 "m20261130_120425_miniapp_trusted_job_clean",
             ]
         );
         assert_eq!(
-            Migrator::get_applied_migrations(db).await?.len() + 2,
+            Migrator::get_applied_migrations(db).await?.len() + 3,
             names.len()
         );
         migrations::ThroughTopics::up(db, Some(1)).await?;
@@ -114,7 +115,7 @@ async fn actual_r7_upgrade_preserves_legacy_without_approved_topic_evidence() {
             [approved.app.as_uuid().into(), approved.post_id.into()],
         ))
         .await?;
-        migrations::ThroughSubmissions::up(db, Some(1)).await?;
+        migrations::ThroughSubmissions::up(db, Some(2)).await?;
         assert!(
             load_approved_snapshot(db, approved)
                 .await
