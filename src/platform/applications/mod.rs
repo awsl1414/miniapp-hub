@@ -2,7 +2,10 @@ use std::{collections::HashSet, fmt};
 
 use sea_orm::prelude::Uuid;
 
+mod products;
+
 pub use crate::models::miniapp_applications::ensure_bindings;
+pub use products::{Product, ProductBindings, UnknownProduct};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AppId(Uuid);
@@ -75,6 +78,12 @@ pub fn is_valid_key(key: &str) -> bool {
 }
 
 pub fn validate_bindings(bindings: &[Binding]) -> Result<(), BindingError> {
+    validate_binding_iter(bindings.iter())
+}
+
+fn validate_binding_iter<'a>(
+    bindings: impl ExactSizeIterator<Item = &'a Binding>,
+) -> Result<(), BindingError> {
     let mut ids = HashSet::with_capacity(bindings.len());
     let mut keys = HashSet::with_capacity(bindings.len());
     let mut wechat_app_ids = HashSet::with_capacity(bindings.len());

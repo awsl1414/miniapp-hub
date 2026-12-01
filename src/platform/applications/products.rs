@@ -1,0 +1,154 @@
+use std::{collections::HashMap, fmt};
+
+use super::{AppId, Binding, BindingError, validate_binding_iter};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Product {
+    PrecisionSpeed,
+}
+
+impl TryFrom<&str> for Product {
+    type Error = UnknownProduct;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "precision-speed" => Ok(Self::PrecisionSpeed),
+            _ => Err(UnknownProduct),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnknownProduct;
+
+impl fmt::Display for UnknownProduct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("应用产品声明无效")
+    }
+}
+
+impl std::error::Error for UnknownProduct {}
+
+#[derive(Default)]
+pub struct ProductBindings {
+    by_app: HashMap<AppId, Product>,
+    by_key: HashMap<String, AppId>,
+}
+
+impl ProductBindings {
+    /// 在组合入口汇总完整应用清单；停用与公共应用也参与身份唯一性校验。
+    pub fn register(apps: &[(Binding, bool, Option<Product>)]) -> Result<Self, BindingError> {
+        validate_binding_iter(apps.iter().map(|(binding, _, _)| binding))?;
+        let mut registered = Self::default();
+        for (binding, enabled, product) in apps {
+            if let (true, Some(product)) = (enabled, product) {
+                registered.by_app.insert(binding.id(), *product);
+                registered
+                    .by_key
+                    .insert(binding.key().to_owned(), binding.id());
+            }
+        }
+        Ok(registered)
+    }
+
+    #[must_use]
+    pub fn product_for(&self, app: AppId) -> Option<Product> {
+        self.by_app.get(&app).copied()
+    }
+
+    #[must_use]
+    pub fn resolve(&self, key: &str, expected: Product) -> Option<AppId> {
+        let app = *self.by_key.get(key)?;
+        (self.product_for(app) == Some(expected)).then_some(app)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::prelude::Uuid;
+
+    use super::*;
+
+    fn binding(id: u128, key: &str, wechat_id: &str) -> Binding {
+        Binding::new(
+            AppId::new(Uuid::from_u128(id)).unwrap(),
+            key.into(),
+            wechat_id.into(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn only_explicit_enabled_bindings_resolve_exact_keys_to_app_ids() {
+        let public = binding(1, "precision-speed", "wx-precision-speed");
+        let stopped = binding(2, "stopped", "wx-stopped");
+        let a = binding(3, "owner-a", "wx-a");
+        let b = binding(4, "owner-b", "wx-b");
+        let speed = Product::try_from("precision-speed").unwrap();
+        let registry = ProductBindings::register(&[
+            (public.clone(), true, None),
+            (stopped.clone(), false, Some(speed)),
+            (a.clone(), true, Some(speed)),
+            (b.clone(), true, Some(speed)),
+        ])
+        .unwrap();
+        for denied in [
+            "precision-speed",
+            "stopped",
+            "unknown",
+            "owner-a/",
+            "OWNER-A",
+            "wx-a",
+        ] {
+            assert_eq!(registry.resolve(denied, speed), None);
+        }
+        assert_eq!(registry.resolve(&a.id().as_uuid().to_string(), speed), None);
+        for disabled in [
+            public.id(),
+            stopped.id(),
+            AppId::new(Uuid::from_u128(99)).unwrap(),
+        ] {
+            assert_eq!(registry.product_for(disabled), None);
+        }
+        assert_eq!(registry.resolve("owner-a", speed), Some(a.id()));
+        assert_eq!(registry.resolve("owner-b", speed), Some(b.id()));
+        assert_ne!(a.id(), b.id());
+        assert_eq!(registry.product_for(a.id()), Some(speed));
+        assert_eq!(registry.product_for(b.id()), Some(speed));
+    }
+
+    #[test]
+    fn product_names_are_exact_and_errors_do_not_echo_input() {
+        for invalid in [
+            "",
+            "unknown-product",
+            "PrecisionSpeed",
+            "precision-speed ",
+            "community",
+        ] {
+            let error = Product::try_from(invalid).unwrap_err();
+            assert_eq!(error, UnknownProduct);
+            assert_eq!(error.to_string(), "应用产品声明无效");
+            assert_eq!(format!("{error:?}"), "UnknownProduct");
+        }
+    }
+
+    #[test]
+    fn duplicate_app_identity_is_rejected_even_for_unbound_or_disabled_declarations() {
+        let first = binding(1, "one", "wx-one");
+        for (second, error) in [
+            (binding(1, "two", "wx-two"), BindingError::DuplicateId),
+            (binding(2, "one", "wx-two"), BindingError::DuplicateKey),
+            (
+                binding(2, "two", "wx-one"),
+                BindingError::DuplicateWechatAppId,
+            ),
+        ] {
+            let result = ProductBindings::register(&[
+                (first.clone(), true, Some(Product::PrecisionSpeed)),
+                (second, false, None),
+            ]);
+            assert!(matches!(result, Err(actual) if actual == error));
+        }
+    }
+}

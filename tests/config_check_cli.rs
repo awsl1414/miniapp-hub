@@ -170,6 +170,13 @@ fn common_config_errors_fail_preflight_and_real_entries_before_connections() {
     let fixture = Fixture::new();
     for (settings, category) in [
         (
+            VALID.replace(
+                "        enabled: true",
+                "        enabled: true\n        product: precision-speed",
+            ),
+            "平台设置格式无效",
+        ),
+        (
             VALID.replace(APP_ID, &format!("' {APP_ID}'")),
             "微信 AppID 无效",
         ),
