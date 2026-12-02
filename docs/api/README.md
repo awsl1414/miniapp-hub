@@ -14,7 +14,7 @@ make docs
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 41 条路径、55 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 40 条路径、53 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
