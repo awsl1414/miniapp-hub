@@ -509,21 +509,28 @@ fn documents_community_scope_mutations_and_private_confirmation() {
             "post",
         ),
     ] {
+        // 能力未交付走 501，不再混在 422 里；`details.issues[]` 回显未交付字段。
         assert!(
-            spec["paths"][path][method]["responses"]["422"]["description"]
+            spec["paths"][path][method]["responses"]["501"]["description"]
                 .as_str()
                 .unwrap()
                 .contains("not_implemented"),
-            "{path} 的 422 只需为 scoreReport 保留 not_implemented"
+            "{path} 的 501 只为 scoreReport 保留 not_implemented"
+        );
+        assert!(
+            !spec["paths"][path][method]["responses"]["422"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("not_implemented"),
+            "{path} 的 422 不再宣传能力未交付"
         );
     }
     // 只拒绝发帖与重提：回复本身不识别这两个字段。
     assert!(
-        !spec["paths"]["/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies"]
-            ["post"]["responses"]["422"]["description"]
-            .as_str()
-            .unwrap()
-            .contains("not_implemented")
+        spec["paths"]["/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies"]
+            ["post"]["responses"]
+            .get("501")
+            .is_none()
     );
     // 读侧新增配图字段，且只在增量位置出现，不改既有层级。
     assert_eq!(
@@ -577,7 +584,11 @@ fn documents_community_scope_mutations_and_private_confirmation() {
         schemas["TopicSearch"]["properties"]["exactTopicId"]["type"],
         "string"
     );
-    assert_eq!(schemas["TopicSearch"]["required"], json!(["items"]));
+    // 搜索响应必须带可信快照时点；`exactTopicId` 仍只在命中时出现。
+    assert_eq!(
+        schemas["TopicSearch"]["required"],
+        json!(["items", "asOfMs"])
+    );
     // 案件详情带举报时的正文与目标修订，且不暴露举报人或草稿字段。
     assert_eq!(
         schemas["ReportDetail"]["allOf"][1]["properties"]["body"]["type"],

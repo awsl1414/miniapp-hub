@@ -62,7 +62,9 @@ fn private_files(ctx: &AppContext) -> Result<Arc<PrivateFiles>, HttpError> {
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$")), security(("sessionBearer" = [])),
     request_body = ReserveImages,
     description = "一次签发 0–9 个私有上传槽，`slots` 顺序与输入严格一致。字段级非法返回 422，`details.issues[].index` 是 `images` 零基位置；槽或上传窗已过返回 409 `upload_expired`；已写入未封存的重放返回 409 与 `details.kind=\"reservation_not_replayable\"`。",
-    responses((status = 200, description = "已签发或可复用原批次", body = ReservationSlots)))]
+    responses(
+        (status = 201, description = "首次签发", body = ReservationSlots),
+        (status = 200, description = "可复用原批次", body = ReservationSlots)))]
 pub(crate) async fn reserve(
     State(ctx): State<AppContext>,
     request: Request,
@@ -91,7 +93,18 @@ pub(crate) async fn reserve(
             &inputs,
         )
         .await?;
-    Ok(ok(ReservationSlots::project(reserved)?))
+    // 首次签发才 201；同键重放复用原批次，仍是 200。
+    let created = matches!(reserved, reservation::Reservations::First(_));
+    let slots = ReservationSlots::project(reserved)?;
+    Ok((
+        if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        },
+        loco_rs::prelude::Json(slots),
+    )
+        .into_response())
 }
 
 #[utoipa::path(post, operation_id = "precisionSpeedCommunityCompleteImage", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/image-reservations/{imageId}/completion", tag = "precision-speed-community",
@@ -129,7 +142,7 @@ pub(crate) async fn complete(
 #[utoipa::path(post, operation_id = "precisionSpeedCommunityCancelImages", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/image-cancellations", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$")), security(("sessionBearer" = [])),
     request_body = CancelImages,
-    description = "批量关闭仍可关闭的精确未绑定槽。被占用、错归属、清单为空或批内重复整单返回 409，不返回部分 `cancelledImageIds`。",
+    description = "批量关闭仍可关闭的精确未绑定槽。被占用、错归属、清单为空或批内重复整单返回 422，`details.issues[].field` 为 `imageIds`，不返回部分 `cancelledImageIds`。",
     responses((status = 200, description = "服务端实际关闭的集合", body = ImageCancellation)))]
 pub(crate) async fn cancel(
     State(ctx): State<AppContext>,

@@ -119,6 +119,16 @@
 
 `503 service_unavailable` 的 `details.kind` 闭集：`review_unavailable`。
 
+`details` 在 `409`、`422` 上 MUST NOT 为 `null`：
+
+- `409` MUST 带 `details.kind`，且取值属于上面的 409 闭集。不允许「409 + 空 details」，
+  也不允许把请求本身不合法的情况包装成 `409`。
+- `422` MUST 二选一：带 `details.kind`（属于 422 闭集），或带非空 `details.issues[]`。
+  字段级问题、`content_rejected` 属于后者。
+- `409` 只用于与服务器当前状态真的冲突（版本前置不符、动作键同键异摘要、上传窗或动作窗已过、
+  预留重放不可复用）。字段缺失、取值非法、清单为空或批内重复、超出批量上限都是请求本身不合法，
+  MUST 用 `422 invalid_input` + `details.issues[]`。
+
 `Retry-After` 只随 `429` 出现，值为正秒数。`405` 带 `Allow` 头。
 
 ### 1.5 分页
@@ -602,6 +612,9 @@
 
 - `images` 0–9 项；`localImageId` 1–128 字节、非空白、不含 NUL、批内唯一；`sizeBytes` 1–20000000；
   `mime ∈ {image/jpeg,image/png,image/webp}`；`replacesImageId` 可选，必须指向同草稿、同会话、同前置版、未占用的旧槽。
+  超过 9 张返回 `422 invalid_input`，`details.issues[]` 为 `{field:"images",reason:"length"}`；
+  替换目标不存在、错归属、已占用或已被替换返回 `422 invalid_input`，
+  `details.issues[]` 为 `{field:"images",reason:"invalid",index:<零基位置>}`。
 - `expectedRevision` 可选：新草稿省略；已提交草稿的修订预留必须等于当前 `revision`。
 - 成功 `201`（首次签发）或 `200`（可复用原批次）：
 
@@ -618,7 +631,11 @@
 `{ "imageId": "<uuid>", "state": "ready", "expiresAtMs": 1730000000000 }`；`ready` 只表示精确代次已封存且未绑定。
 
 取消请求：`{ "imageIds": ["<uuid>"] }`（1–9 个互不相同）；成功 `200`
-`{ "cancelledImageIds": ["<uuid>"] }`；被占用、错归属、空清单或批内重复整单 `409 conflict`。
+`{ "cancelledImageIds": ["<uuid>"] }`。清单为空或超出 9 个返回 `422 invalid_input`，
+`details.issues[]` 为 `{field:"imageIds",reason:"length"}`；批内重复返回 `422 invalid_input`，
+`details.issues[]` 为 `{field:"imageIds",reason:"invalid",index:<重复项零基位置>}`；
+槽被占用或错归属返回 `422 invalid_input`，`details.issues[]` 为
+`{field:"imageIds",reason:"invalid",index:<零基位置>}`。整单拒绝，不返回部分 `cancelledImageIds`。
 
 图票请求：
 

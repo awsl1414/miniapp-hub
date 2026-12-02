@@ -37,7 +37,11 @@ pub(super) fn normalize(response: Response) -> Response {
 
     let (mut parts, _) = response.into_parts();
     // 领域错误只通过平台标记携带可公开详情，通用层不认识具体产品的错误类型。
-    let details = if status == StatusCode::SERVICE_UNAVAILABLE {
+    // 501 也要转发：能力未交付时必须回显 `issues[]`，否则客户端不知道哪个字段没交付。
+    let details = if matches!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE | StatusCode::NOT_IMPLEMENTED
+    ) {
         parts
             .extensions
             .remove::<SafeDetails>()
@@ -105,6 +109,29 @@ mod tests {
         assert_eq!(
             error.details,
             Some(serde_json::json!({"kind": "domain_marker", "items": [1]}))
+        );
+        assert!(!String::from_utf8_lossy(&bytes).contains("internal diagnostic"));
+    }
+
+    #[tokio::test]
+    async fn safe_details_marker_is_forwarded_on_not_implemented() {
+        let mut response = (StatusCode::NOT_IMPLEMENTED, "internal diagnostic").into_response();
+        response
+            .extensions_mut()
+            .insert(SafeDetails(serde_json::json!(
+                {"issues": [{"field": "scoreReport", "reason": "unsupported"}]}
+            )));
+        let response = normalize(response);
+
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+        let error: ApiError = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(error.code, "not_implemented");
+        assert_eq!(
+            error.details,
+            Some(serde_json::json!(
+                {"issues": [{"field": "scoreReport", "reason": "unsupported"}]}
+            ))
         );
         assert!(!String::from_utf8_lossy(&bytes).contains("internal diagnostic"));
     }

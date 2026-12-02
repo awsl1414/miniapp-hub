@@ -393,7 +393,10 @@ impl Modify for ResultsContract {
                     ("400", "bad_request"),
                     ("413", "payload_too_large"),
                     ("415", "unsupported_media_type"),
-                    ("422", "invalid_input"),
+                    (
+                        "422",
+                        "invalid_input；游标无效时 details.kind 为 cursor_invalid",
+                    ),
                     ("503", "service_unavailable；用途登记或依赖暂不可用"),
                 ];
                 let authenticated = !matches!(path, LEADERBOARD_PATH | COMPARISON_PATH);
@@ -403,7 +406,7 @@ impl Modify for ResultsContract {
                 if matches!(method, "put" | "post" | "delete") && !matches!(path, COMPARISON_PATH) {
                     errors.push((
                         "409",
-                        "idempotency_conflict / revision_conflict / claim_conflict",
+                        "conflict；details.kind 区分 idempotency_conflict / revision_conflict / claim_conflict",
                     ));
                 }
                 errors.push(("404", "not_found"));
@@ -472,28 +475,27 @@ impl Modify for CommunityContract {
                 }
                 match method {
                     // 只有发帖与重提会识别未交付的 `imageIds`/`scoreReport`，其余写入口不宣传该码。
-                    "post" => errors.extend([
-                        ("400", "bad_request"),
-                        ("409", "conflict / request_expired"),
-                        ("413", "payload_too_large"),
-                        ("415", "unsupported_media_type"),
-                        (
-                            "422",
-                            if matches!(
-                                op.operation_id.as_deref(),
-                                Some(
-                                    "precisionSpeedCommunityCreatePost"
-                                        | "precisionSpeedCommunityRevisePost"
-                                )
-                            ) {
-                                "invalid_input / content_rejected / not_implemented"
-                            } else {
-                                "invalid_input / content_rejected"
-                            },
-                        ),
-                    ]),
+                    "post" => {
+                        errors.extend([
+                            ("400", "bad_request"),
+                            ("409", "conflict"),
+                            ("413", "payload_too_large"),
+                            ("415", "unsupported_media_type"),
+                            ("422", "invalid_input / content_rejected"),
+                        ]);
+                        // 能力未交付单独用 501，`details.issues[]` 回显未交付字段。
+                        if matches!(
+                            op.operation_id.as_deref(),
+                            Some(
+                                "precisionSpeedCommunityCreatePost"
+                                    | "precisionSpeedCommunityRevisePost"
+                            )
+                        ) {
+                            errors.push(("501", "not_implemented"));
+                        }
+                    }
                     "delete" => errors.extend([
-                        ("409", "conflict / request_expired"),
+                        ("409", "conflict"),
                         ("413", "payload_too_large"),
                         ("422", "invalid_input"),
                     ]),
@@ -508,10 +510,10 @@ impl Modify for CommunityContract {
                         errors.extend([
                             ("400", "bad_request"),
                             ("413", "payload_too_large"),
-                            ("422", "invalid_input / cursor_invalid"),
+                            ("422", "invalid_input"),
                         ])
                     }
-                    _ => errors.push(("422", "invalid_input / cursor_invalid")),
+                    _ => errors.push(("422", "invalid_input")),
                 }
                 for (status, codes) in errors {
                     let mut response = ResponseBuilder::new().description(codes).content(

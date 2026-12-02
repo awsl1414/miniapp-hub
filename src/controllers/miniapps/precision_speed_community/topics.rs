@@ -28,8 +28,10 @@ pub(crate) async fn search(
     reject_action(&parts.headers)?;
     let input: TopicSearchQuery = query(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
-    Ok(ok(TopicSearch::from(
+    let now = community.now()?;
+    Ok(ok(TopicSearch::new(
         reads::search(&ctx.db, app, input.text(), input.limit()?).await?,
+        now,
     )))
 }
 

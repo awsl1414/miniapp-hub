@@ -67,7 +67,8 @@ async fn lexical_search_literal_order_budget_and_application_scope() -> Result<(
                 Err(ReadError::Query(_))
             ));
         }
-        assert!(matches!(search(db, a, "", 21).await, Err(ReadError::Limit)));
+        // 搜索与分页共用 1–50 上限；51 才是越界。
+        assert!(matches!(search(db, a, "", 51).await, Err(ReadError::Limit)));
         assert!(matches!(search(db, a, "", 0).await, Err(ReadError::Limit)));
         assert!(search(db, a, "空", 20).await.unwrap().items.is_empty());
 

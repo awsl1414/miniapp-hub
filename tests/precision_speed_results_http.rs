@@ -853,16 +853,22 @@ async fn deployment_switch_stops_new_reports_but_keeps_reads_deletes_and_publish
         // 公开预览要读目录里的节点标签，补一条最小目录事实。
         seed_catalog_node_label(&db, "fixture-site-a", "夹具站点 A").await;
 
-        // 部署关闭：新轮次只返回 `{"outcome":"disabled"}`，不写任何行。
+        // 部署关闭：新轮次只返回 `Receipt` 的 `disabled` 变体，不写任何行。
         let stopped_round = Uuid::new_v4();
         let second = save_request(&stopped, &token, stopped_round, save_body(now - 500)).await;
         assert_eq!(second.status(), 200);
-        assert_eq!(body_json(second).await, json!({"outcome": "disabled"}));
+        assert_eq!(
+            body_json(second).await,
+            json!({"outcome": "disabled", "action": "save", "key": stopped_round.to_string()})
+        );
         assert_eq!(count_rounds(&db).await, 1);
         // 关停不因重试改变结论，也不为被拒轮次留下原动作。
         let retry = save_request(&stopped, &token, stopped_round, save_body(now - 500)).await;
         assert_eq!(retry.status(), 200);
-        assert_eq!(body_json(retry).await, json!({"outcome": "disabled"}));
+        assert_eq!(
+            body_json(retry).await,
+            json!({"outcome": "disabled", "action": "save", "key": stopped_round.to_string()})
+        );
         let receipt = get_receipt(&stopped, Some(&token), "save", &stopped_round.to_string()).await;
         assert_eq!(receipt.status(), 200);
         assert_eq!(body_json(receipt).await["outcome"], json!("unresolved"));
@@ -1037,4 +1043,141 @@ async fn withdraw_retires_own_publication_from_leaderboard() {
     })
     .await
     .unwrap();
+}
+
+/// 删除入口的两类 409 与列表/榜单的坏游标：码收敛到闭集，细分只放在 `details.kind`。
+#[tokio::test]
+async fn conflicts_and_cursor_errors_carry_details_kind() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (_, token) = login(&router).await;
+        let now = current_ms(&db).await;
+
+        let saved =
+            body_json(save_request(&router, &token, Uuid::new_v4(), save_body(now - 1_000)).await)
+                .await;
+        let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
+        let revision = saved["result"]["revision"].as_str().unwrap().to_owned();
+        // 动作键必须是规范小写 UUID v4；两次删除共用同一个键才能验到幂等冲突。
+        let reused_key = Uuid::new_v4().to_string();
+
+        // 版本前置不符：409 conflict + revision_conflict。
+        let stale = delete_request(
+            &router,
+            &token,
+            &result_id,
+            "not-the-revision",
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
+        let status = stale.status();
+        let body = body_json(stale).await;
+        assert_eq!(status, 409, "body: {body}");
+        assert_eq!(body["code"], json!("conflict"));
+        assert_eq!(body["details"], json!({"kind": "revision_conflict"}));
+
+        // 首次删除成功，并占下动作键。
+        let removed = delete_request(&router, &token, &result_id, &revision, &reused_key).await;
+        assert_eq!(removed.status(), 200);
+
+        // 同键换前置版本：409 conflict + idempotency_conflict。
+        let reused =
+            delete_request(&router, &token, &result_id, "another-revision", &reused_key).await;
+        let status = reused.status();
+        let body = body_json(reused).await;
+        assert_eq!(status, 409, "body: {body}");
+        assert_eq!(body["code"], json!("conflict"));
+        assert_eq!(body["details"], json!({"kind": "idempotency_conflict"}));
+
+        // 坏游标：422 invalid_input + cursor_invalid，两个列表同一口径。
+        for path in [
+            format!("/api/v1/apps/{APP}/precision-speed/me/results?cursor=broken"),
+            format!("/api/v1/apps/{APP}/precision-speed/leaderboard?cursor=broken"),
+        ] {
+            let request = Request::builder().uri(&path);
+            let request = if path.contains("/me/") {
+                request
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap()
+            } else {
+                request.body(Body::empty()).unwrap()
+            };
+            let response = router.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = body_json(response).await;
+            assert_eq!(status, 422, "path {path}: {body}");
+            assert_eq!(body["code"], json!("invalid_input"), "path {path}");
+            assert_eq!(
+                body["details"],
+                json!({"kind": "cursor_invalid"}),
+                "path {path}"
+            );
+        }
+
+        // 末页 `nextCursor` 字段存在且为 null，`asOfMs` 始终存在。
+        let listed = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/me/results"))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(listed.status(), 200);
+        let page = body_json(listed).await;
+        assert_eq!(page["items"], json!([]));
+        assert!(page.as_object().unwrap().contains_key("nextCursor"));
+        assert_eq!(page["nextCursor"], Value::Null);
+        assert!(page["asOfMs"].as_u64().is_some());
+
+        let board = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/leaderboard"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(board.status(), 200);
+        let page = body_json(board).await;
+        assert!(page.as_object().unwrap().contains_key("nextCursor"));
+        assert_eq!(page["nextCursor"], Value::Null);
+        assert!(page["asOfMs"].as_u64().is_some());
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 删除本人成绩：必须同时带版本前置与动作键。
+async fn delete_request(
+    router: &axum::Router,
+    token: &str,
+    result_id: &str,
+    revision: &str,
+    key: &str,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header("x-expected-revision", revision)
+                .header("idempotency-key", key)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
 }

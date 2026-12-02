@@ -203,6 +203,8 @@ pub(crate) enum HttpError {
     Failure(Failure),
     Status(StatusCode),
     InvalidQuery(Vec<crate::platform::query::KeyIssue>),
+    /// 游标无法解码或不属于本列表：与字段错误分开，靠 `details.kind` 告诉客户端从首屏重读。
+    CursorInvalid,
 }
 
 impl From<Failure> for HttpError {
@@ -219,6 +221,12 @@ impl IntoResponse for HttpError {
                 code: "invalid_input".into(),
                 message: "请求数据无效".into(),
                 details: Some(crate::platform::query::details(&issues)),
+            }
+            .respond(StatusCode::UNPROCESSABLE_ENTITY),
+            Self::CursorInvalid => ApiError {
+                code: "invalid_input".into(),
+                message: "分页游标无效，请从首屏读取".into(),
+                details: Some(serde_json::json!({"kind": "cursor_invalid"})),
             }
             .respond(StatusCode::UNPROCESSABLE_ENTITY),
             Self::Failure(failure) => error_response(failure, status_of(failure)),
@@ -248,14 +256,27 @@ fn error_response(failure: Failure, status: StatusCode) -> Response {
             "本轮成绩不具备当前操作资格",
             Some(serde_json::json!({"kind": "result_ineligible"})),
         ),
-        Failure::IdempotencyConflict => ("idempotency_conflict", "同一动作键对应不同请求", None),
-        Failure::RevisionConflict => ("revision_conflict", "资源版本已变化，请重新读取", None),
-        Failure::ClaimConflict => (
-            "claim_conflict",
-            "该成绩已不属于原游客或被其他账号认领",
-            None,
+        Failure::IdempotencyConflict => (
+            "conflict",
+            "同一动作键对应不同请求",
+            Some(serde_json::json!({"kind": "idempotency_conflict"})),
         ),
-        Failure::InvalidInput => ("invalid_input", "请求数据无效", None),
+        Failure::RevisionConflict => (
+            "conflict",
+            "资源版本已变化，请重新读取",
+            Some(serde_json::json!({"kind": "revision_conflict"})),
+        ),
+        Failure::ClaimConflict => (
+            "conflict",
+            "该成绩已不属于原游客或被其他账号认领",
+            Some(serde_json::json!({"kind": "claim_conflict"})),
+        ),
+        Failure::InvalidInput => (
+            "invalid_input",
+            "请求数据无效",
+            // 422 的 `details` 不得为裸 null：没有具体字段时回一个整体输入问题。
+            Some(serde_json::json!({"issues": [{"field": "input", "reason": "invalid"}]})),
+        ),
         Failure::NotImplemented => ("not_implemented", "该能力尚未实现", None),
         Failure::Unavailable => ("service_unavailable", "服务暂不可用", None),
     };
@@ -591,7 +612,7 @@ pub(crate) async fn list(
     let cursor = cursor
         .map(|token| decode_own_cursor(&token))
         .transpose()
-        .map_err(HttpError::Failure)?;
+        .map_err(|_| HttpError::CursorInvalid)?;
     let page = access
         .results
         .list(&ctx.db, &credential.inner, access.app, limit, cursor)
@@ -614,12 +635,12 @@ pub(crate) async fn list(
 
 #[utoipa::path(put, path = RESULT_PATH, tag = TAG, operation_id = "savePrecisionResult",
     summary = "上报一轮成绩为私有记录",
-    description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。本部署不接收新上报时返回 `200 {outcome:\"disabled\"}` 且不写入。",
+    description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。本部署不接收新上报时返回 `200 {outcome:\"disabled\",action:\"save\",key:\"<resultId>\"}` 且不写入。",
     params(("app" = String, Path), ("resultId" = String, Path)),
     request_body = SaveBody,
     security(("sessionBearer" = [])),
     responses(
-        (status = 200, description = "保存回执；或 `{outcome:\"disabled\"}` 表示未写入"),
+        (status = 200, description = "保存回执；`outcome:\"disabled\"` 表示本部署未写入"),
         (status = 422, description = "请求数据无效或本轮不合格")))]
 #[axum::debug_handler]
 pub(crate) async fn save(
@@ -639,14 +660,14 @@ pub(crate) async fn save(
         .save(&ctx.db, &credential.inner, access.app, round, &summary)
         .await
         .map_err(HttpError::Failure)?;
-    Ok(match outcome {
-        crate::miniapps::precision_speed::results::production::SaveOutcome::Applied(receipt) => {
-            Json(receipt).into_response()
+    // `applied`、`unresolved`、`disabled` 是同一个 `Receipt` 判别联合，序列化只在领域层一处定义。
+    let receipt = match outcome {
+        crate::miniapps::precision_speed::results::production::SaveOutcome::Applied(receipt)
+        | crate::miniapps::precision_speed::results::production::SaveOutcome::Disabled(receipt) => {
+            receipt
         }
-        crate::miniapps::precision_speed::results::production::SaveOutcome::Disabled => {
-            Json(serde_json::json!({"outcome": "disabled"})).into_response()
-        }
-    })
+    };
+    Ok(Json(receipt).into_response())
 }
 
 #[utoipa::path(get, path = RESULT_PATH, tag = TAG, operation_id = "getOwnPrecisionResult",
@@ -967,7 +988,7 @@ pub(crate) async fn leaderboard(
     let cursor = cursor
         .map(|token| decode_leaderboard_cursor(&token))
         .transpose()
-        .map_err(HttpError::Failure)?;
+        .map_err(|_| HttpError::CursorInvalid)?;
     let page = access
         .results
         .leaderboard(&ctx.db, access.app, limit, cursor)
@@ -1020,7 +1041,116 @@ pub(crate) async fn comparison(
 
 #[cfg(test)]
 mod tests {
-    use super::JsonScanner;
+    use super::{Failure, HttpError, JsonScanner, error_response, status_of};
+    use axum::{
+        body::to_bytes,
+        http::StatusCode,
+        response::{IntoResponse, Response},
+    };
+    use serde_json::Value;
+
+    /// 契约 1.4 的 409 `details.kind` 闭集。
+    const CONFLICT_KINDS: [&str; 8] = [
+        "idempotency_conflict",
+        "revision_conflict",
+        "claim_conflict",
+        "submission_superseded",
+        "action_unattributed",
+        "reservation_not_replayable",
+        "request_expired",
+        "upload_expired",
+    ];
+    /// 契约 1.4 的 422 `details.kind` 闭集。
+    const INVALID_KINDS: [&str; 3] = ["result_ineligible", "cursor_invalid", "media_invalid"];
+
+    /// 穷尽 match：新增 `Failure` 变体而不登记到 [`every_failure`] 时，这里编译失败。
+    fn tag(failure: &Failure) -> usize {
+        match failure {
+            Failure::Unauthenticated => 0,
+            Failure::NotFound => 1,
+            Failure::Ineligible => 2,
+            Failure::IdempotencyConflict => 3,
+            Failure::RevisionConflict => 4,
+            Failure::ClaimConflict => 5,
+            Failure::InvalidInput => 6,
+            Failure::NotImplemented => 7,
+            Failure::Unavailable => 8,
+        }
+    }
+
+    fn every_failure() -> [Failure; 9] {
+        [
+            Failure::Unauthenticated,
+            Failure::NotFound,
+            Failure::Ineligible,
+            Failure::IdempotencyConflict,
+            Failure::RevisionConflict,
+            Failure::ClaimConflict,
+            Failure::InvalidInput,
+            Failure::NotImplemented,
+            Failure::Unavailable,
+        ]
+    }
+
+    async fn body(response: Response) -> Value {
+        let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// 逐变体校契约 1.4：状态、顶层 `code`，以及 409/422 的 `details` 不得为裸 null。
+    #[tokio::test]
+    async fn every_failure_variant_matches_the_contract_envelope() {
+        for (index, failure) in every_failure().into_iter().enumerate() {
+            assert_eq!(tag(&failure), index, "每个 Failure 变体恰好登记一次");
+            let status = status_of(failure);
+            let response = error_response(failure, status);
+            assert_eq!(response.status(), status);
+            let body = body(response).await;
+            let code = body["code"].as_str().unwrap();
+            let details = &body["details"];
+            match status {
+                StatusCode::CONFLICT => {
+                    let kind = details["kind"]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("409 必须带 details.kind，实际 {details}"));
+                    assert!(CONFLICT_KINDS.contains(&kind), "闭集外的 409 kind: {kind}");
+                    assert_eq!(code, "conflict");
+                }
+                StatusCode::UNPROCESSABLE_ENTITY => {
+                    assert!(!details.is_null(), "422 的 details 不得为裸 null");
+                    assert_eq!(code, "invalid_input");
+                    match details["kind"].as_str() {
+                        Some(kind) => {
+                            assert!(INVALID_KINDS.contains(&kind), "闭集外的 422 kind: {kind}")
+                        }
+                        None => assert!(
+                            details["issues"]
+                                .as_array()
+                                .is_some_and(|issues| !issues.is_empty()),
+                            "422 没有 kind 时必须回显 issues，实际 {details}"
+                        ),
+                    }
+                }
+                StatusCode::UNAUTHORIZED => assert_eq!(code, "unauthorized"),
+                StatusCode::NOT_FOUND => assert_eq!(code, "not_found"),
+                StatusCode::NOT_IMPLEMENTED => assert_eq!(code, "not_implemented"),
+                StatusCode::SERVICE_UNAVAILABLE => assert_eq!(code, "service_unavailable"),
+                other => panic!("未登记的状态码: {other}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cursor_failure_is_invalid_input_with_kind() {
+        let response = HttpError::CursorInvalid.into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body(response).await;
+        assert_eq!(body["code"], "invalid_input");
+        assert_eq!(
+            body["details"],
+            serde_json::json!({"kind": "cursor_invalid"})
+        );
+    }
 
     #[test]
     fn duplicate_keys_are_detected_at_any_depth() {

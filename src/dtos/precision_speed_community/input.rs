@@ -42,7 +42,7 @@ pub(crate) fn topic_choices(items: &[TopicChoice]) -> Vec<SelectionInput<'_>> {
 #[into_params(parameter_in = Query)]
 pub(crate) struct TopicSearchQuery {
     query: Option<String>,
-    #[param(value_type = Option<u8>, minimum = 1, maximum = 20, default = 20)]
+    #[param(value_type = Option<u8>, minimum = 1, maximum = 50, default = 20)]
     limit: Option<String>,
 }
 
@@ -53,7 +53,7 @@ impl TopicSearchQuery {
 
     pub(crate) fn limit(&self) -> Result<usize> {
         self.limit.as_deref().map_or(Ok(20), |raw| {
-            decimal(raw, 1, 20, Field::Limit).map(|n| n as usize)
+            decimal(raw, 1, 50, Field::Limit).map(|n| n as usize)
         })
     }
 }

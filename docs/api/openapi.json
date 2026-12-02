@@ -3710,7 +3710,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -3810,7 +3810,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "description": "批量关闭仍可关闭的精确未绑定槽。被占用、错归属、清单为空或批内重复整单返回 409，不返回部分 `cancelledImageIds`。",
+        "description": "批量关闭仍可关闭的精确未绑定槽。被占用、错归属、清单为空或批内重复整单返回 422，`details.issues[].field` 为 `imageIds`，不返回部分 `cancelledImageIds`。",
         "operationId": "precisionSpeedCommunityCancelImages",
         "parameters": [
           {
@@ -4009,7 +4009,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -4245,7 +4245,34 @@
         },
         "responses": {
           "200": {
-            "description": "已签发或可复用原批次",
+            "description": "可复用原批次",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationSlots"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "首次签发",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -4389,7 +4416,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -4779,7 +4806,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -5101,7 +5128,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -5354,7 +5381,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -5595,7 +5622,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -5856,7 +5883,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6172,7 +6199,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6253,7 +6280,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / content_rejected / not_implemented",
+            "description": "invalid_input / content_rejected",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6297,6 +6324,33 @@
                   "minimum": 1
                 },
                 "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "not_implemented",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
               },
               "x-request-id": {
                 "schema": {
@@ -6494,7 +6548,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6775,7 +6829,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7108,7 +7162,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7452,7 +7506,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7777,7 +7831,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -8184,7 +8238,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -8265,7 +8319,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / content_rejected / not_implemented",
+            "description": "invalid_input / content_rejected",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -8309,6 +8363,33 @@
                   "minimum": 1
                 },
                 "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "not_implemented",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
               },
               "x-request-id": {
                 "schema": {
@@ -8527,7 +8608,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -8869,7 +8950,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -9211,7 +9292,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -9560,7 +9641,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -9886,7 +9967,7 @@
             }
           },
           "409": {
-            "description": "conflict / request_expired",
+            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -10096,7 +10177,7 @@
               "type": "integer",
               "format": "int32",
               "default": 20,
-              "maximum": 20,
+              "maximum": 50,
               "minimum": 1
             }
           }
@@ -10552,7 +10633,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / cursor_invalid",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -10821,7 +10902,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -11079,7 +11160,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -11381,7 +11462,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -11676,7 +11757,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -11969,7 +12050,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12068,7 +12149,7 @@
           "precision-speed-results"
         ],
         "summary": "上报一轮成绩为私有记录",
-        "description": "路径参数是轮次 UUID，即幂等键；不再要求同意代次。本部署不接收新上报时返回 `200 {outcome:\"disabled\"}` 且不写入。",
+        "description": "路径参数是轮次 UUID，即幂等键；不再要求同意代次。本部署不接收新上报时返回 `200 {outcome:\"disabled\",action:\"save\",key:\"<resultId>\"}` 且不写入。",
         "operationId": "savePrecisionResult",
         "parameters": [
           {
@@ -12100,7 +12181,7 @@
         },
         "responses": {
           "200": {
-            "description": "保存回执；或 `{outcome:\"disabled\"}` 表示未写入",
+            "description": "保存回执；`outcome:\"disabled\"` 表示本部署未写入",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12210,7 +12291,7 @@
             }
           },
           "409": {
-            "description": "idempotency_conflict / revision_conflict / claim_conflict",
+            "description": "conflict；details.kind 区分 idempotency_conflict / revision_conflict / claim_conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12291,7 +12372,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12545,7 +12626,7 @@
             }
           },
           "409": {
-            "description": "idempotency_conflict / revision_conflict / claim_conflict",
+            "description": "conflict；details.kind 区分 idempotency_conflict / revision_conflict / claim_conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12626,7 +12707,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12892,7 +12973,7 @@
             }
           },
           "409": {
-            "description": "idempotency_conflict / revision_conflict / claim_conflict",
+            "description": "conflict；details.kind 区分 idempotency_conflict / revision_conflict / claim_conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12973,7 +13054,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -13240,7 +13321,7 @@
             }
           },
           "409": {
-            "description": "idempotency_conflict / revision_conflict / claim_conflict",
+            "description": "conflict；details.kind 区分 idempotency_conflict / revision_conflict / claim_conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -13321,7 +13402,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -13606,7 +13687,7 @@
             }
           },
           "409": {
-            "description": "idempotency_conflict / revision_conflict / claim_conflict",
+            "description": "conflict；details.kind 区分 idempotency_conflict / revision_conflict / claim_conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -13687,7 +13768,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -13941,7 +14022,7 @@
             }
           },
           "409": {
-            "description": "idempotency_conflict / revision_conflict / claim_conflict",
+            "description": "conflict；details.kind 区分 idempotency_conflict / revision_conflict / claim_conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -14022,7 +14103,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -14316,7 +14397,7 @@
             }
           },
           "422": {
-            "description": "invalid_input",
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -16511,6 +16592,7 @@
           "query",
           "topics",
           "imageIds",
+          "images",
           "view",
           "variant",
           "reportId",
@@ -17528,6 +17610,29 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "部署未接收本轮上报：没有写入任何行，因此只有动作与键。",
+            "required": [
+              "action",
+              "key",
+              "outcome"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "disabled"
+                ]
+              }
+            }
           }
         ],
         "description": "原动作回执：`applied` 仅包含授权可见的原效果；脱敏降为 `result: null`。"
@@ -17587,6 +17692,29 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "部署未接收本轮上报：没有写入任何行，因此只有动作与键。",
+            "required": [
+              "action",
+              "key",
+              "outcome"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "disabled"
+                ]
+              }
+            }
           }
         ],
         "description": "原动作回执：`applied` 仅包含授权可见的原效果；脱敏降为 `result: null`。"
@@ -17643,6 +17771,29 @@
                 "type": "string",
                 "enum": [
                   "unresolved"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "部署未接收本轮上报：没有写入任何行，因此只有动作与键。",
+            "required": [
+              "action",
+              "key",
+              "outcome"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "disabled"
                 ]
               }
             }
@@ -18325,9 +18476,15 @@
       "TopicSearch": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "asOfMs"
         ],
         "properties": {
+          "asOfMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "本次搜索读取快照的可信毫秒时点；搜索不分页，因此没有 `nextCursor`。"
+          },
           "exactTopicId": {
             "type": "string"
           },

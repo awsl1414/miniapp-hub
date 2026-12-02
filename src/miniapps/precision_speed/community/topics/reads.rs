@@ -12,7 +12,8 @@ use crate::platform::applications::AppId;
 use super::{NameError, normalize_query};
 
 const CONTAINS_BUDGET: usize = 400;
-const MAX_SEARCH: usize = 20;
+/// 搜索与分页列表共用同一上限：契约 1.5 的 `limit` 是 1–50。
+const MAX_SEARCH: usize = 50;
 pub(crate) const MAX_PAGE: usize = 50;
 const MAX_TIME: i64 = 9_007_199_254_740_991;
 
