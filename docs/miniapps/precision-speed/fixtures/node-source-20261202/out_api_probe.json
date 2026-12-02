@@ -1,0 +1,862 @@
+{
+ "default_no_params": {
+  "status": 200,
+  "count": 14,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "0"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "ip"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433738",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "58.49.35.34:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://58.49.35.34:51090/hello",
+    "websocketUrl": "ws://58.49.35.34:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "59.175.206.86:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://59.175.206.86:51090/hello",
+    "websocketUrl": "ws://59.175.206.86:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "27.185.69.133:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://27.185.69.133:51090/hello",
+    "websocketUrl": "ws://27.185.69.133:51090/ws"
+   }
+  ]
+ },
+ "web_base": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "web_base_page1_limitnode": {
+  "status": 200,
+  "count": 15,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "429984",
+   "430024",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "https0": {
+  "status": 200,
+  "count": 14,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "0",
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns",
+   "ip"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433738",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "domainType0": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "0"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "ip"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "58.49.35.34:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://58.49.35.34:51090/hello",
+    "websocketUrl": "ws://58.49.35.34:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "59.175.206.86:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://59.175.206.86:51090/hello",
+    "websocketUrl": "ws://59.175.206.86:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "27.185.69.133:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://27.185.69.133:51090/hello",
+    "websocketUrl": "ws://27.185.69.133:51090/ws"
+   }
+  ]
+ },
+ "domainType1": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "0"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "ip"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "58.49.35.34:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://58.49.35.34:51090/hello",
+    "websocketUrl": "ws://58.49.35.34:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "59.175.206.86:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://59.175.206.86:51090/hello",
+    "websocketUrl": "ws://59.175.206.86:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "27.185.69.133:51090",
+    "https": "0",
+    "ver": "2",
+    "pingUrl": "http://27.185.69.133:51090/hello",
+    "websocketUrl": "ws://27.185.69.133:51090/ws"
+   }
+  ]
+ },
+ "use_cdn0": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "browser0": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "wechat_ua": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "wechat_ua_no_referer": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "no_referer": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "m_referer": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "app_api_referer": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ },
+ "type_single": {
+  "status": 200,
+  "count": 13,
+  "meta": {
+   "current_page": 1,
+   "last_page": 100,
+   "per_page": 15,
+   "total": 1500,
+   "ip": "14.153.60.66"
+  },
+  "https_flags": [
+   "1"
+  ],
+  "versions": [
+   "2"
+  ],
+  "host_kinds": [
+   "dns"
+  ],
+  "ids": [
+   "429238",
+   "429244",
+   "429787",
+   "429788",
+   "433750",
+   "433787",
+   "433798",
+   "433824",
+   "433902",
+   "434015",
+   "434078",
+   "434097",
+   "434113"
+  ],
+  "sample": [
+   {
+    "id": "429244",
+    "host": "node-59-175-206-86.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-59-175-206-86.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-59-175-206-86.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "429238",
+    "host": "node-58-49-35-34.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-58-49-35-34.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-58-49-35-34.speedtest.cn:51090/ws"
+   },
+   {
+    "id": "433824",
+    "host": "node-27-185-69-133.speedtest.cn:51090",
+    "https": "1",
+    "ver": "2",
+    "pingUrl": "https://node-27-185-69-133.speedtest.cn:51090/hello",
+    "websocketUrl": "wss://node-27-185-69-133.speedtest.cn:51090/ws"
+   }
+  ]
+ }
+}

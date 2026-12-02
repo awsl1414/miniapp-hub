@@ -1,0 +1,438 @@
+[
+ {
+  "id": "413712",
+  "ver": "1",
+  "host": "5gzhenjiang.speedtest.jsinfo.net.prod.hosts.ooklaserver.net:8080",
+  "province": "江苏",
+  "city": "南京",
+  "sponsor": "云测节点-CN-1",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "412835",
+  "ver": "1",
+  "host": "speedtest.dukekunshan.edu.cn:8080",
+  "province": "江苏",
+  "city": "苏州",
+  "sponsor": "云测节点-CN-1",
+  "hello": {
+   "ok": true,
+   "status_line": "HTTP/1.1 200 OK",
+   "body": "hello 2.11 (2.11.5) 2026-06-04.1737.7d09",
+   "tls": "TLSv1.3",
+   "cn": "speedtest.dukekunshan.edu.cn",
+   "ms": 319
+  }
+ },
+ {
+  "id": "412074",
+  "ver": "1",
+  "host": "4gsuzhou1.speedtest.jsinfo.net.prod.hosts.ooklaserver.net:8080",
+  "province": "江苏",
+  "city": "苏州",
+  "sponsor": "云测节点",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "430074",
+  "ver": "2",
+  "host": "node-124-160-78-98.speedtest.cn:51090",
+  "province": "浙江",
+  "city": "杭州",
+  "sponsor": "杭州联通",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429982",
+  "ver": "1",
+  "host": "speedtest.wasu.cn.prod.hosts.ooklaserver.net:8080",
+  "province": "浙江",
+  "city": "杭州",
+  "sponsor": "云测节点-CN-2",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429697",
+  "ver": "1",
+  "host": "cesu-hz.zjtelecom.com.cn.prod.hosts.ooklaserver.net:8080",
+  "province": "浙江",
+  "city": "杭州",
+  "sponsor": "云测节点-CN-1",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429723",
+  "ver": "1",
+  "host": "cesu-nb.zjtelecom.com.cn.prod.hosts.ooklaserver.net:8080",
+  "province": "浙江",
+  "city": "宁波",
+  "sponsor": "云测节点-CN-2",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429244",
+  "ver": "2",
+  "host": "node-59-175-206-86.speedtest.cn:51090",
+  "province": "湖北",
+  "city": "武汉",
+  "sponsor": "武汉电信-5G",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "408038",
+  "ver": "1",
+  "host": "vipspeedtest8.wuhan.net.cn:8080",
+  "province": "湖北",
+  "city": "武汉",
+  "sponsor": "云测节点-CN-5G",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "430051",
+  "ver": "2",
+  "host": "node-36-250-1-90.speedtest.cn:51090",
+  "province": "福建",
+  "city": "福州",
+  "sponsor": "福建联通5G-1",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "408202",
+  "ver": "2",
+  "host": "node-219-150-218-123.speedtest.cn:51090",
+  "province": "河南",
+  "city": "新乡",
+  "sponsor": "新乡易阳科技",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429766",
+  "ver": "2",
+  "host": "node-124-93-198-18.speedtest.cn:51090",
+  "province": "辽宁",
+  "city": "大连",
+  "sponsor": "大连联通",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "415123",
+  "ver": "2",
+  "host": "node-218-26-162-114.speedtest.cn:51090",
+  "province": "山西省",
+  "city": "太原市",
+  "sponsor": "太原联通",
+  "hello": {
+   "ok": true,
+   "status_line": "HTTP/1.1 200 OK",
+   "body": "hello v3.5.5",
+   "tls": "TLSv1.3",
+   "cn": "*.speedtest.cn",
+   "ms": 306
+  }
+ },
+ {
+  "id": "430054",
+  "ver": "1",
+  "host": "cuscspeed.169ol.com.prod.hosts.ooklaserver.net:8080",
+  "province": "四川",
+  "city": "成都",
+  "sponsor": "云测节点-CN",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "430027",
+  "ver": "2",
+  "host": "node-125-76-88-10.speedtest.cn:51090",
+  "province": "甘肃",
+  "city": "兰州",
+  "sponsor": "兰州电信",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429238",
+  "ver": "2",
+  "host": "node-58-49-35-34.speedtest.cn:51090",
+  "province": "湖北",
+  "city": "武汉",
+  "sponsor": "武汉电信",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429787",
+  "ver": "2",
+  "host": "node-111-42-93-106.speedtest.cn:51090",
+  "province": "黑龙江",
+  "city": "绥化",
+  "sponsor": "绥化广电-1",
+  "hello": {
+   "ok": true,
+   "status_line": "HTTP/1.1 200 OK",
+   "body": "hello v3.5.5",
+   "tls": "TLSv1.3",
+   "cn": "*.speedtest.cn",
+   "ms": 404
+  }
+ },
+ {
+  "id": "429788",
+  "ver": "2",
+  "host": "node-111-42-93-105.speedtest.cn:51090",
+  "province": "黑龙江",
+  "city": "绥化",
+  "sponsor": "绥化广电-2",
+  "hello": {
+   "ok": true,
+   "status_line": "HTTP/1.1 200 OK",
+   "body": "hello v3.5.5",
+   "tls": "TLSv1.3",
+   "cn": "*.speedtest.cn",
+   "ms": 729
+  }
+ },
+ {
+  "id": "3",
+  "ver": "1",
+  "host": "speedtest1.cqccn.com.prod.hosts.ooklaserver.net:8080",
+  "province": "重庆",
+  "city": "重庆",
+  "sponsor": "重庆广电",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "1986",
+  "ver": "1",
+  "host": "speedtest1.online.sh.cn:8080",
+  "province": "上海",
+  "city": "上海",
+  "sponsor": "上海电信",
+  "hello": {
+   "ok": false,
+   "error": "SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "433255",
+  "ver": "2",
+  "host": "node-221-10-136-162.speedtest.cn:51090",
+  "province": "四川",
+  "city": "南充",
+  "sponsor": "南充联通",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429734",
+  "ver": "1",
+  "host": "5g.shunicomtest.com.prod.hosts.ooklaserver.net:8088",
+  "province": "上海",
+  "city": "上海",
+  "sponsor": "云测节点-CN-1",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "415060",
+  "ver": "1",
+  "host": "beijing.unicomtest.com:8080",
+  "province": "北京",
+  "city": "北京",
+  "sponsor": "云测节点-CN-1",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429180",
+  "ver": "1",
+  "host": "speedtest.139play.com.prod.hosts.ooklaserver.net:8080",
+  "province": "浙江",
+  "city": "杭州",
+  "sponsor": "云测节点-CN-1",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "433579",
+  "ver": "1",
+  "host": "speedtest.jsqiuying.com:8080",
+  "province": "江苏",
+  "city": "南京",
+  "sponsor": "云测节点-CN",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "412751",
+  "ver": "2",
+  "host": "node-218-25-6-190.speedtest.cn:51090",
+  "province": "辽宁",
+  "city": "沈阳",
+  "sponsor": "沈阳联通",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429738",
+  "ver": "2",
+  "host": "node-117-91-186-195.speedtest.cn:51090",
+  "province": "江苏",
+  "city": "扬州",
+  "sponsor": "扬州电信节点",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "407806",
+  "ver": "1",
+  "host": "5g.shunicomtest.com.prod.hosts.ooklaserver.net:8080",
+  "province": "浙江",
+  "city": "杭州",
+  "sponsor": "云测节点",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "433656",
+  "ver": "1",
+  "host": "csfw.fj.chinamobile.com.prod.hosts.ooklaserver.net:8080",
+  "province": "福建",
+  "city": "福州",
+  "sponsor": "云测节点-CN",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "433663",
+  "ver": "2",
+  "host": "node-112-45-112-83.speedtest.cn:51090",
+  "province": "四川",
+  "city": "成都",
+  "sponsor": "四川移动",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "414017",
+  "ver": "1",
+  "host": "speedtest1.sc.chinamobile.com:8080",
+  "province": "四川",
+  "city": "成都",
+  "sponsor": "云测节点-CN-3",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "433670",
+  "ver": "1",
+  "host": "server-24447.prod.hosts.ooklaserver.net:8080",
+  "province": "上海",
+  "city": "上海",
+  "sponsor": "云测节点-CN",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "433672",
+  "ver": "1",
+  "host": "mobile.shunicomtest.com.prod.hosts.ooklaserver.net:8080",
+  "province": "上海",
+  "city": "上海",
+  "sponsor": "云测节点-CN",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "415111",
+  "ver": "2",
+  "host": "node-183-213-92-194.speedtest.cn:51090",
+  "province": "江苏",
+  "city": "南京",
+  "sponsor": "南京移动-5G",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "415112",
+  "ver": "2",
+  "host": "node-183-213-92-198.speedtest.cn:51090",
+  "province": "江苏",
+  "city": "南京",
+  "sponsor": "南京移动-5G",
+  "hello": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ }
+]

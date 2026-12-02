@@ -1,0 +1,259 @@
+[
+ {
+  "id": "429238",
+  "host": "node-58-49-35-34.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  },
+  "hello": {
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429244",
+  "host": "node-59-175-206-86.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  },
+  "hello": {
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "433824",
+  "host": "node-27-185-69-133.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "434015",
+  "host": "node-223-160-155-255.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "433750",
+  "host": "node-111-20-163-124.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "433902",
+  "host": "node-111-11-87-250.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "434097",
+  "host": "node-211-143-83-126.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "434113",
+  "host": "node-183-196-125-58.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "433787",
+  "host": "node-111-44-222-54.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  },
+  "hello": {
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "434078",
+  "host": "node-111-61-93-49.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "433798",
+  "host": "node-39-152-204-84.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": false,
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  },
+  "hello": {
+   "error": "SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)"
+  }
+ },
+ {
+  "id": "429787",
+  "host": "node-111-42-93-106.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "429788",
+  "host": "node-111-42-93-105.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "430024",
+  "host": "node-116-77-75-235.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ },
+ {
+  "id": "429984",
+  "host": "node-103-27-27-20.speedtest.cn:51090",
+  "https_flag": "1",
+  "tls": {
+   "ok": true,
+   "tls": "TLSv1.3",
+   "alpn": null,
+   "subject": {
+    "commonName": "*.speedtest.cn"
+   },
+   "issuer_org": "Global Digital Cybersecurity Authority Co., Ltd.",
+   "not_after": "Feb 11 02:56:24 2027 GMT"
+  },
+  "hello": {
+   "status": 200,
+   "body": "hello v3.5.5"
+  }
+ }
+]
