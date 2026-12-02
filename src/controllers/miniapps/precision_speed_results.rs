@@ -232,8 +232,10 @@ fn status_of(failure: Failure) -> StatusCode {
         Failure::RevisionConflict | Failure::ClaimConflict => StatusCode::CONFLICT,
         Failure::NotFound => StatusCode::NOT_FOUND,
         Failure::Ineligible | Failure::InvalidInput => StatusCode::UNPROCESSABLE_ENTITY,
-        // 部署配置关闭是明确的功能状态，用 403 区分于依赖不可用的 503。
+        // 本部署未提供公开投影或匿名比较：与「未授权」和依赖不可用分别区分。
         Failure::LeaderboardDisabled | Failure::ComparisonDisabled => StatusCode::FORBIDDEN,
+        // 能力未接线用 501：不把「未实现」伪装成可重试的临时故障。
+        Failure::NotImplemented => StatusCode::NOT_IMPLEMENTED,
         Failure::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
@@ -242,8 +244,18 @@ fn error_response(failure: Failure, status: StatusCode) -> Response {
     let (code, message, details) = match failure {
         Failure::Unauthenticated => ("unauthorized", "请先登录", None),
         Failure::NotFound => ("not_found", "接口或资源不存在", None),
-        Failure::LeaderboardDisabled => ("leaderboard_disabled", "上榜功能当前未启用", None),
-        Failure::ComparisonDisabled => ("comparison_disabled", "比较功能当前未启用", None),
+        // 上榜、比较是产品直接功能（D-10）：只说本部署当前不可用，
+        // 不使用「功能未启用」「暂未开放」这类把部署参数说成产品策略的表述。
+        Failure::LeaderboardDisabled => (
+            "leaderboard_disabled",
+            "上榜公开服务暂不可用，请稍后重试",
+            None,
+        ),
+        Failure::ComparisonDisabled => (
+            "comparison_disabled",
+            "匿名比较服务暂不可用，请稍后重试",
+            None,
+        ),
         Failure::Ineligible => (
             "invalid_input",
             "本轮成绩不具备当前操作资格",
@@ -257,6 +269,7 @@ fn error_response(failure: Failure, status: StatusCode) -> Response {
             None,
         ),
         Failure::InvalidInput => ("invalid_input", "请求数据无效", None),
+        Failure::NotImplemented => ("not_implemented", "该能力尚未实现", None),
         Failure::Unavailable => ("service_unavailable", "服务暂不可用", None),
     };
     let mut response = ApiError {
@@ -265,7 +278,7 @@ fn error_response(failure: Failure, status: StatusCode) -> Response {
         details,
     }
     .respond(status);
-    // 领域已给出精确错误码：标记为公开错误，避免平台中间件把它归一成通用 service_unavailable。
+    // 领域已给出精确错误码：标记为公开错误，避免平台中间件把它归一成通用错误。
     response
         .extensions_mut()
         .insert(crate::dtos::common::PublicApiError);
@@ -618,7 +631,7 @@ pub(crate) async fn list(
 
 #[utoipa::path(put, path = RESULT_PATH, tag = TAG, operation_id = "savePrecisionResult",
     summary = "上报一轮成绩为私有记录",
-    description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。上报开关关闭时返回 `200 {outcome:\"disabled\"}` 且不写入。",
+    description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。本部署不接收新上报时返回 `200 {outcome:\"disabled\"}` 且不写入。",
     params(("app" = String, Path), ("resultId" = String, Path)),
     request_body = SaveBody,
     security(("sessionBearer" = [])),
@@ -717,7 +730,9 @@ pub(crate) async fn remove(
     description = "不发布。不可发布时 `publicItem` 为 null，仍可用独立版本识别可撤回的已公开版。",
     params(("app" = String, Path), ("resultId" = String, Path)),
     security(("sessionBearer" = [])),
-    responses((status = 200, description = "公开预览", body = PublicationPreviewView)))]
+    responses(
+        (status = 200, description = "公开预览", body = PublicationPreviewView),
+        (status = 403, description = "leaderboard_disabled：本部署未提供上榜公开，服务暂不可用", body = ApiError)))]
 #[axum::debug_handler]
 pub(crate) async fn publication_preview(
     State(ctx): State<AppContext>,
@@ -745,7 +760,9 @@ pub(crate) async fn publication_preview(
     ),
     request_body = PublishBody,
     security(("sessionBearer" = [])),
-    responses((status = 200, description = "公开回执", body = Receipt<PublicationChange>)))]
+    responses(
+        (status = 200, description = "公开回执", body = Receipt<PublicationChange>),
+        (status = 403, description = "leaderboard_disabled：本部署未提供上榜公开，服务暂不可用", body = ApiError)))]
 #[axum::debug_handler]
 pub(crate) async fn publish(
     State(ctx): State<AppContext>,
@@ -821,10 +838,12 @@ pub(crate) async fn withdraw(
 
 #[utoipa::path(post, path = CLAIM_PREVIEWS_PATH, tag = TAG, operation_id = "previewPrecisionResultClaim",
     summary = "预览游客成绩认领",
-    description = "需要当前账号 Bearer 与原游客专用头；当前生产装配未开放游客凭证，因此返回不可用。",
+    description = "需要当前账号 Bearer 与原游客专用头。游客凭证的服务端解析与签发尚未实现，因此本接口如实返回 `501 not_implemented`，不伪造认领。",
     params(("app" = String, Path), ("resultId" = String, Path)),
     security(("sessionBearer" = [])),
-    responses((status = 201, description = "认领预览", body = ClaimPreviewView)))]
+    responses(
+        (status = 201, description = "认领预览", body = ClaimPreviewView),
+        (status = 501, description = "not_implemented：该能力尚未实现", body = ApiError)))]
 #[axum::debug_handler]
 pub(crate) async fn claim_preview(
     State(ctx): State<AppContext>,
@@ -846,14 +865,16 @@ pub(crate) async fn claim_preview(
 
 #[utoipa::path(put, path = CLAIM_PATH, tag = TAG, operation_id = "claimPrecisionResult",
     summary = "确认认领游客成绩",
-    description = "需要当前账号 Bearer、原游客专用头、短票与 `Idempotency-Key`；当前生产装配未开放游客凭证。",
+    description = "需要当前账号 Bearer、原游客专用头、短票与 `Idempotency-Key`。游客凭证的服务端解析与签发尚未实现，因此本接口如实返回 `501 not_implemented`。",
     params(
         ("app" = String, Path), ("resultId" = String, Path),
         ("X-Precision-Guest-Token" = String, Header), ("Idempotency-Key" = String, Header)
     ),
     request_body = ClaimBody,
     security(("sessionBearer" = [])),
-    responses((status = 200, description = "认领回执", body = Receipt<ClaimAppliedView>)))]
+    responses(
+        (status = 200, description = "认领回执", body = Receipt<ClaimAppliedView>),
+        (status = 501, description = "not_implemented：该能力尚未实现", body = ApiError)))]
 #[axum::debug_handler]
 pub(crate) async fn claim(
     State(ctx): State<AppContext>,
@@ -996,7 +1017,9 @@ pub(crate) async fn leaderboard(
     params(("app" = String, Path)),
     request_body = ComparisonBody,
     security(()),
-    responses((status = 200, description = "匿名比较结果", body = ComparisonView)))]
+    responses(
+        (status = 200, description = "匿名比较结果", body = ComparisonView),
+        (status = 403, description = "comparison_disabled：本部署未提供匿名比较，服务暂不可用", body = ApiError)))]
 #[axum::debug_handler]
 pub(crate) async fn comparison(
     State(ctx): State<AppContext>,

@@ -273,29 +273,28 @@ async fn results_routes_require_session_and_registration() {
         let body = body_json(comparison).await;
         assert_eq!(body["sampleCount"], 0);
 
-        // 认领仍闭锁在游客凭证接线前。
-        for (method, path) in [(
-            Method::POST,
-            format!(
-                "/api/v1/apps/{APP}/precision-speed/me/results/{}/claim-previews",
-                Uuid::new_v4()
-            ),
-        )] {
-            let response = router
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method(method)
-                        .uri(path)
-                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                        .header("x-precision-guest-token", "synthetic")
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.status(), 503);
-        }
+        // 认领是产品功能但客户端与服务端的游客凭证解析均尚未接线：
+        // 如实返回 501 not_implemented，不冒充临时故障，也不冒充部署策略。
+        let claim_preview = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/{}/claim-previews",
+                        Uuid::new_v4()
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header("x-precision-guest-token", "synthetic")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(claim_preview.status(), 501);
+        let body = body_json(claim_preview).await;
+        assert_eq!(body["code"], json!("not_implemented"));
+        assert_eq!(body["message"], json!("该能力尚未实现"));
         Ok(())
     })
     .await
@@ -931,10 +930,30 @@ async fn leaderboard_and_comparison_follow_config_switches() {
             .await
             .unwrap();
         assert_eq!(comparison.status(), 403);
-        assert_eq!(
-            body_json(comparison).await["code"],
-            json!("comparison_disabled")
-        );
+        let body = body_json(comparison).await;
+        assert_eq!(body["code"], json!("comparison_disabled"));
+        // 文案只说本部署当前不可用，不用「功能未启用」这类产品策略表述。
+        assert_eq!(body["message"], json!("匿名比较服务暂不可用，请稍后重试"));
+
+        // 上榜读取不受部署参数影响，发布预览则在未提供公开投影时拒绝。
+        let preview = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/{}/publication-preview",
+                        Uuid::new_v4()
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(preview.status(), 403);
+        let body = body_json(preview).await;
+        assert_eq!(body["code"], json!("leaderboard_disabled"));
+        assert_eq!(body["message"], json!("上榜公开服务暂不可用，请稍后重试"));
 
         // 上报仍默认开启，即使上榜与比较关闭。
         let response = save_request(
