@@ -6,7 +6,9 @@
 //! 和总字节取自端点事实的额度，并用产品上限收窄；测量端不会超发。
 //! 只有延迟回显成功、下载读满本轮目标字节、上传回执与发送字节一致，且三项
 //! 都在额度内时才写健康与计量。任一失败都删除该端点代次的旧证据（失败关闭），
-//! 不构造 `Completion`，避免旧健康继续放行已失效节点。
+//! 不构造 `Completion`，避免旧健康继续放行已失效节点。失败原因按阶段分开记录：
+//! 延迟段的 `latency-tls`/`latency-upgrade`/`latency-accept`/`latency-echo`
+//! 让日志能区分节点停摆与本机链路慢，也是排查时唯一需要看的字段。
 //!
 //! 外部请求只在任务显式运行时发生：没有当前目录、没有域名栏或没有端点事实时，
 //! 调用方在建立网络客户端之前就返回。
@@ -125,6 +127,9 @@ pub(crate) enum Attempt {
     Measured(RoundEvidence),
     Failed(&'static str),
 }
+
+/// 测量失败的稳定原因串，原样写进 `precision_speed_health_failed` 的 `reason` 字段。
+type Failure = &'static str;
 
 #[async_trait::async_trait]
 pub(crate) trait Prober: Send + Sync {
@@ -616,62 +621,80 @@ impl TlsProber {
         })
     }
 
+    /// TCP 连接与 TLS 握手共用一份 `connect_timeout`（`settings.timeout_ms`）。
+    /// 这一份额度不占选择预算：握手慢属于路径问题，不说明节点测速不可用。
     async fn dial(
         &self,
         host: &str,
         port: u16,
-    ) -> Option<tokio_rustls::client::TlsStream<TcpStream>> {
-        let stream = match &self.address {
-            Some((fixture_host, address)) if fixture_host.eq_ignore_ascii_case(host) => {
-                TcpStream::connect(*address).await.ok()?
+    ) -> std::result::Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
+        timeout(self.connect_timeout, async {
+            let stream = match &self.address {
+                Some((fixture_host, address)) if fixture_host.eq_ignore_ascii_case(host) => {
+                    TcpStream::connect(*address).await
+                }
+                _ => TcpStream::connect((host, port)).await,
             }
-            _ => TcpStream::connect((host, port)).await.ok()?,
-        };
-        let _ = stream.set_nodelay(true);
-        let name = ServerName::try_from(host.to_owned()).ok()?;
-        timeout(self.connect_timeout, self.tls.connect(name, stream))
-            .await
-            .ok()?
-            .ok()
-    }
-
-    /// 协议只要求 `PING <ts>` 文本回显；回显不是原样字节、或含 `ERROR` 都不算成功。
-    async fn latency(&self, target: &Target, budget: Budget) -> Option<u64> {
-        let wait = Duration::from_millis(budget.selection_max_ms);
-        timeout(wait, async {
-            let mut stream = self.dial(&target.host, target.port).await?;
-            let key = socket_key()?;
-            let request = format!(
-                "GET {} HTTP/1.1\r\nHost: {}:{}\r\nUser-Agent: miniapp-hub-health-probe\r\n\
-                 Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
-                 Sec-WebSocket-Key: {key}\r\n\r\n",
-                target.ws_path, target.host, target.port
-            );
-            stream.write_all(request.as_bytes()).await.ok()?;
-            let head = read_head(&mut stream).await?;
-            let (status, headers) = parse_head(&head)?;
-            if status != 101
-                || !headers.iter().any(|(name, value)| {
-                    name == "sec-websocket-accept" && value.trim() == expected_accept(&key)
-                })
-            {
-                return None;
-            }
-            let payload = format!("PING {}\n", now_millis());
-            let started = Instant::now();
-            stream
-                .write_all(&masked_text_frame(payload.as_bytes())?)
+            .map_err(|_| "latency-tls")?;
+            let _ = stream.set_nodelay(true);
+            let name = ServerName::try_from(host.to_owned()).map_err(|_| "latency-tls")?;
+            self.tls
+                .connect(name, stream)
                 .await
-                .ok()?;
-            let (opcode, echoed) = read_frame(&mut stream).await?;
-            if opcode != 1 || echoed != payload.as_bytes() {
-                return None;
-            }
-            Some(clamp_ms(started))
+                .map_err(|_| "latency-tls")
         })
         .await
-        .ok()
-        .flatten()
+        .map_err(|_| "latency-tls")?
+    }
+
+    /// 协议只要求 `PING <ts>` 文本回显；回显不是原样字节或 opcode 不是文本都不算成功。
+    ///
+    /// 四段失败分别归因到 `latency-tls`、`latency-upgrade`、`latency-accept`、
+    /// `latency-echo`，运维据此区分节点停摆与本机链路慢。选择预算
+    /// `budget.selection_max_ms` 只覆盖 PING 往返；连接、TLS 握手与升级各自受
+    /// `connect_timeout` 限制，慢握手不会删掉本可通过的节点的健康证据。
+    async fn latency(&self, target: &Target, budget: Budget) -> std::result::Result<u64, Failure> {
+        let mut stream = self.dial(&target.host, target.port).await?;
+        let key = socket_key().ok_or("latency-upgrade")?;
+        let request = format!(
+            "GET {} HTTP/1.1\r\nHost: {}:{}\r\nUser-Agent: miniapp-hub-health-probe\r\n\
+             Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: {key}\r\n\r\n",
+            target.ws_path, target.host, target.port
+        );
+        let (status, headers) = timeout(self.connect_timeout, async {
+            stream
+                .write_all(request.as_bytes())
+                .await
+                .map_err(|_| "latency-upgrade")?;
+            let head = read_head(&mut stream).await.ok_or("latency-upgrade")?;
+            parse_head(&head).ok_or("latency-upgrade")
+        })
+        .await
+        .map_err(|_| "latency-upgrade")??;
+        if status != 101 {
+            return Err("latency-upgrade");
+        }
+        let accepted = headers.iter().any(|(name, value)| {
+            name == "sec-websocket-accept" && value.trim() == expected_accept(&key)
+        });
+        if !accepted {
+            return Err("latency-accept");
+        }
+        let payload = format!("PING {}\n", now_millis());
+        let wait = Duration::from_millis(budget.selection_max_ms);
+        timeout(wait, async {
+            let started = Instant::now();
+            let frame = masked_text_frame(payload.as_bytes()).ok_or("latency-echo")?;
+            stream.write_all(&frame).await.map_err(|_| "latency-echo")?;
+            let (opcode, echoed) = read_frame(&mut stream).await.ok_or("latency-echo")?;
+            if opcode != 1 || echoed != payload.as_bytes() {
+                return Err("latency-echo");
+            }
+            Ok(clamp_ms(started))
+        })
+        .await
+        .map_err(|_| "latency-echo")?
     }
 
     async fn download(
@@ -781,8 +804,9 @@ impl Prober for TlsProber {
         let Some((download_bytes, upload_bytes)) = payload_targets(budget) else {
             return Attempt::Failed("budget");
         };
-        let Some(latency_ms) = self.latency(target, budget).await else {
-            return Attempt::Failed("latency");
+        let latency_ms = match self.latency(target, budget).await {
+            Ok(latency_ms) => latency_ms,
+            Err(reason) => return Attempt::Failed(reason),
         };
         let Some(download) = self.download(target, budget, round, download_bytes).await else {
             return Attempt::Failed("download");

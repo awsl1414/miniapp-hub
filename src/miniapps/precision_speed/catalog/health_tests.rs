@@ -248,10 +248,29 @@ enum Upload {
     Short,
 }
 
+#[derive(Clone, Copy)]
+enum Ws {
+    /// 正常升级并按原字节回显。
+    Echo,
+    /// 对升级请求回 200 而不是 101。
+    Refused,
+    /// 107 升级但 `Sec-WebSocket-Accept` 与请求 key 不符。
+    WrongAccept,
+    /// 正常升级，但回显不是原字节。
+    WrongEcho,
+    /// 收下升级请求后不再回应，用来触发升级阶段的超时。
+    Stalled,
+}
+
 #[derive(Clone)]
 struct Service {
     download: Download,
     upload: Upload,
+    ws: Ws,
+    /// 摆完 TCP 连接后、开始 TLS 握手前的等待，用来模拟本机代理链慢。
+    handshake: Duration,
+    /// 收到 `PING` 后、回显前的等待，用来把 PING 往返推出选择预算。
+    echo: Duration,
     observed: Arc<Observed>,
 }
 
@@ -268,6 +287,9 @@ impl Service {
         Self {
             download: Download::Sized,
             upload: Upload::Receipt,
+            ws: Ws::Echo,
+            handshake: Duration::ZERO,
+            echo: Duration::ZERO,
             observed: Arc::default(),
         }
     }
@@ -294,6 +316,7 @@ async fn spawn(service: Service) -> u16 {
             let acceptor = acceptor.clone();
             let service = service.clone();
             tokio::spawn(async move {
+                tokio::time::sleep(service.handshake).await;
                 let Ok(stream) = acceptor.accept(stream).await else {
                     return;
                 };
@@ -317,11 +340,29 @@ async fn serve(
         if leftover.windows(4).any(|window| window == b"\r\n\r\n") || !leftover.is_empty() {
             // 延迟请求只发一个升级头，客户端不会在握手前带帧。
         }
+        match service.ws {
+            Ws::Refused => {
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .ok()?;
+                let _ = stream.shutdown().await;
+                return Some(());
+            }
+            Ws::Stalled => {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                return None;
+            }
+            Ws::Echo | Ws::WrongAccept | Ws::WrongEcho => {}
+        }
         let key = header(&headers, "sec-websocket-key")?;
+        let accept = match service.ws {
+            Ws::WrongAccept => super::expected_accept("another-key"),
+            _ => super::expected_accept(key),
+        };
         let response = format!(
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Accept: {}\r\n\r\n",
-            super::expected_accept(key)
+             Sec-WebSocket-Accept: {accept}\r\n\r\n"
         );
         stream.write_all(response.as_bytes()).await.ok()?;
         loop {
@@ -329,8 +370,13 @@ async fn serve(
             match opcode {
                 0x1 => {
                     service.observed.ws_frames.fetch_add(1, Ordering::Relaxed);
-                    // 服务端帧不掩码，载荷原样回显。
-                    stream.write_all(&server_frame(0x1, &payload)).await.ok()?;
+                    tokio::time::sleep(service.echo).await;
+                    // 服务端帧不掩码，载荷原样回显；错误回显模式故意改字节。
+                    let echoed: &[u8] = match service.ws {
+                        Ws::WrongEcho => b"PONG 0\n",
+                        _ => &payload,
+                    };
+                    stream.write_all(&server_frame(0x1, echoed)).await.ok()?;
                 }
                 0x8 => return Some(()),
                 _ => return None,
@@ -561,8 +607,12 @@ async fn evidence_rows(scope: &db::Scope, app: &Binding) -> i64 {
 }
 
 fn fixture_prober(port: u16) -> TlsProber {
+    fixture_prober_with(PROBE_TIMEOUT, port)
+}
+
+fn fixture_prober_with(connect_timeout: Duration, port: u16) -> TlsProber {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
-    TlsProber::with_fixture_roots(PROBE_TIMEOUT, CA_DER, HOST, address).unwrap()
+    TlsProber::with_fixture_roots(connect_timeout, CA_DER, HOST, address).unwrap()
 }
 
 #[tokio::test]
@@ -1024,6 +1074,83 @@ async fn prober_reports_each_protocol_failure() {
     match prober.measure(&plan, BUDGET, "round-x").await {
         Attempt::Failed(reason) => assert_eq!(reason, "upload"),
         Attempt::Measured(_) => panic!("回执不符不得构造完成证据"),
+    }
+}
+
+/// 连接、TLS 握手与升级慢属于路径问题，不是节点不可用：握手耗掉 1.4s、
+/// 远超选择预算的 1.2s，只要 PING 回显在预算内，节点仍然通过；
+/// 记录下来的 `latency_ms` 也只含 PING 往返。
+#[tokio::test]
+async fn handshake_slower_than_the_selection_budget_still_measures() {
+    let service = Service {
+        handshake: Duration::from_millis(1_400),
+        ..Service::ok()
+    };
+    let observed = Arc::clone(&service.observed);
+    let port = spawn(service).await;
+    let prober = fixture_prober_with(Duration::from_secs(5), port);
+    match prober.measure(&plan_for(port), BUDGET, "round-x").await {
+        Attempt::Measured(evidence) => assert!(
+            evidence.latency_ms < BUDGET.selection_max_ms,
+            "延迟只计 PING 往返，不含握手：{}",
+            evidence.latency_ms
+        ),
+        Attempt::Failed(reason) => panic!("握手慢不得判节点失败，实际原因：{reason}"),
+    }
+    // 握手、下载、上传各自建连；这里只确认 PING 帧真的发出去并拿到回显。
+    assert_eq!(observed.ws_frames.load(Ordering::Relaxed), 1);
+}
+
+/// PING 往返本身超预算仍然判失败：选择预算只在回显阶段生效。
+#[tokio::test]
+async fn echo_beyond_the_selection_budget_fails() {
+    let service = Service {
+        echo: Duration::from_millis(1_400),
+        ..Service::ok()
+    };
+    let port = spawn(service).await;
+    match fixture_prober(port)
+        .measure(&plan_for(port), BUDGET, "round-x")
+        .await
+    {
+        Attempt::Failed(reason) => assert_eq!(reason, "latency-echo"),
+        Attempt::Measured(_) => panic!("回显超预算不得构造完成证据"),
+    }
+}
+
+/// 日志里的 `reason` 必须能区分四段失败，合并成 `latency` 会掩盖真实成因。
+#[tokio::test]
+async fn latency_failures_name_the_failing_stage() {
+    let cases = [
+        (Ws::Refused, PROBE_TIMEOUT, "latency-upgrade"),
+        (Ws::WrongAccept, PROBE_TIMEOUT, "latency-accept"),
+        (Ws::WrongEcho, PROBE_TIMEOUT, "latency-echo"),
+        // 升级请求发出后没有回应，走升级阶段的超时分支。
+        (Ws::Stalled, Duration::from_millis(300), "latency-upgrade"),
+    ];
+    for (ws, connect_timeout, expected) in cases {
+        let port = spawn(Service {
+            ws,
+            ..Service::ok()
+        })
+        .await;
+        let prober = fixture_prober_with(connect_timeout, port);
+        match prober.measure(&plan_for(port), BUDGET, "round-x").await {
+            Attempt::Failed(reason) => assert_eq!(reason, expected),
+            Attempt::Measured(_) => panic!("协议不符不得构造完成证据：{expected}"),
+        }
+    }
+
+    // 端口没有监听者时失败发生在连接与握手阶段。
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    match fixture_prober(port)
+        .measure(&plan_for(port), BUDGET, "round-x")
+        .await
+    {
+        Attempt::Failed(reason) => assert_eq!(reason, "latency-tls"),
+        Attempt::Measured(_) => panic!("连接失败不得构造完成证据"),
     }
 }
 
