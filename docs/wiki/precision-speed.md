@@ -35,6 +35,24 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-t
 
 `config/scheduler.yaml` 里四个作业全部是 `run_on_start: false`，只启动 HTTP 服务不会产生任何证据。证据过期后候选按台账口径如实返回 `503`，看上去像联调失败，实际是作业没跑。本机联调候选、排行、历史与社区读之前，先把候选依赖的证据跑起来，并且严格按依赖顺序执行：
 
+### 先确认公网出口链路
+
+本机小程序联调**只走配置好的 HTTPS 域名 `https://hub.llz.asia`**，不接受局域网地址（`192.168.*`、`10.*`、`127.0.0.1` 等）。小程序侧配置的合法域名是公网域名，用局域网地址连上去微信会直接拒绝；也因为这样，本机看到的「连不上」多半不是后端问题。
+
+外网入口由本机 `frpc` 容器转发到本地 Hub。**每次重启后端都要重启 `frpc`**，否则隧道仍指向旧进程的端口，域名解析正常但请求打不到新服务。启动后端后的标准顺序：
+
+```sh
+# 1. 启动后端（见上文 cargo loco / ./scripts/dev）
+# 2. 重启 frpc 隧道（podman 容器，镜像 fatedier/frpc）
+podman restart frpc
+# 3. 确认公网可达
+curl -s -o /dev/null -w '%{http_code}\n' https://hub.llz.asia/_health   # 期望 200
+```
+
+`_health` 不是 `200` 就先解决隧道，不要继续往下调接口——此时的失败与业务无关。
+
+### 按依赖顺序跑证据作业
+
 ```sh
 cargo loco task precision_speed_web_job        # 采集：写本轮目录批次
 # 等这一轮采集跑完（通常不到 1 分钟），桥接排在采集之后
