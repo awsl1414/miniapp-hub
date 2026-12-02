@@ -4,7 +4,6 @@ use sea_orm::{
 };
 
 use super::{
-    preference::{PreferenceAction, PreferenceDecision, ReportingPreference, default_preference},
     records::{OriginalSave, PrivateRecord, ReportingPolicy, SaveContext, SaveDecision, SaveKey},
     scope::{CredentialFacts, CurrentActor, Denial, Revision, Scope, Subject, TransactionTime},
     summary::{MAX_SAFE, Summary, SummaryDigest},
@@ -79,8 +78,6 @@ pub(crate) struct LockedSubject<'a> {
     pub(crate) tx: &'a DatabaseTransaction,
     pub(crate) id: i64,
     pub(crate) actor: CurrentActor<'a>,
-    /// 用户级上报开关；缺行按默认开启处理。
-    pub(crate) reporting: ReportingPreference,
     pub(crate) now: TransactionTime,
     target: Target,
     pub(crate) round: Option<RoundRow>,
@@ -110,7 +107,6 @@ pub(crate) async fn on_subject<T>(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
-    Preference,
     OriginRound(Uuid),
     OwnerResult(Uuid),
     Delete(Uuid, Uuid),
@@ -168,7 +164,6 @@ async fn on_subject_tx_clock<T>(
                 None => None,
             }
         }
-        Target::Preference => None,
     };
     let target_publication = match target {
         Target::Delete(id, action) => {
@@ -189,7 +184,6 @@ async fn on_subject_tx_clock<T>(
         Some(id) => publication::current(&setup, scope, id, true).await?,
         None => None,
     };
-    let reporting = lock_preference(&setup, scope).await?;
     let verified = async {
         let now = TransactionTime::new(clock(&setup).await?, ms(row.clock_floor_ms)?)?;
         let actor = CurrentActor::verify(credential, deployment, app, now)?;
@@ -211,7 +205,6 @@ async fn on_subject_tx_clock<T>(
         tx: &operation,
         id: row.id,
         actor,
-        reporting,
         now,
         target,
         round,
@@ -280,44 +273,6 @@ async fn lock_subject(tx: &DatabaseTransaction, scope: Scope) -> Result<SubjectR
 }
 
 #[derive(FromQueryResult)]
-struct PreferenceRow {
-    enabled: bool,
-    last_action_key: Option<Uuid>,
-    last_action_enabled: Option<bool>,
-}
-
-/// 在主体锁内读取上报开关；缺行按默认开启处理，不因缺行拒绝上报。
-async fn lock_preference(tx: &DatabaseTransaction, scope: Scope) -> Result<ReportingPreference> {
-    let (kind, subject) = subject_parts(scope);
-    let row = tx
-        .query_one_raw(sql!(
-            "SELECT enabled, last_action_key, last_action_enabled
-            FROM precision_speed_result_reporting_prefs
-            WHERE deployment_id=$1 AND app_id=$2 AND subject_kind=$3 AND subject_id=$4 FOR UPDATE",
-            scope.deployment,
-            scope.app.as_uuid(),
-            kind,
-            subject
-        ))
-        .await?
-        .map(decode::<PreferenceRow>)
-        .transpose()?;
-    let Some(row) = row else {
-        return Ok(default_preference(scope));
-    };
-    let last_action = match (row.last_action_key, row.last_action_enabled) {
-        (Some(key), Some(enabled)) => Some(PreferenceAction { key, enabled }),
-        (None, None) => None,
-        _ => return Err(StoreError::Invariant),
-    };
-    Ok(ReportingPreference {
-        scope,
-        enabled: row.enabled,
-        last_action,
-    })
-}
-
-#[derive(FromQueryResult)]
 pub(crate) struct ActionRow {
     expected_revision: String,
     target_result_id: Option<Uuid>,
@@ -336,33 +291,6 @@ impl LockedSubject<'_> {
             FROM precision_speed_private_actions WHERE subject_scope_id = $1 AND action = $2 AND action_id = $3",
             self.id, action, id)).await?.map(decode).transpose()
     }
-
-    pub(crate) async fn set_reporting(
-        self,
-        action_key: Uuid,
-        enabled: bool,
-    ) -> Result<(bool, bool)> {
-        let decision = self
-            .reporting
-            .decide_change(&self.actor, action_key, enabled, self.now)?;
-        match decision {
-            PreferenceDecision::ReturnOriginal { enabled } => Ok((enabled, true)),
-            PreferenceDecision::Propose { enabled } => {
-                let (kind, subject) = subject_parts(self.actor.scope());
-                // 三个值分开绑定：同一位置参数复用到不同列会按首个列类型推断。
-                self.tx.execute_raw(sql!("INSERT INTO precision_speed_result_reporting_prefs
-                    (deployment_id, app_id, subject_kind, subject_id, enabled, last_action_key,
-                     last_action_enabled, updated_at_ms)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-                    ON CONFLICT (deployment_id, app_id, subject_kind, subject_id) DO UPDATE
-                    SET enabled=EXCLUDED.enabled, last_action_key=EXCLUDED.last_action_key,
-                        last_action_enabled=EXCLUDED.last_action_enabled, updated_at_ms=EXCLUDED.updated_at_ms",
-                    self.actor.scope().deployment, self.actor.scope().app.as_uuid(), kind, subject,
-                    enabled, action_key, enabled, number(self.now.ms())?)).await?;
-                Ok((enabled, false))
-            }
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -378,11 +306,7 @@ pub(crate) struct SaveEffect {
 pub(crate) enum StoredSave {
     Created(SaveEffect),
     Original(SaveEffect),
-    Redacted {
-        applied_at_ms: u64,
-    },
-    /// 上报开关关闭：未写入，也不产生原动作。
-    Disabled,
+    Redacted { applied_at_ms: u64 },
     Unresolved,
 }
 
@@ -532,7 +456,6 @@ impl LockedSubject<'_> {
         SaveContext {
             now: self.now,
             actor: &self.actor,
-            reporting_enabled: self.reporting.enabled,
             policy,
         }
     }
@@ -569,7 +492,6 @@ impl LockedSubject<'_> {
             .as_ref()
             .map_or(SaveSlot::Vacant(key), SaveSlot::Applied);
         match ctx.decide_save(input, slot)? {
-            SaveDecision::Disabled => Ok(StoredSave::Disabled),
             SaveDecision::Unresolved => Ok(StoredSave::Unresolved),
             SaveDecision::ReturnOriginal(view) => row.ok_or(StoreError::Invariant)?.receipt(view),
             SaveDecision::Propose(plan) => {
@@ -602,7 +524,6 @@ impl LockedSubject<'_> {
             SaveContext {
                 now: self.now,
                 actor: &self.actor,
-                reporting_enabled: self.reporting.enabled,
                 policy: &NO_POLICY,
             }
             .receipt(key, SaveSlot::Applied(&original)),

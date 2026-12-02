@@ -55,7 +55,6 @@ pub(crate) const RECEIPT_PATH: &str =
 pub(crate) const LEADERBOARD_PATH: &str = "/api/v1/apps/{app}/precision-speed/leaderboard";
 pub(crate) const COMPARISON_PATH: &str =
     "/api/v1/apps/{app}/precision-speed/leaderboard/comparisons";
-pub(crate) const REPORTING_PATH: &str = "/api/v1/apps/{app}/precision-speed/me/results/reporting";
 
 /// 成绩路由统一不缓存，错误归一为公共信封；超时按依赖不可用返回。
 const POLICY: RoutePolicy = RoutePolicy {
@@ -74,10 +73,6 @@ pub fn routes() -> Routes {
     Routes::new()
         .prefix(PREFIX)
         .add("/me/results", get(list))
-        .add(
-            "/me/results/reporting",
-            get(read_reporting).put(update_reporting),
-        )
         .add("/me/results/receipts/{action}/{key}", get(receipt))
         .add("/me/results/{resultId}", get(show).delete(remove).put(save))
         .add(
@@ -537,12 +532,6 @@ pub(crate) struct ClaimBody {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ReportingBody {
-    enabled: bool,
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SaveBody {
     summary: SummaryRequest,
 }
@@ -662,56 +651,6 @@ pub(crate) async fn save(
             Json(serde_json::json!({"outcome": "disabled"})).into_response()
         }
     })
-}
-
-#[utoipa::path(get, path = REPORTING_PATH, tag = TAG, operation_id = "getPrecisionResultReporting",
-    summary = "读取本人成绩上报开关",
-    description = "上报默认开启；关闭后新轮次不再私下保存，已存成绩仍可读删。",
-    params(("app" = String, Path)),
-    security(("sessionBearer" = [])),
-    responses((status = 200, description = "上报开关", body = crate::miniapps::precision_speed::results::preference::PreferenceView)))]
-#[axum::debug_handler]
-pub(crate) async fn read_reporting(
-    State(ctx): State<AppContext>,
-    path: std::result::Result<Path<String>, PathRejection>,
-    headers: HeaderMap,
-) -> Result<Response, HttpError> {
-    let key = path_app(path)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
-    let credential = access.credential(&ctx).await?;
-    let view = access
-        .results
-        .reporting_preference(&ctx.db, &credential.inner, access.app)
-        .await
-        .map_err(HttpError::Failure)?;
-    Ok(Json(view).into_response())
-}
-
-#[utoipa::path(put, path = REPORTING_PATH, tag = TAG, operation_id = "setPrecisionResultReporting",
-    summary = "设置本人成绩上报开关",
-    description = "需要 `Idempotency-Key`；同键同意图幂等，不同意图按冲突处理。",
-    params(("app" = String, Path), ("Idempotency-Key" = String, Header)),
-    request_body = ReportingBody,
-    security(("sessionBearer" = [])),
-    responses((status = 200, description = "上报开关回执", body = Receipt<crate::miniapps::precision_speed::results::preference::PreferenceView>)))]
-#[axum::debug_handler]
-pub(crate) async fn update_reporting(
-    State(ctx): State<AppContext>,
-    path: std::result::Result<Path<String>, PathRejection>,
-    headers: HeaderMap,
-    request: Request,
-) -> Result<Response, HttpError> {
-    let key = path_app(path)?;
-    let action_key = idempotency_key(&headers)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
-    let ReportingBody { enabled } = json_body(&ctx, request).await?;
-    let credential = access.credential(&ctx).await?;
-    let receipt = access
-        .results
-        .set_reporting_preference(&ctx.db, &credential.inner, access.app, enabled, action_key)
-        .await
-        .map_err(HttpError::Failure)?;
-    Ok(Json(receipt).into_response())
 }
 
 #[utoipa::path(get, path = RESULT_PATH, tag = TAG, operation_id = "getOwnPrecisionResult",
@@ -947,7 +886,7 @@ pub(crate) async fn claim(
 
 #[utoipa::path(get, path = RECEIPT_PATH, tag = TAG, operation_id = "getPrecisionResultReceipt",
     summary = "读取原动作回执",
-    description = "`action` 为 `save|reporting|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，`reporting` 为开关动作键，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
+    description = "`action` 为 `save|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
     params(
         ("app" = String, Path), ("action" = String, Path), ("key" = String, Path)
     ),
@@ -979,15 +918,6 @@ pub(crate) async fn receipt(
             let receipt = access
                 .results
                 .delete_receipt(&ctx.db, &credential.inner, access.app, action_key)
-                .await
-                .map_err(HttpError::Failure)?;
-            serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?
-        }
-        // 上报开关按原动作键查证；未命中返回 unresolved，不推断未写入。
-        "reporting" => {
-            let receipt = access
-                .results
-                .reporting_receipt(&ctx.db, &credential.inner, access.app, action_key)
                 .await
                 .map_err(HttpError::Failure)?;
             serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?

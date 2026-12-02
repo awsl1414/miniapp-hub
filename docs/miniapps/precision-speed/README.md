@@ -8,7 +8,7 @@
 | --- | --- |
 | 匿名选站与直连测速 | Hub 已接入双栈离线归属、网页采集与双栏/健康写入口及匿名候选；固定 CSV 同步、回退、准入与健康任务已退役。微信双栏读取（`precision_speed_domain_sync`）与健康／计量写入（`precision_speed_health_measure`）已交付，默认关闭且只经回环替身验证；真实 AppID、真实节点与生产调度未验收时生产候选保持 `503`。客户端已接入 Hub 选站并直连同一节点。V0 双端受控联调已通过；V1 仍需获准节点、合法域名、境内运行及 iOS/Android 真机。[测速变更](../../../openspec/changes/add-precision-speed-testing/proposal.md) · [V0 验收记录](verification.md) · [新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接) |
 | 社区读写与维护 | R7 文字与作者、B2 话题已通过隔离装配与双仓回环，未合入或开放。B3 已验隔离原版发布、公开图和已绑定本人图；案件图未开放。B4 仅验合成附件准入。可信维护和清扫另等 R4，媒体实地部署另等 R8。[社区变更](../../../openspec/changes/add-precision-speed-community/proposal.md) · [阶段证据](stage-handoff.md#三社区按子能力保留证据默认关闭) |
-| 成绩上报与排行榜 | **Hub 已接入标准路由，前端页面接线仍待验。** 合格成绩默认私下提交，用户可在设置关闭上报；公开逐条另行确认。Hub 的 `PUT /me/results/{resultId}` 与 `GET/PUT /me/results/reporting` 已按新合同实现，旧四张用途登记表与 `consentRevision` 已删除。真实宿主、资格及历史关联仍待验。[成绩上报变更](../../../openspec/changes/add-precision-speed-result-reporting/proposal.md) · [恢复边界](score-review-recovery.md) |
+| 成绩上报与排行榜 | **Hub 已接入标准路由，前端页面接线仍待验。** 合格成绩默认私下提交，是否接收由部署配置 `reporting_enabled` 控制（用户无权关闭）；公开逐条另行确认。Hub 的 `PUT /me/results/{resultId}` 已按新合同实现，旧四张用途登记表与 `consentRevision` 已删除。真实宿主、资格及历史关联仍待验。[成绩上报变更](../../../openspec/changes/add-precision-speed-result-reporting/proposal.md) · [恢复边界](score-review-recovery.md) |
 | 客户端体验 | 本机历史、单位、网络详情、导航、FAQ 和原生广告由小程序维护。V1 首页在完整成功后自动保留本机历史（最近 100 条），Hub 只保存经开关上报的私有成绩，不保存本机历史；匿名测速不要求登录。既有历史不迁云；后续页面候选的历史衔接见[阶段交接](stage-handoff.md)。 |
 | 双仓同步与退出微信云开发 | Hub 功能完成后，必须在 Orca 管理的 `precision-speed` 小程序前端项目完成契约同步、正式接线和双端验收。目标发布包的自有业务只连接自有服务器上的 Miniapp Hub，不依赖 CloudBase。见[双仓交付](#双仓交付)与[单写切换与关停](#单写切换与关停)。 |
 

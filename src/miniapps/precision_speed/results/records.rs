@@ -28,8 +28,6 @@ pub(crate) struct ReportingPolicy {
 pub(crate) struct SaveContext<'a> {
     pub now: TransactionTime,
     pub actor: &'a CurrentActor<'a>,
-    /// 用户级上报开关；关闭时新轮次不写入。
-    pub reporting_enabled: bool,
     pub policy: &'a ReportingPolicy,
 }
 
@@ -90,8 +88,6 @@ pub(crate) enum ReceiptView {
 pub(crate) enum SaveDecision<'a> {
     Propose(ProposedSave<'a>),
     ReturnOriginal(ReceiptView),
-    /// 用户已关闭上报：本轮不写入，也不产生私存回执。
-    Disabled,
     Unresolved,
 }
 
@@ -103,7 +99,7 @@ impl SaveContext<'_> {
     }
 
     pub(crate) fn receipt(&self, key: SaveKey, slot: SaveSlot<'_>) -> ReceiptView {
-        // 读原动作不要求新政策或重放窗仍开放，但仍需原回执读取窗；开关关闭也不影响历史回执。
+        // 读原动作不要求新政策或重放窗仍开放，但仍需原回执读取窗；部署关停上报也不影响历史回执。
         let SaveSlot::Applied(original) = slot else {
             return ReceiptView::Unresolved;
         };
@@ -148,9 +144,6 @@ impl SaveContext<'_> {
             SaveSlot::Vacant(_) | SaveSlot::Tombstone | SaveSlot::Unresolved => {
                 return Ok(SaveDecision::Unresolved);
             }
-        }
-        if !self.reporting_enabled {
-            return Ok(SaveDecision::Disabled);
         }
         self.propose(key, input.summary).map(SaveDecision::Propose)
     }

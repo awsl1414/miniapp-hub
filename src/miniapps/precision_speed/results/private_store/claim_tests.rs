@@ -659,12 +659,6 @@ async fn postgres_credentials_expire_after_last_lock_not_during_platform_prefilt
 async fn postgres_ticket_lock_expiry_and_withdrawn_guest_identity() {
     db::Scope::run_with::<PrivateSchema, _>(async |db| {
         let s = Setup::new(db.db()).await;
-        // 关闭上报不撤回既有私存，游客身份仍可读删。
-        s.f.run(db.db(), s.f.now, Target::Preference, async |g| {
-            g.set_reporting(Uuid::new_v4(), false).await
-        })
-        .await
-        .unwrap();
         let p = s.preview(db.db(), &s.a).await;
         let first = db.reconnect().await?;
         let second = db.reconnect().await?;

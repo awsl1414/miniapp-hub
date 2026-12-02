@@ -1,7 +1,7 @@
 //! 成绩/榜单的生产适配：把领域事务接到会话、部署配置与 HTTP 调用方。
 //!
-//! 上报默认开启，只受用户开关约束；上榜与匿名比较各由部署配置开关控制，
-//! 数值政策同样来自配置。开关关闭时对应动作显式拒绝，读取与删除不受影响。
+//! 上报、上榜与匿名比较各由一条部署配置开关控制，数值政策同样来自配置。
+//! 开关关闭时对应动作显式拒绝，已存数据与读取、删除、撤回不受影响。
 
 pub(crate) mod registry;
 
@@ -12,7 +12,6 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    preference::{PreferenceView, ReportingPreference},
     private_store::{
         RoundRow, SaveInput, StoreError, StoredSave, Target, on_subject, policy_from_config,
         publication::{
@@ -141,11 +140,11 @@ impl Credential {
     }
 }
 
-/// 保存结果：开关关闭时不写入，并显式返回 `Disabled` 而非伪造成功。
+/// 保存结果：部署侧关停上报时不写入，并显式返回 `Disabled` 而非伪造成功。
 pub enum SaveOutcome {
     /// 已按原动作保存或返回原效果。
     Applied(Receipt<SaveReceipt>),
-    /// 上报开关关闭：本轮未写入。
+    /// 部署配置关闭上报：本轮未写入，也不产生原动作。
     Disabled,
 }
 
@@ -493,6 +492,14 @@ pub(crate) async fn now_ms(db: &impl ConnectionTrait) -> Result<u64> {
     u64::try_from(now).map_err(|_| Failure::Unavailable)
 }
 
+/// 公开写路径的时钟闭包按微秒取值；`now_ms` 只到毫秒，必须显式换算。
+///
+/// 直接把毫秒当微秒传下去会被 `session_time` 再除以 1000，落到 1970 年，
+/// 随后被主体时钟下界判成不可用——对外表现为原本可用的预览/公开/撤回返回 503。
+fn micros(ms_value: u64) -> impl Fn() -> i64 {
+    move || i64::try_from(ms_value).map_or(i64::MAX, |value| value.saturating_mul(1_000))
+}
+
 /// 公开事实读取；只读快照，读取后提交。
 pub(crate) async fn current_fact(
     db: &DatabaseConnection,
@@ -550,7 +557,11 @@ async fn transaction_time(db: &impl ConnectionTrait) -> Result<u64> {
 }
 
 impl Results {
-    /// 保存一轮合格成绩；`round` 是幂等键。上报开关关闭时不写入并返回 `Disabled`。
+    /// 保存一轮合格成绩；`round` 是幂等键。
+    ///
+    /// 部署配置关闭上报时在开启事务前返回 `Disabled`：不写任何行，也不占原动作键。
+    /// 关停是部署侧动作，客户端无权逐人改写，因此已保存轮次的重放同样只得到
+    /// `Disabled`——响应形状不变，语义是「本站不接收上报」。
     pub async fn save(
         &self,
         db: &DatabaseConnection,
@@ -559,6 +570,9 @@ impl Results {
         round: Uuid,
         summary: &Summary,
     ) -> Result<SaveOutcome> {
+        if !self.settings.reporting_enabled {
+            return Ok(SaveOutcome::Disabled);
+        }
         let policy = policy_from_config(&self.settings);
         let deployment = self.deployment.id();
         let now = transaction_time(db).await?;
@@ -597,7 +611,6 @@ impl Results {
                 applied_at_ms,
                 result: None,
             })),
-            StoredSave::Disabled => Ok(SaveOutcome::Disabled),
             StoredSave::Unresolved => Ok(SaveOutcome::Applied(Receipt::Unresolved {
                 action: "save",
                 key: round.to_string(),
@@ -639,91 +652,9 @@ impl Results {
                 applied_at_ms,
                 result: None,
             }),
-            StoredSave::Disabled | StoredSave::Unresolved => Ok(Receipt::Unresolved {
+            StoredSave::Unresolved => Ok(Receipt::Unresolved {
                 action: "save",
                 key: round.to_string(),
-            }),
-        }
-    }
-
-    /// 读取上报开关；缺行按默认开启。
-    pub async fn reporting_preference(
-        &self,
-        db: &DatabaseConnection,
-        credential: &Credential,
-        app: AppId,
-    ) -> Result<PreferenceView> {
-        let deployment = self.deployment.id();
-        let now = now_ms(db).await?;
-        let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
-        let actor =
-            CurrentActor::verify(credential.facts(), deployment, app, at).map_err(Failure::from)?;
-        let preference = registry::reporting_preference(db, deployment, app, actor.scope()).await?;
-        Ok(preference_view(preference))
-    }
-
-    /// 修改上报开关；同动作键幂等，不同意图返回冲突。
-    pub async fn set_reporting_preference(
-        &self,
-        db: &DatabaseConnection,
-        credential: &Credential,
-        app: AppId,
-        enabled: bool,
-        action_key: Uuid,
-    ) -> Result<Receipt<PreferenceView>> {
-        let deployment = self.deployment.id();
-        let now = transaction_time(db).await?;
-        let (enabled, original) = on_subject(
-            db,
-            credential.facts(),
-            deployment,
-            app,
-            Target::Preference,
-            || now,
-            async |locked| locked.set_reporting(action_key, enabled).await,
-        )
-        .await
-        .map_err(Failure::from)?;
-        if original {
-            Ok(Receipt::Unresolved {
-                action: "reporting",
-                key: action_key.to_string(),
-            })
-        } else {
-            Ok(Receipt::Applied {
-                action: "reporting",
-                key: action_key.to_string(),
-                applied_at_ms: now_ms(db).await?,
-                result: Some(PreferenceView { enabled }),
-            })
-        }
-    }
-
-    /// 上报开关原动作回执；只按原动作键查证，不新开动作。
-    pub async fn reporting_receipt(
-        &self,
-        db: &DatabaseConnection,
-        credential: &Credential,
-        app: AppId,
-        action_key: Uuid,
-    ) -> Result<Receipt<PreferenceView>> {
-        let deployment = self.deployment.id();
-        let now = now_ms(db).await?;
-        let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
-        let actor =
-            CurrentActor::verify(credential.facts(), deployment, app, at).map_err(Failure::from)?;
-        let found =
-            registry::reporting_action(db, deployment, app, actor.scope(), action_key).await?;
-        match found {
-            Some((enabled, applied_at_ms)) => Ok(Receipt::Applied {
-                action: "reporting",
-                key: action_key.to_string(),
-                applied_at_ms,
-                result: Some(PreferenceView { enabled }),
-            }),
-            None => Ok(Receipt::Unresolved {
-                action: "reporting",
-                key: action_key.to_string(),
             }),
         }
     }
@@ -903,11 +834,7 @@ impl Results {
             .publication_authority(db, credential, app, at, registration.as_ref())
             .await?;
         let preview = authority
-            .preview(
-                db,
-                result_id,
-                Some(&|| i64::try_from(now).unwrap_or(i64::MAX)),
-            )
+            .preview(db, result_id, Some(&micros(now)))
             .await
             .map_err(Failure::from)?;
         let state = state_name(&preview.effect.state);
@@ -1006,7 +933,7 @@ impl Results {
                     expected: expected_revision,
                     allow_first: true,
                 },
-                Some(&|| i64::try_from(now).unwrap_or(i64::MAX)),
+                Some(&micros(now)),
             )
             .await
             .map_err(Failure::from)?;
@@ -1037,7 +964,7 @@ impl Results {
                     action,
                     key: action_key,
                 },
-                Some(&|| i64::try_from(now).unwrap_or(i64::MAX)),
+                Some(&micros(now)),
             )
             .await
             .map_err(Failure::from)?;
@@ -1328,12 +1255,6 @@ fn publication_view(
         publication_id: Some(publication_id),
         publication_revision: Some(slot.revision(&publication_id)),
         expires_at_ms: Some(deadline),
-    }
-}
-
-fn preference_view(preference: ReportingPreference) -> PreferenceView {
-    PreferenceView {
-        enabled: preference.enabled,
     }
 }
 

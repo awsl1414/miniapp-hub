@@ -94,13 +94,13 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 ```
 
 - 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、节点 ID 与标签、方法 ID、原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`，不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
-- 上报：`PUT /me/results/{resultId}` 的路径参数是轮次 UUID，即幂等键；不再要求 `consentRevision`，带该字段按未知字段 `422` 拒绝。`GET/PUT /me/results/reporting` 读写本人开关，开关默认开启；关闭后保存返回 `200 {outcome:"disabled"}` 且不落库，已存数据仍可读删。旧 `/me/results/reporting-consent` 已删除，返回 `404`。
-- 开关写入结果未知时用 `GET /me/results/receipts/reporting/{actionKey}` 按原动作键查证：该主体的 `last_action_key` 与键一致时返回 `applied`，`result` 恰为 `{enabled}`，`appliedAtMs` 取该行 `updated_at_ms`；行不存在、键不符或从未写入返回 `unresolved`。`unresolved` 只表示查不到这一条原动作，不能据此判定未写入，也不应重试成新动作键。动作枚举为 `save|reporting|delete|claim|publish|unpublish`，其他值仍 `422 invalid_input`。
+- 上报：`PUT /me/results/{resultId}` 的路径参数是轮次 UUID，即幂等键；不要求 `consentRevision`，带该字段按未知字段 `422` 拒绝。是否接收上报由**部署配置** `settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）决定，**用户无权关闭**：关闭后保存返回 `200 {"outcome":"disabled"}` 且不落库，不占原动作键；已存数据仍可读、可删、可公开与撤回。用户开关路由 `GET/PUT /me/results/reporting` 与旧 `/me/results/reporting-consent` 都已删除，均返回 `404`。
+- 动作结果未知时用 `GET /me/results/receipts/{action}/{key}` 按原动作键查证：命中原动作返回 `applied`，查不到返回 `unresolved`。`unresolved` 只表示查不到这一条原动作，不能据此判定未写入，也不应重试成新动作键。动作枚举为 `save|delete|claim|publish|unpublish`，其他值（含已作废的 `reporting`）返回 `422 invalid_input`。
 - 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
 - 上榜开关 `leaderboard_enabled` 关闭时，预览、公开与撤回返回 `403 leaderboard_disabled`；比较开关 `comparison_enabled` 关闭时匿名比较返回 `403 comparison_disabled`。这是显式功能状态，不是空结果，也不能据此推断「没有样本」或「已经写入」。
 - 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；`claim` 回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
 
-> **旧同意合同已作废（2026-12-02）。** 用户确认：私有上报属于履行服务所必需，默认上报、不逐次同意；用户可在设置关闭上报开关；只有公开上榜需逐条确认。旧的 `consent-grant`／`consent-withdraw`、保存时携带 `consentRevision` 与四张用途登记表的 `503` 闭锁均已删除，迁移 `m20261202_030000_precision_speed_result_reporting_prefs` 撤除登记表并改用用户级上报偏好；`PUT /me/results/{resultId}` 已按新合同实现（`SaveBody` 只含 `summary`），`GET/PUT /me/results/reporting` 已上线。设计依据见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)。
+> **上报开关合同（2026-12-02 定稿）。** 私有上报属于履行服务所必需，默认接收、不逐次同意；只有公开上榜需逐条确认。**上报开关是部署配置，不是用户设置**：由运维在 `settings.products.precision_speed.results.reporting_enabled` 决定是否接收新轮次，客户端无权改写。旧的逐次同意合同（`consent-grant`／`consent-withdraw`、`consentRevision`、四张用途登记表与 `503` 闭锁）与用户级开关（`GET/PUT /me/results/reporting`、`precision_speed_result_reporting_prefs` 表、`receipts/reporting`）均已删除；`PUT /me/results/{resultId}` 的 `SaveBody` 只含 `summary`。设计依据见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)。
 
 用隔离专库验证读路径与错误语义：按[隔离验证](local.md#postgresql-与隔离验证)注入 `TEST_DATABASE_URL` 后运行
 

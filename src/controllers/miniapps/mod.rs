@@ -17,10 +17,6 @@ pub(crate) const ROUTE_POLICIES: RoutePolicies = &[
         precision_speed_results::results_policy(),
     ),
     (
-        precision_speed_results::REPORTING_PATH,
-        precision_speed_results::results_policy(),
-    ),
-    (
         precision_speed_results::RESULT_PATH,
         precision_speed_results::results_policy(),
     ),

@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::platform::applications::AppId;
 
-use super::{preference::*, records::*, scope::*, summary::Summary};
+use super::{records::*, scope::*, summary::Summary};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -82,16 +82,10 @@ impl Fixture {
         .unwrap()
     }
 
-    fn context<'a>(
-        &'a self,
-        actor: &'a CurrentActor<'a>,
-        ms: u64,
-        reporting_enabled: bool,
-    ) -> SaveContext<'a> {
+    fn context<'a>(&'a self, actor: &'a CurrentActor<'a>, ms: u64) -> SaveContext<'a> {
         SaveContext {
             now: time(ms),
             actor,
-            reporting_enabled,
             policy: &self.policy,
         }
     }
@@ -105,7 +99,6 @@ impl Fixture {
         SaveContext {
             now: time(ms),
             actor,
-            reporting_enabled: true,
             policy,
         }
     }
@@ -202,7 +195,7 @@ fn s01_default_reporting_proposes_private_save_without_consent() {
             f.credential.scope = f.scope;
         }
         let actor = f.actor(f.now);
-        let ctx = f.context(&actor, f.now, true);
+        let ctx = f.context(&actor, f.now);
         let SaveDecision::Propose(plan) = ctx
             .decide_save(&f.input(), SaveSlot::Vacant(f.key()))
             .unwrap()
@@ -216,22 +209,11 @@ fn s01_default_reporting_proposes_private_save_without_consent() {
 }
 
 #[test]
-fn s01_disabled_reporting_writes_nothing() {
-    let f = Fixture::new();
-    let actor = f.actor(f.now);
-    let ctx = f.context(&actor, f.now, false);
-    assert_eq!(
-        ctx.decide_save(&f.input(), SaveSlot::Vacant(f.key())),
-        Ok(SaveDecision::Disabled)
-    );
-}
-
-#[test]
 fn s01_rejects_out_of_policy_rounds_and_equal_deadlines() {
     let f = Fixture::new();
     let check = |ms| {
         let actor = f.actor(ms);
-        f.context(&actor, ms, true)
+        f.context(&actor, ms)
             .decide_save(&f.input(), SaveSlot::Vacant(f.key()))
             .map(|_| ())
     };
@@ -284,7 +266,7 @@ fn s02_only_original_action_is_replayable() {
     let record = f.record();
     let original = f.original(&record);
     let actor = f.actor(f.now);
-    let ctx = f.context(&actor, f.now, true);
+    let ctx = f.context(&actor, f.now);
     assert_eq!(
         ctx.decide_save(&f.input(), SaveSlot::Applied(&original)),
         Ok(SaveDecision::ReturnOriginal(ReceiptView::OriginalEffect))
@@ -314,12 +296,12 @@ fn s02_only_original_action_is_replayable() {
     );
     let actor = f.actor(original.receipt_until_ms);
     assert_eq!(
-        f.context(&actor, original.receipt_until_ms, true)
+        f.context(&actor, original.receipt_until_ms)
             .receipt(f.key(), SaveSlot::Applied(&original)),
         ReceiptView::Unresolved
     );
     let actor = f.actor(original.replay_until_ms);
-    let ctx = f.context(&actor, original.replay_until_ms, true);
+    let ctx = f.context(&actor, original.replay_until_ms);
     assert_eq!(
         ctx.receipt(f.key(), SaveSlot::Applied(&original)),
         ReceiptView::OriginalEffect
@@ -331,13 +313,13 @@ fn s02_only_original_action_is_replayable() {
 }
 
 #[test]
-fn s02_disabled_toggle_does_not_hide_existing_round() {
+fn s02_existing_round_replays_without_rechecking_policy() {
     let f = Fixture::new();
     let record = f.record();
     let original = f.original(&record);
     let actor = f.actor(f.now);
-    let ctx = f.context(&actor, f.now, false);
-    // 同轮重放仍取回原效果；关闭开关只拦新轮。
+    let ctx = f.context(&actor, f.now);
+    // 同轮重放取回原效果：重放不重跑数值政策，部署侧关停也只拦新轮。
     assert_eq!(
         ctx.decide_save(&f.input(), SaveSlot::Applied(&original)),
         Ok(SaveDecision::ReturnOriginal(ReceiptView::OriginalEffect))
@@ -378,7 +360,7 @@ fn s02_wrong_app_environment_and_subject_do_not_recover_original() {
         ..f.credential
     };
     let actor = CurrentActor::verify(&other, f.scope.deployment, f.scope.app, time(f.now)).unwrap();
-    let ctx = f.context(&actor, f.now, true);
+    let ctx = f.context(&actor, f.now);
     assert_eq!(
         ctx.receipt(f.key(), SaveSlot::Applied(&original)),
         ReceiptView::Unresolved
@@ -393,7 +375,7 @@ fn s02_wrong_app_environment_and_subject_do_not_recover_original() {
 fn s02_redacts_after_claim_delete_or_retention_boundary() {
     let f = Fixture::new();
     let actor = f.actor(f.now);
-    let ctx = f.context(&actor, f.now, true);
+    let ctx = f.context(&actor, f.now);
     let mut record = f.record();
     record.owner.subject = Subject::Account(Uuid::from_u128(4));
     assert_eq!(
@@ -411,46 +393,6 @@ fn s02_redacts_after_claim_delete_or_retention_boundary() {
     assert_eq!(
         ctx.receipt(f.key(), SaveSlot::Applied(&f.original(&record))),
         ReceiptView::Redacted
-    );
-}
-
-#[test]
-fn s03_reporting_toggle_defaults_on_and_is_idempotent() {
-    let f = Fixture::new();
-    let actor = f.actor(f.now);
-    let preference = default_preference(f.scope);
-    assert!(preference.enabled);
-    let key = Uuid::new_v4();
-    assert_eq!(
-        preference.decide_change(&actor, key, false, time(f.now)),
-        Ok(PreferenceDecision::Propose { enabled: false })
-    );
-    let original = ReportingPreference {
-        scope: f.scope,
-        enabled: false,
-        last_action: Some(PreferenceAction {
-            key,
-            enabled: false,
-        }),
-    };
-    assert_eq!(
-        original.decide_change(&actor, key, false, time(f.now)),
-        Ok(PreferenceDecision::ReturnOriginal { enabled: false })
-    );
-    assert_eq!(
-        original.decide_change(&actor, key, true, time(f.now)),
-        Err(Denial::Conflict)
-    );
-    let other = ReportingPreference {
-        scope: Scope {
-            subject: Subject::Account(Uuid::from_u128(3)),
-            ..f.scope
-        },
-        ..original
-    };
-    assert_eq!(
-        other.decide_change(&actor, key, true, time(f.now)),
-        Err(Denial::NotFound)
     );
 }
 

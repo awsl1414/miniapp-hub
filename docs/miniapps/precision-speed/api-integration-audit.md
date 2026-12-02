@@ -14,7 +14,7 @@
 
 以 [`openapi.json`](../../api/openapi.json)（标准小程序客户端册）、[`openapi-service.json`](../../api/openapi-service.json)（微信服务间回调册）和 [`routes()`](../../../src/app.rs#L219) 为准。两册均已通过 `cargo api-docs --check`（输出 `docs/api/openapi.json 已同步。` / `docs/api/openapi-service.json 已同步。`）。
 
-- 客户端册：**40 条路径、53 个操作**，全部以 `/api/v1/apps/` 开头，由 [`tests/requests/openapi.rs:86`](../../../tests/requests/openapi.rs#L86) 断言 `client.len() == 53`。
+- 客户端册：**39 条路径、51 个操作**，全部以 `/api/v1/apps/` 开头，由 [`tests/requests/openapi.rs:86`](../../../tests/requests/openapi.rs#L86) 断言 `client.len() == 51`。
 - 服务间册：**1 条路径、2 个操作**，即 `GET/POST /webhooks/wechat/apps/{app}`（[`wechat_callback.rs:17`](../../../src/controllers/webhooks/wechat_callback.rs#L17)）。
 - 同一测试断言标准启动注册的方法/路径集合恰等于两册之并集（[`tests/requests/openapi.rs:100`](../../../tests/requests/openapi.rs#L100)），因此不存在「装了但没导出」或「导出了但没装」的标准路由。唯一不导出的已注册路由是微信取图内部路径 `/internal/wechat-media-review/`（[`review_url.rs:10`](../../../src/integrations/wechat/media_safety/review_url.rs#L10)，测试显式禁止导出 `/internal/` 前缀）。
 
@@ -76,7 +76,7 @@ Hub 侧接口都已导出到标准册；小程序按受信门控接入了一部�
 
 | 能力 | 已有证据 | 缺口与前端状态 |
 | --- | --- | --- |
-| 成绩私传、本人查删、逐条公开/撤回、榜单与匿名比较 | [成绩与榜单接口](../../wiki/precision-speed.md#成绩与榜单接口)、候选验收记录见 [`add-precision-speed-result-reporting/tasks.md`](../../../openspec/changes/add-precision-speed-result-reporting/tasks.md) | `dev@ba9ce86` 已把成绩与榜单接成标准 HTTP：`/precision-speed/me/results**` 与 `/precision-speed/leaderboard**` 已按成绩榜单标签进入客户端册（标签 `precision-speed-results`，计数见第一节与 API README）。`PUT /me/results/{resultId}` 已按新合同实现（默认上报 + 用户开关，`SaveBody` 只含 `summary`），旧四张用途登记表与 `consentRevision` 已删除；游客认领仍闭锁。前端历史页门控开启时消费 Hub 本人结果（含 `DELETE`）；排行/比较的页面接线仍待真机验收。 |
+| 成绩私传、本人查删、逐条公开/撤回、榜单与匿名比较 | [成绩与榜单接口](../../wiki/precision-speed.md#成绩与榜单接口)、候选验收记录见 [`add-precision-speed-result-reporting/tasks.md`](../../../openspec/changes/add-precision-speed-result-reporting/tasks.md) | `dev@ba9ce86` 已把成绩与榜单接成标准 HTTP：`/precision-speed/me/results**` 与 `/precision-speed/leaderboard**` 已按成绩榜单标签进入客户端册（标签 `precision-speed-results`，计数见第一节与 API README）。`PUT /me/results/{resultId}` 已按新合同实现（默认上报 + 部署开关，`SaveBody` 只含 `summary`），旧四张用途登记表与 `consentRevision` 已删除；游客认领仍闭锁。前端历史页门控开启时消费 Hub 本人结果（含 `DELETE`）；排行/比较的页面接线仍待真机验收。 |
 | 社区配图 | 分段验证了原子预留、私有受理、审核取图、同版发布与公开/已绑定本人读图（[b3-image-read-verification.md](b3-image-read-verification.md)） | 标准册没有社区预留/封存/取消、异步发图 `202` 或社区读图接口；[`community/media/`](../../../src/miniapps/precision_speed/community/media) 下的预留、认领与收敛代码没有挂进模块树，也不对外注册。提交 DTO 不接受 `imageIds`，携带即 `422`（[`post-unsupported-image.bru`](../../../tests/bruno/miniapps/precision-speed/community/text/post-unsupported-image.bru)）。前端配图完全建在旧云上（`precision-speed/src/features/community-media/compose-runtime.ts:50`、`precision-speed/src/features/community-media/read-runtime.ts:7`）。平台私有暂存与头像接口都不是社区配图接口。 |
 | 帖子内测速附件 | 仅有合成登记下的准入与字段裁剪（[b4-attachment-admission-verification.md](b4-attachment-admission-verification.md)） | 本人归属、帖子同版提交、公开投影与真实登记未交付；Hub 无对应路径。发帖页附件仍取自旧登记与本机历史。 |
 | 客服回复、反馈及附件、一次性订阅 | Hub 能通过微信回调接收规定的客服文本；后续能力有部分受控验证（[通用能力状态](../../wiki/status.md#客服回复反馈与订阅消息)） | 标准册 `controllers/` 下没有客服回复、反馈或订阅的 HTTP 控制器；客服只有服务间回调入口，订阅与反馈未接线。小程序没有对应页面。 |

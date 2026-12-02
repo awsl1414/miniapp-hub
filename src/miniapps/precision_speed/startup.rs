@@ -22,13 +22,15 @@ use crate::{
     },
 };
 
-/// 成绩域配置；上报默认开启，上榜与比较各一条开关，数值政策带安全默认值。
+/// 成绩域配置；上报、上榜与比较各一条部署开关，数值政策带安全默认值。
 ///
-/// 上报属服务条款范围（履行服务所必需），不需要逐次同意；只有公开上榜
-/// 需要逐条确认，因此这里不设上报同意开关，只设用户可关闭的上报偏好。
+/// 上报属服务条款范围（履行服务所必需），默认接收，客户端无权逐人关闭；
+/// 是否接收新轮次由部署侧 `reporting_enabled` 决定。只有公开上榜需要逐条确认。
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]
 pub(crate) struct ResultsSettings {
+    /// 部署侧成绩上报总开关。关闭时客户端保存一律返回 disabled、不落库。
+    pub(crate) reporting_enabled: bool,
     /// 上榜开关；关闭不删除既有公开事实，但拒绝新预览与发布。
     pub(crate) leaderboard_enabled: bool,
     /// 匿名比较开关。
@@ -54,6 +56,8 @@ pub(crate) struct ResultsSettings {
 impl Default for ResultsSettings {
     fn default() -> Self {
         Self {
+            // 默认接收上报，与部署显式关闭前的行为一致。
+            reporting_enabled: true,
             leaderboard_enabled: false,
             comparison_enabled: false,
             retention_ms: 30 * 24 * 60 * 60 * 1_000,
@@ -121,7 +125,7 @@ pub(crate) struct Settings {
     /// 健康测量作业参数同理只在调度进程读取；启动只做结构校验。
     #[allow(dead_code, reason = "健康测量作业在独立调度进程里读取该字段")]
     health: crate::platform::settings::Object<super::catalog::health::Settings>,
-    /// 成绩域配置；缺失时使用安全默认值（上榜与比较默认关闭）。
+    /// 成绩域配置；缺失时使用安全默认值（上报默认接收，上榜与比较默认关闭）。
     results: ResultsSettings,
 }
 

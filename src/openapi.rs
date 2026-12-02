@@ -37,7 +37,6 @@ use crate::{
         community::moderation::report, community::moderation::reports,
         community::moderation::report_detail, community::moderation::resolve_report,
         results::list, results::show, results::remove, results::save,
-        results::read_reporting, results::update_reporting,
         results::publication_preview, results::publish, results::withdraw,
         results::claim_preview, results::claim, results::receipt,
         results::leaderboard, results::comparison
@@ -360,7 +359,6 @@ impl Modify for ResultsContract {
         use results::*;
         for path in [
             RESULTS_PATH,
-            REPORTING_PATH,
             RESULT_PATH,
             PUBLICATION_PREVIEW_PATH,
             PUBLICATION_PATH,

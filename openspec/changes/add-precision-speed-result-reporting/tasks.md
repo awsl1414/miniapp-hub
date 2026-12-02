@@ -4,8 +4,9 @@
 
 - [ ] 1.1 实现配置读取与严格校验（`settings.products.precision_speed.results`）、规范摘要、可读截止、默认开启的上报开关及原动作模型；定向单测字段、时窗、开关关闭不落库、异摘要和未确认。
 - [ ] 1.2 提供同应用游客签发、私存/读删与短票逐条认领；在隔离专库以独立连接验原键、账号竞争、关闭开关围栏、不可改绑、跨应用无泄露、已到期断读与事务回执。补开关关闭与保存先后、写先/关闭先与重新开启不复活；不把完全重构的合法请求列为后端可辨原物理轮次的断言。
-- [ ] 1.3 提供上报开关 `GET/PUT /me/results/reporting`（`{enabled}` + 动作键）及关闭期间的保存回执 `{outcome:"disabled"}`；新增 `precision_speed_result_reporting_prefs` 表（`(deployment, app, subject) → reporting_enabled boolean NOT NULL DEFAULT true`），不复用 `miniapp_privacy_consents`（该表只允许 `purpose='nickname'`）。
-- [ ] 1.4 新增删除迁移：撤除 `precision_speed_result_notices`、`precision_speed_result_purposes`、`precision_speed_result_policies`、`precision_speed_result_registrations` 及私有结果行的 `consent_generation`、`consent_revision` 列；不改历史迁移。删除 `production/registry.rs` 的 `admission()`／`ApprovedPolicy`／`registration()` 及因缺登记返回 `Unavailable` 的路径。
+- [ ] 1.3 上报开关改为部署配置：`settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）；关闭时保存路径在开启事务前直接返回 `{outcome:"disabled"}`，不写任何行、不占原动作键。不提供用户级开关接口，也不持久化用户级上报偏好。
+- [ ] 1.4 新增删除迁移：撤除 `precision_speed_result_notices`、`precision_speed_result_purposes`、`precision_speed_result_policies`、`precision_speed_result_registrations` 及私有结果行的 `consent_generation`、`consent_revision` 列。删除 `production/registry.rs` 的 `admission()`／`ApprovedPolicy`／`registration()` 及因缺登记返回 `Unavailable` 的路径。
+- [ ] 1.5 撤除用户级上报开关（2026-12-02 用户裁定：上报由部署配置控制，用户无权关闭）：删除 `GET/PUT /me/results/reporting` 路由与 `receipts/reporting` 查证分支、`production` 层的 `reporting_preference`／`set_reporting_preference`／`reporting_receipt`、`registry.rs` 的开关读取、`results/preference.rs` 域模型、`private_store` 的 `Target::Preference` 与 `set_reporting`；新增可回退迁移 `m20261202_040000_drop_precision_speed_result_reporting_prefs` 撤表（down 按原定义重建），供已按 030000 建过表的库收敛。
 
 ## 2. 公开与消费者
 

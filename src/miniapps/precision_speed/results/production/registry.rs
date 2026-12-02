@@ -1,8 +1,8 @@
 //! 成绩域的生产配置与只读行查询。
 //!
-//! 用途登记已从数据库改为部署配置：上报默认开启，只受用户开关约束；
-//! 上榜与匿名比较各由一条开关控制。数值政策（保留期、时钟偏差、提交时限、
-//! 读数上限）同样来自配置。这里不为缺失配置补默认批准数据，也不读旧的登记表。
+//! 用途登记已从数据库改为部署配置：上报、上榜与匿名比较各由一条部署开关约束；
+//! 数值政策（保留期、时钟偏差、提交时限、读数上限）同样来自配置。
+//! 这里不为缺失配置补默认批准数据，也不读旧的登记表。
 
 use sea_orm::{
     ConnectionTrait, DbBackend, FromQueryResult, QueryResult, Statement, Value, prelude::Uuid,
@@ -39,94 +39,6 @@ pub(crate) fn revision_key(deployment: Uuid, app: AppId) -> [u8; 32] {
 /// 公开登记事实的 revision：同一应用内稳定，避免逐条结果产生不同口径。
 pub(crate) fn publication_revision(app: AppId) -> Revision {
     Revision::parse(&format!("user-share-{}", app.as_uuid())).expect("公开口径版本合法")
-}
-
-/// 上报开关读取；缺行按默认开启。
-pub(crate) async fn reporting_preference(
-    db: &impl ConnectionTrait,
-    deployment: Uuid,
-    app: AppId,
-    scope: super::super::scope::Scope,
-) -> Result<super::super::preference::ReportingPreference, StoreError> {
-    let (kind, subject) = match scope.subject {
-        super::super::scope::Subject::Guest(id) => (1_i16, id),
-        super::super::scope::Subject::Account(id) => (2_i16, id),
-    };
-    let row = db
-        .query_one_raw(statement(
-            "SELECT enabled, last_action_key, last_action_enabled
-             FROM precision_speed_result_reporting_prefs
-             WHERE deployment_id=$1 AND app_id=$2 AND subject_kind=$3 AND subject_id=$4",
-            [
-                deployment.into(),
-                app.as_uuid().into(),
-                kind.into(),
-                subject.into(),
-            ],
-        ))
-        .await?;
-    let Some(row) = row else {
-        return Ok(super::super::preference::default_preference(scope));
-    };
-    let enabled: bool = row.try_get("", "enabled")?;
-    let key: Option<Uuid> = row.try_get("", "last_action_key")?;
-    let last_enabled: Option<bool> = row.try_get("", "last_action_enabled")?;
-    let last_action = match (key, last_enabled) {
-        (Some(key), Some(enabled)) => {
-            Some(super::super::preference::PreferenceAction { key, enabled })
-        }
-        (None, None) => None,
-        _ => return Err(StoreError::Invariant),
-    };
-    Ok(super::super::preference::ReportingPreference {
-        scope,
-        enabled,
-        last_action,
-    })
-}
-
-/// 上报开关原动作查证；只有最近一次动作键与查询键一致时才返回原效果。
-///
-/// 只看 `last_action_key`，不为查询新开动作，也不把缺行或旧键解释成「未写入」。
-pub(crate) async fn reporting_action(
-    db: &impl ConnectionTrait,
-    deployment: Uuid,
-    app: AppId,
-    scope: super::super::scope::Scope,
-    action_key: Uuid,
-) -> Result<Option<(bool, u64)>, StoreError> {
-    let (kind, subject) = match scope.subject {
-        super::super::scope::Subject::Guest(id) => (1_i16, id),
-        super::super::scope::Subject::Account(id) => (2_i16, id),
-    };
-    let row = db
-        .query_one_raw(statement(
-            "SELECT last_action_key, last_action_enabled, updated_at_ms
-             FROM precision_speed_result_reporting_prefs
-             WHERE deployment_id=$1 AND app_id=$2 AND subject_kind=$3 AND subject_id=$4",
-            [
-                deployment.into(),
-                app.as_uuid().into(),
-                kind.into(),
-                subject.into(),
-            ],
-        ))
-        .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let key: Option<Uuid> = row.try_get("", "last_action_key")?;
-    let enabled: Option<bool> = row.try_get("", "last_action_enabled")?;
-    let updated_at_ms: i64 = row.try_get("", "updated_at_ms")?;
-    let (key, enabled) = match (key, enabled) {
-        (Some(key), Some(enabled)) => (key, enabled),
-        (None, None) => return Ok(None),
-        _ => return Err(StoreError::Invariant),
-    };
-    if key != action_key {
-        return Ok(None);
-    }
-    Ok(Some((enabled, ms(updated_at_ms)?)))
 }
 
 /// 本人行投影；`owner_id` 列由调用方回填，改列时与 `RoundRow` 两处同时改。

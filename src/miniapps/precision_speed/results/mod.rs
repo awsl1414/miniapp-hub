@@ -2,7 +2,6 @@
 // 保留本豁免，避免把测试准备误报成生产入口。
 #![allow(dead_code, reason = "部分构造函数与读辅助只由隔离测试或后续接缝使用")]
 
-pub(crate) mod preference;
 pub(crate) mod private_store;
 pub(crate) mod production;
 pub(crate) mod public_projection;

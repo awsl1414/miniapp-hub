@@ -623,12 +623,12 @@ async fn assert_cohort_schema(
         .map(|row| row.try_get_by_index::<String>(0))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     // 账本顺序与 WithPublicationSchema 的追加顺序一致；分组迁移只在最后。
-    // 账本顺序等于 Migrator 注册顺序：公开结果、成绩偏好；分组迁移在用例中最后追加。
     let mut expected = [
         "m20261201_014642_create_precision_speed_private_results",
         "m20261201_021151_scope_precision_speed_private_claims",
         "m20261201_024618_store_precision_speed_public_results",
         "m20261202_030000_precision_speed_result_reporting_prefs",
+        "m20261202_040000_drop_precision_speed_result_reporting_prefs",
     ]
     .to_vec();
     if applied {

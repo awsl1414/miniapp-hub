@@ -51,6 +51,7 @@ mount_migration!(m20261201_021151_scope_precision_speed_private_claims);
 mount_migration!(m20261201_024618_store_precision_speed_public_results);
 mount_migration!(m20261201_110000_scope_precision_speed_public_cohorts);
 mount_migration!(m20261202_030000_precision_speed_result_reporting_prefs);
+mount_migration!(m20261202_040000_drop_precision_speed_result_reporting_prefs);
 
 pub(super) struct PrivateSchema;
 pub(super) struct WithPublicationSchema;
@@ -62,6 +63,7 @@ impl MigratorTrait for PrivateSchema {
             Box::new(m20261201_014642_create_precision_speed_private_results::Migration),
             Box::new(m20261201_021151_scope_precision_speed_private_claims::Migration),
             Box::new(m20261202_030000_precision_speed_result_reporting_prefs::Migration),
+            Box::new(m20261202_040000_drop_precision_speed_result_reporting_prefs::Migration),
         ]
     }
 }
@@ -89,7 +91,7 @@ impl MigratorTrait for WithCohortSchema {
 #[tokio::test]
 async fn postgres_private_migration_round_trip() {
     db::Scope::run_with::<PrivateSchema, _>(async |scope| {
-        PrivateSchema::down(scope.db(), Some(3)).await?;
+        PrivateSchema::down(scope.db(), Some(4)).await?;
         let present: bool = scope
             .db()
             .query_one_raw(sql!(
@@ -166,7 +168,8 @@ async fn postgres_forward_scope_migration_accepts_clean_and_rejects_cross_scope_
                 err.sql_err(),
                 Some(sea_orm::SqlErr::ForeignKeyConstraintViolation(_))
             ));
-            PrivateSchema::down(conn, Some(2)).await?;
+            // 回退到范围约束迁移之前的状态，才能写跨范围链接再验它拒绝。
+            PrivateSchema::down(conn, Some(3)).await?;
             assert_eq!(conn.execute_raw(set_wrong).await?.rows_affected(), 1);
             assert!(PrivateSchema::up(conn, None).await.is_err());
             let restore = Statement::from_sql_and_values(
@@ -294,7 +297,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn postgres_default_reporting_saves_without_consent_and_toggle_fences_new_rounds() {
+async fn postgres_default_reporting_saves_without_consent() {
     db::Scope::run_with::<WithCohortSchema, _>(async |db| {
         let a = Fixture::new();
         let mut b = Fixture::new();
@@ -360,38 +363,7 @@ async fn postgres_default_reporting_saves_without_consent_and_toggle_fences_new_
             StoredSave::Original(_)
         ));
 
-        // 关闭上报后：新轮次不写入，已存数据仍可读、可删。
-        let key = Uuid::new_v4();
-        let (enabled, original) = a
-            .run(conn, a.now + 2, Target::Preference, async |s| {
-                s.set_reporting(key, false).await
-            })
-            .await
-            .unwrap();
-        assert!(!enabled);
-        assert!(!original);
-        let next_round = Uuid::new_v4();
-        assert_eq!(
-            a.run(
-                conn,
-                a.now + 2,
-                Target::OriginRound(next_round),
-                async |s| { a.save(s, next_round, &a.summary).await }
-            )
-            .await
-            .unwrap(),
-            StoredSave::Disabled
-        );
-        assert!(
-            a.run(
-                conn,
-                a.now + 2,
-                Target::OriginRound(next_round),
-                async |s| { Ok(s.round(next_round).unwrap().is_none()) }
-            )
-            .await
-            .unwrap()
-        );
+        // 已存轮次仍可读；部署侧关停上报不影响既有私存。
         assert!(
             a.run(
                 conn,
@@ -441,43 +413,6 @@ async fn postgres_default_reporting_saves_without_consent_and_toggle_fences_new_
             .unwrap()
             .is_none()
         );
-        // 同动作键幂等；不同意图冲突。
-        assert_eq!(
-            a.run(conn, a.now + 5, Target::Preference, async |s| {
-                s.set_reporting(key, false).await
-            })
-            .await
-            .unwrap(),
-            (false, true)
-        );
-        assert!(matches!(
-            a.run(conn, a.now + 5, Target::Preference, async |s| {
-                s.set_reporting(key, true).await
-            })
-            .await,
-            Err(StoreError::Denied(Denial::Conflict))
-        ));
-        // 重新开启后新轮次恢复写入。
-        let reopen = Uuid::new_v4();
-        assert_eq!(
-            a.run(conn, a.now + 5, Target::Preference, async |s| {
-                s.set_reporting(reopen, true).await
-            })
-            .await
-            .unwrap(),
-            (true, false)
-        );
-        assert!(matches!(
-            a.run(
-                conn,
-                a.now + 5,
-                Target::OriginRound(next_round),
-                async |s| { a.save(s, next_round, &a.summary).await }
-            )
-            .await
-            .unwrap(),
-            StoredSave::Created(_)
-        ));
         Ok(())
     })
     .await
@@ -485,95 +420,49 @@ async fn postgres_default_reporting_saves_without_consent_and_toggle_fences_new_
 }
 
 #[tokio::test]
-async fn postgres_save_and_toggle_serialize_in_both_orders() {
+async fn postgres_concurrent_saves_of_same_round_serialize_on_subject_lock() {
     db::Scope::run_with::<PrivateSchema, _>(async |db| {
         let writer = db.reconnect().await?;
         let waiting = db.reconnect().await?;
-        for save_first in [true, false] {
-            let f = Fixture::new();
-            // 预先建好主体行，让竞争发生在行锁而不是并发插入的占位等待。
-            f.run(&writer, f.now, Target::Preference, async |_| Ok(()))
-                .await
-                .unwrap();
-            let tx = writer.begin().await.unwrap();
-            let action = Uuid::new_v4();
-            let saved = if save_first {
-                let StoredSave::Created(effect) = f
-                    .lock(&tx, f.now, Target::OriginRound(f.round), async |s| {
-                        f.save(s, f.round, &f.summary).await
-                    })
-                    .await
-                    .unwrap()
-                else {
-                    panic!("先行保存没有效果")
-                };
-                Some(effect)
-            } else {
-                f.lock(&tx, f.now, Target::Preference, async |s| {
-                    s.set_reporting(action, false).await.map(|_| ())
-                })
-                .await
-                .unwrap();
-                None
-            };
-            let scope = f.credential.scope;
-            let waiter = on_subject(
-                &waiting,
-                &f.credential,
-                scope.deployment,
-                scope.app,
-                if save_first {
-                    Target::Preference
-                } else {
-                    Target::OriginRound(f.round)
-                },
-                || f.now + 1,
-                async |s| {
-                    if save_first {
-                        s.set_reporting(action, false).await.map(|_| ())
-                    } else {
-                        f.save(s, f.round, &f.summary).await.map(|_| ())
-                    }
-                },
-            );
-            let release = async {
-                lock_order::wait_for_blocker(
-                    db.db(),
-                    &tx,
-                    "SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects",
-                )
-                .await;
-                tx.commit().await.unwrap();
-            };
-            let (result, ()) = tokio::join!(waiter, release);
-            if let Some(saved) = saved {
-                assert!(result.is_ok());
-                assert!(
-                    f.run(
-                        &writer,
-                        f.now + 1,
-                        Target::OwnerResult(saved.result_id),
-                        async |s| s.own(saved.result_id).await
-                    )
-                    .await
-                    .unwrap()
-                    .is_some()
-                );
-            } else {
-                assert!(result.is_ok());
-                // 先关闭上报的写者先提交；随后保存读到关闭状态，不落库。
-                assert!(
-                    f.run(
-                        &writer,
-                        f.now + 1,
-                        Target::OriginRound(f.round),
-                        async |s| s.round(f.round).map(|row| row.is_none())
-                    )
-                    .await
-                    .unwrap()
-                );
-            }
-        }
+        let f = Fixture::new();
+        // 预先建好主体行，让竞争发生在行锁而不是并发插入的占位等待。
+        f.run(&writer, f.now, Target::OriginRound(f.round), async |_| {
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let tx = writer.begin().await.unwrap();
+        let StoredSave::Created(_) = f
+            .lock(&tx, f.now, Target::OriginRound(f.round), async |s| {
+                f.save(s, f.round, &f.summary).await
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("先行保存没有效果")
+        };
+        let scope = f.credential.scope;
+        let waiter = on_subject(
+            &waiting,
+            &f.credential,
+            scope.deployment,
+            scope.app,
+            Target::OriginRound(f.round),
+            || f.now + 1,
+            async |s| f.save(s, f.round, &f.summary).await,
+        );
+        let release = async {
+            lock_order::wait_for_blocker(
+                db.db(),
+                &tx,
+                "SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects",
+            )
+            .await;
+            tx.commit().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(waiter, release);
+        // 后到的同轮保存等到先写提交后按原动作幂等返回，不再写第二行。
+        assert!(matches!(result.unwrap(), StoredSave::Original(_)));
         writer.close().await.unwrap();
         waiting.close().await.unwrap();
         Ok(())
@@ -589,9 +478,11 @@ async fn postgres_clock_is_read_after_wait_and_observed_expiry_does_not_revive()
         f.policy.retention_ms = 10;
         let writer = db.reconnect().await?;
         let waiting = db.reconnect().await?;
-        f.run(&writer, f.now, Target::Preference, async |_| Ok(()))
-            .await
-            .unwrap();
+        f.run(&writer, f.now, Target::OriginRound(f.round), async |_| {
+            Ok(())
+        })
+        .await
+        .unwrap();
         let tx = writer.begin().await.unwrap();
         let StoredSave::Created(saved) = f
             .lock(&tx, f.now, Target::OriginRound(f.round), async |s| {

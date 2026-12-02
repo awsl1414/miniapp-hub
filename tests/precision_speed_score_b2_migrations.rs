@@ -60,8 +60,11 @@ const EVIDENCE: &[&str] = &["m20261202_010000_precision_speed_publication_eviden
 const RESULT_REGISTRATION: &[&str] = &["m20261202_010000_precision_speed_result_registration"];
 // 健康测量的尝试账本在成绩登记之后追加，可回退且不进入候选投影。
 const HEALTH_ATTEMPTS: &[&str] = &["m20261202_020000_precision_speed_health_attempts"];
-// 成绩上报考开关与登记表退役：删除旧登记表并新增用户级偏好，可回退。
+// 成绩登记表退役：删除旧登记表并移除私有行上的同意代次列，可回退。
 const REPORTING_PREFS: &[&str] = &["m20261202_030000_precision_speed_result_reporting_prefs"];
+// 用户级上报开关作废：撤除 030000 建出的偏好表，回退时按原定义重建。
+const DROP_REPORTING_PREFS: &[&str] =
+    &["m20261202_040000_drop_precision_speed_result_reporting_prefs"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -100,6 +103,7 @@ fn full_tail() -> Vec<&'static str> {
         RESULT_REGISTRATION,
         HEALTH_ATTEMPTS,
         REPORTING_PREFS,
+        DROP_REPORTING_PREFS,
     ]
     .concat()
 }
@@ -202,6 +206,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
                 RESULT_REGISTRATION,
                 HEALTH_ATTEMPTS,
                 REPORTING_PREFS,
+                DROP_REPORTING_PREFS,
             ]
             .concat(),
         )
@@ -283,7 +288,17 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
         assert_ledger(
             db,
             &SCORE[..3],
-            &[&SCORE[3..], WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION, HEALTH_ATTEMPTS, REPORTING_PREFS].concat(),
+            &[
+                &SCORE[3..],
+                WEB,
+                MEDIA,
+                EVIDENCE,
+                RESULT_REGISTRATION,
+                HEALTH_ATTEMPTS,
+                REPORTING_PREFS,
+                DROP_REPORTING_PREFS,
+            ]
+            .concat(),
         )
         .await;
         seed_old_score(db).await;
@@ -321,7 +336,17 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
             assert_ledger(
                 db,
                 &SCORE[..4],
-                &[&SCORE[4..], WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION, HEALTH_ATTEMPTS, REPORTING_PREFS].concat(),
+                &[
+                    &SCORE[4..],
+                    WEB,
+                    MEDIA,
+                    EVIDENCE,
+                    RESULT_REGISTRATION,
+                    HEALTH_ATTEMPTS,
+                    REPORTING_PREFS,
+                    DROP_REPORTING_PREFS,
+                ]
+                .concat(),
             )
             .await;
             assert_eq!(score_state(db).await, before);

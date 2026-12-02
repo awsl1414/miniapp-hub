@@ -596,28 +596,23 @@ async fn count_rounds(db: &DatabaseConnection) -> i64 {
     .unwrap()
 }
 
-async fn set_reporting(
-    router: &axum::Router,
-    token: &str,
-    enabled: bool,
-    action_key: Uuid,
-) -> axum::response::Response {
-    router
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::PUT)
-                .uri(format!(
-                    "/api/v1/apps/{APP}/precision-speed/me/results/reporting"
-                ))
-                .header(header::CONTENT_TYPE, "application/json")
-                .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                .header("idempotency-key", action_key.to_string())
-                .body(Body::from(json!({"enabled": enabled}).to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
+/// 公开预览从目录事实头读节点标签；夹具没有采集作业，这里补一条最小目录事实。
+async fn seed_catalog_node_label(db: &DatabaseConnection, node: &str, label: &str) {
+    let now = current_ms(db).await;
+    let payload = json!([{"id": node, "label": label}]).to_string();
+    db.execute_unprepared(&format!(
+        "WITH batch AS (
+            INSERT INTO precision_speed_fact_batches
+                (app_id, stream, authority, wechat_app_id, generation, batch_id, fingerprint,
+                 observed_at_ms, recorded_at_ms)
+            VALUES ('{app}', 'catalog', 'fixture-authority', '{APP}', 1, 'fixture-catalog-1',
+                    decode(repeat('00', 32), 'hex'), {now}, {now})
+         ) INSERT INTO precision_speed_fact_heads (app_id, stream, generation, payload)
+         VALUES ('{app}', 'catalog', 1, '{payload}'::jsonb)",
+        app = app_uuid(1),
+    ))
+    .await
+    .unwrap();
 }
 
 /// 回执查询；`token` 为 `None` 时不带认证头，用于覆盖 401。
@@ -641,78 +636,32 @@ async fn get_receipt(
 }
 
 #[tokio::test]
-async fn reporting_receipt_returns_original_action_only_for_its_key() {
+async fn reporting_switch_routes_are_gone() {
     common::Scope::run(async |scope| {
         let db = scope.db().clone();
-        let router = router(db.clone()).await?;
+        let router = router(db).await?;
         let (_, token) = login(&router).await;
 
-        // 从未写入过开关：既没有行也没有动作键，只能 unresolved。
-        let never = Uuid::new_v4();
-        let response = get_receipt(&router, Some(&token), "reporting", &never.to_string()).await;
-        assert_eq!(response.status(), 200);
-        assert_eq!(
-            body_json(response).await,
-            json!({
-                "action": "reporting",
-                "key": never.to_string(),
-                "outcome": "unresolved",
-            })
-        );
-
-        // 关闭开关，并按原动作键查证。
-        let off_key = Uuid::new_v4();
-        let off = set_reporting(&router, &token, false, off_key).await;
-        assert_eq!(off.status(), 200);
-        let off = body_json(off).await;
-        assert_eq!(off["result"]["enabled"], json!(false));
-
-        let response = get_receipt(&router, Some(&token), "reporting", &off_key.to_string()).await;
-        assert_eq!(response.status(), 200);
-        let applied = body_json(response).await;
-        let mut keys = applied
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
-        keys.sort();
-        assert_eq!(
-            keys,
-            ["action", "appliedAtMs", "key", "outcome", "result"],
-            "body: {applied}"
-        );
-        assert_eq!(applied["action"], json!("reporting"));
-        assert_eq!(applied["key"], json!(off_key.to_string()));
-        assert_eq!(applied["outcome"], json!("applied"));
-        assert!(applied["appliedAtMs"].as_u64().is_some(), "{applied}");
-        // 前端只接受恰有 `enabled` 一个字段的结果。
-        let result = applied["result"].as_object().unwrap();
-        assert_eq!(result.len(), 1, "body: {applied}");
-        assert_eq!(result["enabled"], json!(false));
-
-        // 换键写入后，旧键不再是「原动作」，新键返回当前值。
-        let on_key = Uuid::new_v4();
-        let on = set_reporting(&router, &token, true, on_key).await;
-        assert_eq!(on.status(), 200);
-        assert_eq!(body_json(on).await["result"]["enabled"], json!(true));
-
-        let stale = get_receipt(&router, Some(&token), "reporting", &off_key.to_string()).await;
-        assert_eq!(stale.status(), 200);
-        assert_eq!(
-            body_json(stale).await,
-            json!({
-                "action": "reporting",
-                "key": off_key.to_string(),
-                "outcome": "unresolved",
-            })
-        );
-        let current = get_receipt(&router, Some(&token), "reporting", &on_key.to_string()).await;
-        assert_eq!(current.status(), 200);
-        let current = body_json(current).await;
-        assert_eq!(current["outcome"], json!("applied"));
-        assert_eq!(current["result"], json!({"enabled": true}));
-
+        // 上报由部署配置决定，用户开关的读写路由整体移除，不留别名。
+        for (index, method) in [Method::GET, Method::PUT].into_iter().enumerate() {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(format!(
+                            "/api/v1/apps/{APP}/precision-speed/me/results/reporting"
+                        ))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .header("idempotency-key", Uuid::new_v4().to_string())
+                        .body(Body::from(json!({"enabled": false}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 404, "case: {index}");
+        }
         Ok(())
     })
     .await
@@ -720,7 +669,7 @@ async fn reporting_receipt_returns_original_action_only_for_its_key() {
 }
 
 #[tokio::test]
-async fn reporting_receipt_requires_session_and_rejects_unknown_actions() {
+async fn receipt_requires_session_and_rejects_unknown_actions() {
     common::Scope::run(async |scope| {
         let db = scope.db().clone();
         let router = router(db).await?;
@@ -728,15 +677,15 @@ async fn reporting_receipt_requires_session_and_rejects_unknown_actions() {
         let key = Uuid::new_v4();
 
         // 未认证优先于动作解析：回执查询是本人接口。
-        let unauthenticated = get_receipt(&router, None, "reporting", &key.to_string()).await;
+        let unauthenticated = get_receipt(&router, None, "save", &key.to_string()).await;
         assert_eq!(unauthenticated.status(), 401);
         assert_eq!(
             unauthenticated.headers()[header::WWW_AUTHENTICATE],
             "Bearer"
         );
 
-        // 未接入的动作仍是 422，不新增 consent-* 兼容分支。
-        for action in ["consent-grant", "consent-withdraw", "unknown"] {
+        // 用户开关作废后 `reporting` 不再是已知动作，与未接入动作同为 422。
+        for action in ["reporting", "consent-grant", "unknown"] {
             let response = get_receipt(&router, Some(&token), action, &key.to_string()).await;
             assert_eq!(response.status(), 422, "action: {action}");
             assert_eq!(
@@ -747,7 +696,7 @@ async fn reporting_receipt_requires_session_and_rejects_unknown_actions() {
         }
 
         // 键必须是规范化 UUID，与请求路径一致。
-        let response = get_receipt(&router, Some(&token), "reporting", "not-a-uuid").await;
+        let response = get_receipt(&router, Some(&token), "save", "not-a-uuid").await;
         assert_eq!(response.status(), 422);
 
         Ok(())
@@ -818,49 +767,42 @@ async fn legacy_consent_revision_and_reporting_consent_route_are_gone() {
 }
 
 #[tokio::test]
-async fn disabled_reporting_writes_nothing_but_keeps_existing_rows_readable_and_deletable() {
+async fn deployment_switch_stops_new_reports_but_keeps_reads_deletes_and_publishing() {
     common::Scope::run(async |scope| {
         let db = scope.db().clone();
-        let router = router(db.clone()).await?;
-        let (_, token) = login(&router).await;
+        // 同一专库上装配两套部署：一套接收上报，一套关停上报；差异只在部署配置。
+        let accepting = router(db.clone()).await?;
+        let stopped = router_with(db.clone(), json!({"reporting_enabled": false})).await?;
+        let (_, token) = login(&accepting).await;
         let now = current_ms(&db).await;
 
-        // 开启状态先存一条。
-        let first = save_request(&router, &token, Uuid::new_v4(), save_body(now - 1_000)).await;
+        // 部署开启：保存落库，回执形状不变。
+        let round = Uuid::new_v4();
+        let first = save_request(&accepting, &token, round, save_body(now - 1_000)).await;
         assert_eq!(first.status(), 200);
         let saved = body_json(first).await;
         let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
         let revision = saved["result"]["revision"].as_str().unwrap().to_owned();
-
-        // 关闭上报。
-        let off = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::PUT)
-                    .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/me/results/reporting"
-                    ))
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                    .header("idempotency-key", Uuid::new_v4().to_string())
-                    .body(Body::from(json!({"enabled": false}).to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(off.status(), 200);
-        let off = body_json(off).await;
-        assert_eq!(off["result"]["enabled"], json!(false));
-
-        // 之后的保存明确返回 disabled，且不落库。
-        let second = save_request(&router, &token, Uuid::new_v4(), save_body(now - 500)).await;
-        assert_eq!(second.status(), 200);
-        assert_eq!(body_json(second).await["outcome"], json!("disabled"));
         assert_eq!(count_rounds(&db).await, 1);
+        // 公开预览要读目录里的节点标签，补一条最小目录事实。
+        seed_catalog_node_label(&db, "fixture-site-a", "夹具站点 A").await;
 
-        // 已存数据仍可读、可删。
-        let read = router
+        // 部署关闭：新轮次只返回 `{"outcome":"disabled"}`，不写任何行。
+        let stopped_round = Uuid::new_v4();
+        let second = save_request(&stopped, &token, stopped_round, save_body(now - 500)).await;
+        assert_eq!(second.status(), 200);
+        assert_eq!(body_json(second).await, json!({"outcome": "disabled"}));
+        assert_eq!(count_rounds(&db).await, 1);
+        // 关停不因重试改变结论，也不为被拒轮次留下原动作。
+        let retry = save_request(&stopped, &token, stopped_round, save_body(now - 500)).await;
+        assert_eq!(retry.status(), 200);
+        assert_eq!(body_json(retry).await, json!({"outcome": "disabled"}));
+        let receipt = get_receipt(&stopped, Some(&token), "save", &stopped_round.to_string()).await;
+        assert_eq!(receipt.status(), 200);
+        assert_eq!(body_json(receipt).await["outcome"], json!("unresolved"));
+
+        // 已存数据的读、列表、公开与删除不受关停影响。
+        let read = stopped
             .clone()
             .oneshot(
                 Request::builder()
@@ -874,7 +816,61 @@ async fn disabled_reporting_writes_nothing_but_keeps_existing_rows_readable_and_
             .await
             .unwrap();
         assert_eq!(read.status(), 200);
-        let delete = router
+
+        let list = stopped
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/me/results"))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list.status(), 200);
+        assert_eq!(body_json(list).await["items"].as_array().unwrap().len(), 1);
+
+        let preview = stopped
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication-preview"
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let preview_status = preview.status();
+        let preview = body_json(preview).await;
+        assert_eq!(preview_status, 200, "body: {preview}");
+        let publication_revision = preview["publicationRevision"].as_str().unwrap().to_owned();
+        let publish = stopped
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication"
+                    ))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header("idempotency-key", Uuid::new_v4().to_string())
+                    .body(Body::from(
+                        json!({"expectedPublicationRevision": publication_revision}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let publish_status = publish.status();
+        let publish_body = body_json(publish).await;
+        assert_eq!(publish_status, 200, "body: {publish_body}");
+
+        let delete = stopped
             .clone()
             .oneshot(
                 Request::builder()

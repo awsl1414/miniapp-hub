@@ -50,8 +50,9 @@ settings:
         timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
         max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="3") %>
         ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="1800000") %>
-      # 成绩域：上报默认开启，只受用户开关约束；上榜与比较默认关闭，需显式启用。
+      # 成绩域：上报由部署总开关控制（默认接收）；上榜与比较默认关闭。
       results:
+        reporting_enabled: <%= get_env(name="PS_RESULTS_REPORTING", default="true") %>
         leaderboard_enabled: <%= get_env(name="PS_RESULTS_LEADERBOARD", default="false") %>
         comparison_enabled: <%= get_env(name="PS_RESULTS_COMPARISON", default="false") %>
         retention_ms: <%= get_env(name="PS_RESULTS_RETENTION_MS", default="2592000000") %>
