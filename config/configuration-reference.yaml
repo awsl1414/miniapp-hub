@@ -361,7 +361,8 @@
 #   社区是唯一可以整组关掉的模块：false 时 /precision-speed/community/** 整组路由
 #   不注册，请求得到 404（不是 503）。候选与成绩不受影响。
 #   它回答「这个部署有没有社区模块」，不是社区内部的功能开关（D-10）；不要延伸使用。
-#   ⚠ 小程序仓必须在构建时用同值的 VITE_PRECISION_COMMUNITY_ENABLED 去掉社区 tab，
+#   ⚠ 小程序仓必须同值关闭：把 src/platform/wechat/community-env.ts 的 communityEnabled
+#     改为 false 后重新构建发布（它是源码常量，不是环境变量，原因见文末第 8 节）。
 #     两边不做运行期同步；只关 Hub 不关小程序会留下一个永远 404 的 tab。
 #   该块只有 enabled 一个键，写其他键会被预检拒绝。
 # 判定 保留
@@ -656,10 +657,12 @@
 #   Hub 应用 UUID（规范小写 UUID v4），对应 Hub 的 apps[].id，不是微信 AppID。
 # 键 VITE_PRECISION_SPEED_HUB_CLOCK_SKEW_MS 默认 0   范围 0-60000
 #   允许的时钟偏差毫秒，仅用于公开榜单的到期判断。
-# 键 VITE_PRECISION_COMMUNITY_ENABLED       默认 开启
+# 开关 src/platform/wechat/community-env.ts 的 communityEnabled   默认 true（源码常量，不是环境变量）
 #   必须与 Hub 的 PS_COMMUNITY_ENABLED 同值。false 时构建产物不含社区 tab、
-#   说明页举报处理入口和所有 pages/community/* 跳转。
-#   tabBar 是静态配置，只能在构建期决定；小程序不发探测请求，两边不做运行期同步。
+#   说明页举报处理入口和所有 pages/community/* 跳转；改成 false 后重新构建并发布。
+#   不做成环境变量的原因：tabBar 写在 app.json 里，是静态配置；weapp-vite 在 Node 里求值
+#   生成 app.json 的宏时读不到 import.meta.env，环境变量在这条路径上永远拿不到值，
+#   会让 app.json 与运行期底栏给出两个答案。小程序不发探测请求，两边不做运行期同步。
 
 
 # =============================================================================
@@ -671,7 +674,7 @@
 # 要开启精准测速业务      → apps[].product: precision-speed（社区无需秘密）
 #                           + results_deployment_env（成绩与榜单）
 # 要整个关掉社区          → PS_COMMUNITY_ENABLED=false（整组路由 404；小程序侧同步关闭社区入口，
-#                           见上方 VITE_PRECISION_COMMUNITY_ENABLED 一节）
+#                           见上方 communityEnabled 一节）
 # 要让候选真的返回节点    → 依次跑通采集 → 桥接 → 双栏 → 健康四个作业（默认全关）
 # 要关掉成绩上报          → PS_RESULTS_REPORTING=false（只挡新保存，不影响已有数据）
 # 要发布成绩与读榜单      → 无开关，路由可用即可（见成绩与榜单接口）

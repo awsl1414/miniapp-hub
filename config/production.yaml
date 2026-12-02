@@ -53,7 +53,7 @@ settings:
         max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="3") %>
         ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="1800000") %>
       # 社区是部署级模块开关：关闭时整组 /community/** 路由不注册（404）；默认开启。
-      # 与小程序仓的 VITE_PRECISION_COMMUNITY_ENABLED 必须同值。
+      # 与小程序仓 community-env.ts 的 communityEnabled 必须同值。
       community:
         enabled: <%= get_env(name="PS_COMMUNITY_ENABLED", default="true") %>
       # 成绩域：是否接收上报由部署总开关控制（默认接收）；上报是唯一的受理开关，

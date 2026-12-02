@@ -19,9 +19,9 @@
 
 `503` 的含义是「服务暂时不可用，稍后重试」，客户端会据此提示重试；关闭是部署决定，不会因为重试而恢复。路径未登记时框架返回 `404`，与「应用未绑定 `product`」「旧社区根已退役」两类既有 `404` 语义一致。
 
-### 前端用构建期变量，不用运行期 API
+### 前端用源码常量，不用运行期 API，也不用环境变量
 
-tabBar 是 `app.json` 的静态配置，运行期改不了；而且关闭时不该发任何社区请求，运行期探测本身就要发一次请求。因此小程序以 `VITE_PRECISION_COMMUNITY_ENABLED` 在构建期决定 tabBar 项、说明页条目和所有跳转。Hub 的 `PS_COMMUNITY_ENABLED` 与它必须同值，由部署流程保证，不做同步机制；只关一边会留下一个永远 `404` 的 tab 或一个无人能进入的开放后端。
+tabBar 是 `app.json` 的静态配置，运行期改不了；而且关闭时不该发任何社区请求，运行期探测本身就要发一次请求。所以开关在构建期固定。它也不用环境变量：weapp-vite 为了生成 `app.json` 会在 Node 里求值 `app.vue` 的 `defineAppJson` 宏，那次求值里 `import.meta.env` 是 `undefined`，其依赖 rolldown-require 也不继承 Vite 的 `define`，环境变量在这条路径上永远拿不到值，会让 `app.json` 与运行期底栏给出两个答案（两轮实测见小程序仓 T71 报告）。因此小程序以源码常量 `communityEnabled`（`src/platform/wechat/community-env.ts`）决定 tabBar 项、说明页条目和所有跳转；关闭就是改常量后重新构建发布。Hub 的 `PS_COMMUNITY_ENABLED` 与它必须同值，由部署流程保证，不做同步机制；只关一边会留下一个永远 `404` 的 tab 或一个无人能进入的开放后端。
 
 ### 与 D-10 的关系
 

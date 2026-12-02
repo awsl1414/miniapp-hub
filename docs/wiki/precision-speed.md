@@ -375,7 +375,7 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/communi
 
 - **前置**：已按上文登记并启用 `product: precision-speed` 的应用；本机 `config/development.local.yaml`（生产为 `production.local.yaml`）。不需要读游标密钥。
 - **要改的文件和字段**：`settings.products.precision_speed.community.enabled`。`config/development.yaml` 与 `config/production.yaml` 已经由环境变量 `PS_COMMUNITY_ENABLED` 提供该键（默认 `true`），所以通常只需给服务进程设置 `PS_COMMUNITY_ENABLED=false`；也可以在 `.local.yaml` 里直接写 `community: { enabled: false }`。该块只有 `enabled` 一个键，写其他键会被预检拒绝。
-- **同步小程序**：小程序仓用构建期变量 `VITE_PRECISION_COMMUNITY_ENABLED` 决定是否打社区 tab、说明页的举报处理入口和所有 `pages/community/*` 跳转。它必须在构建时与 Hub 的 `PS_COMMUNITY_ENABLED` 同值；两边不做运行期同步，也不发探测请求。只关 Hub 不关小程序会让用户点进一个永远 `404` 的 tab。
+- **同步小程序**：小程序仓的开关是源码常量 `communityEnabled`（`src/platform/wechat/community-env.ts`，不是环境变量）。改成 `false` 后重新构建并发布，底栏、`app.json` 的 `tabBar.list` 和说明页的举报处理入口都从它取值。它必须与 Hub 的 `PS_COMMUNITY_ENABLED` 同值；两边不做运行期同步，也不发探测请求。只关 Hub 不关小程序会让用户点进一个永远 `404` 的 tab。
 
 ```sh
 cargo loco config-check --environment development --target start

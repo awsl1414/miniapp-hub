@@ -11,7 +11,7 @@
 - 不用 `503`：`503` 表示临时故障，关闭表示这个部署没有这个资源。
 - 不改社区内部业务逻辑，不在 handler 里加判断；开关只回答「有没有社区模块」，不是社区内的功能开关。
 - OpenAPI 由 `cargo api-docs` 静态生成，仍列出全部社区路径；在标签说明、`docs/api/README.md` 与 `docs/architecture.md` 写明部署可整组关闭。
-- 小程序仓（另一工位）：构建期变量 `VITE_PRECISION_COMMUNITY_ENABLED`，`false` 时 tabBar 去掉「社区」、说明页不显示举报处理入口、没有跳转进入 `pages/community/*`。与 Hub 的 `PS_COMMUNITY_ENABLED` 必须同值，两边不做运行期同步。
+- 小程序仓（另一工位）：源码常量 `communityEnabled`（`src/platform/wechat/community-env.ts`）。不做成环境变量，因为 `app.json` 的宏求值读不到 `import.meta.env`。`false` 时 `app.json` 与运行期底栏一起去掉「社区」、说明页不显示举报处理入口、没有跳转进入 `pages/community/*`。与 Hub 的 `PS_COMMUNITY_ENABLED` 必须同值，两边不做运行期同步。
 
 ## Capabilities
 
