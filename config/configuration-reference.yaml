@@ -408,11 +408,27 @@
 #         #   direct  = 直连，用 TCP 对端地址，trusted_proxies 必须为空
 #         #   proxy   = 有反代，trusted_proxies 必须是实际直接对端的精确地址，不能为空
 #         #   配错组合会拒启（src/miniapps/precision_speed/ingress.rs:30-40）。
+#         #   本项目真实拓扑：客户端 → openresty(hub.llz.asia) → 远端 frps →
+#         #   本机 frpc(network_mode: host, localIP 127.0.0.1) → 本机 Hub。
+#         #   frp 两侧都没有 proxyProtocolVersion，Hub 收到的第一字节就是 HTTP
+#         #   请求行，TCP 对端恒为 127.0.0.1。因此 direct 在真实链路上只能读到
+#         #   回环地址、恒为 503；要可用只能 proxy + trusted_proxies: [127.0.0.1]。
+#         #   但 proxy 还要求入口先删除客户端自带的同名头再覆盖成核实地址。
+#         #   openresty 实测只设 X-Real-IP / X-Forwarded-For / REMOTE-HOST，
+#         #   不设 X-Precision-Speed-Client-IP 且原样透传客户端值，所以需在
+#         #   反代到 127.0.0.1:5150 的 location 内补一行
+#         #   proxy_set_header X-Precision-Speed-Client-IP $remote_addr;
+#         #   入口没落实之前不要打开 proxy：正常请求仍 503，而客户端自报的头会被
+#         #   当成真值返回。核对步骤见 docs/wiki/precision-speed.md。
 #         ingress: unknown
 #
 #         # 键 trusted_proxies       层 PS   环境变量 ─   默认 []
 #         #   可信反向代理的直接对端 IP 列表。仅 ingress: proxy 时可非空。
 #         #   入口会删除客户端传来的伪造头，只用核实的公网地址——不要放宽成网段。
+#         #   为什么必须是精确地址：Hub 只凭「TCP 对端是否在这个列表里」决定要不要
+#         #   读来源头。本机对端就是 frpc 的回环连接，写 127.0.0.1 即可；写成网段会
+#         #   把同网段任何主机都当代理，那台主机上的进程就能自报地址。Hub 监听
+#         #   0.0.0.0，局域网访问者的对端不是 127.0.0.1，不会被当成受信来源。
 #         trusted_proxies: []
 #
 #         # 键 xdb_directory         层 PS   环境变量 ─   默认 无

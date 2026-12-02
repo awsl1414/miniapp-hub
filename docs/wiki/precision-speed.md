@@ -51,6 +51,44 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.llz.asia/_health   # 期望
 
 `_health` 不是 `200` 就先解决隧道，不要继续往下调接口——此时的失败与业务无关。
 
+当前拓扑下重启后端**不需要**重启 `frpc`：`frpc.toml` 的代理是 `type = "tcp"`，每个访问连接都会新建一条到 `localIP:localPort` 的连接，且 `frpc.toml` 没有 `transport.poolCount`（`frps.toml` 只有 `transport.maxPoolCount`，连接池未启用），所以后端换进程不会留下陈旧连接。实测连续重启 Hub 两次，公网 `/_health` 都立即恢复 `200`。`podman restart frpc` 仍是 `_health` 打不通时的排查手段，不是每次重启的固定步骤。
+
+### 确认入口来源配置（自查与归属提示的前置）
+
+`ingress` 不是「开了就更好」的开关，它决定 Hub 能不能核实客户端地址。链路是
+**客户端 → openresty（`hub.llz.asia`）→ 远端 frps → 本机 frpc → 本机 Hub**，实测三点：
+
+- 没有 PROXY protocol：`frpc.toml`、`frps.toml` 都没有 `proxyProtocolVersion`，Hub 收到的第一个字节就是 HTTP 请求行。
+- 所以 Hub 的 TCP 对端恒为 `127.0.0.1`（`frpc` 容器 `network_mode: host`，`localIP = "127.0.0.1"`）。`ingress: direct` 只能读到回环地址，被公网地址判定拒绝，在真实链路上恒为 `503`。
+- openresty 会设置并覆盖 `X-Real-IP`、`REMOTE-HOST`，追加 `X-Forwarded-For`，但**不认识也不设置**本项目自用的 `X-Precision-Speed-Client-IP`，客户端自带的值会原样透传到 Hub。
+
+因此公网自查要可用，需要入口补一行转发头，再打开 `proxy` 模式：
+
+```nginx
+# hub.llz.asia 的 server 块里、反代到 127.0.0.1:5150 的 location 内
+proxy_set_header X-Precision-Speed-Client-IP $remote_addr;
+```
+
+`proxy_set_header` 会整条替换客户端的同名头，客户端自报的值被丢弃，这正是
+[入站来源](../miniapps/precision-speed/ingress.md#配置与转发边界)要求的「先删除、再用核实地址覆盖」。
+openresty 配置在远端，本机没有写入权限，属于需要运维或用户改动的项。
+
+入口就绪后本机按实际直接对端（`127.0.0.1`）打开 `proxy` 模式，写进未跟踪的
+`config/development.local.yaml`：
+
+```yaml
+settings:
+  products:
+    precision_speed:
+      candidates:
+        ingress: proxy
+        trusted_proxies: [127.0.0.1]
+```
+
+`trusted_proxies` 只填实际直接对端的精确地址，不要填网段；入口没有落实转发头之前
+不要打开 `proxy`——实测此时正常请求仍是 `503`，而任何公网客户端自带的同名头会被
+当成真值返回。
+
 ### 按依赖顺序跑证据作业
 
 ```sh
@@ -109,6 +147,32 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public
 两个探针均应为 `200`。自查只接受可信来源：直连对端或受信代理能给出公网地址时返回 `200 {"ipAddress":"…"}` 并带 `Cache-Control: no-store`，来源无法确认时返回 `503 service_unavailable`；非本产品、停用或未知应用返回 `404`。可在[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py public-egress`，用合成反代验证 `200`、HEAD 无正文、参数拒绝与配额。报告不保留响应地址。
 
 自查没有独立启用开关：只要部署能确认可信来源就按限额提供。可选正整数 `requests_per_minute` 默认 60，按应用、进程计数，多副本不共用。现有 `settings.products.precision_speed.candidates.ingress` 和同层 `trusted_proxies` 是唯一的[来源配置](../miniapps/precision-speed/ingress.md#配置与转发边界)，不与候选共用额度。`429` 只按 `Retry-After` 等待；`503` 查来源信任，不接受自报地址或改走旧供应商。要停用自查，改用 `ingress: unknown`、清空代理列表并重启，这同时停止候选归属提示；入口无法落实[防旁路与脱敏验收](deployment.md#公网自查的入口前提)时同样保持该闭锁。小程序仍需自己的合法域名和匿名传输验证。
+
+### 经公网域名自查（真实链路）
+
+回环探针只能证明代码路径，不能证明入口。经 `https://hub.llz.asia` 自查还多一个前置：入口必须把核实过的客户端地址放进 `X-Precision-Speed-Client-IP`，Hub 必须用 `ingress: proxy` 并把这个入口的直接对端写进 `trusted_proxies`。拓扑与实测证据见[确认入口来源配置](#确认入口来源配置自查与归属提示的前置)。
+
+前置未落实时的现状：入口不设该头，Hub 收不到可信来源，公网请求恒为 `503`。用下面三条对照就能区分「入口没设头」和「Hub 没开 proxy 模式」：
+
+```sh
+U=https://hub.llz.asia/api/v1/apps/precision-speed/precision-speed/network-info/public-egress
+
+# 1. 正常请求：入口已设头 + Hub 已开 proxy 时应为 200，且返回本机真实公网出口
+curl --noproxy '*' -sS "$U"
+
+# 2. 伪造头：必须仍是第 1 条的真实地址，绝不能是 8.8.8.8
+curl --noproxy '*' -sS -H 'x-precision-speed-client-ip: 8.8.8.8' "$U"
+
+# 3. 与本机真实出口对照（走直连，不经 7897 等本地代理）
+curl -4 --noproxy '*' -sS https://ifconfig.me; echo
+```
+
+判定：第 1 条 `200` 且地址等于第 3 条 → 入口已覆盖该头，配置正确；第 1 条 `200`
+但地址等于 `8.8.8.8` → 入口只在透传客户端的头，必须立即改回 `ingress: unknown`，
+否则任何人都能自报地址；两条都是 `503` → 入口未设置该头。
+
+入口与 Hub 两端就绪后，`200` 与伪造无效就是同一套配置的两个侧面，不能只验证第 1 条。
+仍需入口侧落实[防旁路与脱敏验收](deployment.md#公网自查的入口前提)。
 
 ## 匿名选站
 
