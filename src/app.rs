@@ -216,7 +216,7 @@ impl Hooks for App {
         let (community, results) =
             PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review| {
                 let results = product.results.prepare(secrets)?;
-                let community = product.community.prepare(secrets, clock, review)?;
+                let community = product.community.prepare(clock, review)?;
                 Ok((community, results))
             })
             .await?;

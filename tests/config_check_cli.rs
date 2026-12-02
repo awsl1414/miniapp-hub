@@ -167,17 +167,16 @@ fn preflight_uses_loco_template_and_overlay_without_runtime_dependencies() {
 }
 
 #[test]
-fn product_preflight_requires_independent_cursor_reference_without_reading_it() {
+fn product_preflight_needs_no_cursor_secret() {
     let fixture = Fixture::new();
     let bound = VALID.replace(
         "        enabled: true",
         "        enabled: true\n        product: precision-speed",
     );
-    let product = |reference: &str| format!("{bound}      community_cursor_key_env: {reference}\n");
+    let product = |reference: &str| format!("{bound}      results_deployment_env: {reference}\n");
     for (settings, error) in [
-        (bound.clone(), "社区需要独立游标签名秘密引用"),
-        (product(APP_REF), "独立的大写游标签名秘密引用"),
-        (product("lowercase"), "独立的大写游标签名秘密引用"),
+        (product(APP_REF), "独立的大写部署秘密引用"),
+        (product("lowercase"), "独立的大写部署秘密引用"),
         (product("null"), "平台设置格式无效"),
         (
             format!(
@@ -195,8 +194,8 @@ fn product_preflight_requires_independent_cursor_reference_without_reading_it() 
         ),
         (
             bound.replace(
-                "    apps:",
-                "    community_cursor_key_env: SYNTHETIC_CURSOR_REF\n    apps:",
+                "      candidates:",
+                "      community_cursor_key_env: SYNTHETIC_CURSOR_REF\n      candidates:",
             ),
             "平台设置格式无效",
         ),
@@ -205,7 +204,8 @@ fn product_preflight_requires_independent_cursor_reference_without_reading_it() 
         fixture.assert_failure(&["config-check"], error);
         fixture.assert_failure(&["start"], error);
     }
-    fixture.configure(&product("SYNTHETIC_CURSOR_REF"));
+    // 游标签名键已删除：只声明 product 就能通过预检，不需要任何游标秘密。
+    fixture.configure(&bound);
     assert!(
         fixture
             .invoke(&["config-check"])

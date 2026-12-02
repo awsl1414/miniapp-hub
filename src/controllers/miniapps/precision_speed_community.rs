@@ -192,7 +192,6 @@ pub(crate) async fn feed(
     let page = topic_reads::feed_with_topics(
         &ctx.db,
         access.viewer,
-        &access.community.cursors,
         category,
         access.community.now()?,
         limit,
@@ -238,9 +237,7 @@ pub(crate) async fn replies(
     let id = resource_id(id)?;
     let page: PageQuery = query(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
-    let scan = access.community.cursors.scan(
-        PageScope::Replies(id),
-        access.viewer,
+    let scan = PageScope::Replies(id).scan(
         access.community.now()?,
         page.limit()?,
         page.cursor.as_deref(),
@@ -395,9 +392,7 @@ pub(crate) async fn mine(
     reject_action(&parts.headers)?;
     let page: PageQuery = query(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
-    let scan = access.community.cursors.scan(
-        PageScope::Mine,
-        access.viewer,
+    let scan = PageScope::Mine.scan(
         access.community.now()?,
         page.limit()?,
         page.cursor.as_deref(),

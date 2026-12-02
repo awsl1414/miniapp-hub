@@ -84,7 +84,7 @@ make docs
 
 ### 客户端册：标准装配的文字社区
 
-路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 19 条路径、23 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
+路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 19 条路径、23 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；社区不需要任何部署秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -128,8 +128,8 @@ make docs
 | `/me/results/{resultId}/publication` | DELETE, PUT | 2 |
 | `/me/results/{resultId}/publication-preview` | GET | 1 |
 
-- 本人结果读、删、公开与撤回复用应用会话和 `CredentialFacts`；未认证、跨应用或撤权按既有错误语义拒绝，不回退成匿名或游客。列表按完成时间与结果 ID 倒序，`limit` 1–50，`cursor` 为服务端签名的不透明游标。
-- 部署前置：应用需在 `settings.products.precision_speed.results_deployment_env` 引用一个独立的部署秘密（「部署 UUID」或「部署 UUID:游标键 base64」）；缺失时不装配成绩路由，本人读写与榜单返回 `503 service_unavailable`。这不涉及任何数据库用途登记。
+- 本人结果读、删、公开与撤回复用应用会话和 `CredentialFacts`；未认证、跨应用或撤权按既有错误语义拒绝，不回退成匿名或游客。列表按完成时间与结果 ID 倒序，`limit` 1–50，`cursor` 为不签名的不透明游标（与榜单游标不可互换，换账号重放只看到自己的行）。
+- 部署前置：应用需在 `settings.products.precision_speed.results_deployment_env` 引用一个独立的部署秘密（内容为「部署 UUID」）；缺失时不装配成绩路由，本人读写与榜单返回 `503 service_unavailable`。这不涉及任何数据库用途登记。
 - 上报由**部署配置**控制，不是用户设置：`settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）关闭后，`PUT /me/results/{resultId}` 返回 `200 {"outcome":"disabled"}` 且不落库、不占原动作键，已存数据仍可读删与公开撤回。该接口不要求同意代次，带旧 `consentRevision` 字段按未知字段 `422` 拒绝。上榜与匿名比较是产品直接功能，不设部署开关：预览、发布、榜单读取与比较无条件可用，没有对应的 `403` 错误码。旧的 `/me/results/reporting`（用户开关读写）与 `/me/results/reporting-consent`、四张用途登记表均已删除，无别名。
 - 匿名榜单无 `roundId`、主体、设备或网络字段，`source` 固定为 `userShare`；比较使用 POST 避免读数进入 URL，少于 20 条时两个百分位均为 `null`。
 - 游客认领（`claim-previews`、`claim`）的游客凭证服务端 verifier 解析尚未实现，标准路由显式返回 `501 not_implemented`，不把未实现说成临时故障或部署策略；`claim` 的回执查询返回 `outcome: "unresolved"`，不伪造已应用。

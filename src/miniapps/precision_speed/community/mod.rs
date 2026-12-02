@@ -20,13 +20,11 @@ use tokio::sync::Semaphore;
 use crate::platform::{applications::AppId, auth::Clock, content_safety::text::TextSafety};
 use moderation::text::TextReview;
 use policy::{Error, MAX_SAFE_INTEGER, Result, Viewer};
-use posts::CursorKey;
 
 const MINUTE_MS: i64 = 60_000;
 
 pub struct Community {
     pub(crate) clock: Clock,
-    pub(crate) cursors: CursorKey,
     pub(crate) review: TextReview,
     buckets: Mutex<QuotaWindow>,
     reviews: Semaphore,
@@ -41,13 +39,11 @@ struct QuotaWindow {
 impl Community {
     pub fn new(
         clock: Clock,
-        cursor_secret: [u8; 32],
         reviewer: Option<Arc<dyn TextSafety>>,
         review_timeout: Duration,
     ) -> Self {
         Self {
             clock,
-            cursors: CursorKey::new(cursor_secret),
             review: TextReview::new(reviewer, review_timeout),
             buckets: Mutex::default(),
             reviews: Semaphore::new(16),

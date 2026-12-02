@@ -52,7 +52,6 @@ pub(crate) async fn posts(
         topic_reads::topic_feed(
             &ctx.db,
             access.viewer,
-            &access.community.cursors,
             id,
             access.community.now()?,
             page.limit()?,

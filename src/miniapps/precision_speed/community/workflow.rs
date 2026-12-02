@@ -451,9 +451,7 @@ impl Writes<'_> {
             Box::pin(async move {
                 Maintainer::require_in(&tx, author).await?;
                 let now = self.community.now()?;
-                let scan = self.community.cursors.scan(
-                    super::posts::PageScope::Reports(query.state),
-                    author.into(),
+                let scan = super::posts::PageScope::Reports(query.state).scan(
                     now,
                     query.limit()?,
                     query.cursor.as_deref(),

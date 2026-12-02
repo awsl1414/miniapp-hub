@@ -1188,15 +1188,17 @@ async fn cursor_window_current_visibility_and_scope() {
         assert_eq!(first["items"][0], all["items"][0]);
         let cursor = first["nextCursor"].as_str().unwrap();
         let second_url = format!("{posts}?limit=1&cursor={cursor}");
+        // 游标不签名、不绑定读者与应用：登录后或换应用重放都只是从同一位置继续翻，
+        // 各自只看到自己可见、自己应用内的行。
         assert_eq!(
-            t.read(&second_url, Some(&a), 422).await["code"],
-            "cursor_invalid"
+            t.read(&second_url, Some(&a), 200).await["asOfMs"],
+            first["asOfMs"]
         );
-        assert_eq!(
-            t.read(&format!("{OTHER}/posts?cursor={cursor}"), None, 422)
-                .await["code"],
-            "cursor_invalid"
-        );
+        let foreign = t
+            .read(&format!("{OTHER}/posts?cursor={cursor}"), None, 200)
+            .await;
+        assert_eq!(foreign["items"], json!([]));
+        assert_eq!(foreign["nextCursor"], Value::Null);
         assert_eq!(
             t.read(&format!("{second_url}&category=broadbandPlan"), None, 422)
                 .await["code"],

@@ -11,7 +11,7 @@ use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, Statement,
     TransactionTrait, prelude::Uuid,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
     private_store::{
@@ -27,7 +27,13 @@ use super::{
     scope::{CredentialFacts, CurrentActor, Denial, Revision, Scope, Subject, TransactionTime},
     summary::Summary,
 };
-use crate::{miniapps::precision_speed::startup::ResultsSettings, platform::applications::AppId};
+use crate::{
+    miniapps::precision_speed::{
+        community::posts::{Cursor, CursorError},
+        startup::ResultsSettings,
+    },
+    platform::applications::AppId,
+};
 
 /// 一次请求内不变的部署范围；由产品装配提供，不从请求声明推断。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -391,19 +397,17 @@ pub enum Receipt<T> {
     },
 }
 
-/// 装配期确定的部署标识、游标签名键与成绩配置；秘密或配置缺失时整体不装配。
+/// 装配期确定的部署标识与成绩配置；秘密或配置缺失时整体不装配。
 pub struct DeploymentKeys {
     deployment: Deployment,
-    cursor_key: [u8; 32],
     settings: ResultsSettings,
 }
 
 impl DeploymentKeys {
     #[must_use]
-    pub const fn new(deployment: Uuid, cursor_key: [u8; 32], settings: ResultsSettings) -> Self {
+    pub const fn new(deployment: Uuid, settings: ResultsSettings) -> Self {
         Self {
             deployment: Deployment::new(deployment),
-            cursor_key,
             settings,
         }
     }
@@ -411,7 +415,6 @@ impl DeploymentKeys {
     pub(crate) fn install(self, ctx: &loco_rs::app::AppContext) -> loco_rs::Result<()> {
         ctx.shared_store.insert(std::sync::Arc::new(Results::new(
             self.deployment,
-            self.cursor_key,
             self.settings,
         )));
         Ok(())
@@ -421,20 +424,14 @@ impl DeploymentKeys {
 /// 生产网关；所有写方法都显式要求已解析凭证。
 pub struct Results {
     deployment: Deployment,
-    cursor_key: [u8; 32],
     settings: ResultsSettings,
 }
 
 impl Results {
     #[must_use]
-    pub const fn new(
-        deployment: Deployment,
-        cursor_key: [u8; 32],
-        settings: ResultsSettings,
-    ) -> Self {
+    pub const fn new(deployment: Deployment, settings: ResultsSettings) -> Self {
         Self {
             deployment,
-            cursor_key,
             settings,
         }
     }
@@ -452,16 +449,6 @@ impl Results {
 
     pub(crate) fn in_context(ctx: &loco_rs::app::AppContext) -> Option<std::sync::Arc<Self>> {
         ctx.shared_store.get::<std::sync::Arc<Self>>()
-    }
-
-    /// 游标签名键按应用隔离；不同应用不能互相重放旧位置。
-    pub(crate) fn cursor_key(&self, app: AppId) -> [u8; 32] {
-        use hmac::{Hmac, KeyInit, Mac};
-        use sha2::Sha256;
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.cursor_key).expect("游标键长度固定");
-        mac.update(b"precision-speed/results-cursor/v1\0");
-        mac.update(app.as_uuid().as_bytes());
-        mac.finalize().into_bytes().into()
     }
 }
 
@@ -1079,32 +1066,6 @@ impl Results {
         }))
     }
 
-    /// 本人列表游标：签名域区分本人与匿名投影；查询本身仍按当前主体过滤，
-    /// 换账号重放同一游标只能看到自己的行。
-    pub(crate) fn encode_own_cursor(&self, key: &[u8; 32], cursor: OwnPageCursor) -> String {
-        encode_cursor(key, b"own", &cursor)
-    }
-
-    pub(crate) fn decode_own_cursor(&self, key: &[u8; 32], token: &str) -> Result<OwnPageCursor> {
-        decode_cursor(key, b"own", token)
-    }
-
-    pub(crate) fn encode_leaderboard_cursor(
-        &self,
-        key: &[u8; 32],
-        cursor: LeaderboardCursor,
-    ) -> String {
-        encode_cursor(key, b"public", &cursor)
-    }
-
-    pub(crate) fn decode_leaderboard_cursor(
-        &self,
-        key: &[u8; 32],
-        token: &str,
-    ) -> Result<LeaderboardCursor> {
-        decode_cursor(key, b"public", token)
-    }
-
     /// 匿名榜单读取；同一只读快照同时校验公开投影与节点登记资格。
     pub(crate) async fn leaderboard(
         &self,
@@ -1330,40 +1291,47 @@ async fn publication_session(
     }))
 }
 
-/// 游标：HMAC 覆盖用途域、序列化负载与作用域键；篡改或跨作用域一律 422。
-fn encode_cursor<T: serde::Serialize>(key: &[u8; 32], domain: &[u8], value: &T) -> String {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-    use hmac::{Hmac, KeyInit, Mac};
-    use sha2::Sha256;
-    let payload = serde_json::to_vec(value).expect("游标负载可序列化");
-    let payload = B64.encode(payload);
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("游标键长度固定");
-    mac.update(domain);
-    mac.update(&[0]);
-    mac.update(payload.as_bytes());
-    let signature = B64.encode(mac.finalize().into_bytes());
-    format!("{payload}.{signature}")
+/// 成绩列表作用域：本人私存与匿名榜单的游标不能互换。
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum CursorScope {
+    Own,
+    Leaderboard,
 }
 
-fn decode_cursor<T: serde::de::DeserializeOwned>(
-    key: &[u8; 32],
-    domain: &[u8],
-    token: &str,
-) -> Result<T> {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-    use hmac::{Hmac, KeyInit, Mac};
-    use sha2::Sha256;
-    if token.len() > 512 {
-        return Err(Failure::InvalidInput);
+/// 本人列表游标：查询本身按当前主体过滤，换账号重放同一游标只能看到自己的行。
+pub(crate) fn encode_own_cursor(cursor: OwnPageCursor) -> Result<String> {
+    encode_cursor(CursorScope::Own, cursor)
+}
+
+pub(crate) fn decode_own_cursor(token: &str) -> Result<OwnPageCursor> {
+    decode_cursor(CursorScope::Own, token)
+}
+
+pub(crate) fn encode_leaderboard_cursor(cursor: LeaderboardCursor) -> Result<String> {
+    encode_cursor(CursorScope::Leaderboard, cursor)
+}
+
+pub(crate) fn decode_leaderboard_cursor(token: &str) -> Result<LeaderboardCursor> {
+    decode_cursor(CursorScope::Leaderboard, token)
+}
+
+/// 游标：与社区共用同一套不签名令牌，只用作用域区分本人列表与匿名榜单。
+fn encode_cursor<P: Serialize>(scope: CursorScope, after: P) -> Result<String> {
+    Cursor { scope, after }.encode().map_err(Failure::from)
+}
+
+fn decode_cursor<P: DeserializeOwned>(scope: CursorScope, token: &str) -> Result<P> {
+    Cursor::<CursorScope, P>::decode(token, &scope)
+        .map(|cursor| cursor.after)
+        .map_err(Failure::from)
+}
+
+impl From<CursorError> for Failure {
+    fn from(value: CursorError) -> Self {
+        match value {
+            CursorError::Invalid => Self::InvalidInput,
+            CursorError::Unencodable => Self::Unavailable,
+        }
     }
-    let (payload, signature) = token.split_once('.').ok_or(Failure::InvalidInput)?;
-    let signature = B64.decode(signature).map_err(|_| Failure::InvalidInput)?;
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("游标键长度固定");
-    mac.update(domain);
-    mac.update(&[0]);
-    mac.update(payload.as_bytes());
-    mac.verify_slice(&signature)
-        .map_err(|_| Failure::InvalidInput)?;
-    let bytes = B64.decode(payload).map_err(|_| Failure::InvalidInput)?;
-    serde_json::from_slice(&bytes).map_err(|_| Failure::InvalidInput)
 }

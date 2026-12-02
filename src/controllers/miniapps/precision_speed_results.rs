@@ -25,7 +25,8 @@ use crate::{
         production::{
             ClaimAppliedView, ClaimPreviewView, ComparisonView, Deleted, Failure, LeaderboardPage,
             OwnResultsPage, PrivateResult, PublicationChange, PublicationPreviewView, Receipt,
-            Results,
+            Results, decode_leaderboard_cursor, decode_own_cursor, encode_leaderboard_cursor,
+            encode_own_cursor,
         },
         scope::Scope,
         summary::Summary,
@@ -588,11 +589,7 @@ pub(crate) async fn list(
     let access = Access::resolve(&ctx, &key, &headers, true).await?;
     let credential = access.credential(&ctx).await?;
     let cursor = cursor
-        .map(|token| {
-            access
-                .results
-                .decode_own_cursor(&cursor_key(&access), &token)
-        })
+        .map(|token| decode_own_cursor(&token))
         .transpose()
         .map_err(HttpError::Failure)?;
     let page = access
@@ -600,11 +597,11 @@ pub(crate) async fn list(
         .list(&ctx.db, &credential.inner, access.app, limit, cursor)
         .await
         .map_err(HttpError::Failure)?;
-    let next = page.next_cursor.map(|cursor| {
-        access
-            .results
-            .encode_own_cursor(&cursor_key(&access), cursor)
-    });
+    let next = page
+        .next_cursor
+        .map(encode_own_cursor)
+        .transpose()
+        .map_err(HttpError::Failure)?;
     let mut body = serde_json::to_value(&OwnResultsPage {
         items: page.items,
         next_cursor: page.next_cursor,
@@ -968,11 +965,7 @@ pub(crate) async fn leaderboard(
     let (limit, cursor) = list_query(query.as_deref())?;
     let access = Access::resolve(&ctx, &key, &headers, false).await?;
     let cursor = cursor
-        .map(|token| {
-            access
-                .results
-                .decode_leaderboard_cursor(&cursor_key(&access), &token)
-        })
+        .map(|token| decode_leaderboard_cursor(&token))
         .transpose()
         .map_err(HttpError::Failure)?;
     let page = access
@@ -980,11 +973,11 @@ pub(crate) async fn leaderboard(
         .leaderboard(&ctx.db, access.app, limit, cursor)
         .await
         .map_err(HttpError::Failure)?;
-    let next = page.next_cursor.map(|cursor| {
-        access
-            .results
-            .encode_leaderboard_cursor(&cursor_key(&access), cursor)
-    });
+    let next = page
+        .next_cursor
+        .map(encode_leaderboard_cursor)
+        .transpose()
+        .map_err(HttpError::Failure)?;
     let mut body = serde_json::to_value(&LeaderboardPage {
         items: page.items,
         next_cursor: page.next_cursor,
@@ -1023,10 +1016,6 @@ pub(crate) async fn comparison(
         .await
         .map_err(HttpError::Failure)?;
     Ok(Json(ComparisonView::of(&value)).into_response())
-}
-
-fn cursor_key(access: &Access) -> [u8; 32] {
-    access.results.cursor_key(access.app)
 }
 
 #[cfg(test)]

@@ -286,12 +286,23 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     .await;
     t.read(&format!("{posts}?cursor={cursor}"), Some(&a), 422)
         .await;
-    t.read(
-        &format!("{OTHER_REPORTS}?state=pending&cursor={cursor}"),
-        Some(&other),
-        422,
-    )
-    .await;
+    // 游标不签名也不绑定应用：换应用重放只是把位置套到另一个应用的列表上，
+    // 返回的是那个应用自己的举报行，不会泄露 precision-speed 的数据。
+    let foreign = t
+        .read(
+            &format!("{OTHER_REPORTS}?state=pending&limit=1&cursor={cursor}"),
+            Some(&other),
+            200,
+        )
+        .await;
+    assert!(foreign["items"].as_array().unwrap().is_empty());
+    assert!(
+        foreign["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["reportId"] != first["reportId"])
+    );
     let detail = format!("{REPORTS}/{}", first["reportId"].as_str().unwrap());
     t.read(&detail.replace(REPORTS, OTHER_REPORTS), Some(&other), 404)
         .await;

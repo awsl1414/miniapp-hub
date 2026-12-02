@@ -77,7 +77,7 @@ impl Post {
         db: &impl ConnectionTrait,
         viewer: Viewer,
         category: Option<Category>,
-        scan: Scan<'_>,
+        scan: Scan,
     ) -> Result<Page<crate::dtos::precision_speed_community::PublicPost>> {
         let page = Self::feed_rows(db, viewer, category, scan).await?;
         let names = PostNicknames::load(db, viewer, page.items.iter()).await?;
@@ -104,7 +104,7 @@ impl Post {
         db: &impl ConnectionTrait,
         viewer: Viewer,
         category: Option<Category>,
-        scan: Scan<'_>,
+        scan: Scan,
     ) -> Result<Page<Self>> {
         let rows = Self::feed_candidates(db, viewer, category, &scan).await?;
         scan.page(rows, |row| {
@@ -119,7 +119,7 @@ impl Post {
         db: &impl ConnectionTrait,
         viewer: Viewer,
         category: Option<Category>,
-        scan: &Scan<'_>,
+        scan: &Scan,
     ) -> Result<Vec<Self>> {
         use posts::Column as C;
         let mut query = Self::scoped(viewer.app).filter(C::PublishedAtMs.lte(scan.as_of_ms));
@@ -145,7 +145,7 @@ impl Post {
     pub(crate) async fn mine(
         db: &impl ConnectionTrait,
         author: Author,
-        scan: Scan<'_>,
+        scan: Scan,
     ) -> Result<Page<AuthorSummary>> {
         use posts::Column as C;
         let rows = Self::scoped(author.app)
@@ -172,7 +172,7 @@ impl Reply {
         db: &impl ConnectionTrait,
         viewer: Viewer,
         post_id: Uuid,
-        scan: Scan<'_>,
+        scan: Scan,
     ) -> Result<Page<PublicReply>> {
         use replies::Column as C;
         Post::find(db, viewer.app, post_id)

@@ -116,7 +116,7 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
         let ctx = AppContext::builder(Environment::Test,db.clone(),config).storage(Arc::new(storage)).build();
         let files = PrivateFiles::new(db.clone(),PrivateLocalObjects::from_context(&ctx).unwrap());
         let env = FileEnv { ctx: &ctx, files: &files, sessions: &sessions, key: "alpha" };
-        let community = Community::new(Arc::new(unix_ms),[2;32],Some(Arc::new(Review)),Duration::from_secs(1));
+        let community = Community::new(Arc::new(unix_ms),Some(Arc::new(Review)),Duration::from_secs(1));
         let writes = Writes { db, community:&community, app, session:original };
         let wrong = Writes { session:second, ..writes };
         let source = DraftSource { draft:"fixture",expected_revision:None };

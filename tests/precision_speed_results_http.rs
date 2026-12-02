@@ -33,10 +33,8 @@ use db_guard as common;
 const APP: &str = "results-a";
 const OTHER: &str = "results-b";
 const SECRET: &str = "RESULTS_TEST_SECRET";
-const COMMUNITY_SECRET: &str = "COMMUNITY_TEST_SECRET";
 const RESULTS_SECRET: &str = "RESULTS_DEPLOYMENT_SECRET";
 const DEPLOY: &str = "5f0f4b0a-6f6b-4a8e-9f8c-2b9d0a6e7c10";
-const CURSOR: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const LOGIN_CODE: &str = "results-fixture-login";
 
 /// 合成微信：登录码直接映射固定 openid，秘密读取返回固定值。
@@ -46,8 +44,7 @@ struct Wechat;
 impl SecretReader for Wechat {
     fn read(&self, name: &str) -> std::result::Result<String, SecretReadError> {
         match name {
-            COMMUNITY_SECRET => Ok(CURSOR.into()),
-            RESULTS_SECRET => Ok(format!("{DEPLOY}:{CURSOR}")),
+            RESULTS_SECRET => Ok(DEPLOY.into()),
             // 每个启用应用都需要自己的微信秘密引用；合成值只用于装配。
             _ if name.ends_with("_SECRET") => Ok("synthetic-wechat-secret".into()),
             _ => Err(SecretReadError),
@@ -103,7 +100,6 @@ fn settings_with(overrides: Value) -> Value {
     json!({
         "platform": {"apps": apps},
         "products": {"precision_speed": {
-            "community_cursor_key_env": COMMUNITY_SECRET,
             "results_deployment_env": RESULTS_SECRET,
             "results": results
         }}

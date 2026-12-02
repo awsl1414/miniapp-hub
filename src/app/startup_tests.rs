@@ -12,7 +12,6 @@ use crate::{
 
 #[derive(Default)]
 struct Reader {
-    cursor: Option<&'static str>,
     reads: Mutex<Vec<String>>,
 }
 
@@ -21,7 +20,6 @@ impl SecretReader for Reader {
         self.reads.lock().unwrap().push(name.to_owned());
         match name {
             "SYNTHETIC_APP_SECRET" => Ok("synthetic-wechat".into()),
-            "SYNTHETIC_CURSOR" => self.cursor.map(str::to_owned).ok_or(SecretReadError),
             _ => Err(SecretReadError),
         }
     }
@@ -53,55 +51,12 @@ async fn context(settings: Value, reader: Arc<Reader>) -> AppContext {
 }
 
 #[tokio::test]
-async fn unbound_start_never_reads_cursor_and_publishes_an_empty_catalog() {
+async fn unbound_start_installs_no_community_and_reads_no_secrets() {
     let reader = Arc::new(Reader::default());
-    let ctx = context(
-        json!({"products":{"precision_speed":{"community_cursor_key_env":"SYNTHETIC_CURSOR"}}}),
-        reader.clone(),
-    )
-    .await;
+    let ctx = context(json!({"products":{"precision_speed":{}}}), reader.clone()).await;
     assert!(resolve_community(&ctx, "example").is_err());
     App::before_run(&ctx).await.unwrap();
     assert!(resolve_community(&ctx, "example").unwrap().is_none());
     assert!(Community::get(&ctx).is_none());
     assert!(reader.reads.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn invalid_cursor_value_prevents_registration_and_publication() {
-    for cursor in [None, Some("not-base64-secret-marker!"), Some("c2hvcnQ=")] {
-        let reader = Arc::new(Reader {
-            cursor,
-            ..Reader::default()
-        });
-        let ctx = context(
-            json!({"platform":{"apps":[{
-                "id":"00000000-0000-0000-0000-000000000001", "key":"example",
-                "enabled":true, "product":"precision-speed",
-                "wechat":{"app_id":"wxSynthetic", "secret_env":"SYNTHETIC_APP_SECRET"}
-            }]}, "products":{"precision_speed":{"community_cursor_key_env":"SYNTHETIC_CURSOR"}}}),
-            reader.clone(),
-        )
-        .await;
-        let error = App::before_run(&ctx).await.unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("游标签名秘密不可用或不足 32 字节")
-        );
-        assert!(!error.to_string().contains("secret-marker"));
-        assert!(resolve_community(&ctx, "example").is_err());
-        assert!(Community::get(&ctx).is_none());
-        assert_eq!(
-            *reader.reads.lock().unwrap(),
-            ["SYNTHETIC_APP_SECRET", "SYNTHETIC_CURSOR"]
-        );
-        assert!(
-            App::before_run(&ctx)
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("禁止热重绑")
-        );
-    }
 }
