@@ -1,9 +1,16 @@
 //! 微信 `getDomainInfo` 双栏读取与 domains 发布事实写入。
 //!
-//! 自有 AppID 使用稳定版 `access_token` 读取服务器域名配置，只把
+//! 自有 AppID 使用 `access_token` 读取服务器域名配置，只把
 //! `requestdomain` / `wsrequestdomain` 两栏原文推进为 domains 流。读取失败
 //! （无凭证、微信错误码、畸形响应、超时）一律不写发布事实，既有有效证据
 //! 保持到自身截止时间，不会被空栏或伪造数据覆盖。
+//!
+//! 凭证经平台缓存获取，优先稳定端点（`stable_token`），该 AppID 明确不支持
+//! 稳定端点时回退普通端点（`GET /cgi-bin/token`）。部分早期或特殊主体的
+//! AppID 对稳定端点返回 `40125`，但同一 AppID + AppSecret 走普通端点可用。
+//! 缓存只在应用声明 `wechat.stable_token` 时建立，因此该声明仍是读取双栏的
+//! 前置；它不再等同于「必须走稳定端点」，`NoToken` 只在没有缓存或两种方式
+//! 都拿不到凭证时出现。
 //!
 //! 写入走组合层的 `publish_confirmed_domains`：同一次提交里锁定目录代次、
 //! 写双栏、按当前端点事实重建缺失事件。没有当前目录时没有可对账的覆盖键，
@@ -52,7 +59,7 @@ pub(crate) enum Synced {
     Unchanged,
     /// 当前没有目录发布事实，缺少对账基准，本轮不写双栏。
     NoCatalog,
-    /// 缺少稳定凭证或凭证不可用。
+    /// 没有可用凭证：应用未建立凭证缓存，或缓存两种发证方式都失败。
     NoToken,
     /// 读取端失败：微信错误码、畸形响应、超时或传输错误。
     FetchFailed(DomainInfoError),
@@ -80,8 +87,8 @@ impl Synced {
 /// 读取一个应用的双栏并写入 domains 发布事实。
 ///
 /// `now_ms` 在每次取值时读取可信毫秒。外呼之前先记录目录与域名头，避免把
-/// 读取期间并发推进的代次当作本轮期望代次；目录缺失或未启用稳定凭证时
-/// 不建立任何外部请求。
+/// 读取期间并发推进的代次当作本轮期望代次；目录缺失时不建立任何外部请求，
+/// 凭证由缓存按需获取，不与域名读取共用预算。
 pub(crate) async fn sync_app(
     db: &DatabaseConnection,
     app: &EnabledApp,
@@ -104,9 +111,8 @@ pub(crate) async fn sync_app(
     // 先取域名头再外呼：外呼期间的并发推进由发布事务的期望代次兜底，
     // 这里读到的是「本轮开始时」的当前代次。
     let domains_head = observed_generation(db, &authority, Stream::Domains).await?;
-    if !app.stable_token_enabled() {
-        return Ok(Synced::NoToken);
-    }
+    // 凭证由平台缓存统一获取：优先稳定端点，该 AppID 明确不支持时在同一
+    // 缓存内回退普通端点。没有缓存或两条路径都拿不到才算 `NoToken`。
     let lease = match app.access_token(Instant::now() + TOKEN_BUDGET).await {
         Ok(lease) => lease,
         Err(_) => return Ok(Synced::NoToken),

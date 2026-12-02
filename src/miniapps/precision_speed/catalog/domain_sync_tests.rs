@@ -77,7 +77,8 @@ fn authority(binding: &Binding) -> Authority<'_> {
     }
 }
 
-/// 构造启用了稳定凭证的应用；`with_token` 为假时模拟未启用。
+/// 构造启用应用。`with_token` 为假时模拟缓存不可用（无启用凭证），
+/// 用于证明 `NoToken` 仍只在两种发证方式都不可用时出现。
 fn app(binding: &Binding, wire: std::net::SocketAddr, with_token: bool) -> EnabledApp {
     let tokens = with_token.then(|| {
         std::sync::Arc::new(
@@ -194,6 +195,7 @@ impl Wire {
         let (send, calls) = mpsc::unbounded_channel();
         let route = Router::new()
             .route("/cgi-bin/stable_token", post(Self::capture))
+            .route("/cgi-bin/token", axum::routing::get(Self::capture))
             .route("/wxa/getwxadevinfo", post(Self::capture))
             .with_state(send);
         let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -402,7 +404,7 @@ async fn malformed_response_keeps_previous_domains() {
 }
 
 #[tokio::test]
-async fn app_without_stable_token_never_calls_out() {
+async fn app_without_token_cache_never_calls_out() {
     db::Scope::run(async |scope| {
         let now = now_ms();
         let binding = binding();
@@ -417,6 +419,64 @@ async fn app_without_stable_token_never_calls_out() {
             published_domains(scope.db(), &binding, now_ms())
                 .await
                 .is_none()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 稳定端点不可用（如 `40125`）时回退普通端点拿到凭证，并据此读取双栏。
+/// 这是真实 AppID 的典型形态：同一 AppSecret 在普通端点可用。
+#[tokio::test]
+async fn stable_rejection_falls_back_to_plain_token_and_publishes_domains() {
+    db::Scope::run(async |scope| {
+        let now = now_ms();
+        let binding = binding();
+        seed_catalog(scope.db(), &binding, now).await;
+        let mut wire = Wire::start().await;
+        let app = app(&binding, wire.addr, true);
+        let client = wire.client();
+
+        let upstream = async {
+            let stable = wire.next().await;
+            assert_eq!(stable.uri.path(), "/cgi-bin/stable_token");
+            stable.serve(
+                StatusCode::OK,
+                json!({"errcode": 40125, "errmsg": "invalid appsecret"}),
+            );
+            let plain = wire.next().await;
+            assert_eq!(plain.uri.path(), "/cgi-bin/token");
+            plain.token();
+            let query = wire.next().await;
+            assert_eq!(query.uri.path(), "/wxa/getwxadevinfo");
+            assert!(
+                query
+                    .uri
+                    .query()
+                    .unwrap()
+                    .split('&')
+                    .any(|pair| pair == format!("access_token={TOKEN}"))
+            );
+            query.serve(
+                StatusCode::OK,
+                success_body(
+                    &["https://hub.example.invalid"],
+                    &["wss://node.example.invalid"],
+                ),
+            );
+        };
+        let ((), outcome) = tokio::join!(
+            upstream,
+            sync_app(scope.db(), &app, &binding, &client, now_ms)
+        );
+        assert_eq!(outcome.unwrap(), Synced::Applied { generation: 1 });
+        let published = published_domains(scope.db(), &binding, now_ms())
+            .await
+            .expect("回退取得的凭证应能读取并发布双栏");
+        assert_eq!(
+            published.requestdomain,
+            vec!["https://hub.example.invalid".to_owned()]
         );
         Ok(())
     })

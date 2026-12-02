@@ -17,7 +17,7 @@ use crate::platform::applications::AppId;
 
 mod transport;
 
-use transport::StableTokenClient;
+use transport::{IssuedToken, PlainTokenClient, StableTokenClient};
 
 const SAFETY_MARGIN: Duration = Duration::from_secs(30);
 const EARLY_REFRESH: Duration = Duration::from_secs(120);
@@ -58,6 +58,16 @@ impl TokenError {
                 | Self::DailyQuota
                 | Self::ShortLifetime
                 | Self::RejectedToken
+        )
+    }
+
+    /// 端点自身不成立（例如该 AppID 不支持 `stable_token`，返回 `40125`）时，
+    /// 换普通端点可能拿到同一份 `client_credential` 凭证；上游限流、日配额、
+    /// 超时与传输失败属于同一主机的共同条件，换端点只会放大请求量。
+    fn suggests_other_endpoint(self) -> bool {
+        matches!(
+            self,
+            Self::Configuration | Self::UnexpectedUpstream | Self::Malformed
         )
     }
 
@@ -129,10 +139,20 @@ pub struct AppAccessTokens {
 }
 
 struct Refresh {
-    client: StableTokenClient,
+    stable: StableTokenClient,
+    plain: PlainTokenClient,
     permits: Arc<Semaphore>,
     budget: Duration,
     now: Box<dyn Fn() -> Instant + Send + Sync>,
+}
+
+/// 一个绑定当前使用的发证端点。稳定端点优先；该 AppID 明确不支持稳定端点
+/// 时切换到普通端点，并在本进程内保持，避免每轮刷新多打一次必然失败的请求。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Endpoint {
+    #[default]
+    Stable,
+    Plain,
 }
 
 struct Slot {
@@ -151,6 +171,7 @@ struct State {
     next_attempt: Option<Instant>,
     failure: Option<TokenError>,
     consecutive_failures: u32,
+    endpoint: Endpoint,
 }
 
 impl AppAccessTokens {
@@ -159,33 +180,32 @@ impl AppAccessTokens {
         addr: Option<std::net::SocketAddr>,
     ) -> Result<Self, super::ClientBuildError> {
         if let Some(addr) = addr {
-            return Ok(Self::with_transport(
+            return Ok(Self::with_client(
                 StableTokenClient::loopback(addr),
+                PlainTokenClient::loopback(addr),
                 bindings,
+                REFRESH_BUDGET,
+                MAX_CONCURRENT_REFRESHES,
+                Instant::now,
             ));
         }
         Self::new(bindings)
     }
 
     fn new(bindings: HashMap<AppId, WechatCredentials>) -> Result<Self, super::ClientBuildError> {
-        Ok(Self::with_transport(StableTokenClient::new()?, bindings))
-    }
-
-    fn with_transport(
-        client: StableTokenClient,
-        bindings: HashMap<AppId, WechatCredentials>,
-    ) -> Self {
-        Self::with_client(
-            client,
+        Ok(Self::with_client(
+            StableTokenClient::new()?,
+            PlainTokenClient::new()?,
             bindings,
             REFRESH_BUDGET,
             MAX_CONCURRENT_REFRESHES,
             Instant::now,
-        )
+        ))
     }
 
     fn with_client(
-        client: StableTokenClient,
+        stable: StableTokenClient,
+        plain: PlainTokenClient,
         bindings: HashMap<AppId, WechatCredentials>,
         budget: Duration,
         concurrency: usize,
@@ -197,7 +217,8 @@ impl AppAccessTokens {
                 .map(|(app, credentials)| (app, Arc::new(Slot::new(credentials))))
                 .collect(),
             refresh: Arc::new(Refresh {
-                client,
+                stable,
+                plain,
                 permits: Arc::new(Semaphore::new(concurrency)),
                 budget,
                 now: Box::new(now),
@@ -356,12 +377,44 @@ impl State {
 }
 
 impl Refresh {
+    /// 依次尝试各端点，直到拿到凭证或遇到没有回退理由的失败。返回值里的
+    /// 端点表示本轮最终使用的发证端点；`stable_unavailable` 只在稳定端点
+    /// 明确拒绝配置时为真，调用方据此长期记住「该 AppID 不支持稳定端点」。
+    /// 未知上游或畸形响应只在本轮回退，不据此断言端点不支持该主体。
+    async fn acquire(
+        &self,
+        credentials: &WechatCredentials,
+        mut endpoint: Endpoint,
+    ) -> (bool, Result<IssuedToken, TokenError>) {
+        let mut stable_unavailable = endpoint == Endpoint::Plain;
+        loop {
+            let result = match endpoint {
+                Endpoint::Stable => {
+                    self.stable
+                        .fetch(credentials, Instant::now() + self.budget)
+                        .await
+                }
+                Endpoint::Plain => {
+                    self.plain
+                        .fetch(credentials, Instant::now() + self.budget)
+                        .await
+                }
+            };
+            match result {
+                Ok(token) => return (stable_unavailable, Ok(token)),
+                Err(error) if endpoint == Endpoint::Stable && error.suggests_other_endpoint() => {
+                    stable_unavailable |= error == TokenError::Configuration;
+                    endpoint = Endpoint::Plain;
+                }
+                Err(error) => return (stable_unavailable, Err(error)),
+            }
+        }
+    }
+
     async fn run(&self, slot: &Slot, app: AppId, permit: tokio::sync::OwnedSemaphorePermit) {
         let started = (self.now)();
-        let result = self
-            .client
-            .fetch(&slot.credentials, Instant::now() + self.budget)
-            .await;
+        let endpoint = slot.state.lock().expect("微信凭证状态锁中毒").endpoint;
+        let (stable_unavailable, result) = self.acquire(&slot.credentials, endpoint).await;
         drop(permit);
         let mut b = slot.state.lock().expect("微信凭证状态锁中毒");
         b.in_flight = false;
@@ -389,11 +442,25 @@ impl Refresh {
             }) {
                 Ok(lease) => {
                     b.current = Some(lease);
+                    // 只有稳定端点明确拒绝配置才长期改用普通端点；普通端点
+                    // 因瞬时失败被借用后，下一轮仍先试稳定端点。
+                    b.endpoint = if stable_unavailable {
+                        Endpoint::Plain
+                    } else {
+                        Endpoint::Stable
+                    };
                     b.failure = None;
                     b.next_attempt = Some(now + MIN_REFRESH_INTERVAL);
                     b.consecutive_failures = 0;
                 }
-                Err(error) => b.record_failure(now, error),
+                Err(error) => {
+                    // 已确认的端点不支持关系跨失败保留，下一轮直接走备用端点，
+                    // 不为必然失败的请求继续消耗稳定端点。
+                    if stable_unavailable {
+                        b.endpoint = Endpoint::Plain;
+                    }
+                    b.record_failure(now, error);
+                }
             }
         }
         slot.signal();

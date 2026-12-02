@@ -193,9 +193,9 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 
 `precision_speed_domain_sync` 是新版链路唯一的微信服务器域名双栏写入口，调度在 `config/scheduler.yaml`，**默认关闭**（`run_on_start: false`，排程不启动时不会运行，也不产生任何外部请求）。它调用官方只读接口 `getDomainInfo`（`POST https://api.weixin.qq.com/wxa/getwxadevinfo?access_token=…`，请求体 `{"action":"getserverdomain"}`），把目标 AppID 的 `requestdomain` / `wsrequestdomain` 原文推进为候选读取的 domains 发布事实。
 
-- **前置**：该应用已启用且绑定 `product: precision-speed`，`wechat.stable_token: true`，并且已有当前目录发布事实（先运行采集与桥接）。没有当前目录时任务记 `no_catalog`，不读微信也不写双栏。
+- **前置**：该应用已启用且绑定 `product: precision-speed`，并且已有当前目录发布事实（先运行采集与桥接）。没有当前目录时任务记 `no_catalog`，不读微信也不写双栏。`wechat.stable_token: true` 仍是读取双栏和文本审核、图片审核、手机号等能力的声明门；凭证优先稳定端点，该 AppID 明确不支持稳定端点（如返回 `40125`）时自动回退普通端点 `GET /cgi-bin/token`。
 - **成功**：每轮成功读取推进一代 domains 发布事实，`generation = 当前域名代次 + 1`，截止 `now + 30min`；同一事务内写双栏并按当前端点事实重建 `precision_speed_domain_missing` 事件。
-- **失败不写**：无稳定凭证、`40001/40014/42001` 凭证被拒、限流、繁忙、畸形响应、超时都不写域名事实，既有双栏证据保持到自身截止时间后自然过期，读侧回到 `503`。只有端点明确拒绝凭证才反馈给稳定凭证缓存。
+- **失败不写**：未建立凭证缓存或两种发证方式都拿不到凭证、`40001/40014/42001` 凭证被拒、限流、繁忙、畸形响应、超时都不写域名事实，既有双栏证据保持到自身截止时间后自然过期，读侧回到 `503`。只有端点明确拒绝凭证才反馈给凭证缓存。
 - **运行**：`miniapp-hub --environment <env> task precision_speed_domain_sync`；无参数，无绑定应用时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
 - **真实启用条件**：目标 AppID 的 AppSecret 在服务进程环境，目录与端点事实已就绪，由有权限的责任人核对公众平台配置与接口实际返回并观察错误码（尤其 `45011`）；代管 AppID 需要权限集 18 与 `authorizer_access_token`，当前未实现。健康测量依赖双栏截止，双栏未推进时健康作业同样跳过。
 

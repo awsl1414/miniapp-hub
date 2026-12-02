@@ -6,7 +6,7 @@ use axum::{
     extract::State as AxumState,
     http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use sea_orm::prelude::Uuid;
 
@@ -62,6 +62,22 @@ impl Call {
             })
         );
     }
+
+    /// 普通端点是 GET 查询：凭证与服务秘密都在查询串，没有请求体。
+    fn assert_plain_credentials(&self, appid: &str, secret: &str) {
+        assert_eq!(self.uri.path(), "/cgi-bin/token");
+        let query: std::collections::HashMap<_, _> = self
+            .uri
+            .query()
+            .unwrap()
+            .split('&')
+            .map(|pair| pair.split_once('=').unwrap())
+            .collect();
+        assert_eq!(query.get("grant_type"), Some(&"client_credential"));
+        assert_eq!(query.get("appid"), Some(&appid));
+        assert_eq!(query.get("secret"), Some(&secret));
+        assert!(self.body.is_empty());
+    }
 }
 
 struct Server {
@@ -75,6 +91,7 @@ impl Server {
         let (send, requests) = mpsc::unbounded_channel();
         let route = Router::new()
             .route("/cgi-bin/stable_token", post(Self::capture))
+            .route("/cgi-bin/token", get(Self::capture))
             .with_state(send);
         let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = socket.local_addr().unwrap();
@@ -123,6 +140,10 @@ impl Server {
     fn client(&self) -> StableTokenClient {
         StableTokenClient::loopback(self.addr)
     }
+
+    fn clients(&self) -> (StableTokenClient, PlainTokenClient) {
+        (self.client(), PlainTokenClient::loopback(self.addr))
+    }
 }
 
 impl Drop for Server {
@@ -151,8 +172,10 @@ impl Fixture {
         let server = Server::start().await;
         let clock = Arc::new(AtomicU64::new(0));
         let ticks = Arc::clone(&clock);
+        let (stable, plain) = server.clients();
         let tokens = Arc::new(AppAccessTokens::with_client(
-            server.client(),
+            stable,
+            plain,
             HashMap::from([
                 (id(A), credentials("synthetic-app-a", secret_a)),
                 (id(B), credentials("synthetic-app-b", SECRET_B)),
@@ -616,10 +639,15 @@ async fn stable_protocol_rejects_http_and_invalid_json_without_echoing_details()
         );
     }
     let production = AppAccessTokens::new(HashMap::new()).unwrap();
-    let (_, url) = production.refresh.client.outbound_fixture();
+    let (_, url) = production.refresh.stable.outbound_fixture();
     assert_eq!(
         url.as_str(),
         "https://api.weixin.qq.com/cgi-bin/stable_token"
+    );
+    let (_, plain_url) = production.refresh.plain.outbound_fixture();
+    assert_eq!(
+        plain_url.as_str(),
+        "https://api.weixin.qq.com/cgi-bin/token"
     );
 }
 
@@ -662,13 +690,14 @@ async fn stable_token_never_follows_a_redirect_and_lease_debug_is_redacted() {
                 .into_response(),
         )
         .unwrap();
-    assert_eq!(
-        pending.await.unwrap().unwrap_err(),
-        TokenError::UnexpectedUpstream
-    );
+    // 重定向按 `UnexpectedUpstream` 处理，随后同样换普通端点；这里直接
+    // 返回普通端点凭证，证明发现端点不可用时仍在同一轮内回退。
+    let fallback = f.server.next().await;
+    fallback.assert_plain_credentials("synthetic-app-a", SECRET_A);
+    fallback.token(TOKEN_A, 7200);
+    let lease = pending.await.unwrap().unwrap();
+    assert_eq!(f.tokens.token_for_request(id(A), &lease), Ok(TOKEN_A));
     f.server.no_more().await;
-    f.at(60);
-    let lease = f.issue(A, TOKEN_A, 7200).await;
     assert_eq!(format!("{lease:?}"), "AccessTokenLease { .. }");
 }
 
@@ -760,4 +789,139 @@ async fn non_idempotent_request_timeout_after_receipt_is_unknown_and_not_retried
         }
     );
     assert_eq!(result.unwrap_err(), OutboundFailure::UnknownTimeout);
+}
+
+#[tokio::test]
+async fn stable_endpoint_success_never_touches_the_plain_endpoint() {
+    let mut f = Fixture::new(1).await;
+    let pending = f.get(A);
+    let call = f.server.next().await;
+    call.assert_credentials("synthetic-app-a", SECRET_A);
+    call.token(TOKEN_A, 7200);
+    assert_eq!(
+        f.tokens
+            .token_for_request(id(A), &pending.await.unwrap().unwrap()),
+        Ok(TOKEN_A)
+    );
+    f.server.no_more().await;
+}
+
+#[tokio::test]
+async fn stable_configuration_rejection_falls_back_to_plain_and_stays_there() {
+    let mut f = Fixture::new(1).await;
+    let pending = f.get(A);
+    // 真实环境里部分 AppID 对 stable_token 返回 40125，但同一 secret 的
+    // 普通端点可用；缓存应回退而不是把整个应用判成无凭证。
+    f.server.next().await.respond(
+        StatusCode::OK,
+        r#"{"errcode":40125,"errmsg":"invalid appsecret"}"#,
+    );
+    let fallback = f.server.next().await;
+    fallback.assert_plain_credentials("synthetic-app-a", SECRET_A);
+    // 短 TTL 让第二轮确实触发刷新，同时仍越过安全余量。
+    fallback.token(TOKEN_A, 200);
+    assert_eq!(
+        f.tokens
+            .token_for_request(id(A), &pending.await.unwrap().unwrap()),
+        Ok(TOKEN_A)
+    );
+
+    // 已确认稳定端点不可用：到期刷新直接走普通端点，不再重试稳定端点。
+    // 越过安全余量与到期点，此时 `get` 必须等待新凭证而不是返回旧租约。
+    f.at(176);
+    let refreshed = f.get(A);
+    let plain = f.server.next().await;
+    plain.assert_plain_credentials("synthetic-app-a", SECRET_A);
+    plain.token(TOKEN_B, 7200);
+    assert_eq!(
+        f.tokens
+            .token_for_request(id(A), &refreshed.await.unwrap().unwrap()),
+        Ok(TOKEN_B)
+    );
+    f.server.no_more().await;
+}
+
+#[tokio::test]
+async fn transient_plain_failure_does_not_pin_the_app_to_the_plain_endpoint() {
+    let mut f = Fixture::new(1).await;
+    let pending = f.get(A);
+    // 稳定端点未知上游时同轮回退；普通端点瞬时失败不应把应用永久钉住，
+    // 只有 `Configuration` 才构成「该 AppID 不支持稳定端点」。
+    f.server
+        .next()
+        .await
+        .respond(StatusCode::OK, r#"{"errcode":66666}"#);
+    f.server
+        .next()
+        .await
+        .respond(StatusCode::TOO_MANY_REQUESTS, "synthetic-sensitive-error");
+    assert_eq!(pending.await.unwrap().unwrap_err(), TokenError::Throttled);
+
+    f.at(60);
+    let retried = f.get(A);
+    let stable = f.server.next().await;
+    stable.assert_credentials("synthetic-app-a", SECRET_A);
+    stable.token(TOKEN_A, 7200);
+    assert_eq!(
+        f.tokens
+            .token_for_request(id(A), &retried.await.unwrap().unwrap()),
+        Ok(TOKEN_A)
+    );
+    f.server.no_more().await;
+}
+
+#[tokio::test]
+async fn both_endpoints_failing_surfaces_the_plain_error_and_recovers() {
+    let mut f = Fixture::new(1).await;
+    let pending = f.get(A);
+    f.server
+        .next()
+        .await
+        .respond(StatusCode::OK, r#"{"errcode":40125}"#);
+    f.server.next().await.respond(
+        StatusCode::OK,
+        r#"{"errcode":40125,"errmsg":"invalid appsecret"}"#,
+    );
+    assert_eq!(
+        pending.await.unwrap().unwrap_err(),
+        TokenError::Configuration
+    );
+
+    // 退避结束后仍从普通端点恢复，说明回退决定在失败后保留。
+    f.at(60);
+    let recovered = f.get(A);
+    let plain = f.server.next().await;
+    plain.assert_plain_credentials("synthetic-app-a", SECRET_A);
+    plain.token(TOKEN_A, 7200);
+    assert_eq!(
+        f.tokens
+            .token_for_request(id(A), &recovered.await.unwrap().unwrap()),
+        Ok(TOKEN_A)
+    );
+    f.server.no_more().await;
+}
+
+#[tokio::test]
+async fn transient_stable_failure_does_not_switch_away_from_the_stable_endpoint() {
+    let mut f = Fixture::new(1).await;
+    let pending = f.get(A);
+    // 429 属于同一主机的共同条件，换端点只会放大请求量；仍用稳定端点。
+    f.server
+        .next()
+        .await
+        .respond(StatusCode::TOO_MANY_REQUESTS, "synthetic-sensitive-error");
+    assert_eq!(pending.await.unwrap().unwrap_err(), TokenError::Throttled);
+    f.server.no_more().await;
+
+    f.at(60);
+    let retried = f.get(A);
+    let stable = f.server.next().await;
+    stable.assert_credentials("synthetic-app-a", SECRET_A);
+    stable.token(TOKEN_A, 7200);
+    assert_eq!(
+        f.tokens
+            .token_for_request(id(A), &retried.await.unwrap().unwrap()),
+        Ok(TOKEN_A)
+    );
+    f.server.no_more().await;
 }
