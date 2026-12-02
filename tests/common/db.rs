@@ -214,12 +214,29 @@ async fn owner_oid(db: &impl ConnectionTrait, name: &str) -> Result<i64> {
         .ok_or_else(|| Error::string(AUTH_ERROR))
 }
 
+/// 清理本轮隔离 schema。
+///
+/// 先取会话级 advisory lock 再 `DROP SCHEMA ... CASCADE`：CASCADE 要为 schema 内
+/// 每个对象各取一把锁，单个 schema 已有 70 余个对象，超过
+/// `max_locks_per_transaction` 的默认 64。并发用例若同时 CASCADE，会一起耗尽
+/// 共享锁表，报 `53200 out of shared memory`，并把 schema 漏在库里持续累积。
+/// 串行化清理后，任一时刻只有一个 CASCADE 在消耗锁表。
 async fn cleanup(admin: &DatabaseConnection, name: &str, oid: i64) -> Result<()> {
     let failure = || Error::Message(format!("无法清理本轮隔离 schema：{name}"));
+    // 固定键：所有测试工作树共用同一个清理锁，跨进程也串行。
+    const CLEANUP_LOCK: i64 = 0x6d69_6e69_7070_2026;
     let txn = admin.begin().await.map_err(|_| failure())?;
     if owner_oid(&txn, name).await? != oid {
         return Err(failure());
     }
+    // 事务级 advisory lock 随提交释放，不会遗留到下一个用例。
+    txn.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_advisory_xact_lock($1)",
+        [CLEANUP_LOCK.into()],
+    ))
+    .await
+    .map_err(|_| failure())?;
     txn.execute_unprepared(&format!("DROP SCHEMA {name} CASCADE"))
         .await
         .map_err(|_| failure())?;
