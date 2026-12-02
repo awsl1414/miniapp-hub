@@ -1,0 +1,687 @@
+# =============================================================================
+# Miniapp Hub 配置参考手册
+# =============================================================================
+#
+# 这是什么
+#   项目内**全部**配置项的说明与示例，按架构分界分组。给运维、部署和后续维护者
+#   当参考手册用：看到它就知道有哪些可调项、各自含义、改了会怎样。
+#
+# 这不是可运行的配置
+#   本文件每一行都是注释，解析结果为空文档。它不会被 `start` 读取，也不会被模板
+#   渲染：Loco 只在指定 `-e <环境>` 时加载 `config/<环境>.yaml`。即使有人显式
+#   执行 `-e configuration-reference`，也会因缺少 server/database 而明确失败——
+#   失败是安全的，不会带着半套配置启动。
+#
+# 真正生效的文件
+#   config/development.yaml   本机开发（./scripts/dev 固定选它）
+#   config/production.yaml    生产（镜像默认 LOCO_ENV=production）
+#   config/test.yaml          测试模板（数据库故意不可连，不可直接运行）
+#   config/<环境>.local.yaml  可选覆盖文件（已 gitignore），按对象逐键深合并
+#   config/scheduler.yaml     独立调度配置，`start` 不加载
+#
+# 键名 → 环境变量
+#   `<%= get_env(name="X", default="...") %>` 表示该键可由进程环境变量 X 覆盖。
+#   - 只读进程环境；进程里没有才用 default。
+#   - 设成空字符串**不会**回落到默认值，会按空值解析（数值/布尔因此可能无效）。
+#   - 直接 `cargo loco` 不会读取根目录 `.env`；`./scripts/dev` 才会。
+#
+# 图例（每条配置项用同样格式的注释块）
+#   键        配置路径（相对于 config/<环境>.yaml）
+#   层        框架 = Loco 自身契约 | 平台 = 换小程序仍要用 | PS = 只对精准测速有意义
+#   环境变量  可用哪个 env 覆盖（无 = 只能写 yaml）
+#   必填      否 = 有默认值；是 = 缺失即加载失败
+#   代码      读取该键的位置，便于改前确认影响面
+#   判定      保留 / 待裁定 —— 与 T66 审计报告 `.tmp/t66-config-audit-report.md` 对应
+#
+# 分层规则（详见 docs/architecture.md「两部分组成」）
+#   平台通用：数据库、Redis、限体、超时、应用登记、遥测、私有文件、微信兑换预算
+#   PS 业务：采集与健康作业参数、候选限流、公开自查限额、成绩域数值政策
+#   判断标准：换一个小程序还会用吗？会 → 平台；只对它有意义 → PS。
+#
+# =============================================================================
+
+
+# =============================================================================
+# ── 平台通用 · 1. Loco 框架层（config/<环境>.yaml 顶层） ──
+# =============================================================================
+#
+# 这一层的键名与 Loco 文档同名，**不要加项目前缀**。改名等于在启动器或 yaml 里
+# 多造一层映射，收益为零。
+
+# ── logger ───────────────────────────────────────────────────────────────────
+# 键 logger.enable        层 框架   环境变量 ─   必填 否
+#   是否输出日志到标准输出。开发/生产 true，测试 false。
+# 判定 保留
+# logger.enable: true
+
+# 键 logger.pretty_backtrace   层 框架   环境变量 ─   必填 否
+#   错误堆栈是否带源码着色。开发 true 便于阅读，生产 false（JSON 格式下不适用）。
+# 判定 保留
+# logger.pretty_backtrace: true
+
+# 键 logger.level          层 框架   环境变量 LOG_LEVEL   必填 否   默认 info
+#   日志级别。可取 trace/debug/info/warn/error。
+#   注意：提高级别**不会**让 SQL、HTTP 客户端或 Loco 框架内部日志出现——
+#   本项目自定义 logger 固定过滤 sqlx、sea_orm、reqwest、hyper 等目标
+#   （src/telemetry/tracing.rs:100-127），避免泄漏查询参数、绑定值和内部错误链。
+# 判定 保留
+# logger.level: info
+
+# 键 logger.format         层 框架   环境变量 ─   必填 否
+#   compact = 本机紧凑文本；json = 生产结构化日志。
+# 判定 保留
+# logger.format: compact
+
+
+# ── server ──────────────────────────────────────────────────────────────────
+# 键 server.port           层 框架   环境变量 PORT   必填 否   默认 5150   范围 1-65535
+#   进程监听端口。改这里才改服务端口。
+#   注意：Compose 的 APP_PORT 只改宿主机映射，不影响这里。
+# 判定 保留
+# server.port: 5150
+
+# 键 server.binding        层 框架   环境变量 BINDING   必填 否
+#   监听地址。开发 127.0.0.1（只本机可达），生产 0.0.0.0（交给容器/网关）。
+#   开发 Compose 用环境变量覆盖为 0.0.0.0（compose.yaml:25），不写进 yaml。
+# 判定 保留
+# server.binding: 127.0.0.1
+
+# 键 server.host           层 平台   环境变量 HOST   必填 **生产必填**（无默认值）
+#   服务对外的 URL，不是监听地址。
+#   两个真实用途：
+#     1) 候选来源核对：只有 https 公网入口才会被登记为候选来源；本机 http 地址
+#        永远不会登记（src/app.rs:94-114），因此本机开发时候选恒 503，属设计预期。
+#     2) 接口文档里的 servers 地址。
+# 判定 保留 —— 生产缺失会在模板渲染阶段直接报错，属于有意的门禁
+# server.host: 'http://127.0.0.1:5150'
+
+# ── server.middlewares ──────────────────────────────────────────────────────
+# 下面几项是安全基线，不是运维调优项。除 timeout 与 body_limit 外都不建议改。
+# 判定 保留
+# server.middlewares.request_id.enable: true      # 每个请求分配 x-request-id
+# server.middlewares.catch_panic.enable: true     # panic 转 500，不炸进程
+# server.middlewares.logger.enable: false         # 关闭框架自带请求日志，改用项目 access_log
+# server.middlewares.fallback.enable: false       # 不注册兜底路由
+
+# 键 server.middlewares.timeout_request.enable    层 框架   环境变量 ─   必填 否
+#   请求总预算开关。**必须为 true**：微信兑换预算的校验会读取它，
+#   未启用时启动直接失败（src/platform/settings.rs:450-461）。
+# server.middlewares.timeout_request:
+#   enable: true
+
+# 键 server.middlewares.timeout_request.timeout   层 平台   环境变量 REQUEST_TIMEOUT_MS
+#   必填 否   默认 5000   单位 毫秒
+#   单个请求从进入到响应的总预算。
+#   与 WECHAT_TIMEOUT_MS 的约束：兑换预算必须 > 0 且**严格小于**本值，
+#   否则启用会话的应用启动失败（src/platform/settings.rs:445-463）。这是真实门禁，
+#   不是建议值。改小它必须同步改小 WECHAT_TIMEOUT_MS，反之不必。
+# 判定 保留
+#   timeout: 5000
+
+# 键 server.middlewares.limit_payload.body_limit
+#   层 平台   环境变量 REQUEST_BODY_LIMIT   必填 否   默认 2mb
+#   格式 <数字><单位>，如 64kb、2mb
+#   JSON 等请求体提取器的大小上限。F1 精确上传的 multipart 有独立限体，不受此值控制。
+# 判定 保留
+#   limit_payload:
+#     body_limit: '2mb'
+
+# 键 server.middlewares.secure_headers              层 框架   环境变量 ─   必填 否
+#   仅生产启用，OWASP 预设安全响应头。不要在生产关掉。
+# server.middlewares.secure_headers:
+#   enable: true
+#   preset: owasp
+
+
+# ── workers ─────────────────────────────────────────────────────────────────
+# 键 workers.mode          层 框架   环境变量 ─   必填 否
+#   BackgroundAsync = 后台异步（开发/生产）；ForegroundBlocking = 前台阻塞（测试）。
+# 判定 保留
+# workers.mode: BackgroundAsync
+
+
+# ── database ────────────────────────────────────────────────────────────────
+# 键 database.uri          层 框架   环境变量 DATABASE_URL
+#   必填 **生产必填**；开发有默认
+#   postgres://loco:loco@127.0.0.1:5432/miniapp_hub_development
+#   格式 postgres://账号:密码@主机:端口/库名。密码里的 @ : / 等保留字符要百分号编码。
+#   测试模板故意写成不可连接的 disabled://，用于阻止直接运行。
+# 判定 保留
+# database.uri: 'postgres://loco:loco@127.0.0.1:5432/miniapp_hub_development'
+
+# 键 database.enable_logging   层 框架   环境变量 DB_LOGGING   必填 否   默认 false
+#   Loco 用来打开 SeaORM 的 SQL 语句日志。
+#   ⚠ 本项目自定义 logger 固定过滤 sqlx / sea_orm 目标（src/telemetry/tracing.rs:100-127），
+#   因此在当前实现下打开它**不会**看到 SQL 输出。审计判定为「调了没反应」的旋钮，
+#   待本地实测确认后删除（T66 报告 R-6 / U-6）。
+# 判定 待裁定
+# database.enable_logging: false
+
+# 键 database.connect_timeout  层 框架   环境变量 DB_CONNECT_TIMEOUT   必填 否
+#   单位 毫秒。开发 3000，生产 5000。从未被环境变量覆盖过。
+# 判定 改为字面量（去掉 env 旋钮，保留 yaml 值）
+# database.connect_timeout: 3000
+
+# 键 database.idle_timeout     层 框架   环境变量 DB_IDLE_TIMEOUT   必填 否
+#   单位 毫秒，空闲连接回收时间。三份模板都是 60000，从未被覆盖。
+# 判定 改为字面量
+# database.idle_timeout: 60000
+
+# 键 database.min_connections  层 框架   环境变量 DB_MIN_CONNECTIONS   必填 否
+#   连接池最小连接数。三份模板都是 1，从未被覆盖。
+# 判定 改为字面量
+# database.min_connections: 1
+
+# 键 database.max_connections  层 框架   环境变量 DB_MAX_CONNECTIONS   必填 否
+#   连接池最大连接数。开发 5，生产 10。
+#   这是真实容量旋钮：多副本时 副本数 × 本值 必须小于 PostgreSQL 的 max_connections，
+#   否则高峰会耗尽数据库连接。
+# 判定 保留
+# database.max_connections: 5
+
+# 键 database.auto_migrate     层 框架   环境变量 ─（DB_AUTO_MIGRATE 已废弃）   必填 否
+#   启动时是否自动执行迁移。开发 true，生产 false，测试 false。
+#   生产固定 false：迁移应由独立作业执行，HTTP 副本不碰 schema。
+#   写入旧的 DB_AUTO_MIGRATE 环境变量**不会**生效（tests/production_deployment_config.rs 断言）。
+# 判定 保留
+# database.auto_migrate: true
+
+# 键 database.dangerously_truncate / dangerously_recreate   层 框架   环境变量 ─
+#   必填 否，恒为 false。任一为 true 会清空或重建数据，生产模板测试会断言其为 false。
+# 判定 保留（永远不要在生产打开）
+# database.dangerously_truncate: false
+# database.dangerously_recreate: false
+
+
+# =============================================================================
+# ── 平台通用 · 2. storage（私有文件根） ──
+# =============================================================================
+# 三份模板均未声明 storage。只有启用 `platform.private_files` 时才必须提供，
+# 且必须同时满足：
+#   - kind: Local
+#   - path 是**绝对**路径、独占、不与静态资源目录重叠
+#   校验位置：src/integrations/storage/local.rs:125-143
+# 判定 保留（条件必填）
+# storage:
+#   kind: Local
+#   path: '/var/lib/miniapp-hub/private'
+#
+# 注意：这个根目录的备份与恢复能力由部署侧负责，路径检查不能替代恢复验收。
+# 普通回收任务 `miniapp_private_file_reap` 只解析设置并装配 Local，
+# 不依赖 Redis、不读微信秘密。
+
+
+# =============================================================================
+# ── 平台通用 · 3. settings.telemetry ──
+# =============================================================================
+# 键 settings.telemetry.otlp_traces_endpoint
+#   层 平台   环境变量 MINIAPP_OTLP_TRACES_ENDPOINT   必填 否   默认 ''（不导出）
+#   格式 完整的 OTLP/HTTP protobuf 地址，通常以 /v1/traces 结尾。
+#   行为：留空时仍生成本地 trace_id 供日志关联，但不建导出队列、不连接 Collector。
+#         配置后按全量采样记录；SDK 每 500ms 或满足批量条件导出，每批 ≤128 span，
+#         队列 ≤1024；单次导出限时 2 秒、不重试，队列满或失败时丢弃 span，
+#         不阻塞业务请求。停机时尽力刷新，等待上限 3 秒。
+#   安全：不要把凭据写进 URL；端点走受控内网或 HTTPS。
+#   校验：src/platform/settings.rs:37-54；导出：src/telemetry/tracing.rs
+# 判定 保留
+# settings:
+#   telemetry:
+#     otlp_traces_endpoint: ''
+
+
+# =============================================================================
+# ── 平台通用 · 4. settings.platform（应用登记与共用能力） ──
+# =============================================================================
+# settings.platform 是 deny_unknown_fields 的严格结构：写入任何未知键、
+# 显式 null 能力块、重复应用或无效能力依赖都会**阻止启动**
+# （src/platform/settings.rs:56-65,292-394）。
+#
+# 这一层承载「换一个小程序还会用」的东西：应用身份、微信凭证引用、隐私与审核能力、
+# 私有文件、Redis、微信兑换预算。
+
+# ── apps[]：应用登记 ────────────────────────────────────────────────────────
+# 键 settings.platform.apps[]   层 平台   必填 否（三份模板都是空清单 []）
+#   空清单的含义：Hub 不服务任何小程序，所有 /api/v1/apps/{app}/... 返回 404。
+#   这是默认状态，不是故障。生产上线必须由部署方在 production.local.yaml 写入清单
+#   （该键**没有**环境变量通道，只能写 yaml）。覆盖时是**整体替换**，必须提供完整清单。
+# 判定 保留
+# settings:
+#   platform:
+#     apps: []
+#
+#     # 单个应用条目的完整形状（以下是合成示例，不要用于真实应用）：
+#     # - key: example                  必填。URL 中使用的应用段，小写字母/数字/连字符均可，
+#     #                                 但须与现有 URL 一致；全局唯一。
+#     #   id: 11111111-1111-4111-8111-111111111111
+#     #                                 必填。UUID，所有持久关联都用它；全局唯一。
+#     #                                 停用条目也要保留合法身份，不要删除，改为 enabled: false。
+#     #   enabled: true                 必填。停用条目**不得**声明任何启用中的子能力，
+#     #                                 否则启动失败（settings.rs:328-339）。
+#     #   product: precision-speed      可选。声明后该应用才可使用精准测速业务。
+#     #                                 目前唯一合法值；写错即拒启。
+#     #   wechat:
+#     #     app_id: wx-example          必填。微信 AppID。首尾不能有空白。
+#     #     secret_env: EXAMPLE_WECHAT_SECRET
+#     #                                 必填。**只写环境变量名**，不写秘密原文。
+#     #                                 必须是合法变量名；与同一应用的回调秘密不得相同。
+#     #     stable_token: true          可选，默认 false。稳定票据。
+#     #                                 文本审核与手机号能力硬依赖它。
+#     #     callback:                   可选。安全回调（成对出现）。
+#     #       token_env: EXAMPLE_CALLBACK_TOKEN
+#     #       encoding_aes_key_env: EXAMPLE_CALLBACK_AES
+#     #                                 两者必须都是大写引用，且与 secret_env 三者互不相同
+#     #                                 （src/platform/settings.rs:356-364）。
+#     #   capabilities:                 可选。逐应用开启的平台通用能力，默认全关。
+#     #                                 ⚠ 这是**平台通用能力**，不是精准测速业务配置；
+#     #                                 「当前这个应用没开」不是删除它的理由。
+#     #     text_safety: true           布尔。微信文本审核。依赖 stable_token。
+#     #     media_review:               可选块。图片审核。启用即必须提供 origin，
+#     #                                 且依赖 private_files + stable_token + 安全回调。
+#     #       origin: 'https://review.example'   必须是无端口、无路径、无查询片段的
+#     #                                          HTTPS 域名（不接受 IP 字面量）。
+#     #     customer_service_inbox: true  布尔。程序客服收件。依赖安全回调绑定。
+#     #     profile_privacy:            可选块。隐私声明。启用即必须给出完整内容。
+#     #       version: notice-v1        必填。声明版本，非空、≤上限长度。
+#     #       purposes:                 必填。用途清单，数量必须精确等于
+#     #                                 1 + (有手机号 ? 1 : 0) + (有头像 ? 1 : 0)，
+#     #                                 且 id 必须恰好覆盖 nickname / phone / avatar
+#     #                                 （src/platform/users/privacy.rs:26-56）。
+#     #         - id: nickname
+#     #           description: 展示本人昵称     必填，非空，≤1024 字节
+#     #           dataTypes: [nickname]         必填，1-8 项，每项 ≤64 字节
+#     #                                         （键名是 camelCase）
+#     #     profile_avatar: true        布尔。头像。依赖同应用的图片审核与隐私声明。
+#     #     phone_verification:         可选块。手机号。
+#     #       claim_key_env: EXAMPLE_PHONE_CLAIM   必填，大写独立引用
+#     #       current_key_version: 1               必填，必须在 encryption_keys 中出现
+#     #       encryption_keys:                     必填，1-8 项，version 不得重复
+#     #         - version: 1
+#     #           key_env: EXAMPLE_PHONE_KEY_1     大写独立引用，且与其他认证秘密不同
+#
+#     # 依赖关系是强制的（src/platform/settings.rs:340-386）：
+#     #   图片审核 → 私有文件 + 稳定凭证 + 安全回调 + 专用 HTTPS 源
+#     #   头像     → 同应用图片审核 + 隐私声明
+#     #   手机号   → 同应用稳定凭证 + 隐私声明 + 独立秘密引用
+#     # 每个开关都对应具体风险：关掉则该路由不注册、相应外呼不发生。
+
+# ── private_files ───────────────────────────────────────────────────────────
+# 键 settings.platform.private_files.enabled
+#   层 平台   环境变量 ─   必填 否   默认 false
+#   控制私有媒体文件能力（F1）。启用时必须同时配置 storage.kind: Local 与
+#   绝对独占私有根，否则启动失败（src/platform/settings.rs:423-425）。
+#   停用它不影响已持久化的旧代次回收。
+# 判定 保留
+#     private_files:
+#       enabled: false
+
+# ── redis ───────────────────────────────────────────────────────────────────
+# 键 settings.platform.redis.enabled
+#   层 平台   环境变量 ─   必填 否   默认 false
+#   默认不连接 Redis、不读其秘密。当前**没有数据消费者**，不发送读写命令。
+#   显式启用时，标准 start 会在应用登记事务**之前**完成连接、认证与 PING；
+#   失败则不发布运行态。启动总预算 2.5 秒。
+# 判定 保留
+#     redis:
+#       enabled: false
+#
+# 键 settings.platform.redis.uri_env
+#   层 平台   环境变量 由它引用的秘密名（惯例 MINIAPP_REDIS_URI）   必填 条件
+#   启用时必须提供，且必须是大写引用名。**不要把 URI 写进 yaml**，只写变量名。
+#   连接串约束：单节点、DB 0、非空密码、不得带查询参数或片段；
+#   生产与 DNS 地址必须用具名 ACL 用户 + rediss://（TLS）。
+# 判定 保留
+#       uri_env: MINIAPP_REDIS_URI
+#
+#   ⚠ 重要：`.env` 里设了 MINIAPP_REDIS_URI 并**不会**打开 Redis。
+#     必须先在 yaml 写 enabled: true + uri_env，缺一不可。
+
+# ── code_exchange_timeout_ms ────────────────────────────────────────────────
+# 键 settings.platform.code_exchange_timeout_ms
+#   层 平台   环境变量 WECHAT_TIMEOUT_MS   必填 否   默认 2000   单位 毫秒
+#   微信 jscode2session 兑换的预算。
+#   约束（启动硬校验，src/platform/settings.rs:445-463）：> 0 且严格小于
+#   server.middlewares.timeout_request.timeout。启用会话的应用缺此约束即拒启。
+# 判定 保留
+#     code_exchange_timeout_ms: 2000
+
+
+# =============================================================================
+# ── 小程序业务 · 5. settings.products.precision_speed ──
+# =============================================================================
+# 这一整块只对精准测速有意义。换一个小程序不会用它，所以不放进 platform。
+#
+# 顶层 Settings 只接受 products、platform、telemetry 三个键；
+# 写入旧的顶层键（如 settings.precision_speed_catalog、
+# settings.platform.speed_test_candidates、settings.platform.notifications）
+# 会被严格解析拒绝，**直接阻止启动**。
+
+# ── 秘密引用（不是秘密本身） ────────────────────────────────────────────────
+# 键 settings.products.precision_speed.community_cursor_key_env
+#   层 PS   环境变量 由它引用的秘密名   必填 **当有启用的 precision-speed 应用时必填**
+#   社区话题游标的签名键。缺失、编码非法或解码不足 32 字节 → 应用**拒启**。
+#   值格式：标准 Base64，解码后 ≥32 字节；必须是独立的高熵随机值。
+#   改名建议（T66）：现名 MINIAPP_COMMUNITY_CURSOR_KEY → PS_COMMUNITY_CURSOR_KEY，
+#   因为它是产品业务秘密，不该用平台前缀。
+# 判定 保留
+#
+# 键 settings.products.precision_speed.results_deployment_env
+#   层 PS   环境变量 由它引用的秘密名   必填 否（缺失不拒启，但成绩路由 503）
+#   成绩域的部署标识。值格式二选一：
+#     <部署 UUID>
+#     <部署 UUID>:<游标键 Base64，解码 ≥32 字节>
+#   同一部署的多个副本必须使用**同一个值**，否则不透明游标与公开版本签名域不一致。
+#   改名建议（T66）：MINIAPP_RESULTS_DEPLOYMENT_SECRET → PS_RESULTS_DEPLOYMENT_SECRET。
+# 判定 保留
+# settings:
+#   products:
+#     precision_speed:
+#       community_cursor_key_env: MINIAPP_COMMUNITY_CURSOR_KEY
+#       results_deployment_env: MINIAPP_RESULTS_DEPLOYMENT_SECRET
+
+# ── candidates：匿名选站的运行时与来源 ──────────────────────────────────────
+# 这一块与候选运行时共用，同时决定「能否确认可信来源」（公开自查也依赖它）。
+# 全部字段可选；未提供时整块可省略。
+# 判定 保留
+#       candidates:
+#         # 键 requests_per_minute   层 PS   环境变量 ─   默认 600
+#         #   每应用、每进程、每 60 秒的候选查询配额（正整数）。
+#         #   配额计入通过参数校验的 GET 与隐式 HEAD；不排队等待，超限返回 429。
+#         #   多副本不共享额度：副本数会放大总配额。
+#         requests_per_minute: 600
+#
+#         # 键 query_timeout_ms      层 PS   环境变量 ─   默认 1000   范围 1-1500
+#         #   一次候选查询的目录读取预算（毫秒）。超出返回 503。
+#         query_timeout_ms: 1000
+#
+#         # 键 ingress               层 PS   环境变量 ─   默认 unknown
+#         #   客户端来源判定模式，三选一：unknown / direct / proxy
+#         #   unknown = 不认任何来源（候选与公开自查的相关能力都闭锁）
+#         #   direct  = 直连，用 TCP 对端地址，trusted_proxies 必须为空
+#         #   proxy   = 有反代，trusted_proxies 必须是实际直接对端的精确地址，不能为空
+#         #   配错组合会拒启（src/miniapps/precision_speed/ingress.rs:30-40）。
+#         ingress: unknown
+#
+#         # 键 trusted_proxies       层 PS   环境变量 ─   默认 []
+#         #   可信反向代理的直接对端 IP 列表。仅 ingress: proxy 时可非空。
+#         #   入口会删除客户端传来的伪造头，只用核实的公网地址——不要放宽成网段。
+#         trusted_proxies: []
+#
+#         # 键 xdb_directory         层 PS   环境变量 ─   默认 无
+#         #   离线 IP 归属库（XDB）的绝对目录。可选。
+#         #   启动阶段加载并校验版本，文件缺失或校验失败不启用归属（不拒启）；
+#         #   改目录或替换文件**不会**热更新，必须重启。
+#         # xdb_directory: '/opt/miniapp/data/ip-example'
+#
+#         # 键 adapters              层 PS   环境变量 ─   默认 [speedtest-cn-v2]
+#         #   允许下发的适配器白名单（最多 8 项，每项字母数字与 . _ -）。
+#         #   这是**准入**而不是启用开关：即使登记，节点仍须有当前健康与计量证据。
+#         adapters: [speedtest-cn-v2]
+
+# ── public_egress：公网出口自查限额 ─────────────────────────────────────────
+# 键 settings.products.precision_speed.public_egress.requests_per_minute
+#   层 PS   环境变量 ─   必填 否   默认 60
+#   公网出口自查（GET .../network-info/public-egress）的每应用、每进程每分钟限额。
+#   没有单独的启用开关——能否返回地址只由「来源是否可信」决定。
+#   写入其他键（含历史上删除的 enabled）会被配置预检拒绝。
+# 判定 保留
+#       public_egress:
+#         requests_per_minute: 60
+
+# ── catalog / health：只由独立调度进程读取 ──────────────────────────────────
+# 这两块由 HTTP 进程只做结构校验，**实际消费在调度进程**：
+#   catalog → src/tasks/precision_speed_web_job.rs:21
+#   health  → src/tasks/precision_speed_health_measure.rs:38
+#
+# ⚠ 已知校验缺口（T66 报告 R-4）：取值范围只在调度进程校验
+#   （src/miniapps/precision_speed/catalog/mod.rs:54-55），
+#   `config-check --target start` 与 HTTP 启动都不检查范围。
+#   因此越界值（如 max_nodes: 99）能通过启动预检，直到调度任务运行时才报错。
+
+# 键 settings.products.precision_speed.catalog.timeout_ms
+#   层 PS   环境变量 PS_CATALOG_TIMEOUT_MS   必填 否   默认 4000   范围 1000-15000
+#   采集作业单次请求超时（毫秒）。
+# 键 settings.products.precision_speed.catalog.concurrency
+#   层 PS   环境变量 PS_CATALOG_CONCURRENCY   必填 否   默认 3   范围 1-8
+#   采集作业的探测并发。
+#   运行周期不在这里配，见 scheduler.yaml（每 30 分钟）。
+# 判定 保留
+#       catalog:
+#         timeout_ms: 4000
+#         concurrency: 3
+#
+# 键 settings.products.precision_speed.health.timeout_ms
+#   层 PS   环境变量 PS_HEALTH_TIMEOUT_MS   必填 否   默认 4000   范围 1000-15000
+#   健康测量的「TCP 连接 + TLS 握手 + WS 升级」预算（毫秒）。
+#   注意：PING 往返另有端点事实下发的 selectionMaxMs 预算（默认 1200ms，上限 2000ms），
+#   两段分开计时，握手慢不会误判节点不可用。
+# 键 settings.products.precision_speed.health.max_nodes
+#   层 PS   环境变量 PS_HEALTH_MAX_NODES   必填 否   默认 3   范围 1-16
+#   每轮最多测量多少个节点。名额按「最久未尝试优先」轮换，
+#   失败节点下一轮让位，但不会被永久排除（尝试账本 precision_speed_health_attempts）。
+# 键 settings.products.precision_speed.health.ttl_ms
+#   层 PS   环境变量 PS_HEALTH_TTL_MS   必填 否   默认 1800000   范围 60000-1800000
+#   健康证据有效期（毫秒）。默认与上限都是 30 分钟。
+#   ⚠ 结构约束（T66 报告 R-5）：ttl_ms 必须 ≥ ceil(节点数 / max_nodes) × 调度周期。
+#     调度周期是 30 分钟（scheduler.yaml），ttl 上限也是 30 分钟，因此：
+#       节点数 ≤ 3  → 每轮全测，恰好卡在边界（建议留余量或缩短周期）
+#       节点数 4-6  → 单节点刷新间隔 60 分钟 > TTL，约一半节点证据始终过期，
+#                     候选数量会随轮次抖动（看起来像节点故障，其实是配置必然结果）
+#     过期即从候选中消失，读侧不做延长（src/miniapps/precision_speed/catalog/
+#     publication_gate.rs:574-585 取 health.expires_at_ms 参与最早截止）。
+#     不要靠调大 TTL 解决——上限等于周期。
+# 判定 保留
+#       health:
+#         timeout_ms: 4000
+#         max_nodes: 3
+#         ttl_ms: 1800000
+
+# ── results：成绩域的数值政策与部署开关 ────────────────────────────────────
+# 整块可选；省略即为下面的默认值。
+# 全部数值都要满足 0 < 值 ≤ 2^53-1（部分项允许 0），否则拒启
+# （src/miniapps/precision_speed/startup.rs:88-111）。
+#
+# 三个开关的含义（T66 报告 R-3 / U-1，属待裁定项）：
+#   reporting_enabled  挡「保存」写入。关闭后保存返回 {"outcome":"disabled"} 且不落库；
+#                      已存数据的读取、删除、公开与撤回不受影响。
+#   leaderboard_enabled 现只挡「公开预览」与「确认发布」；**榜单读取不受它限制**。
+#   comparison_enabled  挡「匿名比较」读取。
+#   两个公开开关语义不对称，请按部署真实意图使用，不要假设 false 会隐藏既有榜单。
+#
+# 判定 保留（两个死键除外，见下）
+#       results:
+#         # 键 reporting_enabled   层 PS   环境变量 PS_RESULTS_REPORTING   默认 true
+#         #   部署侧成绩上报总开关。属履行服务所必需，不设逐用户开关。
+#         reporting_enabled: true
+#
+#         # 键 leaderboard_enabled 层 PS   环境变量 PS_RESULTS_LEADERBOARD   默认 true
+#         #   上榜（发布）受理范围。关闭不删除既有公开事实，但拒绝新预览与发布。
+#         leaderboard_enabled: true
+#
+#         # 键 comparison_enabled  层 PS   环境变量 PS_RESULTS_COMPARISON   默认 true
+#         #   匿名比较受理范围（读取端）。
+#         comparison_enabled: true
+#
+#         # 键 retention_ms        层 PS   默认 2592000000（30 天）
+#         # 环境变量 PS_RESULTS_RETENTION_MS
+#         #   私有成绩的保留期（毫秒）。**在保存时固化进数据库行**，改配置只影响此后
+#         #   新保存的行，不会缩短或延长已存行。这是读侧时间视野，不是存储回收策略
+#         #   （仓库内没有成绩清理任务）。
+#         #   ⚠ 应 ≥ 7 天：公开投影窗口 PUBLIC_WINDOW_MS 硬编码为 168 小时
+#         #     （src/miniapps/precision_speed/results/public_projection.rs:13），
+#         #     公开事实的可见期取 min(retained_until_ms, 完成时间 + 7 天)。
+#         #     调小到 7 天以下会让公开条目提前消失，而校验不会报错。
+#         retention_ms: 2592000000
+#
+#         # 键 max_submit_age_ms   层 PS   默认 3600000（1 小时）
+#         # 环境变量 PS_RESULTS_SUBMIT_AGE_MS
+#         #   允许的提交时限：成绩完成时刻到提交时刻的最大间隔。超时判不合格。
+#         max_submit_age_ms: 3600000
+#
+#         # 键 max_future_skew_ms  层 PS   默认 300000（5 分钟）
+#         # 环境变量 PS_RESULTS_FUTURE_SKEW_MS
+#         #   允许的完成时间超前量，容忍客户端时钟偏差。
+#         max_future_skew_ms: 300000
+#
+#         # 键 receipt_ttl_ms      层 PS   默认 604800000（7 天）
+#         # 环境变量 PS_RESULTS_RECEIPT_TTL_MS
+#         #   原动作回执的可查期限。删除与发布回执都读它。
+#         #   注意：这个 7 天与公开窗 PUBLIC_WINDOW_MS 数值相同，但两者是独立概念，
+#         #   不要因为改了一个就认为另一个也变了。
+#         receipt_ttl_ms: 604800000
+#
+#         # 键 max_download_bps / max_upload_bps   层 PS   默认 1000000000
+#         # 环境变量 PS_RESULTS_MAX_DOWNLOAD_BPS
+#         #          PS_RESULTS_MAX_UPLOAD_BPS（均默认 1 Gbps）
+#         #   单轮读数上限；任一项超出即判本轮不合格，不进入保存。
+#         max_download_bps: 1000000000
+#         max_upload_bps: 1000000000
+#
+#         # 键 max_latency_ms      层 PS   默认 6000
+#         # 环境变量 PS_RESULTS_MAX_LATENCY_MS
+#         #   时延读数上限（毫秒）。
+#         max_latency_ms: 6000
+#
+#         # ── 以下两项在 T66 审计中判定删除（R-1）──
+#         # guest_ttl_ms        游客身份凭证有效期。**当前没有任何消费方**：
+#         #                     唯一写入入口 issue_guest 只有测试调用，
+#         #                     生产 claim/claim_preview 直接返回 NotImplemented。
+#         # claim_ticket_ttl_ms 认领票据有效期。同样无消费方。
+#         # 现在调它们不会改变任何可观察行为。接线认领能力时按届时的真实需求再加回。
+#         # guest_ttl_ms: 86400000
+#         # claim_ticket_ttl_ms: 86400000
+
+
+# =============================================================================
+# ── 平台通用 · 6. config/scheduler.yaml（独立调度，start 不加载） ──
+# =============================================================================
+# 这是**独立文件**，不属于 <环境>.yaml。标准 HTTP 启动不加载它，
+# 因此「服务起来了」不代表任何定时作业在跑。
+# 本文件不含任何秘密，也不含平台配置。
+#
+# 四个作业全部 run_on_start: false —— 不显式启动调度或手动触发时不运行，
+# 也不产生任何外部请求。
+#
+# 核对清单：cargo loco --environment development scheduler \
+#             --config config/scheduler.yaml --list
+#
+# 判定 保留
+# output: stdout
+# jobs:
+#   # 每 30 分钟从 nodes-api.speedtest.cn 采集节点目录。
+#   # 只有全部参数集都拿到完整可解结果才推进当前目录；失败只追加批次记录，
+#   # 保留上一份有效目录。
+#   precision_speed_web_job:
+#     run: precision_speed_web_job
+#     schedule: '0 */30 * * * *'        # 6 段 cron：秒 分 时 日 月 周
+#     run_on_start: false
+#
+#   # 每 30 分钟（错开一分钟）把完整采集批次推进为候选发布事实与端点技术事实。
+#   # 端点事实就绪后，健康测量才有可用的当前代额度。
+#   precision_speed_catalog_bridge:
+#     run: precision_speed_catalog_bridge
+#     schedule: '30 */30 * * * *'
+#     run_on_start: false
+#
+#   # 每小时 :05 与 :35 对当前目录做真实延迟与双向吞吐测量，写健康与计量证据。
+#   # ⚠ 这个 30 分钟周期与 health.ttl_ms 的上限相等，见上文 health.ttl_ms 的结构约束。
+#   precision_speed_health_measure:
+#     run: precision_speed_health_measure
+#     schedule: '0 5,35 * * * *'
+#     run_on_start: false
+#
+#   # 每小时 :10 与 :40 读取微信服务器域名双栏，推进候选的 domains 发布事实。
+#   # 成功读取才推进代次；无凭证、微信错误或畸形响应不写事实，既有证据自然到期。
+#   precision_speed_domain_sync:
+#     run: precision_speed_domain_sync
+#     schedule: '0 10,40 * * * *'
+#     run_on_start: false
+#
+# 执行顺序（错开是为了让下一步有前置事实）：
+#   采集 :00/:30 → 桥接 :30/:00 → 健康 :05/:35 → 双栏 :10/:40
+# 顺序错了，后一步只会打印 nodes=0 就退出，不写任何证据。
+
+
+# =============================================================================
+# ── 平台通用 · 7. 只存在于环境变量、不在任何 config/*.yaml 的键 ──
+# =============================================================================
+# 这些键由「被引用的秘密名」或测试夹具读取，本身不启用任何能力。
+
+# 键 MINIAPP_REDIS_URI     层 平台   谁读 仅当 yaml 写 redis.uri_env 时由 SecretReader 读
+#   值格式 redis://[:密码@]主机:端口 或 rediss://...
+#   ⚠ 设了它不会打开 Redis，必须先在 yaml 启用（见上文 redis 一节）。
+#   不要提交其值；由本机密钥或部署秘密管理器注入。
+
+# 键 MINIAPP_COMMUNITY_CURSOR_KEY     层 PS
+#   谁读 仅当 yaml 写 community_cursor_key_env 时读
+#   值 标准 Base64，解码 ≥32 字节，独立高熵随机值。缺失即拒启（有启用的 PS 应用时）。
+#   T66 建议改名为 PS_COMMUNITY_CURSOR_KEY。
+
+# 键 MINIAPP_RESULTS_DEPLOYMENT_SECRET   层 PS
+#   谁读 仅当 yaml 写 results_deployment_env 时读
+#   值 <部署 UUID> 或 <部署 UUID>:<游标键 Base64>。缺失则成绩路由 503，不拒启。
+#   多副本必须用同一个值。T66 建议改名为 PS_RESULTS_DEPLOYMENT_SECRET。
+
+# 键 TEST_DATABASE_URL     层 测试   谁读 tests/common/db.rs:19,76
+#   仅 Rust/Bruno 写入验证使用；必须是回环专用实例、库名 minapp_hub_test、
+#   角色 miniapp_hub_test_runner、不得带查询参数或 PG* 变量。
+#   它不是 DATABASE_URL，也不是 Compose 初始化的测试库。
+
+# 键 MINIAPP_TEST_REDIS_SERVER / _CERT / _KEY   层 测试
+#   仅 Redis 集成测试（--include-ignored）使用，指向本机 redis-server 与临时 TLS 材料。
+
+# 键 PRECISION_SPEED_XDB_DIR        层 测试   仅 ip_region 测试读取
+# 键 R1_CONTROLLED_LOGIN_ADDR / R1_CONTROLLED_TOKEN_ADDR   层 测试   受控验证专用
+
+# 键 POSTGRES_PORT / APP_PORT       层 Compose
+#   只影响 docker compose 的宿主机端口映射（compose.yaml:9,27,32）。
+#   APP_PORT **不改** 服务监听端口，服务端口是 server.port / PORT。
+
+# 键 LOCO_ENV / LOCO_CONFIG_FOLDER  层 框架
+#   LOCO_ENV 选择运行环境（镜像默认 production；不要用空串表示默认）。
+#   LOCO_CONFIG_FOLDER 指定**唯一**的配置目录，不是在默认 config/ 之上再加一层。
+
+
+# =============================================================================
+# ── 小程序业务 · 8. 小程序构建期配置（跨仓，precision-speed 仓） ──
+# =============================================================================
+# 以下变量属于小程序仓，**构建时打进包**，与 Hub 运行期配置不同源。
+# 改 Hub 的 env 不会打开或关闭小程序侧的任何行为。
+# 声明位置：precision-speed 仓 env.d.ts；示例：该仓 .env.example。
+# 总门语义：只有 VITE_PRECISION_SPEED_HUB_TRUSTED 精确等于 '1' 且其余项合格时才装配；
+# 否则保持闭锁（远端不可用、零请求、零登录），不存在「请求失败再换后端」。
+
+# 键 VITE_PRECISION_SPEED_HUB_TRUSTED      默认 空（闭锁）
+#   唯一总门。只有精确值 1 才注入可信传输与会话。
+# 键 VITE_PRECISION_SPEED_HUB_ORIGIN       默认 空
+#   Hub 公开入口。必须是 HTTPS DNS origin，可带端口，不含路径/查询/片段。
+# 键 VITE_PRECISION_SPEED_HUB_APP          默认 空
+#   Hub 应用段（小写字母/数字/连字符），对应 Hub 的 apps[].key，不是微信 AppID。
+# 键 VITE_PRECISION_SPEED_HUB_ENVIRONMENT  默认 空
+#   Hub 部署标识，非空且首尾无空白。换值即视为新作用域，旧会话与旧成绩不迁移。
+# 键 VITE_PRECISION_SPEED_HUB_APP_ID       默认 空
+#   Hub 应用 UUID（规范小写 UUID v4），对应 Hub 的 apps[].id，不是微信 AppID。
+# 键 VITE_PRECISION_SPEED_HUB_CLOCK_SKEW_MS 默认 0   范围 0-60000
+#   允许的时钟偏差毫秒，仅用于公开榜单的到期判断。
+
+
+# =============================================================================
+# 附：快速决策表
+# =============================================================================
+# 只想本机跑起来          → DATABASE_URL、PORT、LOG_LEVEL（其余全有默认值）
+# 要部署生产              → DATABASE_URL、HOST（两者无默认值，缺失即失败）
+#                           + 在 production.local.yaml 写 settings.platform.apps
+# 要开启精准测速业务      → apps[].product: precision-speed
+#                           + community_cursor_key_env
+#                           + results_deployment_env
+# 要让候选真的返回节点    → 依次跑通采集 → 桥接 → 双栏 → 健康四个作业（默认全关）
+# 要关掉成绩上报          → PS_RESULTS_REPORTING=false（只挡新保存，不影响已有数据）
+# 要隐藏榜单              → 注意 leaderboard_enabled 只挡发布，不挡读取（见 R-3/U-1）
+# 要接 Redis              → yaml 里 enabled: true + uri_env，仅设环境变量无效
+# 要开私有媒体            → private_files.enabled: true + storage.kind Local + 绝对独占根
+#
+# 改任何配置后：退出进程、重新加载环境、重启。不支持热换配置。
+# 改完先跑：cargo loco config-check --environment <环境> --target start
+#   它检查合并结果、声明与引用规则；不读秘密值、不连数据库/Redis/微信、不改登记。
+#   注意它不校验 catalog/health 的取值范围（R-4），这两块要跑调度任务才知道。
+#
+# =============================================================================
