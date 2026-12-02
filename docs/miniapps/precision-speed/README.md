@@ -1,6 +1,6 @@
 # Precision Speed 需求与迁移路线
 
-平台负责通用登录会话、审核、私有文件和可信作业；精准测速负责节点目录、客户端测速、社区规则、成绩和榜单。配置与操作见[使用指南](../../wiki/precision-speed.md)，开工顺序见[双仓派发计划](dispatch-plan.md)，共享依赖见[通用能力路线图](../../miniapp-platform-roadmap.md)。接口是否实现及页面是否接入见[双仓接口接入报告](api-integration-audit.md)；接口重构建议见[多小程序 API 设计优化方案](../../api/multi-miniapp-design.md)。交付证据、未验范围与恢复入口见[阶段交接](stage-handoff.md)；一次真实公网联调的结果与全功能差距见[联调状态与差距](integration-status.md)。
+平台负责通用登录会话、审核、私有文件和可信作业；精准测速负责节点目录、客户端测速、社区规则、成绩和榜单。配置与操作见[使用指南](../../wiki/precision-speed.md)，开工顺序见[双仓派发计划](dispatch-plan.md)，共享依赖见[通用能力路线图](../../miniapp-platform-roadmap.md)。接口是否实现及页面是否接入见[双仓接口接入报告](api-integration-audit.md)；接口重构建议见[多小程序 API 设计优化方案](../../api/multi-miniapp-design.md)；**全部 HTTP 接口的定稿契约见 [API 定稿参考](api-contract.md)，唯一规范来源是 [`openspec/changes/finalize-precision-speed-api/contract.md`](../../../openspec/changes/finalize-precision-speed-api/contract.md)。** 交付证据、未验范围与恢复入口见[阶段交接](stage-handoff.md)；一次真实公网联调的结果与全功能差距见[联调状态与差距](integration-status.md)。
 
 自维护节点、统一产品配置与成绩行为的目标见[产品、配置与自维护测速节点规划](product-and-node-plan.md)。下表仍按现行实现和验收状态记录。
 
@@ -26,7 +26,7 @@
 | 成绩比较 | 同节点、同口径的近 168 小时公开样本，排除同轮；不足 20 条不报百分位，达标后上传和下载分别按严格低于比例计算。验证等值、撤回后样本变化和版本复算；查询不登记成绩。 |
 | 发布、撤回和历史联动 | 本人确认，按应用、轮次、来源和版本校验；同轮冲突不覆盖，结果未知不改走另一后端。撤回或自完成起 168 小时到期，立即退出榜单和后续样本。可能仍公开却无法核对时保留本机项；撤回成功而本机写盘失败，只重试本机删除。容量淘汰不自动撤榜。 |
 
-私有摘要、发布、样本与轮次声明以 PostgreSQL 为权威；需要时才用 Redis 做可重建加速。公开投影不暴露原始报告、IP、轮次或内部账号标识。[成绩上报变更](../../../openspec/changes/add-precision-speed-result-reporting/proposal.md)记录接收和逐条公开边界；榜单读取、比较与历史联动已有冻结候选和受控证据；正式双仓契约对账、真实资格与页面启用仍待完成。本页不是已注册的 HTTP 契约。
+私有摘要、发布、样本与轮次声明以 PostgreSQL 为权威；需要时才用 Redis 做可重建加速。公开投影不暴露原始报告、IP、轮次或内部账号标识。[成绩上报变更](../../../openspec/changes/add-precision-speed-result-reporting/proposal.md)记录接收和逐条公开边界；榜单读取、比较与历史联动已有冻结候选和受控证据；正式双仓契约对账、真实资格与页面启用仍待完成。本页不是已注册的 HTTP 契约；接口定义以 [API 定稿参考](api-contract.md) 引用的 `contract.md` 为准。
 
 ## 双仓交付
 
