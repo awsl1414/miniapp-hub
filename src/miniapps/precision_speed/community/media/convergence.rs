@@ -9,7 +9,11 @@ use super::{
     *,
 };
 use crate::{
-    miniapps::precision_speed::community::topics::storage::{self, PostVersion},
+    miniapps::precision_speed::community::{
+        moderation::text::PostLocation,
+        policy::MAX_IMAGES,
+        topics::storage::{self, PostVersion},
+    },
     models::precision_speed_community_text_posts as posts,
     platform::{
         applications::AppId,
@@ -187,6 +191,127 @@ async fn converge_in(
     publication_fact::finish(tx, author, post_id, revision, at).await
 }
 
+/// 整版失败：任一图被明确拒绝或结果不可读、未在期限内通过时，整版落到同一终态。
+///
+/// 不部分公开、不剥图降级成文字帖：受理时写入的候选与槽位原样保留（作者仍能读到该版
+/// 自己的有序清单并按 R7 重提），只撤同组精确 M1 尝试并把当版写进 `rejected` /
+/// `reviewUnavailable`，`details.issues[]` 由 `review_fields` 的图位置回显。
+pub(in crate::miniapps::precision_speed::community) async fn fail(
+    db: &DatabaseConnection,
+    app: &EnabledApp,
+    post_id: Uuid,
+    revision: i64,
+    rejected: bool,
+    positions: &[usize],
+) -> std::result::Result<(), ClaimError> {
+    if post_id.is_nil()
+        || !(1..=MAX_SAFE_INTEGER).contains(&revision)
+        || positions.is_empty()
+        || positions.len() > MAX_IMAGES
+        || positions.iter().any(|position| *position >= MAX_IMAGES)
+    {
+        return Err(ClaimError::Rejected);
+    }
+    let origin = Origin::load(db, app.id(), post_id, revision, false)
+        .await
+        .map_err(domain_error)?;
+    let tx = db
+        .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+        .await
+        .map_err(|_| ClaimError::Storage)?;
+    if tx
+        .execute_unprepared(
+            "SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='3s'; SET LOCAL transaction_timeout='5s'",
+        )
+        .await
+        .is_err()
+    {
+        tx.rollback().await.map_err(|_| ClaimError::Storage)?;
+        return Err(ClaimError::Storage);
+    }
+    match fail_in(&tx, app, post_id, revision, &origin, rejected, positions).await {
+        Ok(()) => match tx.commit().await {
+            Ok(()) => Ok(()),
+            Err(_) => Err(ClaimError::CommitUnconfirmed),
+        },
+        Err(error) => {
+            tx.rollback().await.map_err(|_| ClaimError::Storage)?;
+            Err(error)
+        }
+    }
+}
+
+async fn fail_in(
+    tx: &DatabaseTransaction,
+    app: &EnabledApp,
+    post_id: Uuid,
+    revision: i64,
+    origin: &Origin,
+    rejected: bool,
+    positions: &[usize],
+) -> std::result::Result<(), ClaimError> {
+    let author = Author {
+        app: app.id(),
+        user: origin.user_id,
+    };
+    // 与收敛同一取锁顺序：原会话、草稿键、当版行，最后复核受理出处。
+    let _fence = OriginalSessionFence::lock(tx, app, author.user, origin.session_id)
+        .await
+        .map_err(|error| match error {
+            AuthError::Unauthorized => ClaimError::Rejected,
+            _ => ClaimError::Storage,
+        })?;
+    lock_key(tx, author, "draft", origin.draft_id.as_bytes())
+        .await
+        .map_err(domain_error)?;
+    let post = Post::lock(tx, author.app, post_id)
+        .await
+        .map_err(domain_error)?;
+    post.require_owner(author).map_err(domain_error)?;
+    if post.revision != revision
+        || post.draft_id != origin.draft_id
+        || post.state != "media_pending_v1"
+        || Origin::load(tx, author.app, post_id, revision, true)
+            .await
+            .map_err(domain_error)?
+            != *origin
+    {
+        return Err(ClaimError::Rejected);
+    }
+    revoke_group_in(tx, author, origin)
+        .await
+        .map_err(domain_error)?;
+    let fields: Vec<PostLocation> = positions
+        .iter()
+        .map(|index| PostLocation::Image(*index))
+        .collect();
+    let mut row: posts::ActiveModel = post.into();
+    row.state = Set(if rejected {
+        "rejected".into()
+    } else {
+        "reviewUnavailable".into()
+    });
+    row.review_fields = Set(serde_json::to_value(fields).map_err(|_| ClaimError::Storage)?);
+    row.update(tx).await.map_err(|_| ClaimError::Storage)?;
+    Ok(())
+}
+
+/// 撤同组精确 M1 尝试：同应用/主体/工作版与固定用途场景，不触碰其他帖子或头像。
+async fn revoke_group_in(tx: &DatabaseTransaction, author: Author, origin: &Origin) -> Result<()> {
+    tx.execute_raw(sql(
+        "UPDATE miniapp_media_review_attempts SET revoked_at=clock_timestamp()
+         WHERE (app_id,subject_id,business_version)=($1,$2,$3)
+           AND purpose=1 AND scene=3 AND revoked_at IS NULL",
+        [
+            author.app.as_uuid().into(),
+            author.user.into(),
+            origin.work_id.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
 /// 公开当版：只把仍处于内部待审状态、且已锁住的同一行推进到公开。
 async fn publish_in(tx: &DatabaseTransaction, post: Post, at: i64) -> Result<()> {
     if post.state != "media_pending_v1" || post.published_at_ms.is_some() {
@@ -221,18 +346,7 @@ pub(in crate::miniapps::precision_speed::community) async fn retire_in(
     if origin.user_id != author.user || post.state != "media_pending_v1" {
         return Err(Error::Conflict);
     }
-    // 只撤本组精确尝试：同应用/主体/工作版与固定用途场景，不触碰其他帖子或头像。
-    tx.execute_raw(sql(
-        "UPDATE miniapp_media_review_attempts SET revoked_at=clock_timestamp()
-         WHERE (app_id,subject_id,business_version)=($1,$2,$3)
-           AND purpose=1 AND scene=3 AND revoked_at IS NULL",
-        [
-            author.app.as_uuid().into(),
-            author.user.into(),
-            origin.work_id.into(),
-        ],
-    ))
-    .await?;
+    revoke_group_in(tx, author, &origin).await?;
     for (slot, generation) in slots(tx, author.app, &origin).await? {
         // 未绑定代次没有引用可释放；已绑定的按原稳定引用释放后交给回收。
         let _ = PrivateFiles::release_reference_in(

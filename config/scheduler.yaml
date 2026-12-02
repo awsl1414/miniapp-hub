@@ -2,6 +2,12 @@ output: stdout
 # 采集、桥接与健康测量只跑在独立调度进程。
 # HTTP 副本既不启动调度，也不在启动时外呼。
 jobs:
+  # 社区配图待审版只在图片审核回执到达后由本作业推进：全组通过且仍在期限内才收敛公开，
+  # 任一确定拒绝或不可读就整版失败。没有待审版时不做任何写入；默认不随进程启动。
+  advance_community_media:
+    run: advance_community_media
+    schedule: '0 * * * * *'
+    run_on_start: false
   precision_speed_web_job:
     run: precision_speed_web_job
     schedule: '0 */30 * * * *'

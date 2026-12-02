@@ -106,7 +106,9 @@ impl Images<'_> {
                 .review_evidence(self.env.files, r.id, generation)
                 .await
                 .map_err(reservation::file_error)?;
-            deadline = deadline.min(r.expires_at_ms).min(f1_until);
+            // 已封存代次只受 F1 精确未绑定截止约束：上传窗管的是「写字节」，对已封存的槽
+            // 不再生效，取两者的较早值会把整版预算错误地压到上传窗上。
+            deadline = deadline.min(f1_until);
             evidence.push((position, file));
         }
         if deadline <= now(tx).await? {

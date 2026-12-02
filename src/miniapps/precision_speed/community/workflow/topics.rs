@@ -54,12 +54,21 @@ fn cleanup_topics<'a>(
     post: &'a Post,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
     Box::pin(async move {
-        // 待审整组须由媒体生命周期撤权；普通文字删除不得越过该边界。
-        if post.state == "media_pending_v1" {
-            return Err(Error::Conflict);
-        }
         let app =
             crate::platform::applications::AppId::new(post.app_id).map_err(|_| Error::Storage)?;
+        // 待审整组由媒体生命周期撤权：撤精确 M1 尝试、按稳定引用释放 F1、解链接并清快照。
+        // 普通文字的清理只在没有配图候选的版本上执行，不越过这条边界。
+        if post.state == "media_pending_v1" {
+            return super::convergence::retire_in(
+                tx,
+                Author {
+                    app,
+                    user: post.user_id,
+                },
+                post,
+            )
+            .await;
+        }
         let version = PostVersion {
             app,
             post_id: post.id,
