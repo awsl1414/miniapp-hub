@@ -55,9 +55,9 @@ pub(crate) struct ResultsSettings {
     pub(crate) retention_ms: u64,
     /// 允许的完成时间超前量（毫秒）。
     pub(crate) max_future_skew_ms: u64,
-    /// 允许的提交时限（毫秒）。
-    pub(crate) max_submit_age_ms: u64,
     /// 下载、上传、时延的读数上限；拆成三个标量，配置里可按行写模板。
+    /// 单位是 bit/s（沿用字段名的 `bps` 契约）：下载 8_000_000_000 即 1 GB/s，
+    /// 上传 800_000_000 即 100 MB/s，与 10 秒测速时长的预算上限对应。
     pub(crate) max_download_bps: u64,
     pub(crate) max_upload_bps: u64,
     pub(crate) max_latency_ms: u64,
@@ -76,9 +76,8 @@ impl Default for ResultsSettings {
             reporting_enabled: true,
             retention_ms: 30 * 24 * 60 * 60 * 1_000,
             max_future_skew_ms: 5 * 60 * 1_000,
-            max_submit_age_ms: 60 * 60 * 1_000,
-            max_download_bps: 1_000_000_000,
-            max_upload_bps: 1_000_000_000,
+            max_download_bps: 8_000_000_000,
+            max_upload_bps: 800_000_000,
             max_latency_ms: 6_000,
             guest_ttl_ms: 24 * 60 * 60 * 1_000,
             claim_ticket_ttl_ms: 24 * 60 * 60 * 1_000,
@@ -100,8 +99,6 @@ impl ResultsSettings {
     fn validate(self) -> Result<Self> {
         if self.retention_ms == 0
             || self.retention_ms > (1 << 53) - 1
-            || self.max_submit_age_ms == 0
-            || self.max_submit_age_ms > (1 << 53) - 1
             || self.max_future_skew_ms > (1 << 53) - 1
             || self.guest_ttl_ms == 0
             || self.guest_ttl_ms > (1 << 53) - 1
@@ -305,16 +302,32 @@ mod tests {
         assert!(settings.reporting_enabled);
     }
 
+    /// 读数上限按字节速率换算：下行 1 GB/s、上行 100 MB/s，测速时长 10 秒。
+    #[test]
+    fn results_reading_caps_default_to_one_gigabyte_per_second() {
+        let settings = ResultsSettings::default();
+        assert_eq!(settings.max_readings(), [8_000_000_000, 800_000_000, 6_000]);
+    }
+
+    /// 提交窗就是保留期；已删除的 `max_submit_age_ms` 必须按未知键拒启，不能静默忽略。
+    #[test]
+    fn results_settings_reject_the_removed_submit_window_key() {
+        assert!(
+            serde_json::from_str::<ResultsSettings>(r#"{"max_submit_age_ms":3600000}"#).is_err(),
+            "提交窗已并入 retention_ms，旧键必须拒启"
+        );
+    }
+
     /// 不写 budget 也要能用：默认就是用户裁定的「每方向 10 秒或流量上限，先到先停」。
     #[test]
     fn budget_defaults_to_ten_seconds_or_traffic_cap() {
         let budget = BudgetSettings::default().validated().unwrap();
         assert_eq!(budget.download_max_ms, 10_000);
         assert_eq!(budget.upload_max_ms, 10_000);
-        assert_eq!(budget.download_max_bytes, 1_073_741_824);
-        assert_eq!(budget.upload_max_bytes, 104_857_600);
+        assert_eq!(budget.download_max_bytes, 10_000_000_000);
+        assert_eq!(budget.upload_max_bytes, 1_000_000_000);
         // 总量由两个方向相加，不再单独配置，也不在运行期裁剪。
-        assert_eq!(budget.total_max_bytes, 1_178_599_424);
+        assert_eq!(budget.total_max_bytes, 11_000_000_000);
     }
 
     /// 越界值在启动预检拒启，不留给运行期悄悄收窄。
@@ -334,11 +347,11 @@ mod tests {
                 ..Default::default()
             },
             BudgetSettings {
-                download_max_bytes: 1_073_741_825,
+                download_max_bytes: 10_000_000_001,
                 ..Default::default()
             },
             BudgetSettings {
-                upload_max_bytes: 104_857_601,
+                upload_max_bytes: 1_000_000_001,
                 ..Default::default()
             },
         ];

@@ -50,13 +50,13 @@ settings:
         timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
         max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="3") %>
         ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="1800000") %>
-      # 候选下发的测速预算：上行、下行各最多测 10 秒，或下行累计 1 GiB、上行累计
-      # 100 MiB 先到先停；总量是两个方向之和，不单独配置。
+      # 候选下发的测速预算：上行、下行各最多测 10 秒，或下行累计 10 GB、上行累计
+      # 1 GB 先到先停；总量是两个方向之和，不单独配置。
       budget:
         download_max_ms: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_MS", default="10000") %>
         upload_max_ms: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_MS", default="10000") %>
-        download_max_bytes: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_BYTES", default="1073741824") %>
-        upload_max_bytes: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_BYTES", default="104857600") %>
+        download_max_bytes: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_BYTES", default="10000000000") %>
+        upload_max_bytes: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_BYTES", default="1000000000") %>
       # 社区是部署级模块开关：关闭时整组 /community/** 路由不注册（404）；默认开启。
       # 与小程序仓 community-env.ts 的 communityEnabled 必须同值。
       community:
@@ -66,13 +66,12 @@ settings:
       results:
         reporting_enabled: <%= get_env(name="PS_RESULTS_REPORTING", default="true") %>
         retention_ms: <%= get_env(name="PS_RESULTS_RETENTION_MS", default="2592000000") %>
-        max_submit_age_ms: <%= get_env(name="PS_RESULTS_SUBMIT_AGE_MS", default="3600000") %>
         max_future_skew_ms: <%= get_env(name="PS_RESULTS_FUTURE_SKEW_MS", default="300000") %>
         guest_ttl_ms: <%= get_env(name="PS_RESULTS_GUEST_TTL_MS", default="86400000") %>
         claim_ticket_ttl_ms: <%= get_env(name="PS_RESULTS_CLAIM_TTL_MS", default="86400000") %>
         receipt_ttl_ms: <%= get_env(name="PS_RESULTS_RECEIPT_TTL_MS", default="604800000") %>
-        max_download_bps: <%= get_env(name="PS_RESULTS_MAX_DOWNLOAD_BPS", default="1000000000") %>
-        max_upload_bps: <%= get_env(name="PS_RESULTS_MAX_UPLOAD_BPS", default="1000000000") %>
+        max_download_bps: <%= get_env(name="PS_RESULTS_MAX_DOWNLOAD_BPS", default="8000000000") %>
+        max_upload_bps: <%= get_env(name="PS_RESULTS_MAX_UPLOAD_BPS", default="800000000") %>
         max_latency_ms: <%= get_env(name="PS_RESULTS_MAX_LATENCY_MS", default="6000") %>
   telemetry:
     otlp_traces_endpoint: >-

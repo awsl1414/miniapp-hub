@@ -60,9 +60,9 @@ const BUDGET: Budget = Budget {
     selection_max_requests: 1,
     download_max_ms: 10_000,
     upload_max_ms: 10_000,
-    download_max_bytes: 1_073_741_824,
-    upload_max_bytes: 104_857_600,
-    total_max_bytes: 1_178_599_424,
+    download_max_bytes: 10_000_000_000,
+    upload_max_bytes: 1_000_000_000,
+    total_max_bytes: 11_000_000_000,
 };
 
 struct Secrets;

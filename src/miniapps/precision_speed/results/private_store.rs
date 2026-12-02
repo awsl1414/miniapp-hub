@@ -611,7 +611,6 @@ impl LockedSubject<'_> {
 static NO_POLICY: ReportingPolicy = ReportingPolicy {
     retention_ms: 1,
     max_future_skew_ms: 0,
-    max_submit_age_ms: 1,
     max_readings: [MAX_SAFE; 3],
 };
 
@@ -621,7 +620,6 @@ pub(crate) fn policy_from_config(
     ReportingPolicy {
         retention_ms: settings.retention_ms,
         max_future_skew_ms: settings.max_future_skew_ms,
-        max_submit_age_ms: settings.max_submit_age_ms,
         max_readings: settings.max_readings(),
     }
 }

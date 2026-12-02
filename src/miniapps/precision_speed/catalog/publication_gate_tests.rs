@@ -23,9 +23,9 @@ pub(crate) fn fixture() -> Snapshot {
         selection_max_requests: 1,
         download_max_ms: 10_000,
         upload_max_ms: 10_000,
-        download_max_bytes: 1_073_741_824,
-        upload_max_bytes: 104_857_600,
-        total_max_bytes: 1_178_599_424,
+        download_max_bytes: 10_000_000_000,
+        upload_max_bytes: 1_000_000_000,
+        total_max_bytes: 11_000_000_000,
     };
     Snapshot {
         version: 1,
@@ -142,8 +142,8 @@ fn n02_fixture_projection_matches_v1_and_default_path_accepts_no_fixture_adapter
             "control": {"kind": "https-request", "url": "https://node-a.example.invalid:51090/hello"},
             "budget": {"selectionMaxMs": 1200, "selectionMaxRequests": 1,
                        "downloadMaxMs": 10000, "uploadMaxMs": 10000,
-                       "downloadMaxBytes": 1073741824, "uploadMaxBytes": 104857600,
-                       "totalMaxBytes": 1178599424}
+                       "downloadMaxBytes": 10_000_000_000_u64, "uploadMaxBytes": 1_000_000_000,
+                       "totalMaxBytes": 11_000_000_000_u64}
         }]
     });
     assert_eq!(actual, expected);
@@ -459,9 +459,9 @@ fn n04_endpoint_budget_is_published_as_stored() {
         selection_max_requests: 1,
         download_max_ms: 10_000,
         upload_max_ms: 10_000,
-        download_max_bytes: 1_073_741_824,
-        upload_max_bytes: 104_857_600,
-        total_max_bytes: 1_178_599_424,
+        download_max_bytes: 10_000_000_000,
+        upload_max_bytes: 1_000_000_000,
+        total_max_bytes: 11_000_000_000,
     };
     let mut snapshot = fixture();
     snapshot.ranked_nodes[0]

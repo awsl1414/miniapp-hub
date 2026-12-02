@@ -12,11 +12,12 @@ pub(crate) const MAX_RESPONSE_BYTES: usize = 32 * 1024;
 /// 测速预算的上界。客户端契约、OpenAPI 的 `maximum` 与配置预检共用这三个上限；
 /// 具体取值由 `settings.products.precision_speed.budget` 给出，读侧不再二次裁剪。
 ///
-/// 业务规则：上行、下行各自「时长或流量先到先停」——各最多测 10 秒，下行累计
-/// 最多 1 GiB、上行累计最多 100 MiB；总量是两个方向上限之和，不单独配置。
+/// 业务规则：上行、下行各自「时长或流量先到先停」——各最多测 10 秒；按下行
+/// 1 GB/s、上行 100 MB/s 换算，下行累计最多 10 GB、上行累计最多 1 GB。总量是
+/// 两个方向上限之和，不单独配置。
 pub(crate) const DIRECTION_MAX_MS: u64 = 10_000;
-pub(crate) const DOWNLOAD_MAX_BYTES: u64 = 1_073_741_824;
-pub(crate) const UPLOAD_MAX_BYTES: u64 = 104_857_600;
+pub(crate) const DOWNLOAD_MAX_BYTES: u64 = 10_000_000_000;
+pub(crate) const UPLOAD_MAX_BYTES: u64 = 1_000_000_000;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -86,11 +87,11 @@ pub(crate) struct Budget {
     pub download_max_ms: u64,
     #[schema(minimum = 1, maximum = 10_000)]
     pub upload_max_ms: u64,
-    #[schema(minimum = 1, maximum = 1_073_741_824)]
+    #[schema(minimum = 1, maximum = 10_000_000_000_u64)]
     pub download_max_bytes: u64,
-    #[schema(minimum = 1, maximum = 104_857_600)]
+    #[schema(minimum = 1, maximum = 1_000_000_000_u64)]
     pub upload_max_bytes: u64,
-    #[schema(minimum = 2, maximum = 1_178_599_424)]
+    #[schema(minimum = 2, maximum = 11_000_000_000_u64)]
     pub total_max_bytes: u64,
 }
 

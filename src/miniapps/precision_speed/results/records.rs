@@ -18,9 +18,9 @@ pub(crate) struct SaveInput<'a> {
 
 /// 上报数值政策；由部署配置提供，不再依赖数据库登记行。
 pub(crate) struct ReportingPolicy {
+    /// 私有保留期，同时也是提交窗：完成后超过它就不再接收。
     pub retention_ms: u64,
     pub max_future_skew_ms: u64,
-    pub max_submit_age_ms: u64,
     /// 下载、上传、时延的上限；超出即判本轮不合格。
     pub max_readings: [u64; 3],
 }
@@ -153,12 +153,10 @@ impl SaveContext<'_> {
         key: SaveKey,
         summary: &'a Summary,
     ) -> Result<ProposedSave<'a>, Denial> {
-        if self.policy.max_submit_age_ms == 0 {
-            return Err(Denial::Unavailable);
-        }
         let now = self.now.ms();
         let completed = summary.completed_at_ms();
-        let submit_until = add_ms(completed, self.policy.max_submit_age_ms)?;
+        // 提交窗就是保留期：不再单设提交时限，完成后超过保留期即不再接收。
+        let submit_until = add_ms(completed, self.policy.retention_ms)?;
         let future_limit = add_ms(now, self.policy.max_future_skew_ms)?;
         if now >= submit_until
             || completed > future_limit

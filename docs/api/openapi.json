@@ -15986,7 +15986,7 @@
           "downloadMaxBytes": {
             "type": "integer",
             "format": "int64",
-            "maximum": 1073741824,
+            "maximum": 10000000000,
             "minimum": 1
           },
           "downloadMaxMs": {
@@ -16010,13 +16010,13 @@
           "totalMaxBytes": {
             "type": "integer",
             "format": "int64",
-            "maximum": 1178599424,
+            "maximum": 11000000000,
             "minimum": 2
           },
           "uploadMaxBytes": {
             "type": "integer",
             "format": "int64",
-            "maximum": 104857600,
+            "maximum": 1000000000,
             "minimum": 1
           },
           "uploadMaxMs": {

@@ -513,15 +513,15 @@
 #   层 PS   环境变量 PS_BUDGET_UPLOAD_MAX_MS   必填 否   默认 10000   范围 1-10000
 #   上行最多测多久（毫秒）。
 # 键 settings.products.precision_speed.budget.download_max_bytes
-#   层 PS   环境变量 PS_BUDGET_DOWNLOAD_MAX_BYTES   必填 否   默认 1073741824（1 GiB）
-#   范围 1-1073741824
-#   下行累计流量上限（字节）。
+#   层 PS   环境变量 PS_BUDGET_DOWNLOAD_MAX_BYTES   必填 否   默认 10000000000（10 GB）
+#   范围 1-10000000000
+#   下行累计流量上限（字节）。按下行 1 GB/s、测速 10 秒换算。
 # 键 settings.products.precision_speed.budget.upload_max_bytes
-#   层 PS   环境变量 PS_BUDGET_UPLOAD_MAX_BYTES   必填 否   默认 104857600（100 MiB）
-#   范围 1-104857600
-#   上行累计流量上限（字节）。
+#   层 PS   环境变量 PS_BUDGET_UPLOAD_MAX_BYTES   必填 否   默认 1000000000（1 GB）
+#   范围 1-1000000000
+#   上行累计流量上限（字节）。按上行 100 MB/s、测速 10 秒换算。
 #
-# 没有 total_max_bytes 键：总量由下行与上行相加（默认 1178599424），客户端在
+# 没有 total_max_bytes 键：总量由下行与上行相加（默认 11000000000），客户端在
 # 候选响应的 budget.totalMaxBytes 里读到的就是该和。单独配一个总量会和方向上限
 # 形成两套边界，健康测量按总量切分时会悄悄削减上传目标。
 # 选择预算不在这里：selectionMaxMs（默认 1200，上限 2000）与 selectionMaxRequests
@@ -531,8 +531,8 @@
 #       budget:
 #         download_max_ms: 10000
 #         upload_max_ms: 10000
-#         download_max_bytes: 1073741824
-#         upload_max_bytes: 104857600
+#         download_max_bytes: 10000000000
+#         upload_max_bytes: 1000000000
 
 # ── results：成绩域的数值政策与部署开关 ────────────────────────────────────
 # 整块可选；省略即为下面的默认值。
@@ -556,16 +556,12 @@
 #         #   私有成绩的保留期（毫秒）。**在保存时固化进数据库行**，改配置只影响此后
 #         #   新保存的行，不会缩短或延长已存行。这是读侧时间视野，不是存储回收策略
 #         #   （仓库内没有成绩清理任务）。
+#         #   它同时就是提交窗：`now < completedAtMs + retention_ms`，不再单设提交时限。
 #         #   ⚠ 应 ≥ 7 天：公开投影窗口 PUBLIC_WINDOW_MS 硬编码为 168 小时
 #         #     （src/miniapps/precision_speed/results/public_projection.rs:13），
 #         #     公开事实的可见期取 min(retained_until_ms, 完成时间 + 7 天)。
 #         #     调小到 7 天以下会让公开条目提前消失，而校验不会报错。
 #         retention_ms: 2592000000
-#
-#         # 键 max_submit_age_ms   层 PS   默认 3600000（1 小时）
-#         # 环境变量 PS_RESULTS_SUBMIT_AGE_MS
-#         #   允许的提交时限：成绩完成时刻到提交时刻的最大间隔。超时判不合格。
-#         max_submit_age_ms: 3600000
 #
 #         # 键 max_future_skew_ms  层 PS   默认 300000（5 分钟）
 #         # 环境变量 PS_RESULTS_FUTURE_SKEW_MS
@@ -579,12 +575,15 @@
 #         #   不要因为改了一个就认为另一个也变了。
 #         receipt_ttl_ms: 604800000
 #
-#         # 键 max_download_bps / max_upload_bps   层 PS   默认 1000000000
+#         # 键 max_download_bps / max_upload_bps   层 PS
+#         #   默认 8000000000 / 800000000
 #         # 环境变量 PS_RESULTS_MAX_DOWNLOAD_BPS
-#         #          PS_RESULTS_MAX_UPLOAD_BPS（均默认 1 Gbps）
-#         #   单轮读数上限；任一项超出即判本轮不合格，不进入保存。
-#         max_download_bps: 1000000000
-#         max_upload_bps: 1000000000
+#         #          PS_RESULTS_MAX_UPLOAD_BPS
+#         #   单轮读数上限（bit/s，字段名后缀是既有契约）：下行 8000000000 即 1 GB/s，
+#         #   上行 800000000 即 100 MB/s，与 10 秒测速时长的预算上限对应。
+#         #   任一项超出即判本轮不合格，不进入保存。
+#         max_download_bps: 8000000000
+#         max_upload_bps: 800000000
 #
 #         # 键 max_latency_ms      层 PS   默认 6000
 #         # 环境变量 PS_RESULTS_MAX_LATENCY_MS
