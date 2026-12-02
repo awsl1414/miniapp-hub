@@ -103,6 +103,10 @@ fn app_id() -> AppId {
     AppId::new(Uuid::from_u128(1)).unwrap()
 }
 
+fn action(label: &str) -> Action {
+    Action::for_test(label)
+}
+
 fn unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -280,7 +284,7 @@ async fn reserve(
         .iter()
         .map(|name| ImageInput::new(name, 65536, "image/jpeg", None).unwrap())
         .collect();
-    let action = Action::new(&format!("reserve-{draft}"), &unix_ms().to_string()).unwrap();
+    let action = action(&format!("reserve-{draft}"));
     let Reservations::First(forms) = harness
         .writes()
         .reserve_images(&harness.env, source, &action, Intent::Confirm, &inputs)
@@ -330,7 +334,7 @@ pub(crate) async fn pending_post(harness: &Harness<'_>, draft: &str, n: usize) -
         env: &harness.env,
         ids: &ids,
     });
-    let action = Action::new(draft, &unix_ms().to_string()).unwrap();
+    let action = action(draft);
     match harness
         .writes()
         .submit_with_images(action, input, images)
@@ -1310,7 +1314,7 @@ async fn pending_projection_and_driver_settle_whole_group() {
             harness
                 .writes()
                 .remove_topic_post(
-                    Action::new("delete-pending", &unix_ms().to_string()).unwrap(),
+                    action("delete-pending"),
                     deleted,
                     1,
                     false,

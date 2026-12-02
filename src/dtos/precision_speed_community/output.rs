@@ -7,7 +7,7 @@ use crate::miniapps::precision_speed::community::{
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Page<T> {
+pub(crate) struct CursorPage<T> {
     pub(crate) items: Vec<T>,
     pub(crate) next_cursor: Option<String>,
     pub(crate) as_of_ms: i64,

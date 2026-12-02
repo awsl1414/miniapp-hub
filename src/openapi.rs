@@ -439,7 +439,7 @@ impl Modify for CommunityContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
         if let Some(components) = api.components.as_mut()
             && let Some(RefOr::T(Schema::Object(page))) =
-                components.schemas.get_mut("Page_PostSummary")
+                components.schemas.get_mut("CursorPage_PostSummary")
             && let Some(RefOr::T(Schema::Array(items))) = page.properties.get_mut("items")
         {
             items.items =
@@ -470,9 +470,8 @@ impl Modify for CommunityContract {
                 ];
                 let search =
                     op.operation_id.as_deref() == Some("precisionSpeedCommunitySearchTopics");
-                if !search {
-                    errors.push(("401", "unauthorized"));
-                }
+                // 话题搜索可选会话：带了就必须校验，因此也回 401 与挑战头。
+                errors.push(("401", "unauthorized"));
                 match method {
                     // 只有发帖与重提会识别未交付的 `imageIds`/`scoreReport`，其余写入口不宣传该码。
                     "post" => {

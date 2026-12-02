@@ -162,7 +162,7 @@ fn reserve_request(token: &str, key: &str, now: u64) -> Request<Body> {
         ))
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header("Idempotency-Key", key)
+        .header("Idempotency-Key", common::action::action_key(key))
         .header("X-Mutation-Started-At-Ms", now.to_string())
         .body(Body::from(
             json!({"images": [{"localImageId": "a", "sizeBytes": 65536, "mime": "image/jpeg"}]})
@@ -193,7 +193,7 @@ async fn complete(router: &Router, token: &str, image: &str, now: u64) -> Status
                 ))
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                .header("Idempotency-Key", "reserve-complete")
+                .header("Idempotency-Key", common::action::action_key("reserve-complete"))
                 .header("X-Mutation-Started-At-Ms", now.to_string())
                 .body(Body::from("{}"))
                 .unwrap(),
@@ -290,7 +290,7 @@ async fn request_shape_errors_are_invalid_input_with_issues() {
                     ))
                     .header(header::CONTENT_TYPE, "application/json")
                     .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                    .header("Idempotency-Key", "reserve-over-limit")
+                    .header("Idempotency-Key", common::action::action_key("reserve-over-limit"))
                     .header("X-Mutation-Started-At-Ms", fixture.now.to_string())
                     .body(Body::from(too_many.to_string()))
                     .unwrap(),
@@ -353,7 +353,7 @@ fn cancel_request(token: &str, key: &str, now: u64, image_ids: Value) -> Request
         ))
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header("Idempotency-Key", key)
+        .header("Idempotency-Key", common::action::action_key(key))
         .header("X-Mutation-Started-At-Ms", now.to_string())
         .body(Body::from(json!({"imageIds": image_ids}).to_string()))
         .unwrap()

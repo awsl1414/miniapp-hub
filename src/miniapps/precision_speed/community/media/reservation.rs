@@ -527,10 +527,9 @@ impl Writes<'_> {
         self.transaction(Authorization::Write, |tx| Box::pin(async move {
             let fence = env.fence(&tx, &self.session).await?;
             let session = self.session.session_reference(tx.as_ref()).await.map_err(|_| Error::Unauthorized)?;
-            let receipt = action.receipt(author, Operation::ReserveImages, now(&tx).await?, &(source.draft,source.expected_revision,inputs))?;
+            let receipt = action.receipt(author, Operation::ReserveImages, &(source.draft,source.expected_revision,inputs))?;
             let record = receipt.lock(&tx).await?;
             let draft = DraftLock::after_receipt(&tx,author,source,session.row_id()).await?;
-            receipt.validate_window(now(&tx).await?)?;
             let result = match record {
                 Some(Recorded::ReservedImages { session: id, slots }) if id == session.row_id() => draft.original(&fence, env.files, slots, inputs).await?,
                 Some(_) => return Err(Error::Conflict),
@@ -544,7 +543,6 @@ impl Writes<'_> {
             };
             self.session.lock_for_write(&tx,author.app,author.user).await.map_err(|_| Error::Unauthorized)?;
             let final_time = now(&tx).await?;
-            receipt.validate_window(final_time)?;
             if matches!(&result, Reservations::First(forms) if forms.iter().any(|(_,form)| form.expires_at_ms <= final_time)) { return Err(Error::Conflict); }
             Ok(result)
         })).await
@@ -590,7 +588,6 @@ impl Writes<'_> {
                 let receipt = action.receipt(
                     author,
                     Operation::CancelImages,
-                    now(&tx).await?,
                     &(source.draft, source.expected_revision, ids),
                 )?;
                 let record = receipt.lock(&tx).await?;
@@ -654,7 +651,6 @@ impl Writes<'_> {
                     .lock_for_write(&tx, author.app, author.user)
                     .await
                     .map_err(|_| Error::Unauthorized)?;
-                receipt.validate_window(now(&tx).await?)?;
                 Ok(result)
             })
         })

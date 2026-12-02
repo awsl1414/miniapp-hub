@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, QueryOrder, QuerySelect, prelude::*, sea_query::E
 
 use crate::{
     dtos::precision_speed_community::{
-        AuthorDetail, AuthorSummary, DraftStatus, Page, Reply as PublicReply,
+        AuthorDetail, AuthorSummary, CursorPage, DraftStatus, Reply as PublicReply,
     },
     models::{
         precision_speed_community_text_posts as posts,
@@ -78,7 +78,7 @@ impl Post {
         viewer: Viewer,
         category: Option<Category>,
         scan: Scan,
-    ) -> Result<Page<crate::dtos::precision_speed_community::PublicPost>> {
+    ) -> Result<CursorPage<crate::dtos::precision_speed_community::PublicPost>> {
         let page = Self::feed_rows(db, viewer, category, scan).await?;
         let names = PostNicknames::load(db, viewer, page.items.iter()).await?;
         let images = super::media::versions_images(db, viewer.app, page.items.iter()).await?;
@@ -93,7 +93,7 @@ impl Post {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(Page {
+        Ok(CursorPage {
             items,
             as_of_ms: page.as_of_ms,
             next_cursor: page.next_cursor,
@@ -105,7 +105,7 @@ impl Post {
         viewer: Viewer,
         category: Option<Category>,
         scan: Scan,
-    ) -> Result<Page<Self>> {
+    ) -> Result<CursorPage<Self>> {
         let rows = Self::feed_candidates(db, viewer, category, &scan).await?;
         scan.page(rows, |row| {
             Ok((
@@ -146,7 +146,7 @@ impl Post {
         db: &impl ConnectionTrait,
         author: Author,
         scan: Scan,
-    ) -> Result<Page<AuthorSummary>> {
+    ) -> Result<CursorPage<AuthorSummary>> {
         use posts::Column as C;
         let rows = Self::scoped(author.app)
             .filter(C::UserId.eq(author.user))
@@ -173,7 +173,7 @@ impl Reply {
         viewer: Viewer,
         post_id: Uuid,
         scan: Scan,
-    ) -> Result<Page<PublicReply>> {
+    ) -> Result<CursorPage<PublicReply>> {
         use replies::Column as C;
         Post::find(db, viewer.app, post_id)
             .await?

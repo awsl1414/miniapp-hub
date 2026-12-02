@@ -30,7 +30,9 @@ use crate::{
     },
     platform::{applications::AppId, storage::PrivateFiles},
 };
-use http::{Access, HttpError, action, empty_body, json_body, ok, query, reject_action};
+use http::{
+    Access, HttpError, action, empty_body, expected_revision, json_body, ok, query, reject_action,
+};
 
 pub(crate) const TAG: &str = "precision-speed-community";
 
@@ -169,7 +171,7 @@ fn accepted<T: serde::Serialize>(result: Mutation<T>) -> Response {
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityListPosts", path = "/api/v1/apps/{app}/precision-speed/community/posts", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), FeedQuery), security((), ("sessionBearer" = [])),
     description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-    responses((status = 200, description = "公开帖子列表", body = Page<PostSummary>)))]
+    responses((status = 200, description = "公开帖子列表", body = CursorPage<PostSummary>)))]
 #[debug_handler]
 pub(crate) async fn feed(
     State(ctx): State<AppContext>,
@@ -225,7 +227,7 @@ pub(crate) async fn show(
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityListReplies", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), PageQuery), security((), ("sessionBearer" = [])),
     description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-    responses((status = 200, description = "公开回复列表", body = Page<Reply>)))]
+    responses((status = 200, description = "公开回复列表", body = CursorPage<Reply>)))]
 #[debug_handler]
 pub(crate) async fn replies(
     State(ctx): State<AppContext>,
@@ -252,7 +254,7 @@ pub(crate) async fn replies(
 }
 
 #[utoipa::path(post, operation_id = "precisionSpeedCommunityCreatePost", path = "/api/v1/apps/{app}/precision-speed/community/posts", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$", description = "当次动作开始时的 UTC 毫秒")), security(("sessionBearer" = [])),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = CreatePost, responses((status = 200, description = "创建文字帖子", body = Submission), (status = 201, description = "新内容已公开", body = Submission)))]
 #[debug_handler]
 pub(crate) async fn submit(
@@ -287,7 +289,7 @@ pub(crate) async fn submit(
 }
 
 #[utoipa::path(post, operation_id = "precisionSpeedCommunityRevisePost", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/submissions", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$", description = "当次动作开始时的 UTC 毫秒")), security(("sessionBearer" = [])),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = RevisePost, responses((status = 200, description = "以当前版本重提文字帖子", body = Submission), (status = 201, description = "新内容已公开", body = Submission)))]
 #[debug_handler]
 pub(crate) async fn revise(
@@ -319,7 +321,7 @@ pub(crate) async fn revise(
 }
 
 #[utoipa::path(post, operation_id = "precisionSpeedCommunityCreateReply", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$", description = "当次动作开始时的 UTC 毫秒")), security(("sessionBearer" = [])),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = CreateReply, responses((status = 200, description = "回复公开帖子", body = CreatedReply), (status = 201, description = "新内容已公开", body = CreatedReply)))]
 #[debug_handler]
 pub(crate) async fn reply(
@@ -341,8 +343,8 @@ pub(crate) async fn reply(
 }
 
 #[utoipa::path(delete, operation_id = "precisionSpeedCommunityDeletePost", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), RemoveQuery, ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$", description = "当次动作开始时的 UTC 毫秒")), security(("sessionBearer" = [])),
-    description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), RemoveQuery, ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"), ("X-Expected-Revision" = String, Header, pattern = "^[0-9]+$", description = "删除依据的当前版本")), security(("sessionBearer" = [])),
+    description = "无正文的 DELETE 把版本前置条件放请求头；未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "删除本人帖子", body = Removal)))]
 #[debug_handler]
 pub(crate) async fn remove_post(
@@ -353,7 +355,8 @@ pub(crate) async fn remove_post(
     let (access, id) = resolve(&ctx, &mut parts, true, true).await?;
     let action = action(&parts.headers)?;
     let id = resource_id(id)?;
-    let (expected, unpublished_only) = query::<RemoveQuery>(&parts)?.validated()?;
+    let expected = expected_revision(&parts.headers)?;
+    let unpublished_only = query::<RemoveQuery>(&parts)?.validated()?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
     Ok(ok(access
         .writes(&ctx)?
@@ -362,7 +365,7 @@ pub(crate) async fn remove_post(
 }
 
 #[utoipa::path(delete, operation_id = "precisionSpeedCommunityDeleteReply", path = "/api/v1/apps/{app}/precision-speed/community/replies/{replyId}", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("replyId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$", description = "当次动作开始时的 UTC 毫秒")), security(("sessionBearer" = [])),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("replyId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     responses((status = 200, description = "删除本人回复", body = Removal)))]
 #[debug_handler]
 pub(crate) async fn remove_reply(
@@ -381,7 +384,7 @@ pub(crate) async fn remove_reply(
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityListMyPosts", path = "/api/v1/apps/{app}/precision-speed/community/me/posts", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), PageQuery), security(("sessionBearer" = [])),
     description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-    responses((status = 200, description = "本人帖子列表", body = Page<AuthorSummary>)))]
+    responses((status = 200, description = "本人帖子列表", body = CursorPage<AuthorSummary>)))]
 #[debug_handler]
 pub(crate) async fn mine(
     State(ctx): State<AppContext>,

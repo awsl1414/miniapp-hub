@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use sea_orm::{DatabaseConnection, prelude::*};
 
 use crate::{
-    dtos::precision_speed_community::{Page, PostDetail, PostSummary},
+    dtos::precision_speed_community::{CursorPage, PostDetail, PostSummary},
     models::precision_speed_community_text_posts as posts,
 };
 
@@ -38,7 +38,7 @@ type Result<T> = std::result::Result<T, PublicReadError>;
 
 pub(crate) struct TopicFeed {
     pub(crate) topic: PublicTopic,
-    pub(crate) page: Page<PostSummary>,
+    pub(crate) page: CursorPage<PostSummary>,
 }
 
 pub(crate) async fn topic_feed(
@@ -117,7 +117,7 @@ pub(crate) async fn feed_with_topics(
     now: i64,
     limit: usize,
     cursor: Option<&str>,
-) -> Result<Page<PostSummary>> {
+) -> Result<CursorPage<PostSummary>> {
     if !(1..=reads::MAX_PAGE).contains(&limit) {
         return Err(Issue::invalid(Field::Limit).into());
     }
@@ -148,7 +148,7 @@ pub(crate) async fn feed_with_topics(
         })
         .collect::<Result<Vec<_>>>()?;
     snapshot.finish().await?;
-    Ok(Page {
+    Ok(CursorPage {
         items,
         next_cursor: page.next_cursor,
         as_of_ms: page.as_of_ms,

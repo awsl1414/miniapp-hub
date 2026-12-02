@@ -79,7 +79,7 @@ fn unix_ms() -> u64 {
         .unwrap()
 }
 fn action(key: &str) -> Action {
-    Action::new(key, &unix_ms().to_string()).unwrap()
+    Action::for_test(key)
 }
 
 async fn count(db: &DatabaseConnection, query: &str) -> i64 {
@@ -197,19 +197,18 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_posts WHERE draft_id='nine'").await,0);
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_media_reservations WHERE draft_id='nine' AND occupied").await,0);
                 assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts").await,1);
-                db.execute_unprepared("DROP TRIGGER refuse_ninth ON miniapp_media_review_attempts; DROP FUNCTION refuse_ninth(); ALTER TABLE precision_speed_community_text_receipts ADD CHECK (action_key <> 'fail-receipt');").await?;
+                db.execute_unprepared(&format!("DROP TRIGGER refuse_ninth ON miniapp_media_review_attempts; DROP FUNCTION refuse_ninth(); ALTER TABLE precision_speed_community_text_receipts ADD CHECK (action_key <> '{}');", crate::miniapps::precision_speed::community::receipts::test_key("fail-receipt"))).await?;
                 assert!(matches!(writes.submit_with_images(action("fail-receipt"),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::Storage))));
                 assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts").await,1);
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_posts WHERE draft_id='nine'").await,0);
-                db.execute_unprepared("CREATE FUNCTION fail_media_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action_key='fail-commit' THEN RAISE EXCEPTION 'synthetic deferred receipt failure'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER fail_media_commit AFTER INSERT ON precision_speed_community_text_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_media_commit();").await?;
+                db.execute_unprepared(&format!("CREATE FUNCTION fail_media_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action_key='{}' THEN RAISE EXCEPTION 'synthetic deferred receipt failure'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER fail_media_commit AFTER INSERT ON precision_speed_community_text_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_media_commit();", crate::miniapps::precision_speed::community::receipts::test_key("fail-commit"))).await?;
                 assert!(matches!(writes.submit_with_images(action("fail-commit"),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::Storage))));
                 assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts").await,1);
-                assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_receipts WHERE action_key='fail-commit'").await,0);
+                assert_eq!(count(&observer,&format!("SELECT count(*) FROM precision_speed_community_text_receipts WHERE action_key='{}'", crate::miniapps::precision_speed::community::receipts::test_key("fail-commit"))).await,0);
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_posts WHERE draft_id='nine'").await,0);
             }
-            let timestamp = unix_ms().to_string();
-            let confirm = Action::new(draft_key,&timestamp).unwrap();
-            let replay = Action::new(draft_key,&timestamp).unwrap();
+            let confirm = action(draft_key);
+            let replay = action(draft_key);
             let result = writes.submit_with_images(confirm,submit(draft_key,body),images).await;
             if matches!(draft_key,"pass"|"nine"|"two") {
                 let Ok(Accepted::Pending(accepted)) = result else { panic!("期待已提交待审：{draft_key}") };
@@ -230,7 +229,7 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
                 else { panic!("异会话槽应当按 imageIds 拒绝") };
                 assert!(issues.iter().all(|issue| matches!(issue.field, crate::miniapps::precision_speed::community::policy::Field::ImageIds) && issue.index.is_some()));
                 assert!(matches!(writes.submit_with_images(action("revise-image"),edit(),images).await,Ok(Accepted::Pending(there)) if there.data.revision==2));
-                assert!(matches!(writes.submit_with_images(Action::new(draft_key,&timestamp).unwrap(),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::SubmissionSuperseded))));
+                assert!(matches!(writes.submit_with_images(action(draft_key),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::SubmissionSuperseded))));
             }
         }
         assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts WHERE purpose=1 AND scene=3 AND phase='staged' AND ticket_digest IS NULL").await,13);

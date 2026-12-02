@@ -3,10 +3,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     miniapps::precision_speed::community::{
-        policy::{
-            Error, Field, Issue, LocatedIssue, MAX_IMAGES, MAX_SAFE_INTEGER, Reason, Result,
-            decimal,
-        },
+        policy::{Error, Field, Issue, LocatedIssue, MAX_IMAGES, Reason, Result, decimal},
         posts::submission::{Category, Draft, TextPatch, expected_revision, reply_text},
         topics::SelectionInput,
         workflow::{admission::validate_ids, topics::TopicSubmission},
@@ -93,25 +90,16 @@ pub(crate) struct NoQuery {}
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub(crate) struct RemoveQuery {
-    #[param(value_type = i64, minimum = 1, maximum = 9007199254740991i64)]
-    pub(crate) expected_revision: String,
     pub(crate) unpublished_only: Option<String>,
 }
 
 impl RemoveQuery {
-    pub(crate) fn validated(self) -> Result<(i64, bool)> {
-        let revision = decimal(
-            &self.expected_revision,
-            1,
-            MAX_SAFE_INTEGER,
-            Field::ExpectedRevision,
-        )?;
-        let only = match self.unpublished_only.as_deref() {
-            None => false,
-            Some("true") => true,
-            _ => return Err(Issue::invalid(Field::UnpublishedOnly)),
-        };
-        Ok((revision, only))
+    pub(crate) fn validated(self) -> Result<bool> {
+        match self.unpublished_only.as_deref() {
+            None => Ok(false),
+            Some("true") => Ok(true),
+            _ => Err(Issue::invalid(Field::UnpublishedOnly)),
+        }
     }
 }
 
@@ -217,15 +205,9 @@ impl QueryParams for NoQuery {
 impl QueryParams for RemoveQuery {
     fn parse(raw: &str) -> std::result::Result<Self, QueryError> {
         let mut parser = Parser::new(raw);
-        let mut revision: Option<String> = None;
         let mut only: Option<String> = None;
         while let Some(ParsedField { key, value }) = parser.next()? {
             match key.as_str() {
-                "expectedRevision" => {
-                    if revision.replace(value).is_some() {
-                        parser.invalid("expectedRevision");
-                    }
-                }
                 "unpublishedOnly" => {
                     if only.replace(value).is_some() {
                         parser.invalid("unpublishedOnly");
@@ -235,8 +217,6 @@ impl QueryParams for RemoveQuery {
             }
         }
         parser.finish(Self {
-            // 缺失时留空，交给 `validated` 按 `expectedRevision` 语义拒绝。
-            expected_revision: revision.unwrap_or_default(),
             unpublished_only: only,
         })
     }
@@ -580,17 +560,20 @@ mod tests {
         );
     }
 
+    /// 版本前置条件已移到请求头：留在查询串里就是未声明键。
     #[test]
-    fn remove_query_reports_unknown_keys_and_bad_flags() {
+    fn remove_query_rejects_the_moved_revision_key() {
         assert_eq!(issues::<RemoveQuery>("extra=1"), [unknown("extra")]);
         assert_eq!(
-            issues::<RemoveQuery>("expectedRevision=1&expectedRevision=2"),
-            [("expectedRevision".into(), KeyReason::Invalid)]
+            issues::<RemoveQuery>("expectedRevision=3"),
+            [("expectedRevision".into(), KeyReason::Unknown)]
+        );
+        assert_eq!(
+            issues::<RemoveQuery>("unpublishedOnly=true&unpublishedOnly=false"),
+            [("unpublishedOnly".into(), KeyReason::Invalid)]
         );
         // 取值语义仍由 `validated` 负责，不在解析层混用键问题。
-        let bad = RemoveQuery::parse("expectedRevision=1&unpublishedOnly=yes")
-            .ok()
-            .unwrap();
+        let bad = RemoveQuery::parse("unpublishedOnly=yes").ok().unwrap();
         assert_eq!(
             bad.validated(),
             Err(
@@ -603,11 +586,8 @@ mod tests {
                 )
             )
         );
-        let parsed = RemoveQuery::parse("expectedRevision=3&unpublishedOnly=true")
-            .ok()
-            .unwrap();
-        assert_eq!(parsed.expected_revision, "3");
-        assert_eq!(parsed.unpublished_only.as_deref(), Some("true"));
+        let parsed = RemoveQuery::parse("unpublishedOnly=true").ok().unwrap();
+        assert_eq!(parsed.validated().ok(), Some(true));
     }
 
     #[test]

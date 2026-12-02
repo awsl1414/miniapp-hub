@@ -232,9 +232,28 @@ impl Test {
             .server
             .post(path)
             .authorization_bearer(token(viewer))
-            .add_header("Idempotency-Key", key)
+            .add_header("Idempotency-Key", common::action::action_key(key))
             .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
             .json(body)
+            .await;
+        check!(&response, status)
+    }
+
+    /// 社区帖子删除：无正文，版本前置条件走 `X-Expected-Revision`。
+    async fn remove_post(
+        &self,
+        path: &str,
+        viewer: &Value,
+        key: &str,
+        revision: i64,
+        status: u16,
+    ) -> Value {
+        let response = self
+            .server
+            .delete(path)
+            .authorization_bearer(token(viewer))
+            .add_header("Idempotency-Key", common::action::action_key(key))
+            .add_header("X-Expected-Revision", revision.to_string())
             .await;
         check!(&response, status)
     }
@@ -244,7 +263,7 @@ impl Test {
             .server
             .delete(path)
             .authorization_bearer(token(viewer))
-            .add_header("Idempotency-Key", key)
+            .add_header("Idempotency-Key", common::action::action_key(key))
             .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
             .await;
         check!(&response, status)
@@ -410,7 +429,10 @@ async fn standard_topics_authentication_review_and_quota() {
             .await["revision"],
             2
         );
-        let found = t.read(&search, Some(&other), 200).await;
+        // 话题搜索接受可选会话：本应用凭据与匿名得到同一份结果，跨应用凭据按 401 拒绝。
+        let found = t.read(&search, None, 200).await;
+        assert_eq!(t.read(&search, Some(&a), 200).await, found);
+        t.read(&search, Some(&other), 401).await;
         let tid = found["items"][0]["topicId"].as_str().unwrap();
         let aggregate = format!("{search}/{tid}/posts");
         assert!(
@@ -455,24 +477,17 @@ async fn standard_topics_authentication_review_and_quota() {
         );
         t.read(&format!("{OTHER}/topics/{tid}/posts"), Some(&other), 404).await;
         t.read("/api/v1/apps/text-no-capability/precision-speed/community/topics", None, 404).await;
-        t.remove(
-            &format!("{posts}/{id}?expectedRevision=2"),
-            &a,
-            "delete-topic",
-            200,
-        )
-        .await;
+        t.remove_post(&format!("{posts}/{id}"), &a, "delete-topic", 2, 200)
+            .await;
         let known = t.read(&aggregate, None, 200).await;
         assert_eq!(known["items"], json!([]));
         assert_eq!(known["topic"]["publicPostCount"], 0);
         assert_eq!(t.read(&search, None, 200).await["items"], json!([]));
+        // 匿名配额按分钟重置：推过一分钟再计数，600 次内都是查询错误，第 601 次才是 429。
+        t.clock.fetch_add(60_000, Ordering::Release);
         let invalid_query = format!("{search}?query=%25");
-        for _ in 0..594 {
-            let response = t
-                .server
-                .get(&invalid_query)
-                .authorization_bearer(token(&a))
-                .await;
+        for _ in 0..600 {
+            let response = t.server.get(&invalid_query).await;
             assert_eq!(response.status_code().as_u16(), 422);
         }
         let limited = t.server.get(&invalid_query).await;
@@ -599,7 +614,7 @@ async fn product_gate_and_strict_wire_rejections() {
         ] {
             let response = t.server.post(&posts)
                 .authorization_bearer(token(&a))
-                .add_header("Idempotency-Key", "wire-rejected")
+                .add_header("Idempotency-Key", common::action::action_key("wire-rejected"))
                 .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
                 .text(body).content_type("application/json").await;
             assert_eq!(check!(response, status)["code"], code);
@@ -660,26 +675,22 @@ async fn review_failures_revision_and_strict_input() {
     assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
     assert_eq!(t.write(&revise, &a, "new-txt", &revised, 200).await["revision"], 2);
     t.write(&revise, &a, "old-txt", &revised, 409).await;
-    t.remove(
-        &format!("{posts}/{id}?expectedRevision=2&unpublishedOnly=true"),
+    t.remove_post(
+        &format!("{posts}/{id}?unpublishedOnly=true"),
         &a,
         "not-public",
+        2,
         409,
     )
     .await;
-    t.remove(
-        &format!("{posts}/{id}?expectedRevision=1"),
-        &a,
-        "old-remove",
-        409,
-    )
-    .await;
-    let removed = format!("{posts}/{id}?expectedRevision=2");
+    t.remove_post(&format!("{posts}/{id}"), &a, "old-remove", 1, 409)
+        .await;
+    let removed = format!("{posts}/{id}");
     assert_eq!(
-        t.remove(&removed, &a, "remove", 200).await,
+        t.remove_post(&removed, &a, "remove", 2, 200).await,
         json!({"removed":true})
     );
-    t.remove(&removed, &a, "remove", 200).await;
+    t.remove_post(&removed, &a, "remove", 2, 200).await;
     t.write(&posts, &a, "submit-r", &bad, 404).await;
     assert_eq!(
         t.read(&draft_path, Some(&a), 200).await,
@@ -753,7 +764,7 @@ async fn review_failures_revision_and_strict_input() {
     let mut rich = draft("rich", "标题", "正文");
     rich["scoreReport"] = Value::Null;
     assert_unsupported(t.write(&posts, &a, "scoreReport", &rich, 501).await, "scoreReport");
-    let duplicated = t.server.post(&posts).authorization_bearer(token(&a)).add_header("Idempotency-Key", "duplicate")
+    let duplicated = t.server.post(&posts).authorization_bearer(token(&a)).add_header("Idempotency-Key", common::action::action_key("duplicate"))
         .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
         .text(r#"{"draftId":"duplicated","category":"networkExperience","title":"甲","title":"乙","body":"正文"}"#).content_type("application/json").await;
     assert_eq!(check!(&duplicated, 422)["code"], "invalid_input");
@@ -948,9 +959,9 @@ async fn legacy_submit_receipts_are_not_attributed_or_overwritten() {
         let owner = t.read(&format!("{ROOT}/me/drafts/legacy-action/submission"), Some(&a), 200).await;
         let id = owner["post"]["postId"].as_str().unwrap();
         let db = &t.isolated.db;
-        db.execute_unprepared("UPDATE precision_speed_community_text_receipts
-            SET result = jsonb_build_object('Target', result #>> '{SubmissionVersion,post_id}')
-            WHERE action_key = 'legacy-action'").await.unwrap();
+        db.execute_unprepared(&format!("UPDATE precision_speed_community_text_receipts
+            SET result = jsonb_build_object('Target', result #>> '{{SubmissionVersion,post_id}}')
+            WHERE action_key = '{}'", common::action::action_key("legacy-action"))).await.unwrap();
         let calls = t.reviewer.calls.load(Ordering::Relaxed);
         let old = t.write(&posts, &a, "legacy-action", &input, 409).await;
         assert_eq!(old["code"], "conflict");
@@ -964,13 +975,13 @@ async fn legacy_submit_receipts_are_not_attributed_or_overwritten() {
             .await.unwrap().unwrap();
         assert_eq!(record.try_get::<Value>("", "result").unwrap(), json!({"Target":id}));
         assert_eq!(record.try_get::<i64>("", "count").unwrap(), 1);
-        db.execute_unprepared("UPDATE precision_speed_community_text_receipts
-            SET result = '{\"ReplyRejected\":true}' WHERE action_key = 'legacy-action'").await.unwrap();
+        db.execute_unprepared(&format!("UPDATE precision_speed_community_text_receipts
+            SET result = '{{\"ReplyRejected\":true}}' WHERE action_key = '{}'", common::action::action_key("legacy-action"))).await.unwrap();
         assert!(t.write(&posts, &a, "legacy-action", &input, 503).await["details"].is_null());
-        t.remove(&format!("{posts}/{id}?expectedRevision=1"), &a, "legacy-delete", 200).await;
-        db.execute_unprepared("UPDATE precision_speed_community_text_receipts
+        t.remove_post(&format!("{posts}/{id}"), &a, "legacy-delete", 1, 200).await;
+        db.execute_unprepared(&format!("UPDATE precision_speed_community_text_receipts
             SET result = (SELECT jsonb_build_object('Target', id) FROM precision_speed_community_text_posts WHERE draft_id = 'legacy-action')
-            WHERE action_key = 'legacy-action'").await.unwrap();
+            WHERE action_key = '{}'", common::action::action_key("legacy-action"))).await.unwrap();
         t.write(&posts, &a, "legacy-action", &input, 404).await;
         Ok(())
     }).await.unwrap();
@@ -1000,7 +1011,7 @@ async fn concurrent_nickname_draft_receipt_and_parent_removal() {
             t.server
                 .post(&posts)
                 .authorization_bearer(token(actor))
-                .add_header("Idempotency-Key", key)
+                .add_header("Idempotency-Key", common::action::action_key(key))
                 .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
                 .json(&same)
         };
@@ -1017,7 +1028,11 @@ async fn concurrent_nickname_draft_receipt_and_parent_removal() {
         assert_eq!(t.write(&posts, &a, loser, &same, 409).await["details"], json!({"kind":"revision_conflict"}));
         let rows = t.isolated.db.query_one_raw(sea_orm::Statement::from_string(
             sea_orm::DbBackend::Postgres,
-            "SELECT count(*) AS count FROM precision_speed_community_text_receipts WHERE action_key IN ('parallel-1', 'parallel-2')",
+            format!(
+                "SELECT count(*) AS count FROM precision_speed_community_text_receipts WHERE action_key IN ('{}', '{}')",
+                common::action::action_key("parallel-1"),
+                common::action::action_key("parallel-2")
+            ),
         )).await.unwrap().unwrap();
         assert_eq!(rows.try_get::<i64>("", "count").unwrap(), 1);
         t.write(&posts, &a, winner, &one, 409).await;
@@ -1034,7 +1049,7 @@ async fn concurrent_nickname_draft_receipt_and_parent_removal() {
 
         let same_key_input = draft("same-key-draft", "合成标题", "正文");
         let repeat = |actor| t.server.post(&posts).authorization_bearer(token(actor))
-            .add_header("Idempotency-Key", "same-key-create")
+            .add_header("Idempotency-Key", common::action::action_key("same-key-create"))
             .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string()).json(&same_key_input);
         let (x, y) = tokio::join!(repeat(&a), repeat(&a2));
         let mut status = [x.status_code().as_u16(), y.status_code().as_u16()];
@@ -1049,7 +1064,7 @@ async fn concurrent_nickname_draft_receipt_and_parent_removal() {
             t.server
                 .post(&replies)
                 .authorization_bearer(token(&b))
-                .add_header("Idempotency-Key", "reply")
+                .add_header("Idempotency-Key", common::action::action_key("reply"))
                 .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
                 .json(&body)
         };
@@ -1085,13 +1100,8 @@ async fn concurrent_nickname_draft_receipt_and_parent_removal() {
         let paused = json!({"body":"暂停样本"});
         let go = async {
             t.reviewer.ready.notified().await;
-            t.remove(
-                &format!("{post}?expectedRevision=1"),
-                &a,
-                "drop-parent",
-                200,
-            )
-            .await;
+            t.remove_post(&post, &a, "drop-parent", 1, 200)
+                .await;
             t.reviewer.resume.notify_one();
         };
         tokio::join!(t.write(&replies, &b, "racing", &paused, 404), go);
@@ -1136,37 +1146,6 @@ async fn session_revoked_during_review_cannot_commit() {
     })
     .await
     .unwrap();
-}
-
-#[tokio::test]
-async fn reply_review_finishing_at_action_deadline_does_not_commit() {
-    common::db::Scope::run(async |scope| {
-        let t = Test::start(scope).await;
-        let author = t.login("precision-speed", "text-login-b").await;
-        let actor = t.login("precision-speed", "text-login-a").await;
-        let post = t.write(&format!("{ROOT}/posts"), &author, "parent", &draft("parent", "标题", "正文"), 201).await;
-        let parent = format!("{ROOT}/posts/{}", post["postId"].as_str().unwrap());
-        let path = format!("{parent}/replies");
-        let body = json!({"body":"暂停样本"});
-        let finish_review = async {
-            t.reviewer.ready.notified().await;
-            t.clock.store(fixture::NOW + 7 * 24 * 60 * 60 * 1000, Ordering::Release);
-            t.reviewer.resume.notify_one();
-        };
-        let (result, ()) = tokio::join!(t.write(&path, &actor, "deadline", &body, 409), finish_review);
-        assert_eq!(result["code"], "conflict");
-        assert_eq!(result["details"], json!({"kind": "request_expired"}));
-        assert_eq!(t.read(&parent, None, 200).await["replyCount"], 0);
-        assert_eq!(t.read(&path, None, 200).await["items"], json!([]));
-        assert_eq!(t.read(&format!("{ROOT}/me/context"), Some(&actor), 200).await["nickname"], Value::Null);
-        let db = scope.reconnect().await.unwrap();
-        let receipt = db.query_one_raw(sea_orm::Statement::from_string(
-            sea_orm::DbBackend::Postgres,
-            "SELECT count(*) AS count FROM precision_speed_community_text_receipts WHERE action_key = 'deadline'",
-        )).await.unwrap().unwrap();
-        assert_eq!(receipt.try_get::<i64>("", "count").unwrap(), 0);
-        Ok(())
-    }).await.unwrap();
 }
 
 #[tokio::test]
@@ -1222,13 +1201,8 @@ async fn cursor_window_current_visibility_and_scope() {
         .await;
         for i in 1..=5 {
             let id = all["items"][i]["postId"].as_str().unwrap();
-            t.remove(
-                &format!("{posts}/{id}?expectedRevision=1"),
-                &a,
-                &format!("remove-{i}"),
-                200,
-            )
-            .await;
+            t.remove_post(&format!("{posts}/{id}"), &a, &format!("remove-{i}"), 1, 200)
+                .await;
         }
         let second = t.read(&second_url, None, 200).await;
         assert_eq!(second["items"], json!([]));
@@ -1243,19 +1217,6 @@ async fn cursor_window_current_visibility_and_scope() {
         let stale = t.read(&second_url, None, 422).await;
         assert_eq!(stale["code"], "invalid_input");
         assert_eq!(stale["details"], json!({"kind": "cursor_invalid"}));
-        t.clock
-            .store(fixture::NOW + 7 * 24 * 60 * 60 * 1000, Ordering::Release);
-        let expired = t
-            .write(
-                &posts,
-                &a,
-                "create-0",
-                &draft("paging-0", "标题", "正文"),
-                409,
-            )
-            .await;
-        assert_eq!(expired["code"], "conflict");
-        assert_eq!(expired["details"], json!({"kind": "request_expired"}));
         Ok(())
     })
     .await
@@ -1273,7 +1234,7 @@ async fn cross_app_foreign_key_and_receipt_failure_rollback() {
         other["user"]["id"].as_str().unwrap(),
     )).await.unwrap_err();
     assert!(wrong_app.sql_err().is_some());
-    t.isolated.db.execute_unprepared("ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT test_fail_receipt CHECK (action_key <> 'fail-receipt')").await.unwrap();
+    t.isolated.db.execute_unprepared(&format!("ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT test_fail_receipt CHECK (action_key <> '{}')", common::action::action_key("fail-receipt"))).await.unwrap();
     let posts = format!("{ROOT}/posts");
     let input = draft("fault", "标题", "正文");
     let failed = t.write(&posts, &a, "fail-receipt", &input, 503).await;
@@ -1331,10 +1292,11 @@ async fn unknown_query_keys_are_echoed_on_community_reads_and_removals() {
         }
         // RemoveQuery 入口：已知键被接受，追加的未知键仍逐条回显。
         assert_eq!(
-            t.remove(
-                &format!("{parent}?expectedRevision=1&_wx_redirect=manual"),
+            t.remove_post(
+                &format!("{parent}?_wx_redirect=manual"),
                 &author,
                 "echo-remove",
+                1,
                 422
             )
             .await["details"],
@@ -1366,6 +1328,148 @@ async fn topic_search_reports_snapshot_time_and_accepts_fifty() {
             too_many["details"],
             json!({"issues":[{"field":"limit","reason":"invalid"}]})
         );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 契约 1.6：社区动作键只接受规范小写 UUID v4，非规范一律 `422 invalid_input`。
+///
+/// 问题项用请求头的字面名 `Idempotency-Key` 回显，客户端才知道要改哪个头。
+#[tokio::test]
+async fn non_canonical_idempotency_keys_are_invalid_input() {
+    use sea_orm::prelude::Uuid;
+
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let a = t.login("precision-speed", "text-login-a").await;
+        let posts = format!("{ROOT}/posts");
+        let input = draft("key-format", "标题", "正文");
+        let canonical = common::action::action_key("key-format");
+        for key in [
+            "not-a-uuid".to_owned(),
+            canonical.to_uppercase(),
+            // 其他版本即使小写、带连字符也不是规范 v4。
+            {
+                let mut bytes = *Uuid::parse_str(&canonical).unwrap().as_bytes();
+                bytes[6] = (bytes[6] & 0x0f) | 0x50;
+                Uuid::from_bytes(bytes).to_string()
+            },
+            canonical.replace('-', ""),
+            "00000000-0000-0000-0000-000000000000".to_owned(),
+        ] {
+            let response = t
+                .server
+                .post(&posts)
+                .authorization_bearer(token(&a))
+                .add_header("Idempotency-Key", key.clone())
+                .json(&input)
+                .await;
+            let body = check!(&response, 422);
+            assert_eq!(body["code"], "invalid_input", "{key}");
+            assert_eq!(
+                body["details"],
+                json!({"issues":[{"field":"Idempotency-Key","reason":"invalid"}]}),
+                "{key}"
+            );
+        }
+        assert_eq!(t.read(&posts, None, 200).await["items"], json!([]));
+        // 规范键照常受理，证明上面拒绝的是格式而不是这条路径。
+        assert_eq!(
+            t.write(&posts, &a, "key-format", &input, 201).await["state"],
+            "published"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 契约 1.6：`X-Mutation-Started-At-Ms` 已从合同删除。
+///
+/// 服务端按未声明请求头处理（忽略），不解析、不校验，也不因此拒绝或改变窗口。
+#[tokio::test]
+async fn removed_client_action_time_header_is_ignored() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let a = t.login("precision-speed", "text-login-a").await;
+        let posts = format!("{ROOT}/posts");
+        for (suffix, heading) in [
+            ("past", "0"),
+            ("garbage", "not-a-number"),
+            ("future", "9007199254740991"),
+        ] {
+            let id = format!("window-{suffix}");
+            let response = t
+                .server
+                .post(&posts)
+                .authorization_bearer(token(&a))
+                .add_header("Idempotency-Key", common::action::action_key(&id))
+                .add_header("X-Mutation-Started-At-Ms", heading)
+                .json(&draft(&id, "标题", "正文"))
+                .await;
+            assert_eq!(check!(&response, 201)["state"], "published", "{suffix}");
+        }
+        // 服务端时钟前进 7 天后，同一键仍按原效果重放：窗口不再由客户端时间决定。
+        let input = draft("window-replay", "标题", "正文");
+        let first = t.write(&posts, &a, "window-replay", &input, 201).await;
+        t.clock
+            .store(fixture::NOW + 7 * 24 * 60 * 60 * 1000, Ordering::Release);
+        let replayed = t.write(&posts, &a, "window-replay", &input, 200).await;
+        assert_eq!(replayed["postId"], first["postId"]);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 契约 1.6：无正文的 `DELETE` 把版本前置条件放请求头，查询串不再接受 `expectedRevision`。
+#[tokio::test]
+async fn delete_post_takes_the_version_from_the_header_only() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let a = t.login("precision-speed", "text-login-a").await;
+        let posts = format!("{ROOT}/posts");
+        let post = t
+            .write(
+                &posts,
+                &a,
+                "header-post",
+                &draft("header-post", "标题", "正文"),
+                201,
+            )
+            .await;
+        let target = format!("{posts}/{}", post["postId"].as_str().unwrap());
+        // 查询串里的旧位置现在只是未声明键：即使头里带了合法版本也照样回显键名。
+        let query = t
+            .server
+            .delete(&format!("{target}?expectedRevision=1"))
+            .authorization_bearer(token(&a))
+            .add_header(
+                "Idempotency-Key",
+                common::action::action_key("query-version"),
+            )
+            .add_header("X-Expected-Revision", "1")
+            .await;
+        assert_eq!(
+            check!(&query, 422)["details"],
+            json!({"issues":[{"field":"query","key":"expectedRevision","reason":"unknown"}]})
+        );
+        // 缺头同样是字段问题，而不是默认放行。
+        let missing = t.remove(&target, &a, "no-version", 422).await;
+        assert_eq!(
+            missing["details"],
+            json!({"issues":[{"field":"expectedRevision","reason":"invalid"}]})
+        );
+        // 头里的版本不符 → `409 conflict` + `revision_conflict`。
+        let stale = t.remove_post(&target, &a, "stale-version", 2, 409).await;
+        assert_eq!(stale["details"], json!({"kind":"revision_conflict"}));
+        assert_eq!(
+            t.remove_post(&target, &a, "header-version", 1, 200).await,
+            json!({"removed":true})
+        );
+        assert_eq!(t.read(&posts, None, 200).await["items"], json!([]));
         Ok(())
     })
     .await

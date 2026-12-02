@@ -59,7 +59,7 @@ fn private_files(ctx: &AppContext) -> Result<Arc<PrivateFiles>, HttpError> {
 }
 
 #[utoipa::path(post, operation_id = "precisionSpeedCommunityReserveImages", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/image-reservations", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$")), security(("sessionBearer" = [])),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = ReserveImages,
     description = "一次签发 0–9 个私有上传槽，`slots` 顺序与输入严格一致。字段级非法返回 422，`details.issues[].index` 是 `images` 零基位置；槽或上传窗已过返回 409 `upload_expired`；已写入未封存的重放返回 409 与 `details.kind=\"reservation_not_replayable\"`。",
     responses(
@@ -108,7 +108,7 @@ pub(crate) async fn reserve(
 }
 
 #[utoipa::path(post, operation_id = "precisionSpeedCommunityCompleteImage", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/image-reservations/{imageId}/completion", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("imageId" = String, Path, format = "uuid", description = "预留返回的槽标识"), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$")), security(("sessionBearer" = [])),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("imageId" = String, Path, format = "uuid", description = "预留返回的槽标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = CompleteImage,
     description = "正文必须是 `{}`：完全空正文返回 400，带任何成员返回 422。同槽同代次重复完成返回同一份截止，不产生第二个代次。`state:\"ready\"` 只表示精确代次已封存且未绑定。",
     responses((status = 200, description = "精确代次已封存且未绑定", body = ImageCompletion)))]
@@ -140,7 +140,7 @@ pub(crate) async fn complete(
 }
 
 #[utoipa::path(post, operation_id = "precisionSpeedCommunityCancelImages", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/image-cancellations", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("Idempotency-Key" = String, Header, min_length = 1, max_length = 128, pattern = "^[!-~]+$"), ("X-Mutation-Started-At-Ms" = String, Header, pattern = "^[0-9]+$")), security(("sessionBearer" = [])),
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = CancelImages,
     description = "批量关闭仍可关闭的精确未绑定槽。被占用、错归属、清单为空或批内重复整单返回 422，`details.issues[].field` 为 `imageIds`，不返回部分 `cancelledImageIds`。",
     responses((status = 200, description = "服务端实际关闭的集合", body = ImageCancellation)))]

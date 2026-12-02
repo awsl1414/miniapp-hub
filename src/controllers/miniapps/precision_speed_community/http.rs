@@ -16,7 +16,8 @@ use crate::{
         Community,
         moderation::text::PostReviewFailure,
         policy::{
-            Author, Error, Field, Issue, LocatedIssue, Reason, Result, ReviewFailure, Viewer,
+            Author, Error, Field, Issue, LocatedIssue, MAX_SAFE_INTEGER, Reason, Result,
+            ReviewFailure, Viewer, decimal,
         },
         posts::topic_reads::PublicReadError,
         receipts::Action,
@@ -126,24 +127,26 @@ fn session_app<'a>(sessions: &'a Sessions, key: &str, id: AppId) -> Result<&'a E
 }
 
 pub(super) fn action(headers: &HeaderMap) -> Result<Action> {
-    Action::new(
-        single_header(headers, "idempotency-key", Field::IdempotencyKey)?,
-        single_header(
-            headers,
-            "x-mutation-started-at-ms",
-            Field::MutationStartedAtMs,
-        )?,
+    Action::new(single_header(
+        headers,
+        "idempotency-key",
+        Field::IdempotencyKey,
+    )?)
+}
+
+/// `DELETE` 无正文，版本前置条件走请求头。
+pub(super) fn expected_revision(headers: &HeaderMap) -> Result<i64> {
+    decimal(
+        single_header(headers, "x-expected-revision", Field::ExpectedRevision)?,
+        1,
+        MAX_SAFE_INTEGER,
+        Field::ExpectedRevision,
     )
 }
 
 pub(super) fn reject_action(headers: &HeaderMap) -> Result<()> {
-    for (name, field) in [
-        ("idempotency-key", Field::IdempotencyKey),
-        ("x-mutation-started-at-ms", Field::MutationStartedAtMs),
-    ] {
-        if headers.contains_key(name) {
-            return Err(Issue::invalid(field));
-        }
+    if headers.contains_key("idempotency-key") {
+        return Err(Issue::invalid(Field::IdempotencyKey));
     }
     Ok(())
 }

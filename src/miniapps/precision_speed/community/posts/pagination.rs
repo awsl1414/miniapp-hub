@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::super::policy::{Error, Result};
 use super::submission::Category;
-use crate::dtos::precision_speed_community::Page;
+use crate::dtos::precision_speed_community::CursorPage;
 
 /// 快照有效期；超过后沿用旧快照翻页会漏掉太多内容，改为从头读。
 const TTL_MS: i64 = 30 * 60 * 1000;
@@ -136,7 +136,7 @@ impl Scan {
         (self.limit() * 5 + 1) as u64
     }
 
-    pub(super) fn finish<T>(self, items: Vec<T>, next: Option<Position>) -> Result<Page<T>> {
+    pub(super) fn finish<T>(self, items: Vec<T>, next: Option<Position>) -> Result<CursorPage<T>> {
         let next_cursor = next
             .map(|position| {
                 Cursor {
@@ -150,7 +150,7 @@ impl Scan {
                 .map_err(Error::from)
             })
             .transpose()?;
-        Ok(Page {
+        Ok(CursorPage {
             items,
             next_cursor,
             as_of_ms: self.as_of_ms,
@@ -161,7 +161,7 @@ impl Scan {
         self,
         candidates: Vec<R>,
         project: impl Fn(R) -> Result<(Position, Option<T>)>,
-    ) -> Result<Page<T>> {
+    ) -> Result<CursorPage<T>> {
         let mut remaining = candidates.into_iter();
         let mut items = Vec::with_capacity(self.limit);
         let mut last_scanned = None;

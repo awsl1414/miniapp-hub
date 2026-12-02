@@ -1,37 +1,29 @@
 use super::{
-    AppContext, HttpError, Request, Response, State, bound_app, debug_handler, empty_body, ok,
-    query, reject_action, resolve, resource_id,
+    AppContext, HttpError, Request, Response, State, debug_handler, empty_body, ok, query,
+    reject_action, resolve, resource_id,
 };
 use crate::{
     dtos::precision_speed_community::{PageQuery, TopicFeed, TopicSearch, TopicSearchQuery},
-    miniapps::precision_speed::community::{
-        Community,
-        policy::{Error, Viewer},
-        posts::topic_reads,
-        topics::reads,
-    },
+    miniapps::precision_speed::community::{posts::topic_reads, topics::reads},
 };
 
 #[utoipa::path(get, operation_id = "precisionSpeedCommunitySearchTopics", path = "/api/v1/apps/{app}/precision-speed/community/topics", tag = "precision-speed-community",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), TopicSearchQuery), security(()),
-    description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-    responses((status = 200, description = "匿名搜索公开话题", body = TopicSearch)))]
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), TopicSearchQuery), security((), ("sessionBearer" = [])),
+    description = "公开搜索话题：可带可选会话（A）按本人视角计数配额，不带仍然匿名。未知查询参数返回 422，`details.issues[].key` 指明键名。",
+    responses((status = 200, description = "话题搜索结果", body = TopicSearch)))]
 #[debug_handler]
 pub(crate) async fn search(
     State(ctx): State<AppContext>,
     request: Request,
 ) -> Result<Response, HttpError> {
     let (mut parts, body) = request.into_parts();
-    let (_, app, _) = bound_app(&ctx, &mut parts, false).await?;
-    let community = Community::get(&ctx).ok_or(Error::Storage)?;
-    community.admit(Viewer { app, user: None })?;
+    let (access, _) = resolve(&ctx, &mut parts, false, false).await?;
     reject_action(&parts.headers)?;
     let input: TopicSearchQuery = query(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
-    let now = community.now()?;
     Ok(ok(TopicSearch::new(
-        reads::search(&ctx.db, app, input.text(), input.limit()?).await?,
-        now,
+        reads::search(&ctx.db, access.viewer.app, input.text(), input.limit()?).await?,
+        access.community.now()?,
     )))
 }
 

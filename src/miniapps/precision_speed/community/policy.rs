@@ -81,8 +81,9 @@ pub enum Field {
     ReportId,
     /// 测速记录附件；能力未交付前只用于回显拒绝。
     ScoreReport,
+    /// 请求头 `Idempotency-Key`；字段名用头的字面名，客户端能直接定位到它。
+    #[serde(rename = "Idempotency-Key")]
     IdempotencyKey,
-    MutationStartedAtMs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

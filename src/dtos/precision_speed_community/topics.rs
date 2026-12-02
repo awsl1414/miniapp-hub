@@ -6,7 +6,7 @@ use crate::miniapps::precision_speed::community::{
     topics::reads::{PublicTopic, SearchResult},
 };
 
-use super::{Page, PostSummary};
+use super::{CursorPage, PostSummary};
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -69,7 +69,7 @@ impl TopicSearch {
 pub(crate) struct TopicFeed {
     pub(crate) topic: Topic,
     #[serde(flatten)]
-    pub(crate) page: Page<PostSummary>,
+    pub(crate) page: CursorPage<PostSummary>,
 }
 
 impl From<topic_reads::TopicFeed> for TopicFeed {

@@ -214,7 +214,7 @@ pub struct PrivateResult {
     pub result_id: Uuid,
     #[schema(value_type = String, format = "uuid")]
     pub round_id: Uuid,
-    pub revision: String,
+    pub result_revision: String,
     pub summary: SummaryView,
     pub saved_at_ms: u64,
     pub retained_until_ms: u64,
@@ -245,7 +245,7 @@ pub struct OwnPageCursor {
 pub struct SaveReceipt {
     #[schema(value_type = String, format = "uuid")]
     pub result_id: Uuid,
-    pub revision: String,
+    pub result_revision: String,
     pub retained_until_ms: u64,
     pub comparison_key: String,
 }
@@ -336,7 +336,7 @@ pub struct ClaimPreviewView {
     pub expires_at_ms: u64,
     #[schema(value_type = String, format = "uuid")]
     pub result_id: Uuid,
-    pub revision: String,
+    pub result_revision: String,
     pub summary: SummaryView,
     pub retained_until_ms: u64,
 }
@@ -346,7 +346,7 @@ pub struct ClaimPreviewView {
 pub struct ClaimAppliedView {
     #[schema(value_type = String, format = "uuid")]
     pub result_id: Uuid,
-    pub revision: String,
+    pub result_revision: String,
     pub retained_until_ms: u64,
     pub comparison_key: String,
 }
@@ -1192,7 +1192,7 @@ impl Results {
         Ok(PrivateResult {
             result_id,
             round_id,
-            revision: record.revision.as_str().to_owned(),
+            result_revision: record.revision.as_str().to_owned(),
             summary: SummaryView::of(&record.summary),
             saved_at_ms: u64::try_from(row.saved_at_ms).map_err(|_| Failure::Unavailable)?,
             retained_until_ms: record.retained_until_ms,
@@ -1236,7 +1236,7 @@ fn publication_view(
 fn save_receipt(effect: super::private_store::SaveEffect) -> SaveReceipt {
     SaveReceipt {
         result_id: effect.result_id,
-        revision: effect.private_revision.as_str().to_owned(),
+        result_revision: effect.private_revision.as_str().to_owned(),
         retained_until_ms: effect.retained_until_ms,
         comparison_key: effect.comparison_key.to_string(),
     }
