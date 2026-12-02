@@ -141,5 +141,6 @@ pub(crate) struct Removal {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Context {
     pub(crate) nickname: Option<String>,
+    /// 当前应用维护角色表中有该用户时为真，与举报队列和处置的授权判定同源。
     pub(crate) can_moderate: bool,
 }

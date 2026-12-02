@@ -354,13 +354,20 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/communi
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/posts?limit=1'
 ```
 
-第一条预期 `200`、空库 `items: []`、`Cache-Control: no-store` 和 `x-request-id`；第二条预期 `404`，没有跳转。通用、停用或未知应用请求新路径也返回 `404`。本人 `GET /precision-speed/community/me/context` 需要有效同应用 Bearer；缺失、无效或错应用返回 `401` 与唯一 Bearer 挑战，不降级。游标无效从首屏重新读取；审核或依赖失败不要换键补写。请求形状以候选的标准 OpenAPI 为准。
+第一条预期 `200`、空库 `items: []`、`Cache-Control: no-store` 和 `x-request-id`；第二条预期 `404`，没有跳转。通用、停用或未知应用请求新路径也返回 `404`。本人 `GET /precision-speed/community/me/context` 需要有效同应用 Bearer；缺失、无效或错应用返回 `401` 与唯一 Bearer 挑战，不降级。响应的 `canModerate` 读当前应用的维护角色表，可直接决定是否展示举报处理入口。游标无效从首屏重新读取；审核或依赖失败不要换键补写。请求形状以候选的标准 OpenAPI 为准。
 
 在此候选中，暂停目标应用的标准文字社区可移除该项 `product` 并重启，复查新路径 `404`；其他有产品绑定的应用仍需共同游标引用。恢复时还原同一应用的原绑定和秘密引用，重新预检并复查公开读。不改应用 UUID、不执行 down、不接旧云。此步骤不证明跨实例写入已停止，也不代替真实迁移的停写验收。
 
 ### 标准文字社区与举报维护
 
-只在候选仓内的[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py text` 和 `python3 tests/bruno/run.py moderation`。`text` 检查标准文字/作者接口；`moderation` 打同一套标准路由的 `/precision-speed/community/reports**`，用合成维护角色行覆盖举报、队列、详情、下架、重放与跨应用拒绝。举报与维护的 4 个操作曾是仅测试环境可用的 `/test-community-cases/**` 夹具，现在随标准装配挂载，旧夹具前缀返回 `404`。授权只读 `precision_speed_community_moderation_maintainers` 角色表：非维护者读队列、读详情或处置得 `403`，未登录得 `401`，跨应用 `404`。`GET .../me/context` 仍固定返回 `can_moderate: false`，前端接入前要先补这项能力声明。历史的[早期 R7](../miniapps/precision-speed/r7-runtime-verification.md)和[旧 R7+B2](../miniapps/precision-speed/r7-b2-runtime-verification.md)不适用于新版装配。图片和附件仍未开放。
+只在候选仓内的[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py text` 和 `python3 tests/bruno/run.py moderation`。`text` 检查标准文字/作者接口；`moderation` 打同一套标准路由的 `/precision-speed/community/reports**`，用合成维护角色行覆盖举报、队列、详情、下架、重放与跨应用拒绝。举报与维护的 4 个操作曾是仅测试环境可用的 `/test-community-cases/**` 夹具，现在随标准装配挂载，旧夹具前缀返回 `404`。授权只读 `precision_speed_community_moderation_maintainers` 角色表：非维护者读队列、读详情或处置得 `403`，未登录得 `401`，跨应用 `404`。`GET .../me/context` 的 `can_moderate` 读同一张表：表内有当前用户为 `true`，否则 `false`，撤销角色后立即变回 `false`；举报 `POST /reports` 不受这张表限制，任何已登录同应用成员都能举报他人公开文字。核对维护能力时在隔离专库插入一行角色再读该端点：
+
+```sh
+psql "$TEST_DATABASE_URL" -c "INSERT INTO precision_speed_community_moderation_maintainers VALUES ('<应用 UUID>','<用户 UUID>')"
+curl --noproxy '*' -s -H 'Authorization: Bearer <同应用会话令牌>' 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/community/me/context'
+```
+
+预期首次响应为 `{"nickname":"<昵称>","canModerate":true}`；删除该行后同一请求立即变 `false`，同一个令牌读 `/reports` 也从 `200` 回到 `403`。缺表、错应用或旧版进程会让维护者仍得 `false`，不要据此隐藏入口而不查库。历史的[早期 R7](../miniapps/precision-speed/r7-runtime-verification.md)和[旧 R7+B2](../miniapps/precision-speed/r7-b2-runtime-verification.md)不适用于新版装配。图片和附件仍未开放。
 
 ### 话题搜索与聚合
 
