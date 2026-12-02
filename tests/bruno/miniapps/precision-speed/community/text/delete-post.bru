@@ -5,16 +5,16 @@ meta {
 }
 
 delete {
-  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts/{{textPost}}?expectedRevision=2
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts/{{textPost}}
   body: none
   auth: none
 }
 
 headers {
+  X-Expected-Revision: 2
   x-request-id: bruno-text-delete-post
   Authorization: Bearer {{textTokenA}}
-  Idempotency-Key: delete-post
-  X-Mutation-Started-At-Ms: 1800000000000
+  Idempotency-Key: 8e2731b6-3606-46e5-b17a-6016e5b9ec77
 }
 
 assert {

@@ -61,7 +61,7 @@ Hub MUST 以原应用/原主体/轮次与规范摘要幂等保存，仅当前本
 
 ### Requirement: 成绩提供附件的有限事实
 
-成绩域 MUST 仅向同应用社区授权事务提供当前已登录本人、未删未过期的私存 `{resultId,revision}`、权威规范摘要及方法口径。社区提交的 `attachment.expectedRevision` 是私存不透明令牌，不是帖子数值版本或榜单并发令牌。成绩域不接自报附件结果，不拥有附件登记或存储；社区独立核准后构造不可变 `{source:"userShared",nodeLabel,downloadBps,uploadBps,latencyMs}`，不得混用榜单 `userShare`，不进入比较池。
+成绩域 MUST 仅向同应用社区授权事务提供当前已登录本人、未删未过期的私存 `{resultId,revision}`、权威规范摘要及方法口径。社区提交的 `attachment.expectedRevision` 是私存不透明令牌，不是帖子数值版本或榜单并发令牌。成绩域不接自报附件结果，不拥有附件登记或存储；社区独立核准后构造不可变 `{source:"userShare",downloadBps,uploadBps,latencyMs}`，与榜单同用 `userShare`，不进入比较池。
 
 #### Scenario: 本人版本变化或榜单撤回
 

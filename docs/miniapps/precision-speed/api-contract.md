@@ -95,11 +95,11 @@ AG=A+游客专用头、匿名、图票。
 | 批次 | 主题 | 代表差距 |
 | --- | --- | --- |
 | A | 数值与配置（已交付 `86c2bb6`） | 预算 10,000,000,000／1,000,000,000 B，总量 11,000,000,000 B；读数上限 8,000,000,000／800,000,000 bit/s；提交窗等于 `retention_ms` |
-| B | `intent` | `SaveBody` 缺 `intent`；save 无法按显式记录绕过开关 |
-| C | 游客凭证与认证 | 无 `guest-credentials` 路由；只解析 Bearer；认领返回 `501` |
-| D | 附件 `scoreReport` | 携带即 `422 not_implemented`；无成绩域→社区狭接口；无 `attachment` 投影 |
-| E | 错误与响应 | 409 具体码、社区 `422 not_implemented`、裸 `disabled`、话题搜索缺 `asOfMs` |
-| F | 命名与幂等 | 社区动作键任意字符串、`X-Mutation-Started-At-Ms`、`revision` 同名不同型、`Page` 同名 |
+| B | `intent`（已交付 `d8f9618`） | `SaveBody` 带 `intent: auto\|explicit`；显式记录绕过部署开关但仍受资格判定 |
+| C | 游客凭证与认证（已交付 `cd63c46`） | `POST /results/guest-credentials` 匿名签发；`Authorization: PrecisionGuest` 双认证；认领已实现 |
+| D | 附件 `scoreReport`（已交付 `8221776`） | 成绩域狭接口 + 提交校验 + 公开 `attachment` 快照；快照不可变 |
+| E | 错误与响应（已交付 `34e8fb0`） | 409 统一 `conflict`+`kind`；社区未交付 `501`；`disabled` 为 `Receipt` 变体；话题搜索带 `asOfMs` |
+| F | 命名与幂等（已交付 `0d82f2f`） | 动作键 UUID v4；删 `X-Mutation-Started-At-Ms`；`resultRevision`；`CursorPage` |
 | G | OpenAPI/Bruno/文档 | `openapi.json`、Bruno 断言、README/wiki/配置参考未同步 |
 
 ## 六、前端盲接自检

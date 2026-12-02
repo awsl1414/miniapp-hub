@@ -34,7 +34,7 @@
 ### 3. 取消用 `POST .../image-cancellations`，不用 `DELETE .../reservations/{id}`
 
 - 取消是批量动作（一次最多 9 个，前端「清空配图」是一次结算），单条 `DELETE` 会逼客户端发 9 个请求，每个都要带动作键，重放与部分成功语义全部变复杂。
-- 取消要进 R7 的动作回执（`Idempotency-Key` + `X-Mutation-Started-At-Ms`），重放必须返回**同一份** `cancelledImageIds`；`DELETE` 语义上「不存在即成功」与回执复映冲突。
+- 取消要进 R7 的动作回执（`Idempotency-Key`），重放必须返回**同一份** `cancelledImageIds`；`DELETE` 语义上「不存在即成功」与回执复映冲突。动作窗口由服务端时钟与 `receipt_ttl_ms` 决定，不再接受客户端报的动作时间头。
 - 取消只关闭「仍可关闭的精确未绑定槽」，返回的清单就是服务端实际关闭的集合，客户端据此重算还能复用哪些图。这是状态查询的一部分，不是资源删除。
 
 ### 4. `CreatePost.imageIds` 是「预留 ID 的有序清单」，不是槽位序号
@@ -60,7 +60,7 @@
 | 5 | GET | `/images/{imageId}/{variant}` | `T`（只认图票） | **不带** | `200` 字节 |
 | 共用 | POST | `/api/v1/apps/{app}/private-file-uploads/{upload}`（**应用根，不是 `C`**） | 表单凭据 | 无 | `204` |
 
-权限记号：`U`=当前应用有效会话；`O`=本人（非本人隐藏为 `404`）；`A`=可选会话（仅当请求无 `Authorization` 时按游客规则）；`T`=只接受单值 `Authorization: Bearer <图票>`，不接受会话凭据充当票；`W`=两个动作头 `Idempotency-Key`（1–128 个无空白 ASCII 可打印字符）与 `X-Mutation-Started-At-Ms`（十进制 UTC 安全整毫秒）。
+权限记号：`U`=当前应用有效会话；`O`=本人（非本人隐藏为 `404`）；`A`=可选会话（仅当请求无 `Authorization` 时按游客规则）；`T`=只接受单值 `Authorization: Bearer <图票>`，不接受会话凭据充当票；`W`=动作头 `Idempotency-Key`（规范小写 UUID v4）。
 
 `Content-Type`：`W` 的写入口只接受单个 `application/json`（`415` 否则）；`GET` 与字节端点不接受 `Content-Type`，也不接受任何查询参数（带查询键 `422 invalid_input`，`details.issues[].key` 回显键名，与既有社区读一致）。
 

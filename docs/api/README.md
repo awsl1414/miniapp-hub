@@ -109,7 +109,7 @@ make docs
 | `/images/{imageId}/{variant}` | GET | 1 |
 
 - 已交付的是文字帖、回复、作者状态、删除与修订，以及话题搜索与话题聚合读。话题只能随发帖提交（`topics` 最多 5 条，可给已有 `topicId` 或新名字），在帖子摘要里最多返回 2 条、详情里最多 5 条；没有独立的话题创建、改名或删除 HTTP。
-- 首提与重提的提交 DTO 里，`imageIds` 是有序图片槽清单（0–9 个互不相同且属于同草稿、同会话且已 `ready` 的 `imageId`），形状与归属非法时按零基 `index` 回 `422 invalid_input`，不再返回 `not_implemented`。`scoreReport` 仍是未交付能力：携带即 `422 not_implemented`，在 `details.issues[]` 回显 `reason: "unsupported"`。该码只说明平台能力未实现，不是用户填写错误，也不是部署开关；响应不带回显内容、不登记回执、不保存字段。
+- 首提与重提的提交 DTO 里，`imageIds` 是有序图片槽清单（0–9 个互不相同且属于同草稿、同会话且已 `ready` 的 `imageId`），形状与归属非法时按零基 `index` 回 `422 invalid_input`，不再返回 `not_implemented`。`scoreReport` 已交付：请求体形如 `{resultId, expectedRevision}`，只接受同应用、当前已登录本人、未删除未过期的私存成绩；修订时省略表示继承、`null` 清空、对象替换。公开投影只带 `attachment` 快照 `{source:"userShare", downloadBps, uploadBps, latencyMs}`，不含 `resultId`、节点、IP 或原报告。快照不可变：成绩撤榜、到期或删除都不回写帖子。
 - 举报与维护已在标准册内：`POST /reports` 供已登录用户举报他人公开文字，`GET /reports`、`GET /reports/{reportId}` 与 `POST /reports/{reportId}/resolution` 只对当前应用的维护者开放，非维护者得 `403`。授权与 `/me/context` 的 `canModerate` 读同一张 `precision_speed_community_moderation_maintainers` 角色表：前者在事务内加共享锁判定，后者供前端发起请求前判断能否进入维护流程。详情返回举报时的公开版正文与 `targetRevision`；已公开文字不可修订，下架与作者墓碑保留原文字，因此取证内容不会随后续状态漂移。处置按 `expectedTargetRevision` 校验并在幂等键下重放，队列默认只列未处理案件。旧测试夹具前缀 `/api/v1/apps/{app}/test-community-cases/**` 已退役，标准装配返回 `404`。
 
 ### 客户端册：精准测速成绩与榜单
@@ -132,7 +132,7 @@ make docs
 - 部署前置：应用需在 `settings.products.precision_speed.results_deployment_env` 引用一个独立的部署秘密（内容为「部署 UUID」）；缺失时不装配成绩路由，本人读写与榜单返回 `503 service_unavailable`。这不涉及任何数据库用途登记。
 - 上报由**部署配置**控制，不是用户设置：`settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）关闭后，`PUT /me/results/{resultId}` 返回 `200 {"outcome":"disabled"}` 且不落库、不占原动作键，已存数据仍可读删与公开撤回。该接口不要求同意代次，带旧 `consentRevision` 字段按未知字段 `422` 拒绝。上榜与匿名比较是产品直接功能，不设部署开关：预览、发布、榜单读取与比较无条件可用，没有对应的 `403` 错误码。旧的 `/me/results/reporting`（用户开关读写）与 `/me/results/reporting-consent`、四张用途登记表均已删除，无别名。
 - 匿名榜单无 `roundId`、主体、设备或网络字段，`source` 固定为 `userShare`；比较使用 POST 避免读数进入 URL，少于 20 条时两个百分位均为 `null`。
-- 游客认领（`claim-previews`、`claim`）的游客凭证服务端 verifier 解析尚未实现，标准路由显式返回 `501 not_implemented`，不把未实现说成临时故障或部署策略；`claim` 的回执查询返回 `outcome: "unresolved"`，不伪造已应用。
+- 游客认领（`claim-previews`、`claim`）已实现：游客凭证签发后以 `Authorization: PrecisionGuest <opaque>` 保存成绩，登录后凭短票认领到账号。首次绑定不可改绑；已被其他账号认领返回 `409 conflict` + `details.kind="claim_conflict"`。`claim` 的回执查询在短票过期时返回 `outcome: "unresolved"`，不伪造已应用。
 - 原动作回执的 `action` 取 `save|delete|claim|publish|unpublish`，`save` 的键为轮次 UUID，其余为原动作键。命中原动作返回 `applied`，查不到返回 `unresolved`，不据此判定「未写入」。未列出的动作返回 `422 invalid_input`：用户开关作废后 `reporting` 也在其中，`consent-grant`／`consent-withdraw` 不保留。
 - 该接口的正式启用仍需真实配置开关与生产部署输入；当前 `cargo api-docs` 只声明契约，派生自控制器签名与上述配置。
 
