@@ -57,8 +57,6 @@ pub(crate) enum PublicSource {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PublicItem<'a> {
     pub(crate) publication_id: Uuid,
-    pub(crate) node_id: &'a str,
-    pub(crate) node_label: &'a str,
     pub(crate) method_id: &'a str,
     pub(crate) completed_at_ms: u64,
     pub(crate) download_bps: u64,
@@ -112,13 +110,11 @@ fn visible_publications<'a>(
         if now >= expires_at_ms.min(confirmed.retained_until_ms) {
             return None;
         }
-        let (node_id, method_id) = summary.node_method();
+        let method_id = summary.node_method().1;
         let [download_bps, upload_bps, latency_ms] = summary.readings();
         Some(Ok((
             PublicItem {
                 publication_id: id,
-                node_id,
-                node_label: confirmed.node_label,
                 method_id,
                 completed_at_ms,
                 download_bps,
@@ -238,7 +234,7 @@ pub(crate) fn compare(
                 return Err(ReadError::Unavailable);
             }
             exclude_id = None;
-        } else if (item.node_id, item.method_id) == (node_id, method_id) {
+        } else if summary.node_method() == (node_id, method_id) {
             count += 1;
             lower_download += u64::from(item.download_bps < download);
             lower_upload += u64::from(item.upload_bps < upload);

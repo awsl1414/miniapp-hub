@@ -274,8 +274,6 @@ pub struct PublicationChange {
 pub struct PublicItemView {
     #[schema(value_type = String, format = "uuid")]
     pub publication_id: Uuid,
-    pub node_id: String,
-    pub node_label: String,
     pub method_id: String,
     pub completed_at_ms: u64,
     pub download_bps: u64,
@@ -290,8 +288,6 @@ impl PublicItemView {
     fn of(item: &PublicItem<'_>) -> Self {
         Self {
             publication_id: item.publication_id,
-            node_id: item.node_id.to_owned(),
-            node_label: item.node_label.to_owned(),
             method_id: item.method_id.to_owned(),
             completed_at_ms: item.completed_at_ms,
             download_bps: item.download_bps,
@@ -309,8 +305,6 @@ impl PublicItemView {
         let [download_bps, upload_bps, latency_ms] = summary.readings();
         Self {
             publication_id: fact.publication_id(),
-            node_id: summary.node_method().0.to_owned(),
-            node_label: fact.node_label().to_owned(),
             method_id: summary.node_method().1.to_owned(),
             completed_at_ms: summary.completed_at_ms(),
             download_bps,

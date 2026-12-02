@@ -15532,8 +15532,6 @@
         "type": "object",
         "required": [
           "publicationId",
-          "nodeId",
-          "nodeLabel",
           "methodId",
           "completedAtMs",
           "downloadBps",
@@ -15565,12 +15563,6 @@
             "minimum": 0
           },
           "methodId": {
-            "type": "string"
-          },
-          "nodeId": {
-            "type": "string"
-          },
-          "nodeLabel": {
             "type": "string"
           },
           "publicationId": {

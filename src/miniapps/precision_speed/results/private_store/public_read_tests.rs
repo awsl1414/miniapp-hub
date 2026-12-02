@@ -405,7 +405,7 @@ async fn postgres_page_revalidates_keyset_and_terminal_states() {
         let older_finish = sample(conn, domain, &summary("n","m",COMPLETED-1,100,100), NOW, NOW+100).await;
         let first = leaderboard(conn, &Authority, domain, None, 1).await.unwrap();
         assert_eq!(first.as_of_ms, NOW);
-        assert_eq!(first.items, vec![json!({"publicationId":a.publication.max(b.publication),"nodeId":"n","nodeLabel":"合成节点","methodId":"m","completedAtMs":COMPLETED,"publishedAtMs":NOW,"expiresAtMs":COMPLETED+PUBLIC_WINDOW_MS,"source":"userShare","downloadBps":100,"uploadBps":100,"latencyMs":10})]);
+        assert_eq!(first.items, vec![json!({"publicationId":a.publication.max(b.publication),"methodId":"m","completedAtMs":COMPLETED,"publishedAtMs":NOW,"expiresAtMs":COMPLETED+PUBLIC_WINDOW_MS,"source":"userShare","downloadBps":100,"uploadBps":100,"latencyMs":10})]);
         let later = sample(conn, domain, &summary("n","m",COMPLETED+1,100,100), NOW, NOW+100).await;
         let next_sample = if a.publication < b.publication { &a } else { &b };
         withdraw(conn, domain, next_sample).await;
@@ -507,7 +507,8 @@ async fn postgres_comparison_cohort_isolates_budget_without_skipping_bad_rows() 
         assert_eq!(stats(conn, domain, &target, Round::KnownLocal).await, expected(NOW, 19, None, None));
         let page = leaderboard(conn, &Authority, domain, None, 50).await.unwrap();
         assert_eq!(page.items.len(), 50);
-        assert!(page.items.iter().all(|item| item["nodeId"] == "other" || item["methodId"] == "other"));
+        // 匿名榜单行不再暴露测速节点；只保留口径与读数（D-06）。
+        assert!(page.items.iter().all(|item| item.get("nodeId").is_none() && item.get("nodeLabel").is_none()));
         let twentieth = sample(conn, domain, &target, NOW, NOW + 100).await;
         assert_eq!(stats(conn, domain, &target, Round::KnownLocal).await, expected(NOW, 20, Some(60), Some(40)));
         explain(conn, domain, &target, "混口径 1026 + 20").await?;
