@@ -18,6 +18,7 @@
 
 ### C-02 吞吐传输协议：前端活动规格写“WSS 下载和上传”，实现与 T5 实测为 HTTPS
 
+- **状态**：已修复（2026-12-02）。口径采信 T2/T5 与两端实现：时延走 WSS，下载/上传走 HTTPS。前端仓提交 `841b602` 修订 `proposal.md`、`specs/network-speed-test/spec.md`、`design.md`，同时把 C-03 的同主机同端口约束补进设计 URL 规则。
 - **冲突类型**：跨仓契约 / 规格 vs 代码
 - **位置 A**：小程序仓 `openspec/changes/add-network-speed-test/proposal.md:10`「锁站后走获准 WSS 测下载和上传…不降级成 HTTP 吞吐」；`openspec/changes/add-network-speed-test/specs/network-speed-test/spec.md:63`「通过 wx.connectSocket 到锁定站点完成 WSS 下载和上传」
 - **位置 B**：Hub `docs/wiki/precision-speed.md:58`「延迟走 `wss://…/ws`…下载走 `GET /download?size=N`，上传走 `POST /upload`」；`openspec/changes/extend-precision-speed-throughput-endpoints/specs/precision-speed-testing/spec.md:7` 要求 `downloadUrl`/`uploadUrl` 为 HTTPS；小程序实现 `src/platform/wechat/measurement-adapter.ts:5-17,290-297,424-431` 用 `wx.request` 走 `/download`、`/upload`，仅延迟用 WS。前端自己的 `transport-decision.md:54-58` 也已写 HTTP。
@@ -208,7 +209,7 @@
 ### 可直接修正的文档错误
 
 1. C-01 保存写入口不存在（`wiki:87,98`、`docs/api/README.md:127`）。
-2. C-02 前端活动规格的 WSS 吞吐表述（`proposal.md:10`、`spec.md:63`）。
+2. C-02 前端活动规格的 WSS 吞吐表述 —— 已修复（前端 `841b602`）。
 3. C-06 双栏/健康写入口的交付状态（`status.md:37`、`README.md:9`、`dispatch-plan.md:13`、`product-and-node-plan.md:7`）。
 4. C-07 调度作业数 3→4 及 `domain_sync` 行（六处文档）。
 5. C-08 离线归属配置键（`wiki:263-267`）。
