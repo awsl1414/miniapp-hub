@@ -2,11 +2,11 @@
 
 [返回使用指南](README.md)
 
-**当前开发基线：** Hub `dev@3446889`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。微信双栏读取的写入口 `precision_speed_domain_sync` 与健康／计量写入口 `precision_speed_health_measure` 均已交付，默认关闭且只在回环替身上验证；真实 AppID、真实节点与生产调度未验收，缺有效证据时候选仍返回 `503`。成绩路由依赖 `settings.products.precision_speed.results_deployment_env` 引用的部署秘密，缺失同样返回 `503`；上报默认开启，只受用户开关约束，不再有数据库用途登记。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、社区媒体、举报与维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
+**当前开发基线：** Hub `dev@3446889`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。微信双栏读取的写入口 `precision_speed_domain_sync` 与健康／计量写入口 `precision_speed_health_measure` 均已交付，默认关闭且只在回环替身上验证；真实 AppID、真实节点与生产调度未验收，缺有效证据时候选仍返回 `503`。成绩路由依赖 `settings.products.precision_speed.results_deployment_env` 引用的部署秘密，缺失同样返回 `503`；上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭，也没有数据库用途登记。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、历史、话题与社区文字已按受信门控接到 Hub（门控默认关闭）；社区媒体前端仍走原微信云开发；举报与维护 Hub 已实现 4 个端点（`/reports`、`/reports/{reportId}`、`/reports/{reportId}/resolution`），前端尚未接入。前端去云是待交付项，不是 Hub 失败后的回退。
 
-- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[微信双栏同步作业](#微信双栏同步作业)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
+- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[本机联调前的证据准备](#本机联调前的证据准备)、[微信双栏同步作业](#微信双栏同步作业)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
 - **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[历史节点健康检查](#历史节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
-- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由；成绩路由缺部署秘密时返回 `503`，上报默认开启并受用户开关约束，旧的四张用途登记表与 `consentRevision` 已删除。游客认领尚未实现，返回 `501`。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器已实现；成绩上报与游客认领的页面接线仍未交付。
+- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由；成绩路由缺部署秘密时返回 `503`，上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭；旧的四张用途登记表与 `consentRevision` 已删除。游客认领尚未实现，返回 `501`。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器已实现；成绩上报与游客认领的页面接线仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
 
 ## 新版选站与采集桥接
@@ -30,6 +30,51 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-t
 如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区与成绩路由。恢复原绑定只恢复路由，不能恢复节点资格。
 
 小程序候选 `ba2a083` 仅用 `VITE_PRECISION_SPEED_HUB_ORIGIN` 和 `VITE_PRECISION_SPEED_HUB_APP` 配置匿名候选目标。默认微信装配即使填了这两项，点按后也只检查本机连接并提示服务不可用，不访问 Hub 或节点；不能靠打开调试或恢复旧路径启用测速。本仓用合成端口验证了同站双向测量。真实启用须另验生产发布源、目标 AppID 的 `request` 与 `wsrequest`、已获准的端口及协议、微信宿主与真机；不使用下方旧 `wx.request` 测速发布步骤。
+
+## 本机联调前的证据准备
+
+`config/scheduler.yaml` 里四个作业全部是 `run_on_start: false`，只启动 HTTP 服务不会产生任何证据。证据过期后候选按台账口径如实返回 `503`，看上去像联调失败，实际是作业没跑。本机联调候选、排行、历史与社区读之前，先把候选依赖的证据跑起来，并且严格按依赖顺序执行：
+
+```sh
+cargo loco task precision_speed_web_job        # 采集：写本轮目录批次
+# 等这一轮采集跑完（通常不到 1 分钟），桥接排在采集之后
+cargo loco task precision_speed_catalog_bridge # 桥接：把完整批次推进为发布事实与端点技术事实
+cargo loco task precision_speed_health_measure # 健康测量：写健康与计量证据
+```
+
+按本机启动的环境补 `--environment <env>`，与应用启动使用同一套配置和进程变量。
+
+### 直接跑 `cargo loco task` 前必须先加载 `.env`
+
+`config/development.yaml` 的 `database.uri` 取自 `DATABASE_URL`，缺省值是 `postgres://loco:loco@127.0.0.1:5432/miniapp_hub_development`。`./scripts/dev` 会自己读根目录 `.env`，但 **`cargo loco task` 不会**——它只认当前进程环境。不加载就落到那个缺省 URI，报错形如 `role "loco" does not exist`。
+
+这条错误看起来像数据库没建或角色权限不对，实际是 `.env` 根本没被读进去。先加载再跑：
+
+```sh
+(
+  set -a
+  . ./.env
+  set +a
+  cargo loco --environment development task precision_speed_health_measure
+)
+```
+
+括号是子 shell，`.env` 只在里面生效，不污染当前终端。也可以先 `set -a; . ./.env; set +a` 再逐条跑。当前终端已导出的值优先于 `.env`，与 `./scripts/dev` 的规则一致。
+
+- **为什么必须按顺序**：健康测量只测「具备当前代端点事实」的成员，没有端点事实的节点在计划阶段就被跳过，也不占名额（`src/miniapps/precision_speed/catalog/health.rs` 的 `node_plan`）；端点事实由桥接维护；桥接又需要一整批采集结果。顺序错了，后一步只会打印 `nodes=0` 就退出，不写任何证据。
+- **微信双栏同样是前置**：健康测量的一致性视图同时要求当前代目录与当前代微信双栏事实，缺任一项就直接读到空计划。本机还没推进当前代双栏时，`precision_speed_health_measure` 会跳过全部节点；双栏写入口是 `precision_speed_domain_sync`，需要目标 AppID 的真实凭证（见[微信双栏同步作业](#微信双栏同步作业)）。
+- **TTL 与过期表现**：健康证据 TTL 默认 30 分钟（`settings.products.precision_speed.health.ttl_ms`，允许 60000–1800000）。过期后读侧筛不出合格节点（`nodes` 为空），候选如实返回 `503 service_unavailable`，带 `Cache-Control: no-store` 与 `x-request-id`。**这是台账口径正确的表现，不是缺陷**：宁可 `503`，也不下发过期证据或示例节点。
+- **本机可选做法**：长时间联调不想手工触发时，复制一份 `config/scheduler.local.yaml`（`.gitignore` 已忽略 `**/config/*.local.yaml`），把要跑的作业改成 `run_on_start: true`，再用 `cargo loco scheduler --config config/scheduler.local.yaml` 启动独立调度进程。改的只是这份本机副本，仓库里的 `config/scheduler.yaml` 不动。作业定义只在 `--config` 指定的那份文件里读；不传 `--config` 时才从环境配置的 `scheduler` 块取，但那里要重复整份作业清单，不如复制文件直白。
+- **`run_on_start: true` 是安全的**：作业在没有可测节点时，在建立网络客户端之前就返回，不访问公网（`src/tasks/precision_speed_health_measure.rs` 的 `plan.nodes.is_empty()` 分支）。
+
+恢复验证：把 origin 与应用键换成部署值后请求候选，期望 `200`。
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' \
+  'https://<origin>/api/v1/apps/<app>/precision-speed/speed-tests/candidates'
+```
+
+仍是 `503` 就按同一顺序往回查：端点事实（桥接是否推进）→ 健康证据（健康作业是否真的测到节点）→ 计量证据。逐级排查口径见[匿名选站](#匿名选站)的 `503` 清单。
 
 ## 自查本次连接的公网出口
 
@@ -78,13 +123,13 @@ pnpm build
 
 [去重主机清单](../miniapps/precision-speed/speedtest-node-domains.txt)包含 HTTP 域名且已去端口，仅供盘点；[单行 HTTPS 清单](../miniapps/precision-speed/speedtest-request-origins.txt)保留非默认端口，仅代表上游快照中符合格式的候选。不整批当作已下发，可从中选取测试 Hub 实际会下发且已获准的节点。见[域名与端口依据](../miniapps/precision-speed/wechat-domain-monitoring-research.md#配额生效范围与匹配)。
 
-未配置或值无效时不会发请求。先确认首页空闲无候选请求，主动开始才获取候选，并从同一站完成上传与下载。现行的 V1 首页在完整成功后自动保留本机历史（最近 100 条），远端成绩上报另由受信门控与上报开关决定；Hub 只保存上报后的私有成绩，不保存本机历史。归属默认关闭：当前构建的 `readIpHintConsent` 恒为 `false`，请求固定携带 `use_ip_hint=false`，前端没有单轮归属选择入口；后续在隐私设置提供可撤回授权。关闭调试后在 iOS/Android 的 Wi-Fi 和蜂窝网络验收。要停止选站，先关闭服务侧能力；清空这两个构建值后重新构建可去掉客户端接入，但不会停用已发布旧包。客户端发布说明见 `src/platform/speed-test/README.md`。
+未配置或值无效时不会发请求。先确认首页空闲无候选请求，主动开始才获取候选，并从同一站完成上传与下载。现行的 V1 首页在完整成功后自动保留本机历史（最近 100 条），远端成绩上报另由受信门控与部署配置的上报开关 `settings.products.precision_speed.results.reporting_enabled` 决定（用户无权关闭）；Hub 只保存上报后的私有成绩，不保存本机历史。归属默认关闭：当前构建的 `readIpHintConsent` 恒为 `false`，请求固定携带 `use_ip_hint=false`，前端没有单轮归属选择入口；后续在隐私设置提供可撤回授权。关闭调试后在 iOS/Android 的 Wi-Fi 和蜂窝网络验收。要停止选站，先关闭服务侧能力；清空这两个构建值后重新构建可去掉客户端接入，但不会停用已发布旧包。客户端发布说明见 `src/platform/speed-test/README.md`。
 
 ## 成绩与榜单接口
 
 成绩与榜单已从仅测试编译单元接入标准 HTTP，路径在 `/api/v1/apps/{app}/precision-speed` 下，随 `product: precision-speed` 应用挂载。本人结果读取、删除、公开预览与撤回复用既有 `Authorization: Bearer` 会话；匿名榜单与比较不消费会话。契约以 [`docs/api/openapi.json`](../api/openapi.json) 为准，标签为 `precision-speed-results`。
 
-前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。成绩路由还要求部署在 `settings.products.precision_speed.results_deployment_env` 引用部署秘密，内容为「部署 UUID」或「部署 UUID:游标键 Base64」；缺失时本人读写与榜单都返回 `503`。上报默认开启，只受用户开关约束，不再需要逐次同意或数据库用途登记；上榜与匿名比较各由 `settings.products.precision_speed.results.leaderboard_enabled`、`comparison_enabled` 控制，默认关闭。数值政策（保留期、时钟偏差、提交时限、读数上限）同样在该 `results` 块配置。
+前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。成绩路由还要求部署在 `settings.products.precision_speed.results_deployment_env` 引用部署秘密，内容为「部署 UUID」或「部署 UUID:游标键 Base64」；缺失时本人读写与榜单都返回 `503`。上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭；不再需要逐次同意或数据库用途登记；上榜与匿名比较各由 `settings.products.precision_speed.results.leaderboard_enabled`、`comparison_enabled` 控制，默认关闭。数值政策（保留期、时钟偏差、提交时限、读数上限）同样在该 `results` 块配置。
 
 ```sh
 HUB=http://127.0.0.1:5150
@@ -93,7 +138,7 @@ APP=precision-speed
 curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=20"
 ```
 
-- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、节点 ID 与标签、方法 ID、原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`，不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
+- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、方法 ID、下载／上传原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`；不投影测速节点（没有节点 ID、标签、运营商或地区），也不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
 - 上报：`PUT /me/results/{resultId}` 的路径参数是轮次 UUID，即幂等键；不要求 `consentRevision`，带该字段按未知字段 `422` 拒绝。是否接收上报由**部署配置** `settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）决定，**用户无权关闭**：关闭后保存返回 `200 {"outcome":"disabled"}` 且不落库，不占原动作键；已存数据仍可读、可删、可公开与撤回。用户开关路由 `GET/PUT /me/results/reporting` 与旧 `/me/results/reporting-consent` 都已删除，均返回 `404`。
 - 动作结果未知时用 `GET /me/results/receipts/{action}/{key}` 按原动作键查证：命中原动作返回 `applied`，查不到返回 `unresolved`。`unresolved` 只表示查不到这一条原动作，不能据此判定未写入，也不应重试成新动作键。动作枚举为 `save|delete|claim|publish|unpublish`，其他值（含已作废的 `reporting`）返回 `422 invalid_input`。
 - 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
