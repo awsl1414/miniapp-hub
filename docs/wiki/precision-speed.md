@@ -98,6 +98,8 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 - 缺少已批准用途登记时，删除、公开预览、公开、撤回与匿名比较都返回 `503 service_unavailable`；这是显式闭锁，不是空结果，也不能据此推断「没有样本」或「已经写入」。
 - 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；对应回执查询返回 `outcome: "unresolved"`。`consent-grant`、`consent-withdraw` 同样未接线，回执查询也只返回 `unresolved`。放弃认领不影响账号会话。
 
+> **合同已修订，运行代码尚未跟进（2026-12-02）。** 用户确认：私有上报属于履行服务所必需，默认上报、不逐次同意；用户可在设置关闭上报开关；只有公开上榜需逐条确认。用途/节点/方法登记与隐私告知改用配置项或删除，上一段描述的 `consent-grant`／`consent-withdraw`、保存时携带 `consentRevision` 与四张登记表的 `503` 闭锁均属旧合同，已作废。目标合同见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)：`GET/PUT /me/results/reporting`（`{enabled}`）、`SaveBody` 只含 `summary`、关闭期间保存返回 `{outcome:"disabled"}`、`leaderboard_enabled`／`comparison_enabled` 关闭时返回 403。在代码与 OpenAPI 按新合同改造前，本页其余运行时描述仍按当前二进制有效，不要据此认为新开关已可用。
+
 用隔离专库验证读路径与错误语义：按[隔离验证](local.md#postgresql-与隔离验证)注入 `TEST_DATABASE_URL` 后运行
 
 ```sh
