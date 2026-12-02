@@ -46,7 +46,9 @@ impl Task for PrecisionSpeedCatalogBridge {
             PlatformRuntime::assemble(ctx).await?;
         }
         let runtime = PlatformRuntime::get(ctx).ok_or_else(|| Error::string("平台运行时不可用"))?;
-        let adapter = adapter(&crate::app::precision_speed_settings(&ctx.config)?);
+        let startup = crate::app::precision_speed_settings(&ctx.config)?;
+        let adapter = adapter(&startup);
+        let budget = startup.budget;
         let now = || {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -61,7 +63,7 @@ impl Task for PrecisionSpeedCatalogBridge {
             .collect::<Vec<_>>();
         for binding in bindings {
             let binding = &binding;
-            match publish_catalog(&ctx.db, binding, &adapter, now).await {
+            match publish_catalog(&ctx.db, binding, &adapter, budget, now).await {
                 Ok(Bridged::NotReady) => {
                     println!("app={} bridged=not-ready", binding.key());
                 }

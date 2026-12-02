@@ -15972,6 +15972,7 @@
       },
       "Budget": {
         "type": "object",
+        "description": "节点下发的测速预算。\n\n取值来自 `settings.products.precision_speed.budget`，由启动预检保证落在上界内；\n这里不再按产品上限裁剪，避免同一件事同时由配置和运行期两层表达。",
         "required": [
           "selectionMaxMs",
           "selectionMaxRequests",
@@ -15985,13 +15986,13 @@
           "downloadMaxBytes": {
             "type": "integer",
             "format": "int64",
-            "maximum": 12681216,
+            "maximum": 1073741824,
             "minimum": 1
           },
           "downloadMaxMs": {
             "type": "integer",
             "format": "int64",
-            "maximum": 6000,
+            "maximum": 10000,
             "minimum": 1
           },
           "selectionMaxMs": {
@@ -16009,19 +16010,19 @@
           "totalMaxBytes": {
             "type": "integer",
             "format": "int64",
-            "maximum": 12681216,
+            "maximum": 1178599424,
             "minimum": 2
           },
           "uploadMaxBytes": {
             "type": "integer",
             "format": "int64",
-            "maximum": 12681216,
+            "maximum": 104857600,
             "minimum": 1
           },
           "uploadMaxMs": {
             "type": "integer",
             "format": "int64",
-            "maximum": 6000,
+            "maximum": 10000,
             "minimum": 1
           }
         }

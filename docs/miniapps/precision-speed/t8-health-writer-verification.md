@@ -31,9 +31,11 @@
 
 ## 三、预算
 
-- 单方向时长：`download_max_ms`、`upload_max_ms`，产品上限各 6000ms；延迟用 `selection_max_ms`（≤2000ms）。
-- 字节：先 `download = min(download_max_bytes, total_max_bytes - 1)`，再 `upload = min(upload_max_bytes, total_max_bytes - download)`；两者都 ≥1。产品上限 `total_max_bytes ≤ 12,681,216`。
-- 计量记录写回端点事实的**原值** `payload_limits`（读侧要求 `capacity.budget == endpoint_facts.payload_limits`），测量时使用收窄后的额度。
+> **T79 更新**：下发给客户端的测速预算改为可配置（`settings.products.precision_speed.budget`），默认每方向「10 秒或流量上限，先到先停」：时长上限各 10000ms，下行 1 GiB、上行 100 MiB，总量为两者之和。本节的 1024/1024/1536 是用例额度，仍是有效的回环证据；产品上限不再是 6000ms 与 12,681,216 字节。
+
+- 单方向时长：`download_max_ms`、`upload_max_ms`，默认各 10000ms（配置上界也是 10000）；延迟用 `selection_max_ms`（默认 1200ms，≤2000ms）。
+- 字节：先 `download = min(download_max_bytes, 64 KiB, total_max_bytes - 1)`，再 `upload = min(upload_max_bytes, 64 KiB, total_max_bytes - download)`；两者都 ≥1。健康探测载荷固定 64 KiB，不按客户端预算（1 GiB／100 MiB）传输。
+- 计量记录写回端点事实的**原值** `payload_limits`（读侧要求 `capacity.budget == endpoint_facts.payload_limits`），测量时使用同一份额度，读侧不再裁剪。
 - 用例把额度设为 1024 / 1024 / 1536，替身观测到的下载 1024 字节、上传 512 字节与计划一致，没有超发。
 
 ## 四、证据表列映射

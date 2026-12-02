@@ -38,11 +38,11 @@ const HUB: &str = "https://hub.example.invalid";
 const BUDGET: Budget = Budget {
     selection_max_ms: 1_200,
     selection_max_requests: 1,
-    download_max_ms: 6_000,
-    upload_max_ms: 6_000,
-    download_max_bytes: 65_536,
-    upload_max_bytes: 65_536,
-    total_max_bytes: 131_072,
+    download_max_ms: 10_000,
+    upload_max_ms: 10_000,
+    download_max_bytes: 1_073_741_824,
+    upload_max_bytes: 104_857_600,
+    total_max_bytes: 1_178_599_424,
 };
 
 fn fixture_error() -> loco_rs::Error {
@@ -754,7 +754,7 @@ async fn acquisition_batch_bridges_to_publication_facts_but_not_health() {
             .map_err(|_| fixture_error())?;
         let clock = std::sync::atomic::AtomicU64::new(NOW);
         let clock = &clock;
-        let bridged = super::bridge::publish_catalog(scope.db(), &app, ADAPTER, || {
+        let bridged = super::bridge::publish_catalog(scope.db(), &app, ADAPTER, BUDGET, || {
             clock.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         })
         .await
@@ -777,12 +777,59 @@ async fn acquisition_batch_bridges_to_publication_facts_but_not_health() {
             member_endpoints(&web_member()).fingerprint()
         );
         assert_eq!(rows[0].fact.adapter_id, ADAPTER);
+        // 端点事实的额度必须与配置一致：桥接不做任何裁剪或补充。
+        assert_eq!(rows[0].fact.payload_limits, BUDGET);
         assert!(
             publication(scope.db(), &app)
                 .await
                 .map_err(|_| fixture_error())?
                 .is_none()
         );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 预算来自配置：桥接把传入的额度原样写进端点事实，不做裁剪也不补默认值。
+/// 这里用一组与契约缺省值不同的额度，验证配置值真的到了读侧会看到的地方。
+#[tokio::test]
+async fn bridge_writes_the_configured_budget_verbatim() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        crate::models::miniapp_applications::ensure_bindings(
+            scope.db(),
+            std::slice::from_ref(&app),
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        let observed = 1_796_083_200_000_i64;
+        seed_web_job_catalog(scope.db(), 1, "bridge-1", observed, &[web_member()])
+            .await
+            .map_err(|_| fixture_error())?;
+        let configured = Budget {
+            selection_max_ms: 1_200,
+            selection_max_requests: 1,
+            download_max_ms: 8_000,
+            upload_max_ms: 3_000,
+            download_max_bytes: 52_428_800,
+            upload_max_bytes: 10_485_760,
+            total_max_bytes: 62_914_560,
+        };
+        assert_eq!(
+            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, configured, || NOW)
+                .await
+                .map_err(|_| fixture_error())?,
+            super::bridge::Bridged::Applied {
+                generation: 1,
+                members: 1
+            }
+        );
+        let rows = endpoint_fact_rows(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].fact.payload_limits, configured);
         Ok(())
     })
     .await
@@ -812,7 +859,7 @@ async fn rerun_backfills_endpoint_facts_for_the_current_generation() {
         let clock = std::sync::atomic::AtomicU64::new(NOW);
         let clock = &clock;
         let round = || {
-            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, || {
+            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, BUDGET, || {
                 clock.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             })
         };
@@ -890,7 +937,7 @@ async fn not_ready_batch_never_writes_endpoint_facts() {
         .await
         .map_err(|_| fixture_error())?;
         assert_eq!(
-            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, || NOW)
+            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, BUDGET, || NOW)
                 .await
                 .map_err(|_| fixture_error())?,
             super::bridge::Bridged::NotReady

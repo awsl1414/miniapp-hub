@@ -58,11 +58,11 @@ const ADAPTER: &str = "fixture-completion-v1";
 const BUDGET: Budget = Budget {
     selection_max_ms: 1_200,
     selection_max_requests: 1,
-    download_max_ms: 6_000,
-    upload_max_ms: 6_000,
-    download_max_bytes: 65_536,
-    upload_max_bytes: 65_536,
-    total_max_bytes: 131_072,
+    download_max_ms: 10_000,
+    upload_max_ms: 10_000,
+    download_max_bytes: 1_073_741_824,
+    upload_max_bytes: 104_857_600,
+    total_max_bytes: 1_178_599_424,
 };
 
 struct Secrets;

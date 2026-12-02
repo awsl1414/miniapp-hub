@@ -989,6 +989,22 @@ fn payload_targets_leave_room_for_both_directions() {
     assert_eq!(payload_targets(skewed), Some((1_535, 1)));
 }
 
+/// 测速预算再大，健康探测也只传固定的验证载荷：健康作业不采集速度读数，
+/// 否则每轮每个节点都要传上百 MB，慢节点还会因 10 秒到点而误判失败。
+#[test]
+fn health_probe_payload_stays_small_under_the_client_budget() {
+    let contract = Budget {
+        selection_max_ms: 1_200,
+        selection_max_requests: 1,
+        download_max_ms: 10_000,
+        upload_max_ms: 10_000,
+        download_max_bytes: 1_073_741_824,
+        upload_max_bytes: 104_857_600,
+        total_max_bytes: 1_178_599_424,
+    };
+    assert_eq!(payload_targets(contract), Some((65_536, 65_536)));
+}
+
 #[test]
 fn websocket_accept_matches_rfc_example() {
     assert_eq!(

@@ -184,6 +184,8 @@ curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-te
 
 有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和 1–3 条 `candidates`。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 与 `budget`；客户端按 T5 实测协议直连同一站：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
 
+`budget` 是客户端的测速上限，来自 `settings.products.precision_speed.budget`，默认每个方向「10 秒或流量上限，先到先停」：`downloadMaxMs`、`uploadMaxMs` 默认 `10000`，`downloadMaxBytes` 默认 `1073741824`（1 GiB），`uploadMaxBytes` 默认 `104857600`（100 MiB），`totalMaxBytes` 是两个方向之和 `1178599424`。时间先到或流量先到都算正常结束，两种结束都应产出该方向的读数；只有该方向一个有效字节都没拿到才算失败。达到流量上限提前结束时，客户端把该方向标成 `limited`（时间到不算 `limited`，也不算超时）。`selectionMaxMs`（默认 `1200`，上限 `2000`）只覆盖延迟段的 `PING` 回显往返，`selectionMaxRequests` 固定为 `1`，两者都不随 `budget` 配置变化。
+
 当前 `dev` 的生产链路需要启用微信双栏读取与健康／计量写入并产生有效证据，否则真实部署拿不到 `200`；`200` 只由隔离 Rust 用例用合成证据验证。[Bruno 候选套件](../../tests/bruno/README.md)只断言失败码、响应头和脱敏，不覆盖 `200`：执行 `python3 tests/bruno/run.py candidates` 需要[隔离专库](local.md#postgresql-与隔离验证)。
 
 - `404` 查应用与产品绑定；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 依次查当前目录版本、微信双栏事实、端点事实、健康与计量证据和数据库；不改用硬编码地址、不向旧云补站，也不把缺证据当成空结果。健康作业日志的 `reason` 直接指出失败阶段：`latency-tls` 是握手失败或超过 `health.timeout_ms`（节点停摆或本机链路慢都有可能），`latency-upgrade` 是非 101 或升级超时，`latency-accept` 是 `Sec-WebSocket-Accept` 不符，`latency-echo` 是回显不符或 PING 往返超过 `selectionMaxMs`。
@@ -346,9 +348,9 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 
 - **信任根**：延迟与下载的 rustls 握手使用操作系统信任库（`rustls-native-certs`），与 curl、reqwest 解析到的根一致。speedtest.cn 节点证书由 GDCA 等中国商业 CA 签发，不在 Mozilla 根集内，用内置根会握手失败。仍执行完整证书链、有效期与主机名校验，没有关闭校验或降级明文的开关；系统库读不到任何根时作业直接报错，不回退内置根。容器或最小镜像必须安装 `ca-certificates`（仓库 `Dockerfile` 已安装），否则日志出现 `precision_speed_tls_system_roots_empty` 且作业失败。该模块同时服务目录作业的节点探测。
 
-- **预算**：延迟段分两份额度——连接、TLS 握手与 WS 升级只受 `health.timeout_ms`（默认 4000ms）限制，端点事实的 `selectionMaxMs`（默认 1200ms）只覆盖 `PING` 回显往返；握手或升级慢不把可用节点判成失败。下载与上传的单方向时长与总字节取端点事实的 `payload_limits`，再用产品上限（单方向 ≤6000ms、总字节 ≤12,681,216）收窄；下载目标先留出一字节余量再给上传，绝不超发。只有三项都在额度内且轮次一致，才构造 `Completion` 并写 `precision_speed_node_health` 与 `precision_speed_node_metering`。
+- **预算**：延迟段分两份额度——连接、TLS 握手与 WS 升级只受 `health.timeout_ms`（默认 4000ms）限制，端点事实的 `selectionMaxMs`（默认 1200ms）只覆盖 `PING` 回显往返；握手或升级慢不把可用节点判成失败。下载与上传的单方向时长取端点事实 `payload_limits` 的 `downloadMaxMs`／`uploadMaxMs`，探测载荷固定为每方向 64 KiB，并再受该方向的 `downloadMaxBytes`／`uploadMaxBytes` 与 `totalMaxBytes` 约束；下载目标先留出一字节余量再给上传，绝不超发。**健康作业不采集速度读数**：候选里的 1 GiB／100 MiB 是下发给客户端的上限，不是每轮健康探测的传输量，否则每轮每节点都要传上百 MB、慢节点还会因 10 秒到点被误判失败。只有三项都在额度内且轮次一致，才构造 `Completion` 并写 `precision_speed_node_health` 与 `precision_speed_node_metering`。
 - **失败关闭**：任一测量失败或写前自检不通过，删除该网点同一 `endpoint_revision` 的旧健康与计量；切版后到达的迟到失败不会清掉新代证据。`precision_speed_health_failed` 的 `reason` 按阶段区分（`latency-tls`、`latency-upgrade`、`latency-accept`、`latency-echo`、`download`、`upload`、`budget`），据此区分节点停摆与本机链路慢。
-- **配置**：`settings.products.precision_speed.health.timeout_ms`（1000–15000，默认 4000）、`max_nodes`（1–16，默认 3）、`ttl_ms`（60000–1800000，默认 1800000）。健康截止同时受目录、双栏与端点事实截止约束，取最早。
+- **配置**：`settings.products.precision_speed.health.timeout_ms`（1000–15000，默认 4000）、`max_nodes`（1–16，默认 3）、`ttl_ms`（60000–1800000，默认 1800000）。健康截止同时受目录、双栏与端点事实截止约束，取最早。下发给客户端的测速预算另在同产品块的 `budget`（`download_max_ms`、`upload_max_ms`、`download_max_bytes`、`upload_max_bytes`，环境变量 `PS_BUDGET_*`），越界值在启动预检拒启。
 - **名额轮换**：每轮按「最久未尝试优先」在可测节点中取 `max_nodes` 个，尝试时间记在 `precision_speed_health_attempts`。失败的节点下一轮让位给其它节点，但记录不删除，轮完全部节点后可重新获得名额，不会因一次失败被永久排除。成功与失败都记账，避免少数好节点长期霸占名额。该表只是调度辅助状态，不进入候选投影。
 - **运行**：`miniapp-hub --environment <env> task precision_speed_health_measure`；无参数，无节点时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
 

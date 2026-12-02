@@ -14,7 +14,7 @@
 | 排序 | 可测节点按 `attempted_at_ms` 升序，缺失记录（从未尝试）排最前，并列时按节点 ID 稳定排序。 |
 | 记账 | `execute()` 对每个节点在测量开始前取 `now()`，成功或失败都写一次尝试；成功会覆盖旧记录，恢复的节点排回队尾。 |
 | 免永久排除 | 尝试记录从不删除，轮完全部节点后最早失败的节点重新获得名额。 |
-| 语义不变 | `max_nodes` 仍是每轮上限，超出部分计入 `skipped`；`limited_by_product`、端点事实校验与失败关闭逻辑未改。 |
+| 语义不变 | `max_nodes` 仍是每轮上限，超出部分计入 `skipped`；端点事实校验与失败关闭逻辑未改（T79 起额度不再在运行期裁剪，越界值由启动预检拒启，见 `openspec/changes/configure-precision-speed-budget/`）。 |
 | 非投影状态 | 该表不参与候选投影；健康与计量证据仍只由 `precision_speed_node_health`、`precision_speed_node_metering` 提供。 |
 
 尝试时间取本轮开始而非结束：失败可能刚好发生在健康截止之后，取结束时间会让「最近尝试」落在未来，下一轮错误地把该节点排到队尾。

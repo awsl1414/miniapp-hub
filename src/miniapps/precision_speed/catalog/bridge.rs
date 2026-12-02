@@ -105,18 +105,6 @@ pub(crate) async fn advance(
     .map(Some)
 }
 
-/// 目录节点的默认载荷边界。真实测量适配器尚未实现，这些值只用于投影预算裁剪，
-/// 不是测量结果；客户端拿到预算后由未来适配器按协议执行。
-const DEFAULT_BUDGET: Budget = Budget {
-    selection_max_ms: 1_200,
-    selection_max_requests: 1,
-    download_max_ms: 6_000,
-    upload_max_ms: 6_000,
-    download_max_bytes: 65_536,
-    upload_max_bytes: 65_536,
-    total_max_bytes: 131_072,
-};
-
 /// 一轮桥接的结果。`NotReady` 表示采集端还没有完整批次，不写发布事实。
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Bridged {
@@ -126,6 +114,10 @@ pub(crate) enum Bridged {
 }
 
 /// 把采集目录推进为发布事实，并为当前代写端点技术事实。
+///
+/// `budget` 是启动预检通过的测速预算（`settings.products.precision_speed.budget`），
+/// 原样写进每个节点的端点事实：上行、下行各自「时长或流量先到先停」，客户端
+/// 拿到的就是这份额度，测速字节由客户端直连节点收发，Hub 不代理也不计量。
 ///
 /// 健康与计量不在这里写入：真实双向协议未逆向，任何 `Completion` 都只能是
 /// 伪造的吞吐证据。缺少健康时投影按设计返回 503，直到适配器与健康作业交付。
@@ -137,6 +129,7 @@ pub(crate) async fn publish_catalog(
     db: &DatabaseConnection,
     binding: &Binding,
     adapter_id: &str,
+    budget: Budget,
     now: impl Fn() -> u64,
 ) -> Result<Bridged, StoreError> {
     let Some(publication) = advance(db, binding, adapter_id, &now).await? else {
@@ -173,7 +166,7 @@ pub(crate) async fn publish_catalog(
                 adapter_id: adapter_id.to_owned(),
                 endpoint_fingerprint: fingerprint,
                 socket_port: socket.effective_port(),
-                payload_limits: DEFAULT_BUDGET,
+                payload_limits: budget,
                 // 端点事实属于当前目录代：截止跟随本轮桥接时间而非采集时间。
                 // 补写陈旧代的缺失事实同样按「现在」续期，因为投影与该代目录
                 // 的有效期一起约束它；目录过期后修订号不再被读取。

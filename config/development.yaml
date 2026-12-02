@@ -50,6 +50,13 @@ settings:
         timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
         max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="3") %>
         ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="1800000") %>
+      # 候选下发的测速预算：上行、下行各最多测 10 秒，或下行累计 1 GiB、上行累计
+      # 100 MiB 先到先停；总量是两个方向之和，不单独配置。
+      budget:
+        download_max_ms: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_MS", default="10000") %>
+        upload_max_ms: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_MS", default="10000") %>
+        download_max_bytes: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_BYTES", default="1073741824") %>
+        upload_max_bytes: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_BYTES", default="104857600") %>
       # 社区是部署级模块开关：关闭时整组 /community/** 路由不注册（404）；默认开启。
       # 与小程序仓 community-env.ts 的 communityEnabled 必须同值。
       community:

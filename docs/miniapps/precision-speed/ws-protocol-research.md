@@ -211,7 +211,7 @@ p.onmessage = (t) => {
 5. 取消：xhr.abort()；不计已 abort 的字节为完整样本，按项目「部分/无有效完结不算成功」处理。
 ```
 
-- 单轮实现建议：1 条连接、`size` 取 10 MiB 级别即可，避免 Hub 的 12,681,216 字节总预算被单方向耗尽。
+- 单轮实现建议：1 条连接、`size` 取 10 MiB 级别即可；下发的 `budget` 每方向「10 秒或流量上限，先到先停」，到量或到点任一先满足就停。
 - 不要依赖 `Range`，节点忽略它。
 - 有效字节口径：客户端实际读到的字节；`download_end.effective_bytes` 应使用这个值。
 
@@ -256,9 +256,9 @@ p.onmessage = (t) => {
 | 下载 | `GET /download?size=N&r=<random>`，N ≥ 10 MiB 且 ≤ 预算 | 客户端读到的有效字节 ≥1，且完成一轮（到上限或阶段结束） | 8 字节 `download`、非 200、正文截断、abort 前无有效字节 | `abort()`；不产生 `DownloadEnd` |
 | 上传 | `POST /upload?r=<random>`，正文 N 字节 | 响应体 `upload size:<N>`，N 等于发送字节 | 非 200、回执格式不符、`upload size:-1`、N 不一致、超时 | `abort()`；不产生 `UploadReceipt` |
 
-- 三类测量的**计时**：延迟用单调时钟差值；下载/上传用「首字节 / 首响应」到「结束」的单调时钟差，口径要与 `DownloadEnd.elapsed_ms` / `UploadReceipt.elapsed_ms` 的 1–6000 ms 对应。
+- 三类测量的**计时**：延迟用单调时钟差值；下载/上传用「首字节 / 首响应」到「结束」的单调时钟差，口径要与 `DownloadEnd.elapsed_ms` / `UploadReceipt.elapsed_ms` 的 1–`downloadMaxMs`／`uploadMaxMs`（默认 10000）对应。
 - 轮次关联：`round` 必须在客户端生成，并同时出现在 `DownloadEnd.round` 与 `UploadReceipt.ack_round`；服务端不返回轮次，客户端不能从响应推导。
-- 消耗计量：`ConsumedPayload.download_bytes` = 客户端实际读到的下载字节；`upload_bytes` = 客户端实际发送的正文字节。两者之和 ≤ `Budget.total_max_bytes`（产品上限 12,681,216）。
+- 消耗计量：`ConsumedPayload.download_bytes` = 客户端实际读到的下载字节；`upload_bytes` = 客户端实际发送的正文字节。两者之和 ≤ `Budget.total_max_bytes`（默认 1 GiB + 100 MiB，由 `settings.products.precision_speed.budget` 配置）。
 
 ### 哪些字段必须由节点侧提供，哪些可由 Hub 推导
 
@@ -288,7 +288,7 @@ p.onmessage = (t) => {
 
 1. `Endpoints` 只承载 `socket_url` 与 `control`（`publication_gate.rs:106-148`），`Candidate` 也只输出 `socketUrl` + `control`（第 30-49 行）。本协议需要下载与上传两个 HTTPS 端点，现有投影没有字段承载它们。
 2. `Control` 只有 `HttpsRequest { url }` 与 `Socket` 两个变体（第 51-60 行）。本协议同时需要 WS 延迟和两个 HTTP 端点，无法用单个变体表达。
-3. `Completion::is_valid`（第 341-368 行）要求 `download_end`、`upload_end_receipt`、`consumed_payload` 三者齐全，且 `elapsed_ms` 在 1–6000 ms、`effective_bytes`/`server_received_bytes` 在 1..=预算内。本协议可以产出这些值，前提是候选里能拿到 `downloadUrl` 与 `uploadUrl`。
+3. `Completion::is_valid`（第 341-368 行）要求 `download_end`、`upload_end_receipt`、`consumed_payload` 三者齐全，且 `elapsed_ms` 在 1–`downloadMaxMs`／`uploadMaxMs`（默认 10000 ms）、`effective_bytes`/`server_received_bytes` 在 1..=预算内。本协议可以产出这些值，前提是候选里能拿到 `downloadUrl` 与 `uploadUrl`。
 4. `EndpointFacts`、`MeasurementBinding`、`Node`、`Member` 都已带 `adapter_id`（`publication_gate.rs:270`、第 296 行、第 384 行；`publication_facts.rs:44`），所以 `adapter_id` 本身不是阻塞点，阻塞点是端点与 `control` 的表达能力。
 
 建议的最小改动方向（供 T2/T3 协调，不属本调研交付）：
