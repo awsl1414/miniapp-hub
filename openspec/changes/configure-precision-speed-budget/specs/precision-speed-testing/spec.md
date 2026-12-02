@@ -4,12 +4,12 @@
 
 ### Requirement: 测速预算由配置决定并原样下发
 
-候选下发的 `budget` MUST 来自 `settings.products.precision_speed.budget`，MUST NOT 由代码常量决定。配置 MUST 只接受 `download_max_ms`、`upload_max_ms`、`download_max_bytes`、`upload_max_bytes` 四个键，缺省值 MUST 为 10000、10000、1073741824（1 GiB）、104857600（100 MiB）。`totalMaxBytes` MUST 等于 `download_max_bytes + upload_max_bytes`（缺省 1178599424），MUST NOT 作为独立配置键。`selectionMaxMs`（缺省 1200，上限 2000）与 `selectionMaxRequests`（固定 1）MUST NOT 随该配置变化。桥接 MUST 把配置值原样写进端点事实的 `payload_limits`，读侧 MUST NOT 再按产品上限裁剪。
+候选下发的 `budget` MUST 来自 `settings.products.precision_speed.budget`，MUST NOT 由代码常量决定。配置 MUST 只接受 `download_max_ms`、`upload_max_ms`、`download_max_bytes`、`upload_max_bytes` 四个键，缺省值 MUST 为 10000、10000、10000000000（10 GB）、1000000000（1 GB）。`totalMaxBytes` MUST 等于 `download_max_bytes + upload_max_bytes`（缺省 11000000000），MUST NOT 作为独立配置键。`selectionMaxMs`（缺省 1200，上限 2000）与 `selectionMaxRequests`（固定 1）MUST NOT 随该配置变化。桥接 MUST 把配置值原样写进端点事实的 `payload_limits`，读侧 MUST NOT 再按产品上限裁剪。
 
 #### Scenario: 未配置预算
 
 - **WHEN** 部署未写 `settings.products.precision_speed.budget`
-- **THEN** 候选的 `budget` 为 `downloadMaxMs=10000`、`uploadMaxMs=10000`、`downloadMaxBytes=1073741824`、`uploadMaxBytes=104857600`、`totalMaxBytes=1178599424`
+- **THEN** 候选的 `budget` 为 `downloadMaxMs=10000`、`uploadMaxMs=10000`、`downloadMaxBytes=10000000000`、`uploadMaxBytes=1000000000`、`totalMaxBytes=11000000000`
 
 #### Scenario: 配置覆盖预算
 
@@ -18,7 +18,7 @@
 
 #### Scenario: 越界配置拒启
 
-- **WHEN** 任一方向上限为 0，或 `download_max_ms`／`upload_max_ms` 超过 10000，或 `download_max_bytes` 超过 1073741824，或 `upload_max_bytes` 超过 104857600，或写了 `total_max_bytes` 这类未知键
+- **WHEN** 任一方向上限为 0，或 `download_max_ms`／`upload_max_ms` 超过 10000，或 `download_max_bytes` 超过 10000000000，或 `upload_max_bytes` 超过 1000000000，或写了 `total_max_bytes` 这类未知键
 - **THEN** 启动预检失败并报告预算越界，服务不启动，MUST NOT 静默收窄后继续
 
 ### Requirement: 每个方向的测速以「时长或流量先到」结束并产出读数
@@ -27,7 +27,7 @@
 
 #### Scenario: 下行时间先到
 
-- **WHEN** 下行在 `downloadMaxMs`（缺省 10 秒）内未读到 `downloadMaxBytes`（缺省 1 GiB）
+- **WHEN** 下行在 `downloadMaxMs`（缺省 10 秒）内未读到 `downloadMaxBytes`（缺省 10 GB）
 - **THEN** 停止下行，用这 10 秒内实际读到的字节与耗时产出读数，不标 `limited`，不算超时
 
 #### Scenario: 下行流量先到
@@ -37,7 +37,7 @@
 
 #### Scenario: 上行时间先到
 
-- **WHEN** 上行在 `uploadMaxMs`（缺省 10 秒）内未发满 `uploadMaxBytes`（缺省 100 MiB）
+- **WHEN** 上行在 `uploadMaxMs`（缺省 10 秒）内未发满 `uploadMaxBytes`（缺省 1 GB）
 - **THEN** 停止上行，用这 10 秒内实际发出的字节与耗时产出读数，不标 `limited`，不算超时
 
 #### Scenario: 上行流量先到
@@ -56,7 +56,7 @@
 
 #### Scenario: 缺省预算下的健康探测
 
-- **WHEN** 候选预算为缺省的 1 GiB／100 MiB，健康作业测量一个节点
+- **WHEN** 候选预算为缺省的 10 GB／1 GB，健康作业测量一个节点
 - **THEN** 下载与上传各只传输 64 KiB，计量记录写入的 `budget` 仍等于端点事实的 `payload_limits`
 
 #### Scenario: 改预算后旧证据失配

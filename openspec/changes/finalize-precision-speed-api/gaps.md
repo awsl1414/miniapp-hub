@@ -2,7 +2,7 @@
 
 本文件是 precision-speed API 定稿后的**实现差距**，按批次分组，供后续实现变更逐批领取。
 它不是 `finalize-precision-speed-api` 变更的交付范围：该变更只交付设计与规格，
-本文件的所有项都保持未勾选，由实现变更承接。批次之间除 A 外可并行，A 是所有成绩数值的前提。
+本文件按批次记录实现差距：已交付批次在任务清单里勾选并注明提交，未交付批次保持未勾选，由实现变更承接。批次之间除 A 外可并行，A 是所有成绩数值的前提。
 
 ## 实施差距清单
 
@@ -52,12 +52,14 @@
 
 ## 批次 A：数值与配置（规则 3、4、5、7）
 
-- [ ] A.1 预算常量与 `Budget` schema 上界改为 10,000,000,000 / 1,000,000,000 / 11,000,000,000。
-- [ ] A.2 `BudgetSettings` 默认值与配置预检上界同步；`config/{development,production}.yaml` 与 `configuration-reference.yaml` 同步。
-- [ ] A.3 `ResultsSettings` 删除 `max_submit_age_ms`；`ReportingPolicy` 与 `records.rs` 的提交窗改用 `retention_ms`。
-- [ ] A.4 `max_download_bps`/`max_upload_bps` 默认改为 8,000,000,000 / 800,000,000；配置同步。
-- [ ] A.5 配置预检：写入已删除的 `max_submit_age_ms` 按未知键拒启。
-- [ ] A.6 用例：预算缺省/覆盖/越界、提交窗等于保留期、读数上限边界。
+已交付：`86c2bb6`（预算与读数上限对齐定稿契约，提交窗改为保留期）。
+
+- [x] A.1 预算常量与 `Budget` schema 上界改为 10,000,000,000 / 1,000,000,000 / 11,000,000,000。
+- [x] A.2 `BudgetSettings` 默认值与配置预检上界同步；`config/{development,production}.yaml` 与 `configuration-reference.yaml` 同步。
+- [x] A.3 `ResultsSettings` 删除 `max_submit_age_ms`；`ReportingPolicy` 与 `records.rs` 的提交窗改用 `retention_ms`。
+- [x] A.4 `max_download_bps`/`max_upload_bps` 默认改为 8,000,000,000 / 800,000,000；配置同步。
+- [x] A.5 配置预检：写入已删除的 `max_submit_age_ms` 按未知键拒启。
+- [x] A.6 用例：预算缺省/覆盖/越界、提交窗等于保留期、读数上限边界。
 
 ## 批次 B：`intent`（规则 2）
 
