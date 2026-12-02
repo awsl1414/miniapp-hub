@@ -8,9 +8,6 @@ use super::summary::{MAX_SAFE, valid_token};
 pub(crate) enum Denial {
     NotFound,
     Unauthenticated,
-    ConsentRequired,
-    StaleConsent,
-    NoticeChanged,
     Ineligible,
     Conflict,
     ClaimConflict,

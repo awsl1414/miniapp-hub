@@ -15,7 +15,6 @@ struct Setup {
     a: Authenticated,
     b: Authenticated,
     saved: SaveEffect,
-    grant: ConsentEffect,
     policy: ClaimPolicy,
 }
 
@@ -51,10 +50,9 @@ impl Setup {
         f.credential.scope.subject = Subject::Guest(row.try_get("", "guest_subject").unwrap());
         let a = Self::session(conn, scope.app, Uuid::new_v4(), [1; 32]).await;
         let b = Self::session(conn, scope.app, Uuid::new_v4(), [2; 32]).await;
-        let grant = f.grant(conn, f.start).await;
         let StoredSave::Created(saved) = f
             .run(conn, f.now, Target::OriginRound(f.round), async |s| {
-                f.save(s, &grant.revision, f.round, &f.summary).await
+                f.save(s, f.round, &f.summary).await
             })
             .await
             .unwrap()
@@ -72,7 +70,6 @@ impl Setup {
             a,
             b,
             saved,
-            grant,
             policy,
         }
     }
@@ -190,7 +187,7 @@ async fn postgres_two_accounts_only_one_claim_original_effect() {
             let s = Setup::new(db.db()).await;
             let (winner, loser) = if reverse { (&s.b,&s.a) } else { (&s.a,&s.b) };
             let second = Uuid::new_v4();
-            let StoredSave::Created(other) = s.f.run(db.db(), s.f.now, Target::OriginRound(second), async |locked| s.f.save(locked, &s.grant.revision, second, &s.f.summary).await).await.unwrap() else { panic!("未保存第二轮") };
+            let StoredSave::Created(other) = s.f.run(db.db(), s.f.now, Target::OriginRound(second), async |locked| s.f.save(locked, second, &s.f.summary).await).await.unwrap() else { panic!("未保存第二轮") };
             let p = s.preview(db.db(), winner).await;
             let q = s.preview(db.db(), loser).await;
             let action = Uuid::new_v4();
@@ -207,7 +204,7 @@ async fn postgres_two_accounts_only_one_claim_original_effect() {
             let ClaimReply::Receipt(Receipt::Applied(applied)) = w.in_tx(&barrier, confirm(), Some(&s.policy), Some(&clock)).await.unwrap() else { panic!("未确认转移") };
             let contender = l.run(&second, ClaimInput::Confirm { result: s.saved.result_id, action: lost_action, ticket: &q.secret }, Some(&s.policy), Some(&clock));
             let release = async {
-                lock_order::wait_for_blocker(db.db(), &barrier, "SELECT id, generation, revision, state").await;
+                lock_order::wait_for_blocker(db.db(), &barrier, "SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects").await;
                 barrier.commit().await.unwrap();
             };
             let (outcome, ()) = tokio::join!(contender, release);
@@ -225,7 +222,7 @@ async fn postgres_two_accounts_only_one_claim_original_effect() {
             let delete_key = Uuid::new_v4();
             let old_delete = s.f.run(&third, at, Target::Delete(s.saved.result_id, delete_key), async |g| g.delete(delete_key, s.saved.result_id, &s.saved.private_revision, 100).await).await;
             assert!(matches!(old_delete, Err(StoreError::Denied(Denial::NotFound))));
-            assert_eq!(s.f.run(&third, at, Target::OriginRound(s.f.round), async |g| g.save_receipt(s.f.round, Some(&s.f.policy.notice)).await).await.unwrap(), StoredSave::Redacted { applied_at_ms: s.f.now });
+            assert_eq!(s.f.run(&third, at, Target::OriginRound(s.f.round), async |g| g.save_receipt(s.f.round).await).await.unwrap(), StoredSave::Redacted { applied_at_ms: s.f.now });
             assert!(s.f.run(&third, at, Target::OwnerResult(other.result_id), async |g| g.own(other.result_id).await).await.unwrap().is_some());
             assert!(s.f.run(&third, at, Target::OwnerResult(s.saved.result_id), async |g| g.own(s.saved.result_id).await).await.unwrap().is_none());
             let substitute = Setup::session(&third, w.app, winner.user_id(), [3;32]).await;
@@ -444,7 +441,7 @@ async fn postgres_original_action_cannot_be_retargeted_or_rebound() {
         let round = Uuid::new_v4();
         let StoredSave::Created(other) =
             s.f.run(conn, s.f.now, Target::OriginRound(round), async |g| {
-                s.f.save(g, &s.grant.revision, round, &s.f.summary).await
+                s.f.save(g, round, &s.f.summary).await
             })
             .await
             .unwrap()
@@ -597,7 +594,7 @@ async fn postgres_guest_delete_commits_before_waiting_claim() {
         let clock = || (at+1) as i64*1000;
         let wait = claim.run(&claimant, ClaimInput::Confirm { result:s.saved.result_id, action:key, ticket:&p.secret }, Some(&s.policy), Some(&clock));
         let release = async {
-            lock_order::wait_for_blocker(db.db(), &tx, "SELECT id, generation, revision, state").await;
+            lock_order::wait_for_blocker(db.db(), &tx, "SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects").await;
             tx.commit().await.unwrap();
         };
         let (outcome, ()) = tokio::join!(wait, release);
@@ -662,8 +659,9 @@ async fn postgres_credentials_expire_after_last_lock_not_during_platform_prefilt
 async fn postgres_ticket_lock_expiry_and_withdrawn_guest_identity() {
     db::Scope::run_with::<PrivateSchema, _>(async |db| {
         let s = Setup::new(db.db()).await;
-        s.f.run(db.db(), s.f.now, Target::Consent, async |g| {
-            s.f.withdraw(g, Uuid::new_v4()).await
+        // 关闭上报不撤回既有私存，游客身份仍可读删。
+        s.f.run(db.db(), s.f.now, Target::Preference, async |g| {
+            g.set_reporting(Uuid::new_v4(), false).await
         })
         .await
         .unwrap();

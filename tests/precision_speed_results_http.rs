@@ -70,7 +70,7 @@ impl CodeSessionExchange for Wechat {
     }
 }
 
-fn settings() -> Value {
+fn settings_with(overrides: Value) -> Value {
     let apps = [APP, OTHER]
         .into_iter()
         .enumerate()
@@ -84,18 +84,39 @@ fn settings() -> Value {
             })
         })
         .collect::<Vec<_>>();
+    let mut results = json!({
+        "leaderboard_enabled": true,
+        "comparison_enabled": true,
+        "retention_ms": 1_209_600_000,
+        "max_submit_age_ms": 60_000,
+        "max_future_skew_ms": 3_000,
+        "guest_ttl_ms": 604_800_000,
+        "claim_ticket_ttl_ms": 60_000,
+        "receipt_ttl_ms": 300_000,
+        "max_readings": [1_000_000_000, 1_000_000_000, 6_000]
+    });
+    if let (Some(target), Some(source)) = (results.as_object_mut(), overrides.as_object()) {
+        for (key, value) in source {
+            target.insert(key.clone(), value.clone());
+        }
+    }
     json!({
         "platform": {"apps": apps},
         "products": {"precision_speed": {
             "community_cursor_key_env": COMMUNITY_SECRET,
-            "results_deployment_env": RESULTS_SECRET
+            "results_deployment_env": RESULTS_SECRET,
+            "results": results
         }}
     })
 }
 
 async fn router(db: DatabaseConnection) -> Result<axum::Router> {
+    router_with(db, json!({})).await
+}
+
+async fn router_with(db: DatabaseConnection, overrides: Value) -> Result<axum::Router> {
     let mut config = App::load_config(&Environment::Test).await?;
-    config.settings = Some(settings());
+    config.settings = Some(settings_with(overrides));
     let ctx = common::context::<App>(config, db).await?;
     ControlledDependencies::new(Dependencies {
         secrets: Arc::new(Wechat),
@@ -245,9 +266,12 @@ async fn results_routes_require_session_and_registration() {
             )
             .await
             .unwrap();
-        assert_eq!(comparison.status(), 503);
+        // 配置启用比较后，缺样本是空结果而非不可用。
+        assert_eq!(comparison.status(), 200);
+        let body = body_json(comparison).await;
+        assert_eq!(body["sampleCount"], 0);
 
-        // 写入缺登记：保存、公开、认领都返回不可用。
+        // 认领仍闭锁在游客凭证接线前。
         for (method, path) in [(
             Method::POST,
             format!(
@@ -280,7 +304,6 @@ async fn results_routes_require_session_and_registration() {
 async fn results_routes_reject_wrong_app_and_unknown_app() {
     common::Scope::run(async |scope| {
         let db = scope.db().clone();
-        seed_registration(&db, deployment(), miniapp_hub_app(0), 900).await;
         let router = router(db).await?;
         let (_, token) = login(&router).await;
 
@@ -321,7 +344,6 @@ async fn results_list_reads_own_rows_and_hides_foreign_ones() {
         let db = scope.db().clone();
         let app = miniapp_hub_app(0);
         let deployment = deployment();
-        seed_registration(&db, deployment, app, 900).await;
         let router = router(db.clone()).await?;
         let (user, token) = login(&router).await;
         let other = Uuid::new_v4();
@@ -396,7 +418,6 @@ async fn results_list_reads_own_rows_and_hides_foreign_ones() {
 async fn results_reject_unknown_fields_and_duplicate_keys() {
     common::Scope::run(async |scope| {
         let db = scope.db().clone();
-        seed_registration(&db, deployment(), miniapp_hub_app(0), 900).await;
         let router = router(db).await?;
         let (_, token) = login(&router).await;
 
@@ -442,7 +463,6 @@ async fn results_comparison_returns_insufficient_samples() {
     common::Scope::run(async |scope| {
         let db = scope.db().clone();
         let now = current_ms(&db).await;
-        seed_registration(&db, deployment(), miniapp_hub_app(0), now).await;
         let router = router(db).await?;
         let response = router
             .clone()
@@ -469,58 +489,6 @@ async fn results_comparison_returns_insufficient_samples() {
     })
     .await
     .unwrap();
-}
-
-/// 写入合成用途、政策与节点登记；只用于隔离测试，不进入生产装配。
-async fn seed_registration(
-    db: &DatabaseConnection,
-    deployment: Uuid,
-    app: miniapp_hub::platform::applications::AppId,
-    now_ms: i64,
-) {
-    let app = app.as_uuid();
-    db.execute_unprepared(&format!(
-        "INSERT INTO precision_speed_result_notices
-            (deployment_id, app_id, revision, recipient, purpose_text, fields,
-             retention_ms, withdrawal_text, deletion_text, approved_at_ms, ends_at_ms)
-         VALUES ('{deployment}', '{app}', 'notice-1', '合成接收方', '合成用途', '[\"nodeId\"]',
-             1209600000, '合成撤回说明', '合成删除说明', {now_ms}, {ends})
-         ON CONFLICT DO NOTHING",
-        ends = now_ms + 86_400_000,
-    ))
-    .await
-    .unwrap();
-    for purpose in ["reporting", "leaderboard", "comparison"] {
-        db.execute_unprepared(&format!(
-            "INSERT INTO precision_speed_result_purposes
-                (deployment_id, app_id, purpose, notice_revision, state, updated_at_ms)
-             VALUES ('{deployment}', '{app}', '{purpose}', 'notice-1', 'approved', {now_ms})
-             ON CONFLICT DO NOTHING"
-        ))
-        .await
-        .unwrap();
-        db.execute_unprepared(&format!(
-            "INSERT INTO precision_speed_result_policies
-                (deployment_id, app_id, purpose, max_future_skew_ms, max_submit_age_ms,
-                 guest_ttl_ms, claim_ticket_ttl_ms, receipt_ttl_ms, updated_at_ms)
-             VALUES ('{deployment}', '{app}', '{purpose}', 3000, 60000, 604800000, 60000, 300000, {now_ms})
-             ON CONFLICT DO NOTHING"
-        ))
-        .await
-        .unwrap();
-        db.execute_unprepared(&format!(
-            "INSERT INTO precision_speed_result_registrations
-                (deployment_id, app_id, purpose, node, method, revision, node_label,
-                 valid_from_ms, ends_at_ms, max_download_bps, max_upload_bps, max_latency_ms)
-             VALUES ('{deployment}', '{app}', '{purpose}', 'fixture-site-a', 'fixture-method-a',
-                 'fixture-method-rev-1', '合成节点', {start}, {ends}, 1000000000, 1000000000, 6000)
-             ON CONFLICT DO NOTHING",
-            start = 0,
-            ends = now_ms + 86_400_000,
-        ))
-        .await
-        .unwrap();
-    }
 }
 
 fn miniapp_hub_app(index: u128) -> miniapp_hub::platform::applications::AppId {
@@ -561,26 +529,266 @@ async fn insert_round_with(
     db.execute_unprepared(&format!(
         "WITH subject AS (
             INSERT INTO precision_speed_reporting_subjects
-                (deployment_id, app_id, subject_kind, subject_id, generation, state,
-                 notice_version, granted_at_ms, expires_at_ms)
-            VALUES ('{deployment}', '{app_id}', 2, '{subject}', 1, 1, 'notice-1', {now}, {expires})
+                (deployment_id, app_id, subject_kind, subject_id)
+            VALUES ('{deployment}', '{app_id}', 2, '{subject}')
             ON CONFLICT (deployment_id, app_id, subject_kind, subject_id) DO UPDATE
                 SET subject_id = EXCLUDED.subject_id
             RETURNING id
          ) INSERT INTO precision_speed_private_rounds
-            (deployment_id, app_id, origin_id, owner_id, round_id, result_id, consent_generation,
-             consent_revision, summary_digest, summary, method_revision, saved_at_ms,
+            (deployment_id, app_id, origin_id, owner_id, round_id, result_id,
+             summary_digest, summary, method_revision, saved_at_ms,
              retained_until_ms, replay_until_ms, receipt_until_ms)
-         SELECT '{deployment}', '{app_id}', id, id, gen_random_uuid(), '{result}', 1,
-             gen_random_uuid(), decode('{digest}', 'hex'),
+         SELECT '{deployment}', '{app_id}', id, id, gen_random_uuid(), '{result}',
+             decode('{digest}', 'hex'),
              '{summary}', 'fixture-method-rev-1', {now}, {retained}, {retained}, {retained}
          FROM subject",
         app_id = app.as_uuid(),
-        expires = now + 86_400_000,
         retained = now + 86_400_000,
         summary = summary_at(now - 1_000),
         digest = digest_hex(now - 1_000),
     ))
+    .await
+    .unwrap();
+}
+
+fn save_body(completed_at_ms: i64) -> Value {
+    summary_at(completed_at_ms)
+        .as_object()
+        .map(|summary| json!({ "summary": Value::Object(summary.clone()) }))
+        .unwrap()
+}
+
+async fn save_request(
+    router: &axum::Router,
+    token: &str,
+    round: Uuid,
+    body: Value,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{round}"
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn count_rounds(db: &DatabaseConnection) -> i64 {
+    use sea_orm::{DbBackend, Statement};
+    db.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT count(*)::bigint AS total FROM precision_speed_private_rounds",
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "total")
+    .unwrap()
+}
+
+#[tokio::test]
+async fn save_without_consent_revision_persists_private_record() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (_, token) = login(&router).await;
+        let now = current_ms(&db).await;
+        let round = Uuid::new_v4();
+        let response = save_request(&router, &token, round, save_body(now - 1_000)).await;
+        let status = response.status();
+        let body = body_json(response).await;
+        assert_eq!(status, 200, "body: {body}");
+        assert_eq!(body["action"], "save");
+        assert_eq!(body["key"], json!(round.to_string()));
+        assert!(body["result"]["resultId"].as_str().is_some());
+        assert_eq!(count_rounds(&db).await, 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn legacy_consent_revision_and_reporting_consent_route_are_gone() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (_, token) = login(&router).await;
+        let now = current_ms(&db).await;
+
+        // 旧字段按未知字段拒绝，不给空壳兼容。
+        let mut legacy = save_body(now - 1_000);
+        legacy["consentRevision"] = json!("fixture-consent-1");
+        let rejected = save_request(&router, &token, Uuid::new_v4(), legacy).await;
+        assert_eq!(rejected.status(), 422);
+        assert_eq!(count_rounds(&db).await, 0);
+
+        // 旧上报同意路由不再存在。
+        for method in [Method::GET, Method::PUT, Method::DELETE] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(format!(
+                            "/api/v1/apps/{APP}/precision-speed/me/results/reporting-consent"
+                        ))
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 404);
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn disabled_reporting_writes_nothing_but_keeps_existing_rows_readable_and_deletable() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (_, token) = login(&router).await;
+        let now = current_ms(&db).await;
+
+        // 开启状态先存一条。
+        let first = save_request(&router, &token, Uuid::new_v4(), save_body(now - 1_000)).await;
+        assert_eq!(first.status(), 200);
+        let saved = body_json(first).await;
+        let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
+        let revision = saved["result"]["revision"].as_str().unwrap().to_owned();
+
+        // 关闭上报。
+        let off = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/reporting"
+                    ))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header("idempotency-key", Uuid::new_v4().to_string())
+                    .body(Body::from(json!({"enabled": false}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(off.status(), 200);
+        let off = body_json(off).await;
+        assert_eq!(off["result"]["enabled"], json!(false));
+
+        // 之后的保存明确返回 disabled，且不落库。
+        let second = save_request(&router, &token, Uuid::new_v4(), save_body(now - 500)).await;
+        assert_eq!(second.status(), 200);
+        assert_eq!(body_json(second).await["outcome"], json!("disabled"));
+        assert_eq!(count_rounds(&db).await, 1);
+
+        // 已存数据仍可读、可删。
+        let read = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}"
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(read.status(), 200);
+        let delete = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}"
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header("x-expected-revision", revision)
+                    .header("idempotency-key", Uuid::new_v4().to_string())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(delete.status(), 200);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn leaderboard_and_comparison_follow_config_switches() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router_with(
+            db.clone(),
+            json!({"leaderboard_enabled": false, "comparison_enabled": false}),
+        )
+        .await?;
+        let (_, token) = login(&router).await;
+
+        let leaderboard = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/leaderboard"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(leaderboard.status(), 200);
+
+        let comparison = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"
+                    ))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"summary": summary_at(1)}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(comparison.status(), 403);
+        assert_eq!(
+            body_json(comparison).await["code"],
+            json!("comparison_disabled")
+        );
+
+        // 上报仍默认开启，即使上榜与比较关闭。
+        let response = save_request(
+            &router,
+            &token,
+            Uuid::new_v4(),
+            save_body(current_ms(&db).await - 1_000),
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        Ok(())
+    })
     .await
     .unwrap();
 }

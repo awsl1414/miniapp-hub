@@ -32,8 +32,7 @@
         "downloadBps": 10000000,
         "uploadBps": 4000000,
         "latencyMs": 28
-      },
-      "consentRevision": "fixture-consent-1"
+      }
     },
     "roundId": "d0000000-0000-4000-8000-000000000001",
     "actionKey": "d0000000-0000-4000-8000-000000000002",
@@ -52,7 +51,7 @@
       "maxLatencyMs": 6000
     }
   },
-  "duplicateBodyText": "{\"summary\":{\"nodeId\":\"fixture-site-a\",\"nodeId\":\"fixture-site-b\",\"methodId\":\"fixture-method-a\",\"completedAtMs\":1796083199000,\"downloadBps\":10000000,\"uploadBps\":4000000,\"latencyMs\":28},\"consentRevision\":\"fixture-consent-1\"}",
+  "duplicateBodyText": "{\"summary\":{\"nodeId\":\"fixture-site-a\",\"nodeId\":\"fixture-site-b\",\"methodId\":\"fixture-method-a\",\"completedAtMs\":1796083199000,\"downloadBps\":10000000,\"uploadBps\":4000000,\"latencyMs\":28}}",
   "attachment": {
     "request": {
       "attachment": {

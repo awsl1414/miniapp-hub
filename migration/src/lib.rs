@@ -47,6 +47,7 @@ mod m20261202_000400_precision_speed_community_image_publication_fact;
 mod m20261202_010000_precision_speed_publication_evidence;
 mod m20261202_010000_precision_speed_result_registration;
 mod m20261202_020000_precision_speed_health_attempts;
+mod m20261202_030000_precision_speed_result_reporting_prefs;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -98,6 +99,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_010000_precision_speed_result_registration::Migration),
             // 健康测量的尝试账本只服务轮换选择，可回退且不进入候选投影。
             Box::new(m20261202_020000_precision_speed_health_attempts::Migration),
+            // 成绩上报考开关与登记表退役：删除用途/政策/节点登记，新增用户级偏好。
+            Box::new(m20261202_030000_precision_speed_result_reporting_prefs::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

@@ -50,6 +50,20 @@ settings:
         timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
         max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="3") %>
         ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="1800000") %>
+      # 成绩域：上报默认开启，只受用户开关约束；上榜与比较默认关闭，需显式启用。
+      results:
+        leaderboard_enabled: <%= get_env(name="PS_RESULTS_LEADERBOARD", default="false") %>
+        comparison_enabled: <%= get_env(name="PS_RESULTS_COMPARISON", default="false") %>
+        retention_ms: <%= get_env(name="PS_RESULTS_RETENTION_MS", default="2592000000") %>
+        max_submit_age_ms: <%= get_env(name="PS_RESULTS_SUBMIT_AGE_MS", default="3600000") %>
+        max_future_skew_ms: <%= get_env(name="PS_RESULTS_FUTURE_SKEW_MS", default="300000") %>
+        guest_ttl_ms: <%= get_env(name="PS_RESULTS_GUEST_TTL_MS", default="86400000") %>
+        claim_ticket_ttl_ms: <%= get_env(name="PS_RESULTS_CLAIM_TTL_MS", default="86400000") %>
+        receipt_ttl_ms: <%= get_env(name="PS_RESULTS_RECEIPT_TTL_MS", default="604800000") %>
+        max_readings:
+          <%= get_env(name="PS_RESULTS_MAX_DOWNLOAD_BPS", default="1000000000") %>
+          <%= get_env(name="PS_RESULTS_MAX_UPLOAD_BPS", default="1000000000") %>
+          <%= get_env(name="PS_RESULTS_MAX_LATENCY_MS", default="6000") %>
   telemetry:
     otlp_traces_endpoint: >-
       <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>

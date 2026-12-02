@@ -84,7 +84,7 @@ pnpm build
 
 成绩与榜单已从仅测试编译单元接入标准 HTTP，路径在 `/api/v1/apps/{app}/precision-speed` 下，随 `product: precision-speed` 应用挂载。本人结果读取、删除、公开预览与撤回复用既有 `Authorization: Bearer` 会话；匿名榜单与比较不消费会话。契约以 [`docs/api/openapi.json`](../api/openapi.json) 为准，标签为 `precision-speed-results`。
 
-前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。成绩路由还要求部署在 `settings.products.precision_speed.results_deployment_env` 引用一份秘密，内容为「部署 UUID:游标键 Base64」，缺失时本人读写与榜单都返回 `503`。写入口、出版物预览与删除另要求该应用在 `precision_speed_result_purposes`、`precision_speed_result_policies` 与 `precision_speed_result_registrations` 中有已批准的用途政策与节点登记；匿名比较要求 `comparison` 用途的当前登记。
+前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。成绩路由还要求部署在 `settings.products.precision_speed.results_deployment_env` 引用部署秘密，内容为「部署 UUID」或「部署 UUID:游标键 Base64」；缺失时本人读写与榜单都返回 `503`。上报默认开启，只受用户开关约束，不再需要逐次同意或数据库用途登记；上榜与匿名比较各由 `settings.products.precision_speed.results.leaderboard_enabled`、`comparison_enabled` 控制，默认关闭。数值政策（保留期、时钟偏差、提交时限、读数上限）同样在该 `results` 块配置。
 
 ```sh
 HUB=http://127.0.0.1:5150
@@ -93,10 +93,11 @@ APP=precision-speed
 curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=20"
 ```
 
-- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、节点 ID 与标签、方法 ID、原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`，不含轮次、主体或设备字段。没有公开样本时是空页，不因缺登记而 `503`。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
-- 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话，不查用途登记；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
-- 缺少已批准用途登记时，删除、公开预览、公开、撤回与匿名比较都返回 `503 service_unavailable`；这是显式闭锁，不是空结果，也不能据此推断「没有样本」或「已经写入」。
-- 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；对应回执查询返回 `outcome: "unresolved"`。`consent-grant`、`consent-withdraw` 同样未接线，回执查询也只返回 `unresolved`。放弃认领不影响账号会话。
+- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、节点 ID 与标签、方法 ID、原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`，不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
+- 上报：`PUT /me/results/{resultId}` 的路径参数是轮次 UUID，即幂等键；不再要求 `consentRevision`，带该字段按未知字段 `422` 拒绝。`GET/PUT /me/results/reporting` 读写本人开关，开关默认开启；关闭后保存返回 `200 {outcome:"disabled"}` 且不落库，已存数据仍可读删。旧 `/me/results/reporting-consent` 已删除，返回 `404`。
+- 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
+- 上榜开关 `leaderboard_enabled` 关闭时，预览、公开与撤回返回 `403 leaderboard_disabled`；比较开关 `comparison_enabled` 关闭时匿名比较返回 `403 comparison_disabled`。这是显式功能状态，不是空结果，也不能据此推断「没有样本」或「已经写入」。
+- 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；`claim` 回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
 
 > **合同已修订，运行代码尚未跟进（2026-12-02）。** 用户确认：私有上报属于履行服务所必需，默认上报、不逐次同意；用户可在设置关闭上报开关；只有公开上榜需逐条确认。用途/节点/方法登记与隐私告知改用配置项或删除，上一段描述的 `consent-grant`／`consent-withdraw`、保存时携带 `consentRevision` 与四张登记表的 `503` 闭锁均属旧合同，已作废。目标合同见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)：`GET/PUT /me/results/reporting`（`{enabled}`）、`SaveBody` 只含 `summary`、关闭期间保存返回 `{outcome:"disabled"}`、`leaderboard_enabled`／`comparison_enabled` 关闭时返回 403。在代码与 OpenAPI 按新合同改造前，本页其余运行时描述仍按当前二进制有效，不要据此认为新开关已可用。
 
@@ -106,7 +107,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 cargo test --locked --test precision_speed_results_http
 ```
 
-五个用例覆盖匿名榜单空页、缺登记与缺会话的 `503`／`401`、跨应用与未知应用、本人/他人结果隔离、未知字段与重复键，以及 20 条门槛下的空比较。真实用途登记、生产批准输入和游客凭证仍需单独交付，不随本页自动放开。
+九个用例覆盖匿名榜单空页、缺会话的 `401`、跨应用与未知应用、本人/他人结果隔离、未知字段与重复键、20 条门槛下的空比较、无同意代次保存、旧字段与旧路由拒绝、关闭开关不写入且已存数据可读删，以及上榜/比较配置开关。真实部署秘密、生产配置值与游客凭证仍需单独交付，不随本页自动放开。
 
 ## 查询参数被拒绝时
 

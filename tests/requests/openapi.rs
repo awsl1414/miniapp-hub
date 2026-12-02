@@ -83,7 +83,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let standard = public_contract_routes(&ctx);
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
-    assert_eq!(client.len(), 50);
+    assert_eq!(client.len(), 53);
     assert!(
         client
             .iter()

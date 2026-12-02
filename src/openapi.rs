@@ -36,9 +36,11 @@ use crate::{
         community::topics::search, community::topics::posts,
         community::moderation::report, community::moderation::reports,
         community::moderation::report_detail, community::moderation::resolve_report,
-        results::list, results::show, results::remove, results::publication_preview,
-        results::publish, results::withdraw, results::claim_preview, results::claim,
-        results::receipt, results::leaderboard, results::comparison
+        results::list, results::show, results::remove, results::save,
+        results::read_reporting, results::update_reporting,
+        results::publication_preview, results::publish, results::withdraw,
+        results::claim_preview, results::claim, results::receipt,
+        results::leaderboard, results::comparison
     ),
     components(schemas(ApiError, candidates::PublicEgressResponse)),
     modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ResultsContract),
@@ -358,6 +360,7 @@ impl Modify for ResultsContract {
         use results::*;
         for path in [
             RESULTS_PATH,
+            REPORTING_PATH,
             RESULT_PATH,
             PUBLICATION_PREVIEW_PATH,
             PUBLICATION_PATH,
@@ -391,10 +394,10 @@ impl Modify for ResultsContract {
                     errors.push(("401", "unauthorized"));
                 }
                 if matches!(method, "put" | "post" | "delete") && !matches!(path, COMPARISON_PATH) {
-                    errors.extend([
-                        ("403", "consent_required"),
-                        ("409", "idempotency_conflict / revision_conflict / claim_conflict / notice_changed"),
-                    ]);
+                    errors.push((
+                        "409",
+                        "idempotency_conflict / revision_conflict / claim_conflict",
+                    ));
                 }
                 errors.push(("404", "not_found"));
                 errors.push(("429", "too_many_requests"));

@@ -55,6 +55,7 @@ pub(crate) const RECEIPT_PATH: &str =
 pub(crate) const LEADERBOARD_PATH: &str = "/api/v1/apps/{app}/precision-speed/leaderboard";
 pub(crate) const COMPARISON_PATH: &str =
     "/api/v1/apps/{app}/precision-speed/leaderboard/comparisons";
+pub(crate) const REPORTING_PATH: &str = "/api/v1/apps/{app}/precision-speed/me/results/reporting";
 
 /// 成绩路由统一不缓存，错误归一为公共信封；超时按依赖不可用返回。
 const POLICY: RoutePolicy = RoutePolicy {
@@ -73,8 +74,12 @@ pub fn routes() -> Routes {
     Routes::new()
         .prefix(PREFIX)
         .add("/me/results", get(list))
+        .add(
+            "/me/results/reporting",
+            get(read_reporting).put(update_reporting),
+        )
         .add("/me/results/receipts/{action}/{key}", get(receipt))
-        .add("/me/results/{resultId}", get(show).delete(remove))
+        .add("/me/results/{resultId}", get(show).delete(remove).put(save))
         .add(
             "/me/results/{resultId}/publication-preview",
             get(publication_preview),
@@ -228,13 +233,12 @@ impl IntoResponse for HttpError {
 fn status_of(failure: Failure) -> StatusCode {
     match failure {
         Failure::Unauthenticated => StatusCode::UNAUTHORIZED,
-        Failure::ConsentRequired => StatusCode::FORBIDDEN,
-        Failure::NoticeChanged | Failure::IdempotencyConflict => StatusCode::CONFLICT,
+        Failure::IdempotencyConflict => StatusCode::CONFLICT,
         Failure::RevisionConflict | Failure::ClaimConflict => StatusCode::CONFLICT,
         Failure::NotFound => StatusCode::NOT_FOUND,
-        Failure::StaleConsent | Failure::Ineligible | Failure::InvalidInput => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        Failure::Ineligible | Failure::InvalidInput => StatusCode::UNPROCESSABLE_ENTITY,
+        // 部署配置关闭是明确的功能状态，用 403 区分于依赖不可用的 503。
+        Failure::LeaderboardDisabled | Failure::ComparisonDisabled => StatusCode::FORBIDDEN,
         Failure::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
@@ -242,10 +246,9 @@ fn status_of(failure: Failure) -> StatusCode {
 fn error_response(failure: Failure, status: StatusCode) -> Response {
     let (code, message, details) = match failure {
         Failure::Unauthenticated => ("unauthorized", "请先登录", None),
-        Failure::ConsentRequired => ("consent_required", "当前主体未授予上报授权", None),
-        Failure::StaleConsent => ("invalid_input", "请求数据无效", None),
-        Failure::NoticeChanged => ("notice_changed", "告知版本已变化，请重新阅读并确认", None),
         Failure::NotFound => ("not_found", "接口或资源不存在", None),
+        Failure::LeaderboardDisabled => ("leaderboard_disabled", "上榜功能当前未启用", None),
+        Failure::ComparisonDisabled => ("comparison_disabled", "比较功能当前未启用", None),
         Failure::Ineligible => (
             "invalid_input",
             "本轮成绩不具备当前操作资格",
@@ -267,6 +270,10 @@ fn error_response(failure: Failure, status: StatusCode) -> Response {
         details,
     }
     .respond(status);
+    // 领域已给出精确错误码：标记为公开错误，避免平台中间件把它归一成通用 service_unavailable。
+    response
+        .extensions_mut()
+        .insert(crate::dtos::common::PublicApiError);
     if status == StatusCode::UNAUTHORIZED {
         response
             .headers_mut()
@@ -530,6 +537,18 @@ pub(crate) struct ClaimBody {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReportingBody {
+    enabled: bool,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SaveBody {
+    summary: SummaryRequest,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ComparisonBody {
     summary: SummaryRequest,
     #[serde(default)]
@@ -606,6 +625,93 @@ pub(crate) async fn list(
     .map_err(|_| HttpError::Failure(Failure::Unavailable))?;
     body["nextCursor"] = serde_json::json!(next);
     Ok(Json(body).into_response())
+}
+
+#[utoipa::path(put, path = RESULT_PATH, tag = TAG, operation_id = "savePrecisionResult",
+    summary = "上报一轮成绩为私有记录",
+    description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。上报开关关闭时返回 `200 {outcome:\"disabled\"}` 且不写入。",
+    params(("app" = String, Path), ("resultId" = String, Path)),
+    request_body = SaveBody,
+    security(("sessionBearer" = [])),
+    responses(
+        (status = 200, description = "保存回执；或 `{outcome:\"disabled\"}` 表示未写入"),
+        (status = 422, description = "请求数据无效或本轮不合格")))]
+#[axum::debug_handler]
+pub(crate) async fn save(
+    State(ctx): State<AppContext>,
+    path: std::result::Result<Path<(String, String)>, PathRejection>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let (key, round) = path_pair(path)?;
+    let round = canonical_uuid(&round).map_err(|_| HttpError::Failure(Failure::NotFound))?;
+    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let SaveBody { summary } = json_body(&ctx, request).await?;
+    let summary = summary.into_summary()?;
+    let credential = access.credential(&ctx).await?;
+    let outcome = access
+        .results
+        .save(&ctx.db, &credential.inner, access.app, round, &summary)
+        .await
+        .map_err(HttpError::Failure)?;
+    Ok(match outcome {
+        crate::miniapps::precision_speed::results::production::SaveOutcome::Applied(receipt) => {
+            Json(receipt).into_response()
+        }
+        crate::miniapps::precision_speed::results::production::SaveOutcome::Disabled => {
+            Json(serde_json::json!({"outcome": "disabled"})).into_response()
+        }
+    })
+}
+
+#[utoipa::path(get, path = REPORTING_PATH, tag = TAG, operation_id = "getPrecisionResultReporting",
+    summary = "读取本人成绩上报开关",
+    description = "上报默认开启；关闭后新轮次不再私下保存，已存成绩仍可读删。",
+    params(("app" = String, Path)),
+    security(("sessionBearer" = [])),
+    responses((status = 200, description = "上报开关", body = crate::miniapps::precision_speed::results::preference::PreferenceView)))]
+#[axum::debug_handler]
+pub(crate) async fn read_reporting(
+    State(ctx): State<AppContext>,
+    path: std::result::Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    let key = path_app(path)?;
+    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let credential = access.credential(&ctx).await?;
+    let view = access
+        .results
+        .reporting_preference(&ctx.db, &credential.inner, access.app)
+        .await
+        .map_err(HttpError::Failure)?;
+    Ok(Json(view).into_response())
+}
+
+#[utoipa::path(put, path = REPORTING_PATH, tag = TAG, operation_id = "setPrecisionResultReporting",
+    summary = "设置本人成绩上报开关",
+    description = "需要 `Idempotency-Key`；同键同意图幂等，不同意图按冲突处理。",
+    params(("app" = String, Path), ("Idempotency-Key" = String, Header)),
+    request_body = ReportingBody,
+    security(("sessionBearer" = [])),
+    responses((status = 200, description = "上报开关回执", body = Receipt<crate::miniapps::precision_speed::results::preference::PreferenceView>)))]
+#[axum::debug_handler]
+pub(crate) async fn update_reporting(
+    State(ctx): State<AppContext>,
+    path: std::result::Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let key = path_app(path)?;
+    let action_key = idempotency_key(&headers)?;
+    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let ReportingBody { enabled } = json_body(&ctx, request).await?;
+    let credential = access.credential(&ctx).await?;
+    let receipt = access
+        .results
+        .set_reporting_preference(&ctx.db, &credential.inner, access.app, enabled, action_key)
+        .await
+        .map_err(HttpError::Failure)?;
+    Ok(Json(receipt).into_response())
 }
 
 #[utoipa::path(get, path = RESULT_PATH, tag = TAG, operation_id = "getOwnPrecisionResult",
@@ -841,7 +947,7 @@ pub(crate) async fn claim(
 
 #[utoipa::path(get, path = RECEIPT_PATH, tag = TAG, operation_id = "getPrecisionResultReceipt",
     summary = "读取原动作回执",
-    description = "`action` 为 `save|consent-grant|consent-withdraw|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
+    description = "`action` 为 `save|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
     params(
         ("app" = String, Path), ("action" = String, Path), ("key" = String, Path)
     ),
@@ -890,8 +996,8 @@ pub(crate) async fn receipt(
                 .map_err(HttpError::Failure)?;
             serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?
         }
-        // 授权与认领回执依赖尚未接线的同意/游客路径；保持显式未解决而非伪造成已应用。
-        "consent-grant" | "consent-withdraw" | "claim" => serde_json::json!({
+        // 认领回执依赖尚未接线的游客路径；保持显式未解决而非伪造成已应用。
+        "claim" => serde_json::json!({
             "action": action,
             "key": action_key.to_string(),
             "outcome": "unresolved",

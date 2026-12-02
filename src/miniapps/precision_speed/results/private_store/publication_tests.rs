@@ -21,10 +21,9 @@ impl Setup {
         f.credential.scope.subject = Subject::Account(Uuid::new_v4());
         f.credential.expires_at_ms = f.summary.completed_at_ms() + PUBLIC_WINDOW_MS + 100;
         f.policy.retention_ms = PUBLIC_WINDOW_MS + 100;
-        let grant = f.grant(db, f.start).await;
         let StoredSave::Created(saved) = f
             .run(db, f.now, Target::OriginRound(f.round), async |s| {
-                f.save(s, &grant.revision, f.round, &f.summary).await
+                f.save(s, f.round, &f.summary).await
             })
             .await
             .unwrap()
@@ -38,7 +37,7 @@ impl Setup {
         }
     }
 
-    fn registration(&self) -> Registration<'_> {
+    fn registration(&self) -> Registration {
         let (node, method) = self.f.summary.node_method();
         let Scope {
             deployment, app, ..
@@ -48,15 +47,13 @@ impl Setup {
             app,
             node: node.to_owned(),
             method: method.to_owned(),
-            method_revision: &self.f.method,
-            revision: &self.f.method,
+            method_revision: self.f.method.clone(),
+            revision: self.f.method.clone(),
             node_label: "合成节点".to_owned(),
-            ends_at_ms: self.f.credential.expires_at_ms,
-            maxima: [1_000_000_000, 1_000_000_000, 6000],
         }
     }
 
-    fn authority<'a>(&'a self, registration: &'a Registration<'a>) -> Authority<'a> {
+    fn authority<'a>(&'a self, registration: &'a Registration) -> Authority<'a> {
         let Scope {
             deployment, app, ..
         } = self.f.credential.scope;
@@ -68,7 +65,7 @@ impl Setup {
             session_expires_us: (self.f.credential.expires_at_ms as i64) * 1000,
             new_publications: true,
             registration: Ok(Some(registration)),
-            revision_key: &[42; 32],
+            revision_key: [42; 32],
             receipt_until_ms: self.f.credential.expires_at_ms - 1,
         }
     }
@@ -327,7 +324,7 @@ async fn postgres_publish_and_private_delete_serialize_in_both_orders() {
                 lock_order::wait_for_blocker(
                     scope.db(),
                     &barrier,
-                    "SELECT id, generation, revision, state",
+                    "SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects",
                 )
                 .await;
                 assert_eq!(calls.load(Ordering::Relaxed), 0);
@@ -482,7 +479,7 @@ async fn postgres_confirm_and_withdraw_serialize_without_rewriting_original_rece
                 lock_order::wait_for_blocker(
                     reader,
                     &barrier,
-                    "SELECT id, generation, revision, state",
+                    "SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects",
                 )
                 .await;
                 assert_eq!(calls.load(Ordering::Relaxed), 0);

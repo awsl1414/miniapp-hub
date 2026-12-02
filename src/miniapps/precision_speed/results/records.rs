@@ -1,7 +1,6 @@
 use sea_orm::prelude::Uuid;
 
 use super::{
-    consent::{ApprovedNotice, Generation, Grant, ReportingConsent},
     scope::{CurrentActor, Denial, Revision, Scope, Subject, TransactionTime},
     summary::{MAX_SAFE, Summary, SummaryDigest},
 };
@@ -14,42 +13,32 @@ pub(crate) struct SaveKey {
 
 pub(crate) struct SaveInput<'a> {
     pub round: Uuid,
-    pub consent_revision: &'a Revision,
     pub summary: &'a Summary,
 }
 
-pub(crate) struct ReportingRegistration<'a> {
-    pub deployment: Uuid,
-    pub app: crate::platform::applications::AppId,
-    pub node: &'a str,
-    pub method: &'a str,
-    pub method_revision: &'a Revision,
-    pub valid_from_ms: u64,
-    pub ends_at_ms: u64,
-    pub max_readings: [u64; 3],
-}
-
+/// 上报数值政策；由部署配置提供，不再依赖数据库登记行。
 pub(crate) struct ReportingPolicy {
-    pub notice: ApprovedNotice,
     pub retention_ms: u64,
     pub max_future_skew_ms: u64,
     pub max_submit_age_ms: u64,
+    /// 下载、上传、时延的上限；超出即判本轮不合格。
+    pub max_readings: [u64; 3],
 }
 
 pub(crate) struct SaveContext<'a> {
     pub now: TransactionTime,
     pub actor: &'a CurrentActor<'a>,
-    pub consent: &'a ReportingConsent,
-    pub notice: Option<&'a ApprovedNotice>,
+    /// 用户级上报开关；关闭时新轮次不写入。
+    pub reporting_enabled: bool,
+    pub policy: &'a ReportingPolicy,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ProposedSave<'a> {
     pub key: SaveKey,
-    pub generation: &'a Generation,
     pub summary: &'a Summary,
     pub digest: SummaryDigest,
-    pub method_revision: &'a Revision,
+    pub method_revision: Revision,
     pub saved_at_ms: u64,
     pub replay_until_ms: u64,
     pub retained_until_ms: u64,
@@ -73,7 +62,6 @@ impl PrivateRecord {
 
 pub(crate) struct OriginalSave<'a> {
     pub key: SaveKey,
-    pub generation: &'a Generation,
     pub digest: SummaryDigest,
     pub result_id: Uuid,
     pub applied_at_ms: u64,
@@ -102,6 +90,8 @@ pub(crate) enum ReceiptView {
 pub(crate) enum SaveDecision<'a> {
     Propose(ProposedSave<'a>),
     ReturnOriginal(ReceiptView),
+    /// 用户已关闭上报：本轮不写入，也不产生私存回执。
+    Disabled,
     Unresolved,
 }
 
@@ -109,17 +99,11 @@ impl SaveContext<'_> {
     fn original_is_current(&self, key: SaveKey, original: &OriginalSave<'_>) -> bool {
         key.origin == self.actor.scope()
             && original.key == key
-            && original.generation == &self.consent.generation
-            && self.notice.is_some_and(|notice| {
-                self.consent
-                    .active_grant(self.actor, &original.generation.revision, notice, self.now)
-                    .is_ok()
-            })
             && original.applied_at_ms <= self.now.ms()
     }
 
     pub(crate) fn receipt(&self, key: SaveKey, slot: SaveSlot<'_>) -> ReceiptView {
-        // 读原动作不要求新收政策或重放窗仍开放，但仍需原代次及回执读取窗。
+        // 读原动作不要求新政策或重放窗仍开放，但仍需原回执读取窗；开关关闭也不影响历史回执。
         let SaveSlot::Applied(original) = slot else {
             return ReceiptView::Unresolved;
         };
@@ -139,16 +123,11 @@ impl SaveContext<'_> {
         &'a self,
         input: &SaveInput<'a>,
         slot: SaveSlot<'_>,
-        new_admission: Option<(&ReportingPolicy, &ReportingRegistration<'a>)>,
     ) -> Result<SaveDecision<'a>, Denial> {
         let key = SaveKey {
             origin: self.actor.scope(),
             round: input.round,
         };
-        let notice = self.notice.ok_or(Denial::Unavailable)?;
-        let grant =
-            self.consent
-                .active_grant(self.actor, input.consent_revision, notice, self.now)?;
         match slot {
             SaveSlot::Applied(original) => {
                 if !self.original_is_current(key, original)
@@ -170,65 +149,46 @@ impl SaveContext<'_> {
                 return Ok(SaveDecision::Unresolved);
             }
         }
-        let (policy, registration) = new_admission.ok_or(Denial::Unavailable)?;
-        if &policy.notice != notice {
-            return Err(Denial::Unavailable);
+        if !self.reporting_enabled {
+            return Ok(SaveDecision::Disabled);
         }
-        self.propose(key, input.summary, grant, policy, registration)
-            .map(SaveDecision::Propose)
+        self.propose(key, input.summary).map(SaveDecision::Propose)
     }
 
     fn propose<'a>(
         &'a self,
         key: SaveKey,
         summary: &'a Summary,
-        grant: &Grant,
-        policy: &ReportingPolicy,
-        registration: &ReportingRegistration<'a>,
     ) -> Result<ProposedSave<'a>, Denial> {
-        if policy.max_submit_age_ms == 0 || registration.ends_at_ms > MAX_SAFE {
+        if self.policy.max_submit_age_ms == 0 {
             return Err(Denial::Unavailable);
         }
         let now = self.now.ms();
         let completed = summary.completed_at_ms();
-        let (node, method) = summary.node_method();
-        let submit_until = add_ms(completed, policy.max_submit_age_ms)?;
-        let future_limit = add_ms(now, policy.max_future_skew_ms)?;
-        let authorization_until = policy
-            .notice
-            .ends_at_ms
-            .min(grant.expires_at_ms)
-            .min(self.actor.expires_at_ms());
-        let admission_until = submit_until
-            .min(authorization_until)
-            .min(registration.ends_at_ms);
-        if registration.deployment != key.origin.deployment
-            || registration.app != key.origin.app
-            || (registration.node, registration.method) != (node, method)
-            || !(registration.valid_from_ms..registration.ends_at_ms).contains(&completed)
-            || !(registration.valid_from_ms..admission_until).contains(&now)
-            || !(grant.granted_at_ms..authorization_until).contains(&completed)
+        let submit_until = add_ms(completed, self.policy.max_submit_age_ms)?;
+        let future_limit = add_ms(now, self.policy.max_future_skew_ms)?;
+        if now >= submit_until
             || completed > future_limit
             || summary
                 .readings()
                 .into_iter()
-                .zip(registration.max_readings)
+                .zip(self.policy.max_readings)
                 .any(|(reading, max)| reading > max)
         {
             return Err(Denial::Ineligible);
         }
-        let retained_until_ms = add_ms(now, policy.retention_ms)?;
+        let retained_until_ms = add_ms(now, self.policy.retention_ms)?;
         if retained_until_ms == now {
             return Err(Denial::Unavailable);
         }
+        let method_revision = Revision::parse(summary.node_method().1).ok_or(Denial::Ineligible)?;
         Ok(ProposedSave {
             key,
-            generation: &self.consent.generation,
             summary,
             digest: summary.digest(),
-            method_revision: registration.method_revision,
+            method_revision,
             saved_at_ms: now,
-            replay_until_ms: admission_until,
+            replay_until_ms: submit_until,
             retained_until_ms,
         })
     }

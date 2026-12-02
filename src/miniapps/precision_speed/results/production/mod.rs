@@ -1,7 +1,7 @@
-//! 成绩/榜单的生产适配：把已授权的领域事务接到登记、会话与 HTTP 调用方。
+//! 成绩/榜单的生产适配：把领域事务接到会话、部署配置与 HTTP 调用方。
 //!
-//! 只有上报、上榜、比较三项登记与数值政策齐备时才允许新增写入；缺证据时对外表现为
-//! 不可用。读取、已确认的原回执、撤回与删除仍按原授权进行。
+//! 上报默认开启，只受用户开关约束；上榜与匿名比较各由部署配置开关控制，
+//! 数值政策同样来自配置。开关关闭时对应动作显式拒绝，读取与删除不受影响。
 
 pub(crate) mod registry;
 
@@ -12,8 +12,9 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    preference::{PreferenceView, ReportingPreference},
     private_store::{
-        RoundRow, SaveInput, StoreError, StoredSave, Target, on_subject,
+        RoundRow, SaveInput, StoreError, StoredSave, Target, on_subject, policy_from_config,
         publication::{
             Action as PublicationAction, Authority as PublicationAuthority, CurrentFact,
             Receipt as PublicationReceipt, Registration as PublicationRegistration,
@@ -22,11 +23,10 @@ use super::{
         },
     },
     public_projection::{Comparison, PUBLIC_WINDOW_MS, PublicItem, ReadError},
-    records::ReportingPolicy,
     scope::{CredentialFacts, CurrentActor, Denial, Revision, Scope, Subject, TransactionTime},
     summary::Summary,
 };
-use crate::platform::applications::AppId;
+use crate::{miniapps::precision_speed::startup::ResultsSettings, platform::applications::AppId};
 
 /// 一次请求内不变的部署范围；由产品装配提供，不从请求声明推断。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,9 +48,6 @@ impl Deployment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     Unauthenticated,
-    ConsentRequired,
-    StaleConsent,
-    NoticeChanged,
     NotFound,
     Ineligible,
     IdempotencyConflict,
@@ -58,6 +55,10 @@ pub enum Failure {
     ClaimConflict,
     InvalidInput,
     Unavailable,
+    /// 部署配置关闭了上榜；与「未授权」区分，便于客户端提示。
+    LeaderboardDisabled,
+    /// 部署配置关闭了匿名比较。
+    ComparisonDisabled,
 }
 
 type Result<T> = std::result::Result<T, Failure>;
@@ -76,9 +77,6 @@ impl From<Denial> for Failure {
         match value {
             Denial::NotFound => Self::NotFound,
             Denial::Unauthenticated => Self::Unauthenticated,
-            Denial::ConsentRequired => Self::ConsentRequired,
-            Denial::StaleConsent => Self::StaleConsent,
-            Denial::NoticeChanged => Self::NoticeChanged,
             Denial::Ineligible => Self::Ineligible,
             Denial::Conflict => Self::IdempotencyConflict,
             Denial::ClaimConflict => Self::ClaimConflict,
@@ -141,6 +139,14 @@ impl Credential {
             Subject::Guest(_) => None,
         }
     }
+}
+
+/// 保存结果：开关关闭时不写入，并显式返回 `Disabled` 而非伪造成功。
+pub enum SaveOutcome {
+    /// 已按原动作保存或返回原效果。
+    Applied(Receipt<SaveReceipt>),
+    /// 上报开关关闭：本轮未写入。
+    Disabled,
 }
 
 /// 私存摘要投影。
@@ -390,18 +396,20 @@ pub enum Receipt<T> {
     },
 }
 
-/// 装配期确定的部署标识与游标签名键；秘密缺失时整体不装配。
+/// 装配期确定的部署标识、游标签名键与成绩配置；秘密或配置缺失时整体不装配。
 pub struct DeploymentKeys {
     deployment: Deployment,
     cursor_key: [u8; 32],
+    settings: ResultsSettings,
 }
 
 impl DeploymentKeys {
     #[must_use]
-    pub const fn new(deployment: Uuid, cursor_key: [u8; 32]) -> Self {
+    pub const fn new(deployment: Uuid, cursor_key: [u8; 32], settings: ResultsSettings) -> Self {
         Self {
             deployment: Deployment::new(deployment),
             cursor_key,
+            settings,
         }
     }
 
@@ -409,6 +417,7 @@ impl DeploymentKeys {
         ctx.shared_store.insert(std::sync::Arc::new(Results::new(
             self.deployment,
             self.cursor_key,
+            self.settings,
         )));
         Ok(())
     }
@@ -418,20 +427,32 @@ impl DeploymentKeys {
 pub struct Results {
     deployment: Deployment,
     cursor_key: [u8; 32],
+    settings: ResultsSettings,
 }
 
 impl Results {
     #[must_use]
-    pub const fn new(deployment: Deployment, cursor_key: [u8; 32]) -> Self {
+    pub const fn new(
+        deployment: Deployment,
+        cursor_key: [u8; 32],
+        settings: ResultsSettings,
+    ) -> Self {
         Self {
             deployment,
             cursor_key,
+            settings,
         }
     }
 
     #[must_use]
     pub const fn deployment(&self) -> Deployment {
         self.deployment
+    }
+
+    /// 部署配置；HTTP 层据此决定上报政策与上榜/比较开关。
+    #[must_use]
+    pub const fn settings(&self) -> &ResultsSettings {
+        &self.settings
     }
 
     pub(crate) fn in_context(ctx: &loco_rs::app::AppContext) -> Option<std::sync::Arc<Self>> {
@@ -529,7 +550,7 @@ async fn transaction_time(db: &impl ConnectionTrait) -> Result<u64> {
 }
 
 impl Results {
-    /// 保存一轮合格成绩；`round` 是幂等键。
+    /// 保存一轮合格成绩；`round` 是幂等键。上报开关关闭时不写入并返回 `Disabled`。
     pub async fn save(
         &self,
         db: &DatabaseConnection,
@@ -537,10 +558,8 @@ impl Results {
         app: AppId,
         round: Uuid,
         summary: &Summary,
-        consent_revision: &str,
-    ) -> Result<Receipt<SaveReceipt>> {
-        let admission = registry::admission(db, self.deployment.id(), app).await?;
-        let revision = Revision::parse(consent_revision).ok_or(Failure::InvalidInput)?;
+    ) -> Result<SaveOutcome> {
+        let policy = policy_from_config(&self.settings);
         let deployment = self.deployment.id();
         let now = transaction_time(db).await?;
         let stored = on_subject(
@@ -551,60 +570,38 @@ impl Results {
             Target::OriginRound(round),
             || now,
             async |locked| {
-                let (node, method) = summary.node_method();
-                let mut storage = None;
-                let registration = registry::reporting_registration(
-                    locked.tx,
-                    deployment,
-                    app,
-                    node,
-                    method,
-                    locked.now.ms(),
-                    &mut storage,
-                )
-                .await?
-                .ok_or(Denial::Unavailable)?;
-                let policy = reporting_policy(&admission.reporting);
-                let input = SaveInput {
-                    round,
-                    consent_revision: &revision,
-                    summary,
-                };
+                let input = SaveInput { round, summary };
                 locked
-                    .save(
-                        &input,
-                        Some(&admission.reporting.notice),
-                        Some((&policy, &registration)),
-                        admission.reporting.receipt_ttl_ms,
-                    )
+                    .save(&input, &policy, self.settings.receipt_ttl_ms)
                     .await
             },
         )
         .await
         .map_err(Failure::from)?;
         match stored {
-            StoredSave::Created(effect) => Ok(Receipt::Applied {
+            StoredSave::Created(effect) => Ok(SaveOutcome::Applied(Receipt::Applied {
                 action: "save",
                 key: round.to_string(),
                 applied_at_ms: effect.applied_at_ms,
                 result: Some(save_receipt(effect)),
-            }),
-            StoredSave::Original(effect) => Ok(Receipt::Applied {
+            })),
+            StoredSave::Original(effect) => Ok(SaveOutcome::Applied(Receipt::Applied {
                 action: "save",
                 key: round.to_string(),
                 applied_at_ms: effect.applied_at_ms,
                 result: Some(save_receipt(effect)),
-            }),
-            StoredSave::Redacted { applied_at_ms } => Ok(Receipt::Applied {
+            })),
+            StoredSave::Redacted { applied_at_ms } => Ok(SaveOutcome::Applied(Receipt::Applied {
                 action: "save",
                 key: round.to_string(),
                 applied_at_ms,
                 result: None,
-            }),
-            StoredSave::Unresolved => Ok(Receipt::Unresolved {
+            })),
+            StoredSave::Disabled => Ok(SaveOutcome::Disabled),
+            StoredSave::Unresolved => Ok(SaveOutcome::Applied(Receipt::Unresolved {
                 action: "save",
                 key: round.to_string(),
-            }),
+            })),
         }
     }
 
@@ -616,7 +613,6 @@ impl Results {
         app: AppId,
         round: Uuid,
     ) -> Result<Receipt<SaveReceipt>> {
-        let admission = registry::admission(db, self.deployment.id(), app).await?;
         let deployment = self.deployment.id();
         let now = transaction_time(db).await?;
         let stored = on_subject(
@@ -626,11 +622,7 @@ impl Results {
             app,
             Target::OriginRound(round),
             || now,
-            async |locked| {
-                locked
-                    .save_receipt(round, Some(&admission.reporting.notice))
-                    .await
-            },
+            async |locked| locked.save_receipt(round).await,
         )
         .await
         .map_err(Failure::from)?;
@@ -647,10 +639,63 @@ impl Results {
                 applied_at_ms,
                 result: None,
             }),
-            StoredSave::Unresolved => Ok(Receipt::Unresolved {
+            StoredSave::Disabled | StoredSave::Unresolved => Ok(Receipt::Unresolved {
                 action: "save",
                 key: round.to_string(),
             }),
+        }
+    }
+
+    /// 读取上报开关；缺行按默认开启。
+    pub async fn reporting_preference(
+        &self,
+        db: &DatabaseConnection,
+        credential: &Credential,
+        app: AppId,
+    ) -> Result<PreferenceView> {
+        let deployment = self.deployment.id();
+        let now = now_ms(db).await?;
+        let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
+        let actor =
+            CurrentActor::verify(credential.facts(), deployment, app, at).map_err(Failure::from)?;
+        let preference = registry::reporting_preference(db, deployment, app, actor.scope()).await?;
+        Ok(preference_view(preference))
+    }
+
+    /// 修改上报开关；同动作键幂等，不同意图返回冲突。
+    pub async fn set_reporting_preference(
+        &self,
+        db: &DatabaseConnection,
+        credential: &Credential,
+        app: AppId,
+        enabled: bool,
+        action_key: Uuid,
+    ) -> Result<Receipt<PreferenceView>> {
+        let deployment = self.deployment.id();
+        let now = transaction_time(db).await?;
+        let (enabled, original) = on_subject(
+            db,
+            credential.facts(),
+            deployment,
+            app,
+            Target::Preference,
+            || now,
+            async |locked| locked.set_reporting(action_key, enabled).await,
+        )
+        .await
+        .map_err(Failure::from)?;
+        if original {
+            Ok(Receipt::Unresolved {
+                action: "reporting",
+                key: action_key.to_string(),
+            })
+        } else {
+            Ok(Receipt::Applied {
+                action: "reporting",
+                key: action_key.to_string(),
+                applied_at_ms: now_ms(db).await?,
+                result: Some(PreferenceView { enabled }),
+            })
         }
     }
 
@@ -726,7 +771,7 @@ impl Results {
         self.project(db, &actor, row, app).await
     }
 
-    /// 删除本人私存；需要版本前置和动作键。
+    /// 删除本人私存；需要版本前置和动作键。上报开关不影响删除。
     pub async fn delete(
         &self,
         db: &DatabaseConnection,
@@ -736,7 +781,6 @@ impl Results {
         expected_revision: &str,
         action_key: Uuid,
     ) -> Result<Receipt<Deleted>> {
-        let admission = registry::admission(db, self.deployment.id(), app).await?;
         let revision = Revision::parse(expected_revision).ok_or(Failure::InvalidInput)?;
         let deployment = self.deployment.id();
         let now = transaction_time(db).await?;
@@ -753,7 +797,7 @@ impl Results {
                         action_key,
                         result_id,
                         &revision,
-                        admission.reporting.receipt_ttl_ms,
+                        self.settings.receipt_ttl_ms,
                     )
                     .await
             },
@@ -809,7 +853,7 @@ impl Results {
         }
     }
 
-    /// 公共预览；不发布。
+    /// 公共预览；不发布。上榜开关关闭时显式拒绝。
     pub async fn publication_preview(
         &self,
         db: &DatabaseConnection,
@@ -817,22 +861,17 @@ impl Results {
         app: AppId,
         result_id: Uuid,
     ) -> Result<PublicationPreviewView> {
-        let admission = registry::admission(db, self.deployment.id(), app).await?;
+        if !self.settings.leaderboard_enabled {
+            return Err(Failure::LeaderboardDisabled);
+        }
         let deployment = self.deployment.id();
         let now = now_ms(db).await?;
         let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
-        let registration_row =
-            registry::leaderboard_registration(db, self.deployment.id(), app, at.ms()).await?;
-        let registration = publication_registration(registration_row.as_ref());
+        let registration = self
+            .publication_registration(db, app, credential, result_id)
+            .await?;
         let authority = self
-            .publication_authority(
-                db,
-                credential,
-                app,
-                &admission.leaderboard,
-                at,
-                registration.as_ref(),
-            )
+            .publication_authority(db, credential, app, at, registration.as_ref())
             .await?;
         let preview = authority
             .preview(
@@ -917,21 +956,16 @@ impl Results {
         action_key: Uuid,
         action: PublicationAction,
     ) -> Result<Receipt<PublicationChange>> {
-        let admission = registry::admission(db, self.deployment.id(), app).await?;
+        if !self.settings.leaderboard_enabled {
+            return Err(Failure::LeaderboardDisabled);
+        }
         let now = now_ms(db).await?;
         let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
-        let registration_row =
-            registry::leaderboard_registration(db, self.deployment.id(), app, at.ms()).await?;
-        let registration = publication_registration(registration_row.as_ref());
+        let registration = self
+            .publication_registration(db, app, credential, result_id)
+            .await?;
         let authority = self
-            .publication_authority(
-                db,
-                credential,
-                app,
-                &admission.leaderboard,
-                at,
-                registration.as_ref(),
-            )
+            .publication_authority(db, credential, app, at, registration.as_ref())
             .await?;
         let receipt = authority
             .run(
@@ -959,21 +993,13 @@ impl Results {
         action: PublicationAction,
         action_key: Uuid,
     ) -> Result<Receipt<PublicationChange>> {
-        let admission = registry::admission(db, self.deployment.id(), app).await?;
         let now = now_ms(db).await?;
         let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
-        let registration_row =
-            registry::leaderboard_registration(db, self.deployment.id(), app, at.ms()).await?;
-        let registration = publication_registration(registration_row.as_ref());
+        let registration = self
+            .publication_registration(db, app, credential, Uuid::nil())
+            .await?;
         let authority = self
-            .publication_authority(
-                db,
-                credential,
-                app,
-                &admission.leaderboard,
-                at,
-                registration.as_ref(),
-            )
+            .publication_authority(db, credential, app, at, registration.as_ref())
             .await?;
         let receipt = authority
             .run(
@@ -1024,9 +1050,8 @@ impl Results {
         db: &DatabaseConnection,
         credential: &'r Credential,
         app: AppId,
-        policy: &'r registry::ApprovedPolicy,
         _at: TransactionTime,
-        registration: Option<&'r PublicationRegistration<'r>>,
+        registration: Option<&'r PublicationRegistration>,
     ) -> Result<PublicationAuthority<'r>> {
         let deployment = self.deployment.id();
         let account = credential.account().ok_or(Failure::Unauthenticated)?;
@@ -1043,9 +1068,65 @@ impl Results {
             session_expires_us: session.expires_us,
             new_publications: true,
             registration: Ok(registration),
-            revision_key: &policy.revision_key,
-            receipt_until_ms: policy.ends_at_ms.min(credential.facts().expires_at_ms),
+            revision_key: registry::revision_key(deployment, app),
+            receipt_until_ms: credential.facts().expires_at_ms,
         })
+    }
+
+    /// 从本人当前私存行构造公开登记事实；节点标签取自当前目录事实。
+    /// 没有私存行或节点标签缺失时返回 `None`，公开写入保持不合格。
+    async fn publication_registration(
+        &self,
+        db: &DatabaseConnection,
+        app: AppId,
+        credential: &Credential,
+        result_id: Uuid,
+    ) -> Result<Option<PublicationRegistration>> {
+        let deployment = self.deployment.id();
+        let Some(account) = credential.account() else {
+            return Ok(None);
+        };
+        let scope = Scope {
+            deployment,
+            app,
+            subject: Subject::Account(account),
+        };
+        let Some(owner) = subject_id(db, deployment, app, scope.subject).await? else {
+            return Ok(None);
+        };
+        let Some(row) = registry::own_result(db, deployment, app, owner, result_id).await? else {
+            return Ok(None);
+        };
+        let Some(method_revision) = row.method_revision.clone() else {
+            return Ok(None);
+        };
+        let (node, method) = row
+            .summary
+            .as_ref()
+            .and_then(|summary| serde_json::from_value::<Summary>(summary.clone()).ok())
+            .map_or_else(
+                || (String::new(), String::new()),
+                |summary| {
+                    let (node, method) = summary.node_method();
+                    (node.to_owned(), method.to_owned())
+                },
+            );
+        if node.is_empty() {
+            return Ok(None);
+        }
+        let Some(label) = registry::node_label(db, app, &node).await? else {
+            return Ok(None);
+        };
+        let method_revision = Revision::parse(&method_revision).ok_or(Failure::Unavailable)?;
+        Ok(Some(PublicationRegistration {
+            deployment,
+            app,
+            node,
+            method,
+            method_revision,
+            revision: registry::publication_revision(app),
+            node_label: label,
+        }))
     }
 
     /// 本人列表游标：签名域区分本人与匿名投影；查询本身仍按当前主体过滤，
@@ -1083,7 +1164,7 @@ impl Results {
         cursor: Option<LeaderboardCursor>,
     ) -> Result<LeaderboardPage> {
         let deployment = self.deployment.id();
-        let authority = registry::ReadAuthority::new(db.clone(), deployment, app);
+        let authority = registry::ReadAuthority::new(db.clone(), deployment, app, None);
         let boundary = cursor.map(|cursor| super::private_store::public_read::Boundary {
             domain: authority.domain(),
             key: (
@@ -1126,8 +1207,16 @@ impl Results {
         summary: &Summary,
         comparison_key: Option<&str>,
     ) -> Result<Comparison> {
+        if !self.settings.comparison_enabled {
+            return Err(Failure::ComparisonDisabled);
+        }
         let deployment = self.deployment.id();
-        let authority = registry::ReadAuthority::new(db.clone(), deployment, app);
+        let authority = registry::ReadAuthority::new(
+            db.clone(),
+            deployment,
+            app,
+            Some(self.settings.max_readings),
+        );
         let round = match comparison_key {
             Some(key) => super::private_store::public_read::Round::Key(key),
             None => super::private_store::public_read::Round::KnownLocal,
@@ -1213,6 +1302,12 @@ fn publication_view(
     }
 }
 
+fn preference_view(preference: ReportingPreference) -> PreferenceView {
+    PreferenceView {
+        enabled: preference.enabled,
+    }
+}
+
 fn save_receipt(effect: super::private_store::SaveEffect) -> SaveReceipt {
     SaveReceipt {
         result_id: effect.result_id,
@@ -1257,32 +1352,6 @@ fn state_name(state: &PublicationState) -> &'static str {
         PublicationState::Withdrawn => "withdrawn",
         PublicationState::Expired => "expired",
     }
-}
-
-fn reporting_policy(policy: &registry::ApprovedPolicy) -> ReportingPolicy {
-    ReportingPolicy {
-        notice: policy.notice.clone(),
-        retention_ms: policy.retention_ms,
-        max_future_skew_ms: policy.max_future_skew_ms,
-        max_submit_age_ms: policy.max_submit_age_ms,
-    }
-}
-
-/// 把登记行映射成领域层的注册事实；返回值由调用方持有并与 authority 同寿命。
-fn publication_registration<'a>(
-    row: Option<&'a registry::RegistrationRow>,
-) -> Option<PublicationRegistration<'a>> {
-    row.map(|registration| PublicationRegistration {
-        deployment: registration.deployment,
-        app: registration.app,
-        node: registration.node.clone(),
-        method: registration.method.clone(),
-        method_revision: &registration.revision,
-        revision: &registration.revision,
-        node_label: registration.node_label.clone(),
-        ends_at_ms: registration.ends_at_ms,
-        maxima: registration.maxima,
-    })
 }
 
 /// 与登记表连接的会话事实；发布事务最后仍由领域层复核会话期限。

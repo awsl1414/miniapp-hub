@@ -50,6 +50,7 @@ mount_migration!(m20261201_014642_create_precision_speed_private_results);
 mount_migration!(m20261201_021151_scope_precision_speed_private_claims);
 mount_migration!(m20261201_024618_store_precision_speed_public_results);
 mount_migration!(m20261201_110000_scope_precision_speed_public_cohorts);
+mount_migration!(m20261202_030000_precision_speed_result_reporting_prefs);
 
 pub(super) struct PrivateSchema;
 pub(super) struct WithPublicationSchema;
@@ -60,6 +61,7 @@ impl MigratorTrait for PrivateSchema {
         vec![
             Box::new(m20261201_014642_create_precision_speed_private_results::Migration),
             Box::new(m20261201_021151_scope_precision_speed_private_claims::Migration),
+            Box::new(m20261202_030000_precision_speed_result_reporting_prefs::Migration),
         ]
     }
 }
@@ -87,7 +89,7 @@ impl MigratorTrait for WithCohortSchema {
 #[tokio::test]
 async fn postgres_private_migration_round_trip() {
     db::Scope::run_with::<PrivateSchema, _>(async |scope| {
-        PrivateSchema::down(scope.db(), Some(2)).await?;
+        PrivateSchema::down(scope.db(), Some(3)).await?;
         let present: bool = scope
             .db()
             .query_one_raw(sql!(
@@ -111,10 +113,9 @@ async fn postgres_forward_scope_migration_accepts_clean_and_rejects_cross_scope_
     db::Scope::run_with::<PrivateSchema, _>(async |scope| {
         let conn = scope.db();
         let f = Fixture::new();
-        let grant = f.grant(conn, f.start).await;
         let StoredSave::Created(saved) = f
             .run(conn, f.now, Target::OriginRound(f.round), async |s| {
-                f.save(s, &grant.revision, f.round, &f.summary).await
+                f.save(s, f.round, &f.summary).await
             })
             .await
             .unwrap()
@@ -165,7 +166,7 @@ async fn postgres_forward_scope_migration_accepts_clean_and_rejects_cross_scope_
                 err.sql_err(),
                 Some(sea_orm::SqlErr::ForeignKeyConstraintViolation(_))
             ));
-            PrivateSchema::down(conn, Some(1)).await?;
+            PrivateSchema::down(conn, Some(2)).await?;
             assert_eq!(conn.execute_raw(set_wrong).await?.rows_affected(), 1);
             assert!(PrivateSchema::up(conn, None).await.is_err());
             let restore = Statement::from_sql_and_values(
@@ -228,38 +229,15 @@ impl Fixture {
             start: get("grantedAtMs"),
             now,
             policy: ReportingPolicy {
-                notice: ApprovedNotice {
-                    deployment: scope.deployment,
-                    app,
-                    revision: token(fixture_policy["noticeVersion"].as_str().unwrap()).unwrap(),
-                    ends_at_ms: now + TTL * 2,
-                },
                 retention_ms: get("retentionMs"),
                 max_future_skew_ms: get("maxFutureSkewMs"),
                 max_submit_age_ms: get("maxSubmitAgeMs"),
+                max_readings: [1_000_000_000, 1_000_000_000, 6000],
             },
-            method: token(
-                data["attachment"]["fact"]["methodRevision"]
-                    .as_str()
-                    .unwrap(),
-            )
-            .unwrap(),
+            // 方法口径版本取摘要的 methodId；登记表移除后不再有独立方法版本。
+            method: token(score["summary"]["methodId"].as_str().unwrap()).unwrap(),
             summary: serde_json::from_value(score["summary"].clone()).unwrap(),
             round: canonical_v4(score["roundId"].as_str().unwrap()).unwrap(),
-        }
-    }
-
-    fn registration(&self) -> ReportingRegistration<'_> {
-        let (node, method) = self.summary.node_method();
-        ReportingRegistration {
-            deployment: self.credential.scope.deployment,
-            app: self.credential.scope.app,
-            node,
-            method,
-            method_revision: &self.method,
-            valid_from_ms: self.start,
-            ends_at_ms: self.policy.notice.ends_at_ms,
-            max_readings: [1_000_000_000, 1_000_000_000, 6000],
         }
     }
 
@@ -303,183 +281,116 @@ impl Fixture {
         .await
     }
 
-    pub(super) async fn grant(&self, db: &DatabaseConnection, at: u64) -> ConsentEffect {
-        self.run(db, at, Target::Consent, async |s| {
-            let expected = s.consent.generation.revision.clone();
-            let request = ConsentInput {
-                id: Uuid::new_v4(),
-                expected: &expected,
-                intent: ExplicitConsent::Grant(&self.policy.notice.revision),
-            };
-            s.update_consent(request, Some(&self.policy.notice), TTL, TTL)
-                .await
-        })
-        .await
-        .unwrap()
-        .unwrap()
-    }
-
-    pub(super) async fn withdraw(
-        &self,
-        locked: LockedSubject<'_>,
-        id: Uuid,
-    ) -> Result<Option<ConsentEffect>> {
-        let expected = locked.consent.generation.revision.clone();
-        locked
-            .update_consent(
-                ConsentInput {
-                    id,
-                    expected: &expected,
-                    intent: ExplicitConsent::Withdraw,
-                },
-                None,
-                0,
-                TTL,
-            )
-            .await
-    }
-
     pub(super) async fn save(
         &self,
         locked: LockedSubject<'_>,
-        revision: &Revision,
         round: Uuid,
         summary: &Summary,
     ) -> Result<StoredSave> {
         locked
-            .save(
-                &SaveInput {
-                    round,
-                    consent_revision: revision,
-                    summary,
-                },
-                Some(&self.policy.notice),
-                Some((&self.policy, &self.registration())),
-                TTL,
-            )
+            .save(&SaveInput { round, summary }, &self.policy, TTL)
             .await
     }
 }
 
 #[tokio::test]
-async fn postgres_original_round_and_private_owner_lifecycle() {
+async fn postgres_default_reporting_saves_without_consent_and_toggle_fences_new_rounds() {
     db::Scope::run_with::<WithCohortSchema, _>(async |db| {
         let a = Fixture::new();
         let mut b = Fixture::new();
         b.credential.scope.deployment = a.credential.scope.deployment;
-        b.policy.notice.deployment = a.credential.scope.deployment;
         b.credential.scope.subject = Subject::Account(Uuid::new_v4());
         let conn = db.db();
-        let initial = a
-            .run(conn, a.start, Target::Consent, async |s| {
-                Ok(s.consent.generation.revision)
-            })
-            .await
-            .unwrap();
-        let absent = a
-            .run(conn, a.start, Target::OriginRound(a.round), async |s| {
-                a.save(s, &initial, a.round, &a.summary).await
-            })
-            .await;
-        assert!(matches!(
-            absent,
-            Err(StoreError::Denied(Denial::ConsentRequired))
-        ));
-        let first = a.grant(conn, a.start).await;
-        let second = b.grant(conn, b.start).await;
-        assert_eq!(first.generation, second.generation);
-        assert_ne!(first.revision, second.revision);
-        let check_other = async || {
-            let wrong = b
-                .run(conn, b.now, Target::OriginRound(a.round), async |s| {
-                    b.save(s, &first.revision, a.round, &a.summary).await
-                })
-                .await;
-            assert!(matches!(
-                wrong,
-                Err(StoreError::Denied(Denial::StaleConsent))
-            ));
-            assert_eq!(
-                b.run(conn, b.now, Target::OriginRound(a.round), async |s| s
-                    .save_receipt(a.round, Some(&b.policy.notice))
-                    .await)
-                    .await
-                    .unwrap(),
-                StoredSave::Unresolved
-            );
-        };
-        check_other().await;
+        // 默认开启：没有同意代次也能私有保存。
         let StoredSave::Created(saved) = a
             .run(conn, a.now, Target::OriginRound(a.round), async |s| {
-                a.save(s, &first.revision, a.round, &a.summary).await
+                a.save(s, a.round, &a.summary).await
             })
             .await
             .unwrap()
         else {
             panic!("未持久化原轮")
         };
-        check_other().await;
-        let stale = b
-            .run(
+        // 另一主体既看不到该轮，也不能用同一 round 键重放。
+        assert!(
+            b.run(
                 conn,
                 b.now,
                 Target::OwnerResult(saved.result_id),
-                async |s| s.own(saved.result_id).await,
+                async |s| s.own(saved.result_id).await
             )
             .await
-            .unwrap();
-        assert!(stale.is_none());
-        assert_eq!(
-            a.run(conn, a.now + 1, Target::OriginRound(a.round), async |s| a
-                .save(s, &first.revision, a.round, &a.summary)
+            .unwrap()
+            .is_none()
+        );
+        assert!(matches!(
+            b.run(conn, b.now, Target::OriginRound(a.round), async |s| b
+                .save(s, a.round, &a.summary)
                 .await)
                 .await
                 .unwrap(),
-            StoredSave::Original(saved)
+            StoredSave::Created(_)
+        ));
+        assert_eq!(
+            a.run(conn, a.now + 1, Target::OriginRound(a.round), async |s| a
+                .save(s, a.round, &a.summary)
+                .await)
+                .await
+                .unwrap(),
+            StoredSave::Original(SaveEffect { ..saved.clone() })
         );
         let mut different = serde_json::to_value(&a.summary).unwrap();
         different["latencyMs"] = serde_json::json!(29);
         let different: Summary = serde_json::from_value(different).unwrap();
         let conflict = a
             .run(conn, a.now + 1, Target::OriginRound(a.round), async |s| {
-                a.save(s, &first.revision, a.round, &different).await
+                a.save(s, a.round, &different).await
             })
             .await;
         assert!(matches!(
             conflict,
             Err(StoreError::Denied(Denial::Conflict))
         ));
-        let StoredSave::Original(saved) = a
-            .run(conn, a.now + 1, Target::OriginRound(a.round), async |s| {
-                s.save_receipt(a.round, Some(&a.policy.notice)).await
-            })
-            .await
-            .unwrap()
-        else {
-            panic!("查证未取回原效果")
-        };
-        let withdraw = Uuid::new_v4();
-        let stopped = a
-            .run(conn, a.now + 2, Target::Consent, async |s| {
-                a.withdraw(s, withdraw).await
+        assert!(matches!(
+            a.run(conn, a.now + 1, Target::OriginRound(a.round), async |s| s
+                .save_receipt(a.round)
+                .await)
+                .await
+                .unwrap(),
+            StoredSave::Original(_)
+        ));
+
+        // 关闭上报后：新轮次不写入，已存数据仍可读、可删。
+        let key = Uuid::new_v4();
+        let (enabled, original) = a
+            .run(conn, a.now + 2, Target::Preference, async |s| {
+                s.set_reporting(key, false).await
             })
             .await
             .unwrap();
+        assert!(!enabled);
+        assert!(!original);
+        let next_round = Uuid::new_v4();
         assert_eq!(
-            a.run(conn, a.now + 2, Target::Consent, async |s| s
-                .consent_receipt(ConsentAction::Withdraw, withdraw)
-                .await)
-                .await
-                .unwrap(),
-            stopped
+            a.run(
+                conn,
+                a.now + 2,
+                Target::OriginRound(next_round),
+                async |s| { a.save(s, next_round, &a.summary).await }
+            )
+            .await
+            .unwrap(),
+            StoredSave::Disabled
         );
-        assert_eq!(
-            a.run(conn, a.now + 2, Target::OriginRound(a.round), async |s| s
-                .save_receipt(a.round, Some(&a.policy.notice))
-                .await)
-                .await
-                .unwrap(),
-            StoredSave::Unresolved
+        assert!(
+            a.run(
+                conn,
+                a.now + 2,
+                Target::OriginRound(next_round),
+                async |s| { Ok(s.round(next_round).unwrap().is_none()) }
+            )
+            .await
+            .unwrap()
         );
         assert!(
             a.run(
@@ -512,19 +423,11 @@ async fn postgres_original_round_and_private_owner_lifecycle() {
             a.run(
                 conn,
                 a.now + 4,
-                Target::Delete(saved.result_id, action),
-                delete
+                Target::OriginRound(Uuid::nil()),
+                async |s| s.delete_receipt(action).await
             )
             .await
             .unwrap(),
-            Some(a.now + 3)
-        );
-        assert_eq!(
-            a.run(conn, a.now + 4, Target::Consent, async |s| s
-                .delete_receipt(action)
-                .await)
-                .await
-                .unwrap(),
             Some((saved.result_id, a.now + 3))
         );
         assert!(
@@ -538,26 +441,43 @@ async fn postgres_original_round_and_private_owner_lifecycle() {
             .unwrap()
             .is_none()
         );
-        let next = a.grant(conn, a.now + 5).await;
-        for round in [a.round, Uuid::new_v4()] {
-            let stale = a
-                .run(conn, a.now + 5, Target::OriginRound(round), async |s| {
-                    a.save(s, &first.revision, round, &a.summary).await
-                })
-                .await;
-            assert!(matches!(
-                stale,
-                Err(StoreError::Denied(Denial::StaleConsent))
-            ));
-        }
+        // 同动作键幂等；不同意图冲突。
         assert_eq!(
-            a.run(conn, a.now + 5, Target::OriginRound(a.round), async |s| a
-                .save(s, &next.revision, a.round, &a.summary)
-                .await)
-                .await
-                .unwrap(),
-            StoredSave::Unresolved
+            a.run(conn, a.now + 5, Target::Preference, async |s| {
+                s.set_reporting(key, false).await
+            })
+            .await
+            .unwrap(),
+            (false, true)
         );
+        assert!(matches!(
+            a.run(conn, a.now + 5, Target::Preference, async |s| {
+                s.set_reporting(key, true).await
+            })
+            .await,
+            Err(StoreError::Denied(Denial::Conflict))
+        ));
+        // 重新开启后新轮次恢复写入。
+        let reopen = Uuid::new_v4();
+        assert_eq!(
+            a.run(conn, a.now + 5, Target::Preference, async |s| {
+                s.set_reporting(reopen, true).await
+            })
+            .await
+            .unwrap(),
+            (true, false)
+        );
+        assert!(matches!(
+            a.run(
+                conn,
+                a.now + 5,
+                Target::OriginRound(next_round),
+                async |s| { a.save(s, next_round, &a.summary).await }
+            )
+            .await
+            .unwrap(),
+            StoredSave::Created(_)
+        ));
         Ok(())
     })
     .await
@@ -565,20 +485,22 @@ async fn postgres_original_round_and_private_owner_lifecycle() {
 }
 
 #[tokio::test]
-async fn postgres_save_and_withdraw_serialize_in_both_orders() {
+async fn postgres_save_and_toggle_serialize_in_both_orders() {
     db::Scope::run_with::<PrivateSchema, _>(async |db| {
         let writer = db.reconnect().await?;
         let waiting = db.reconnect().await?;
         for save_first in [true, false] {
             let f = Fixture::new();
-            let grant = f.grant(&writer, f.start).await;
+            // 预先建好主体行，让竞争发生在行锁而不是并发插入的占位等待。
+            f.run(&writer, f.now, Target::Preference, async |_| Ok(()))
+                .await
+                .unwrap();
             let tx = writer.begin().await.unwrap();
             let action = Uuid::new_v4();
-            let expected = &grant.revision;
             let saved = if save_first {
                 let StoredSave::Created(effect) = f
                     .lock(&tx, f.now, Target::OriginRound(f.round), async |s| {
-                        f.save(s, expected, f.round, &f.summary).await
+                        f.save(s, f.round, &f.summary).await
                     })
                     .await
                     .unwrap()
@@ -587,8 +509,8 @@ async fn postgres_save_and_withdraw_serialize_in_both_orders() {
                 };
                 Some(effect)
             } else {
-                f.lock(&tx, f.now, Target::Consent, async |s| {
-                    f.withdraw(s, action).await
+                f.lock(&tx, f.now, Target::Preference, async |s| {
+                    s.set_reporting(action, false).await.map(|_| ())
                 })
                 .await
                 .unwrap();
@@ -601,16 +523,16 @@ async fn postgres_save_and_withdraw_serialize_in_both_orders() {
                 scope.deployment,
                 scope.app,
                 if save_first {
-                    Target::Consent
+                    Target::Preference
                 } else {
                     Target::OriginRound(f.round)
                 },
                 || f.now + 1,
                 async |s| {
                     if save_first {
-                        f.withdraw(s, action).await.map(|_| ())
+                        s.set_reporting(action, false).await.map(|_| ())
                     } else {
-                        f.save(s, expected, f.round, &f.summary).await.map(|_| ())
+                        f.save(s, f.round, &f.summary).await.map(|_| ())
                     }
                 },
             );
@@ -618,7 +540,7 @@ async fn postgres_save_and_withdraw_serialize_in_both_orders() {
                 lock_order::wait_for_blocker(
                     db.db(),
                     &tx,
-                    "SELECT id, generation, revision, state",
+                    "SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects",
                 )
                 .await;
                 tx.commit().await.unwrap();
@@ -638,10 +560,8 @@ async fn postgres_save_and_withdraw_serialize_in_both_orders() {
                     .is_some()
                 );
             } else {
-                assert!(matches!(
-                    result,
-                    Err(StoreError::Denied(Denial::ConsentRequired))
-                ));
+                assert!(result.is_ok());
+                // 先关闭上报的写者先提交；随后保存读到关闭状态，不落库。
                 assert!(
                     f.run(
                         &writer,
@@ -669,11 +589,13 @@ async fn postgres_clock_is_read_after_wait_and_observed_expiry_does_not_revive()
         f.policy.retention_ms = 10;
         let writer = db.reconnect().await?;
         let waiting = db.reconnect().await?;
-        let grant = f.grant(&writer, f.start).await;
+        f.run(&writer, f.now, Target::Preference, async |_| Ok(()))
+            .await
+            .unwrap();
         let tx = writer.begin().await.unwrap();
         let StoredSave::Created(saved) = f
             .lock(&tx, f.now, Target::OriginRound(f.round), async |s| {
-                f.save(s, &grant.revision, f.round, &f.summary).await
+                f.save(s, f.round, &f.summary).await
             })
             .await
             .unwrap()
@@ -692,8 +614,12 @@ async fn postgres_clock_is_read_after_wait_and_observed_expiry_does_not_revive()
             async |s| s.own(saved.result_id).await,
         );
         let release = async {
-            lock_order::wait_for_blocker(db.db(), &tx, "SELECT id, generation, revision, state")
-                .await;
+            lock_order::wait_for_blocker(
+                db.db(),
+                &tx,
+                "SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects",
+            )
+            .await;
             clock.store(saved.retained_until_ms, Ordering::Relaxed);
             tx.commit().await.unwrap();
         };
@@ -714,7 +640,7 @@ async fn postgres_clock_is_read_after_wait_and_observed_expiry_does_not_revive()
                 &writer,
                 saved.retained_until_ms,
                 Target::OriginRound(f.round),
-                async |s| s.save_receipt(f.round, Some(&f.policy.notice)).await
+                async |s| s.save_receipt(f.round).await
             )
             .await
             .unwrap(),

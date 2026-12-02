@@ -54,18 +54,15 @@ pub(crate) struct Material {
     pub(crate) registration: String,
 }
 
-pub(crate) struct Registration<'a> {
+pub(crate) struct Registration {
     pub(crate) deployment: Uuid,
     pub(crate) app: AppId,
     pub(crate) node: String,
     pub(crate) method: String,
-    pub(crate) method_revision: &'a Revision,
-    pub(crate) revision: &'a Revision,
+    pub(crate) method_revision: Revision,
+    pub(crate) revision: Revision,
     pub(crate) node_label: String,
-    pub(crate) ends_at_ms: u64,
-    pub(crate) maxima: [u64; 3],
 }
-
 // 合成夹具在调用期间提供不可变事实；生产权威必须在取得主体锁前锁定应用、政策、登记和精确会话。
 pub(crate) struct Authority<'a> {
     pub(crate) deployment: Uuid,
@@ -74,8 +71,8 @@ pub(crate) struct Authority<'a> {
     pub(crate) session: Uuid,
     pub(crate) session_expires_us: i64,
     pub(crate) new_publications: bool,
-    pub(crate) registration: std::result::Result<Option<&'a Registration<'a>>, Denial>,
-    pub(crate) revision_key: &'a [u8; 32],
+    pub(crate) registration: std::result::Result<Option<&'a Registration>, Denial>,
+    pub(crate) revision_key: [u8; 32],
     pub(crate) receipt_until_ms: u64,
 }
 
@@ -178,22 +175,13 @@ impl Authority<'_> {
         if reg.deployment != self.deployment
             || reg.app != self.app
             || reg.node_label.trim().is_empty()
-            || reg.ends_at_ms > MAX_SAFE
-            || reg.maxima.iter().any(|&max| max > MAX_SAFE)
         {
             return Err(Denial::Unavailable.into());
         }
         if record.summary.node_method() != (reg.node.as_str(), reg.method.as_str())
-            || &record.method_revision != reg.method_revision
-            || now.ms() >= reg.ends_at_ms
+            || record.method_revision != reg.method_revision
             || now.ms() >= deadline(record)?
             || record.summary.completed_at_ms() > now.ms()
-            || record
-                .summary
-                .readings()
-                .into_iter()
-                .zip(reg.maxima)
-                .any(|(value, max)| value > max)
         {
             return Ok(None);
         }
@@ -337,7 +325,7 @@ impl Authority<'_> {
             row.map(|r| (r.generation, r.publication_id)),
         ))
         .map_err(|_| StoreError::Invariant)?;
-        let base = mac(self.revision_key, b"concurrency", &base)?;
+        let base = mac(&self.revision_key, b"concurrency", &base)?;
         let registration = material
             .map(|_| {
                 self.registration
@@ -346,13 +334,9 @@ impl Authority<'_> {
                     .ok_or(StoreError::Invariant)
             })
             .transpose()?;
-        let full = serde_json::to_vec(&(
-            base,
-            material,
-            registration.map(|r| (r.ends_at_ms, r.maxima)),
-        ))
-        .map_err(|_| StoreError::Invariant)?;
-        let full = mac(self.revision_key, b"materials", &full)?;
+        let full = serde_json::to_vec(&(base, material, registration.map(|r| r.revision.as_str())))
+            .map_err(|_| StoreError::Invariant)?;
+        let full = mac(&self.revision_key, b"materials", &full)?;
         Ok(format!(
             "p1.{}.{}",
             BASE64.encode(base),

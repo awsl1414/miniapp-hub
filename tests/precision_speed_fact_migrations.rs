@@ -159,6 +159,7 @@ async fn clean_migrator_registers_community_media_tables() {
             &[
                 "m20261202_010000_precision_speed_result_registration",
                 "m20261202_020000_precision_speed_health_attempts",
+                "m20261202_030000_precision_speed_result_reporting_prefs",
             ],
         ]
         .concat();

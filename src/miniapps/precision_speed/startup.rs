@@ -22,6 +22,70 @@ use crate::{
     },
 };
 
+/// 成绩域配置；上报默认开启，上榜与比较各一条开关，数值政策带安全默认值。
+///
+/// 上报属服务条款范围（履行服务所必需），不需要逐次同意；只有公开上榜
+/// 需要逐条确认，因此这里不设上报同意开关，只设用户可关闭的上报偏好。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "snake_case")]
+pub(crate) struct ResultsSettings {
+    /// 上榜开关；关闭不删除既有公开事实，但拒绝新预览与发布。
+    pub(crate) leaderboard_enabled: bool,
+    /// 匿名比较开关。
+    pub(crate) comparison_enabled: bool,
+    /// 私有保留期（毫秒）。
+    pub(crate) retention_ms: u64,
+    /// 允许的完成时间超前量（毫秒）。
+    pub(crate) max_future_skew_ms: u64,
+    /// 允许的提交时限（毫秒）。
+    pub(crate) max_submit_age_ms: u64,
+    /// 下载、上传、时延的读数上限。
+    pub(crate) max_readings: [u64; 3],
+    /// 游客身份凭证有效期（毫秒）。
+    pub(crate) guest_ttl_ms: u64,
+    /// 认领票据有效期（毫秒）。
+    pub(crate) claim_ticket_ttl_ms: u64,
+    /// 原动作回执可查期限（毫秒）。
+    pub(crate) receipt_ttl_ms: u64,
+}
+
+impl Default for ResultsSettings {
+    fn default() -> Self {
+        Self {
+            leaderboard_enabled: false,
+            comparison_enabled: false,
+            retention_ms: 30 * 24 * 60 * 60 * 1_000,
+            max_future_skew_ms: 5 * 60 * 1_000,
+            max_submit_age_ms: 60 * 60 * 1_000,
+            max_readings: [1_000_000_000, 1_000_000_000, 6_000],
+            guest_ttl_ms: 24 * 60 * 60 * 1_000,
+            claim_ticket_ttl_ms: 24 * 60 * 60 * 1_000,
+            receipt_ttl_ms: 7 * 24 * 60 * 60 * 1_000,
+        }
+    }
+}
+
+impl ResultsSettings {
+    fn validate(self) -> Result<Self> {
+        if self.retention_ms == 0
+            || self.retention_ms > (1 << 53) - 1
+            || self.max_submit_age_ms == 0
+            || self.max_submit_age_ms > (1 << 53) - 1
+            || self.max_future_skew_ms > (1 << 53) - 1
+            || self.guest_ttl_ms == 0
+            || self.guest_ttl_ms > (1 << 53) - 1
+            || self.claim_ticket_ttl_ms == 0
+            || self.claim_ticket_ttl_ms > (1 << 53) - 1
+            || self.receipt_ttl_ms == 0
+            || self.receipt_ttl_ms > (1 << 53) - 1
+            || self.max_readings.iter().any(|value| *value > (1 << 53) - 1)
+        {
+            return Err(Error::string("Precision Speed 成绩数值政策超出有效范围"));
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -38,6 +102,8 @@ pub(crate) struct Settings {
     /// 健康测量作业参数同理只在调度进程读取；启动只做结构校验。
     #[allow(dead_code, reason = "健康测量作业在独立调度进程里读取该字段")]
     health: crate::platform::settings::Object<super::catalog::health::Settings>,
+    /// 成绩域配置；缺失时使用安全默认值（上榜与比较默认关闭）。
+    results: ResultsSettings,
 }
 
 pub(crate) struct Startup {
@@ -49,7 +115,10 @@ pub(crate) struct Startup {
 }
 
 /// 成绩路由的部署游标键；缺失时保持闭锁，不生成合成部署。
-pub(crate) struct ResultsStartup(Option<SecretRef>);
+pub(crate) struct ResultsStartup {
+    deployment: Option<SecretRef>,
+    settings: ResultsSettings,
+}
 
 pub(crate) struct CommunityStartup(Option<SecretRef>);
 
@@ -87,7 +156,10 @@ impl Settings {
             candidates: self.candidates.0,
             ingress,
             public_egress: self.public_egress.0,
-            results: ResultsStartup(self.results_deployment_env),
+            results: ResultsStartup {
+                deployment: self.results_deployment_env,
+                settings: self.results.validate()?,
+            },
         })
     }
 }
@@ -131,21 +203,27 @@ impl ResultsStartup {
         self,
         secrets: &dyn SecretReader,
     ) -> Result<Option<super::results::production::DeploymentKeys>> {
-        let Some(reference) = self.0 else {
+        let Some(reference) = self.deployment else {
             return Ok(None);
         };
         let invalid = || Error::string("Precision Speed 成绩部署秘密不可用或不足 32 字节");
         let value = reference.read_value(secrets).ok_or_else(invalid)?;
-        // 秘密内容是「部署 UUID:游标键 base64」两段，部署 UUID 与签名键各自独立。
-        let (deployment, cursor) = value.split_once(':').ok_or_else(invalid)?;
+        // 秘密内容是「部署 UUID」或「部署 UUID:游标键 base64」；缺游标键时按应用与部署派生。
+        let (deployment, cursor_key) = match value.split_once(':') {
+            Some((deployment, cursor)) => {
+                let key = STANDARD.decode(cursor).map_err(|_| invalid())?;
+                if key.len() < 32 {
+                    return Err(invalid());
+                }
+                (deployment, Sha256::digest(key).into())
+            }
+            None => (value.as_str(), [0; 32]),
+        };
         let deployment = deployment.parse().map_err(|_| invalid())?;
-        let key = STANDARD.decode(cursor).map_err(|_| invalid())?;
-        if key.len() < 32 {
-            return Err(invalid());
-        }
         Ok(Some(super::results::production::DeploymentKeys::new(
             deployment,
-            Sha256::digest(key).into(),
+            cursor_key,
+            self.settings,
         )))
     }
 }

@@ -162,9 +162,9 @@ async fn sample(
           VALUES ($1,$2,2,gen_random_uuid()) RETURNING id
         ), round AS (
           INSERT INTO precision_speed_private_rounds (deployment_id,app_id,origin_id,round_id,owner_id,result_id,
-            consent_generation,consent_revision,summary_digest,summary,method_revision,comparison_key,saved_at_ms,
+            summary_digest,summary,method_revision,comparison_key,saved_at_ms,
             retained_until_ms,replay_until_ms,receipt_until_ms)
-          SELECT $1,$2,id,gen_random_uuid(),id,$3,1,gen_random_uuid(),$4,$5,'method',$6,$7,$8,$8,$8 FROM subject
+          SELECT $1,$2,id,gen_random_uuid(),id,$3,$4,$5,'method',$6,$7,$8,$8,$8 FROM subject
           RETURNING private_revision
         ) INSERT INTO precision_speed_public_results (deployment_id,app_id,result_id,generation,publication_id,
              source_revision,material,completed_at_ms,published_at_ms)
@@ -470,9 +470,9 @@ async fn copy_samples(
 ) -> std::result::Result<(), DbErr> {
     conn.execute_raw(sql!("WITH copied AS (
             INSERT INTO precision_speed_private_rounds (deployment_id,app_id,origin_id,round_id,owner_id,
-                consent_generation,consent_revision,summary_digest,summary,method_revision,saved_at_ms,
+                summary_digest,summary,method_revision,saved_at_ms,
                 retained_until_ms,replay_until_ms,receipt_until_ms)
-            SELECT deployment_id,app_id,origin_id,gen_random_uuid(),owner_id,consent_generation,consent_revision,
+            SELECT deployment_id,app_id,origin_id,gen_random_uuid(),owner_id,
                 summary_digest,summary,method_revision,saved_at_ms,retained_until_ms,replay_until_ms,receipt_until_ms
             FROM precision_speed_private_rounds CROSS JOIN generate_series(1,$2::int) WHERE result_id=$1
             RETURNING deployment_id,app_id,result_id,private_revision
@@ -622,14 +622,17 @@ async fn assert_cohort_schema(
         .iter()
         .map(|row| row.try_get_by_index::<String>(0))
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    // 账本顺序与 WithPublicationSchema 的追加顺序一致；分组迁移只在最后。
+    // 账本顺序等于 Migrator 注册顺序：公开结果、成绩偏好；分组迁移在用例中最后追加。
     let mut expected = [
         "m20261201_014642_create_precision_speed_private_results",
         "m20261201_021151_scope_precision_speed_private_claims",
         "m20261201_024618_store_precision_speed_public_results",
+        "m20261202_030000_precision_speed_result_reporting_prefs",
     ]
     .to_vec();
     if applied {
-        expected.push("m20261201_110000_scope_precision_speed_public_cohorts");
+        expected.insert(3, "m20261201_110000_scope_precision_speed_public_cohorts");
     }
     assert_eq!(entries, expected);
     let row = conn

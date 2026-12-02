@@ -4,15 +4,8 @@ use sea_orm::{
 };
 
 use super::{
-    consent::{ApprovedNotice, ConsentState, ExplicitConsent, Generation, Grant, ReportingConsent},
-    consent_receipt::{
-        ConsentAction, ConsentDecision, ConsentInput, ConsentKey, ConsentSlot, OriginalConsent,
-        decide_consent_action,
-    },
-    records::{
-        OriginalSave, PrivateRecord, ReportingPolicy, ReportingRegistration, SaveContext,
-        SaveDecision, SaveKey,
-    },
+    preference::{PreferenceAction, PreferenceDecision, ReportingPreference, default_preference},
+    records::{OriginalSave, PrivateRecord, ReportingPolicy, SaveContext, SaveDecision, SaveKey},
     scope::{CredentialFacts, CurrentActor, Denial, Revision, Scope, Subject, TransactionTime},
     summary::{MAX_SAFE, Summary, SummaryDigest},
 };
@@ -69,51 +62,25 @@ fn window(now: TransactionTime, duration: u64) -> Result<i64> {
         .map_or(Err(Denial::Unavailable.into()), number)
 }
 
+fn subject_parts(scope: Scope) -> (i16, Uuid) {
+    match scope.subject {
+        Subject::Guest(id) => (1, id),
+        Subject::Account(id) => (2, id),
+    }
+}
+
 #[derive(FromQueryResult)]
 struct SubjectRow {
     id: i64,
-    generation: i64,
-    revision: Uuid,
-    state: i16,
-    notice_version: Option<String>,
-    granted_at_ms: Option<i64>,
-    expires_at_ms: Option<i64>,
     clock_floor_ms: i64,
-}
-
-impl SubjectRow {
-    fn consent(&self, scope: Scope) -> Result<ReportingConsent> {
-        let state = match (
-            self.state,
-            &self.notice_version,
-            self.granted_at_ms,
-            self.expires_at_ms,
-        ) {
-            (0, None, None, None) => ConsentState::NotGranted,
-            (1, Some(notice), Some(start), Some(end)) => ConsentState::Granted(Grant {
-                notice: token(notice)?,
-                granted_at_ms: ms(start)?,
-                expires_at_ms: ms(end)?,
-            }),
-            (2, None, None, None) => ConsentState::Withdrawn,
-            _ => return Err(StoreError::Invariant),
-        };
-        Ok(ReportingConsent {
-            scope,
-            generation: Generation {
-                sequence: u64::try_from(self.generation).map_err(|_| StoreError::Invariant)?,
-                revision: token(&self.revision.to_string())?,
-            },
-            state,
-        })
-    }
 }
 
 pub(crate) struct LockedSubject<'a> {
     pub(crate) tx: &'a DatabaseTransaction,
     pub(crate) id: i64,
     pub(crate) actor: CurrentActor<'a>,
-    pub(crate) consent: ReportingConsent,
+    /// 用户级上报开关；缺行按默认开启处理。
+    pub(crate) reporting: ReportingPreference,
     pub(crate) now: TransactionTime,
     target: Target,
     pub(crate) round: Option<RoundRow>,
@@ -143,7 +110,7 @@ pub(crate) async fn on_subject<T>(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
-    Consent,
+    Preference,
     OriginRound(Uuid),
     OwnerResult(Uuid),
     Delete(Uuid, Uuid),
@@ -151,7 +118,7 @@ pub(crate) enum Target {
     PublicationReceipt(publication::Action, Uuid),
 }
 
-// 真实单证接线仍须在外层事务先锁认证、政策与登记权威。
+// 真实单证接线仍须在外层事务先锁认证与政策权威。
 async fn on_subject_tx<T>(
     tx: &DatabaseTransaction,
     credential: &CredentialFacts,
@@ -189,7 +156,6 @@ async fn on_subject_tx_clock<T>(
     let setup = tx.begin().await?;
     let row = lock_subject(&setup, scope).await?;
     let round = match target {
-        Target::Consent => None,
         Target::OriginRound(id) => lock_round(&setup, row.id, RoundKey::OriginRound(id)).await?,
         Target::OwnerResult(id) | Target::Delete(id, _) | Target::Publication(id, _, _) => {
             lock_round(&setup, row.id, RoundKey::OwnerResult(id)).await?
@@ -202,6 +168,7 @@ async fn on_subject_tx_clock<T>(
                 None => None,
             }
         }
+        Target::Preference => None,
     };
     let target_publication = match target {
         Target::Delete(id, action) => {
@@ -222,6 +189,7 @@ async fn on_subject_tx_clock<T>(
         Some(id) => publication::current(&setup, scope, id, true).await?,
         None => None,
     };
+    let reporting = lock_preference(&setup, scope).await?;
     let verified = async {
         let now = TransactionTime::new(clock(&setup).await?, ms(row.clock_floor_ms)?)?;
         let actor = CurrentActor::verify(credential, deployment, app, now)?;
@@ -237,14 +205,13 @@ async fn on_subject_tx_clock<T>(
     };
     setup.commit().await?;
     advance_floor(tx, row.id, now).await?;
-    let consent = row.consent(scope)?;
     // 拒绝仍可持久化已观测时间，但业务部分写必须回滚。
     let operation = tx.begin().await?;
     let result = work(LockedSubject {
         tx: &operation,
         id: row.id,
         actor,
-        consent,
+        reporting,
         now,
         target,
         round,
@@ -283,18 +250,14 @@ async fn advance_floor(tx: &DatabaseTransaction, id: i64, now: TransactionTime) 
 async fn lock_subject(tx: &DatabaseTransaction, scope: Scope) -> Result<SubjectRow> {
     let deployment = scope.deployment;
     let app = scope.app;
-    let (kind, subject) = match scope.subject {
-        Subject::Guest(id) => (1_i16, id),
-        Subject::Account(id) => (2_i16, id),
-    };
+    let (kind, subject) = subject_parts(scope);
     let app = app.as_uuid();
     let select = || {
-        sql!("SELECT id, generation, revision, state,
-        notice_version, granted_at_ms, expires_at_ms, clock_floor_ms FROM precision_speed_reporting_subjects
+        sql!("SELECT id, clock_floor_ms FROM precision_speed_reporting_subjects
         WHERE deployment_id = $1 AND app_id = $2 AND subject_kind = $3 AND subject_id = $4 FOR UPDATE",
         deployment, app, kind, subject)
     };
-    // 同意、原槽与本人记录只在同一主体锁下读写；认领引入多主体锁前须定义全序。
+    // 原槽与本人记录只在同一主体锁下读写；认领引入多主体锁前须定义全序。
     if let Some(row) = tx.query_one_raw(select()).await? {
         decode(row)
     } else {
@@ -316,178 +279,93 @@ async fn lock_subject(tx: &DatabaseTransaction, scope: Scope) -> Result<SubjectR
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ConsentEffect {
-    pub(crate) generation: u64,
-    pub(crate) revision: Revision,
-    pub(crate) notice: Option<Revision>,
-    pub(crate) expires_at_ms: Option<u64>,
-    pub(crate) applied_at_ms: u64,
+#[derive(FromQueryResult)]
+struct PreferenceRow {
+    enabled: bool,
+    last_action_key: Option<Uuid>,
+    last_action_enabled: Option<bool>,
+}
+
+/// 在主体锁内读取上报开关；缺行按默认开启处理，不因缺行拒绝上报。
+async fn lock_preference(tx: &DatabaseTransaction, scope: Scope) -> Result<ReportingPreference> {
+    let (kind, subject) = subject_parts(scope);
+    let row = tx
+        .query_one_raw(sql!(
+            "SELECT enabled, last_action_key, last_action_enabled
+            FROM precision_speed_result_reporting_prefs
+            WHERE deployment_id=$1 AND app_id=$2 AND subject_kind=$3 AND subject_id=$4 FOR UPDATE",
+            scope.deployment,
+            scope.app.as_uuid(),
+            kind,
+            subject
+        ))
+        .await?
+        .map(decode::<PreferenceRow>)
+        .transpose()?;
+    let Some(row) = row else {
+        return Ok(default_preference(scope));
+    };
+    let last_action = match (row.last_action_key, row.last_action_enabled) {
+        (Some(key), Some(enabled)) => Some(PreferenceAction { key, enabled }),
+        (None, None) => None,
+        _ => return Err(StoreError::Invariant),
+    };
+    Ok(ReportingPreference {
+        scope,
+        enabled: row.enabled,
+        last_action,
+    })
 }
 
 #[derive(FromQueryResult)]
 pub(crate) struct ActionRow {
     expected_revision: String,
-    notice_version: Option<String>,
     target_result_id: Option<Uuid>,
-    outcome_revision: Option<Uuid>,
-    outcome_generation: Option<i64>,
-    outcome_expires_at_ms: Option<i64>,
     applied_at_ms: i64,
     lookup_until_ms: i64,
 }
 
-impl ActionRow {
-    pub(crate) fn consent_effect(&self) -> Result<ConsentEffect> {
-        Ok(ConsentEffect {
-            generation: u64::try_from(self.outcome_generation.ok_or(StoreError::Invariant)?)
-                .map_err(|_| StoreError::Invariant)?,
-            revision: token(
-                &self
-                    .outcome_revision
-                    .ok_or(StoreError::Invariant)?
-                    .to_string(),
-            )?,
-            notice: self.notice_version.as_deref().map(token).transpose()?,
-            expires_at_ms: self.outcome_expires_at_ms.map(ms).transpose()?,
-            applied_at_ms: ms(self.applied_at_ms)?,
-        })
-    }
-}
-
-fn action_kind(action: ConsentAction) -> i16 {
-    match action {
-        ConsentAction::Grant => 1,
-        ConsentAction::Withdraw => 2,
-    }
+fn action_kind() -> i16 {
+    3
 }
 
 impl LockedSubject<'_> {
     pub(crate) async fn action(&self, action: i16, id: Uuid) -> Result<Option<ActionRow>> {
-        self.tx.query_one_raw(sql!("SELECT expected_revision, notice_version, target_result_id,
-            outcome_revision, outcome_generation, outcome_expires_at_ms, applied_at_ms, lookup_until_ms
+        self.tx.query_one_raw(sql!("SELECT expected_revision, target_result_id,
+            applied_at_ms, lookup_until_ms
             FROM precision_speed_private_actions WHERE subject_scope_id = $1 AND action = $2 AND action_id = $3",
             self.id, action, id)).await?.map(decode).transpose()
     }
 
-    pub(crate) async fn update_consent(
+    pub(crate) async fn set_reporting(
         self,
-        input: ConsentInput<'_>,
-        approved: Option<&ApprovedNotice>,
-        consent_ttl_ms: u64,
-        receipt_ttl_ms: u64,
-    ) -> Result<Option<ConsentEffect>> {
-        let action = match input.intent {
-            ExplicitConsent::Grant(_) => ConsentAction::Grant,
-            ExplicitConsent::Withdraw => ConsentAction::Withdraw,
-        };
-        let key = ConsentKey {
-            scope: self.actor.scope(),
-            action,
-            id: input.id,
-        };
-        let row = self.action(action_kind(action), key.id).await?;
-        let prior_expected = row
-            .as_ref()
-            .map(|row| token(&row.expected_revision))
-            .transpose()?;
-        let prior_notice = row
-            .as_ref()
-            .and_then(|row| row.notice_version.as_deref())
-            .map(token)
-            .transpose()?;
-        let original = match (&row, &prior_expected) {
-            (Some(row), Some(expected)) => Some(OriginalConsent {
-                key,
-                expected,
-                intent: prior_notice
-                    .as_ref()
-                    .map_or(ExplicitConsent::Withdraw, ExplicitConsent::Grant),
-                after_generation: row.consent_effect()?.generation,
-                applied_at_ms: ms(row.applied_at_ms)?,
-                lookup_until_ms: ms(row.lookup_until_ms)?,
-                replay_until_ms: ms(row.lookup_until_ms)?,
-            }),
-            _ => None,
-        };
-        let slot = original
-            .as_ref()
-            .map_or(ConsentSlot::Vacant(key), ConsentSlot::Applied);
-        match decide_consent_action(&self.actor, &self.consent, input, slot, approved, self.now)? {
-            ConsentDecision::Unresolved => Ok(None),
-            ConsentDecision::ReturnOriginal => {
-                Ok(Some(row.ok_or(StoreError::Invariant)?.consent_effect()?))
+        action_key: Uuid,
+        enabled: bool,
+    ) -> Result<(bool, bool)> {
+        let decision = self
+            .reporting
+            .decide_change(&self.actor, action_key, enabled, self.now)?;
+        match decision {
+            PreferenceDecision::ReturnOriginal { enabled } => Ok((enabled, true)),
+            PreferenceDecision::Propose { enabled } => {
+                let (kind, subject) = subject_parts(self.actor.scope());
+                // 三个值分开绑定：同一位置参数复用到不同列会按首个列类型推断。
+                self.tx.execute_raw(sql!("INSERT INTO precision_speed_result_reporting_prefs
+                    (deployment_id, app_id, subject_kind, subject_id, enabled, last_action_key,
+                     last_action_enabled, updated_at_ms)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                    ON CONFLICT (deployment_id, app_id, subject_kind, subject_id) DO UPDATE
+                    SET enabled=EXCLUDED.enabled, last_action_key=EXCLUDED.last_action_key,
+                        last_action_enabled=EXCLUDED.last_action_enabled, updated_at_ms=EXCLUDED.updated_at_ms",
+                    self.actor.scope().deployment, self.actor.scope().app.as_uuid(), kind, subject,
+                    enabled, action_key, enabled, number(self.now.ms())?)).await?;
+                Ok((enabled, false))
             }
-            ConsentDecision::Propose {
-                next_generation, ..
-            } => self
-                .finish_consent(
-                    key,
-                    &self.consent.generation.revision,
-                    approved,
-                    next_generation,
-                    consent_ttl_ms,
-                    receipt_ttl_ms,
-                )
-                .await
-                .map(Some),
         }
-    }
-
-    async fn finish_consent(
-        &self,
-        key: ConsentKey,
-        expected: &Revision,
-        approved: Option<&ApprovedNotice>,
-        next: u64,
-        consent_ttl_ms: u64,
-        receipt_ttl_ms: u64,
-    ) -> Result<ConsentEffect> {
-        let kind = action_kind(key.action);
-        let at = number(self.now.ms())?;
-        let lookup = window(self.now, receipt_ttl_ms)?;
-        let (notice, start, expires) = match key.action {
-            ConsentAction::Grant => {
-                let approved = approved.ok_or(StoreError::Invariant)?;
-                (
-                    Some(approved.revision.as_str()),
-                    Some(at),
-                    Some(window(self.now, consent_ttl_ms)?.min(number(approved.ends_at_ms)?)),
-                )
-            }
-            ConsentAction::Withdraw => (None, None, None),
-        };
-        let saved = self.tx.query_one_raw(sql!("UPDATE precision_speed_reporting_subjects SET revision = gen_random_uuid(),
-            generation = $2, state = $3, notice_version = $4, granted_at_ms = $5, expires_at_ms = $6 WHERE id = $1 RETURNING revision",
-            self.id, number(next)?, kind, notice, start, expires)).await?.ok_or(StoreError::Invariant)?;
-        let revision: Uuid = saved.try_get("", "revision")?;
-        self.tx.execute_raw(sql!("INSERT INTO precision_speed_private_actions (subject_scope_id, action, action_id,
-            expected_revision, notice_version, outcome_revision, outcome_generation, outcome_expires_at_ms, applied_at_ms, lookup_until_ms)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", self.id, kind, key.id, expected.as_str(), notice, revision, number(next)?, expires, at, lookup)).await?;
-        Ok(ConsentEffect {
-            generation: next,
-            revision: token(&revision.to_string())?,
-            notice: notice.map(token).transpose()?,
-            expires_at_ms: expires.map(ms).transpose()?,
-            applied_at_ms: self.now.ms(),
-        })
-    }
-
-    pub(crate) async fn consent_receipt(
-        &self,
-        action: ConsentAction,
-        id: Uuid,
-    ) -> Result<Option<ConsentEffect>> {
-        let now = number(self.now.ms())?;
-        self.action(action_kind(action), id)
-            .await?
-            .filter(|row| (row.applied_at_ms..row.lookup_until_ms).contains(&now))
-            .map(|row| row.consent_effect())
-            .transpose()
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SaveEffect {
     pub(crate) result_id: Uuid,
     pub(crate) private_revision: Revision,
@@ -500,7 +378,11 @@ pub(crate) struct SaveEffect {
 pub(crate) enum StoredSave {
     Created(SaveEffect),
     Original(SaveEffect),
-    Redacted { applied_at_ms: u64 },
+    Redacted {
+        applied_at_ms: u64,
+    },
+    /// 上报开关关闭：未写入，也不产生原动作。
+    Disabled,
     Unresolved,
 }
 
@@ -511,16 +393,12 @@ enum RoundKey {
     OriginResult(Uuid),
 }
 
-/// 私有行投影；含 owner 列，供登记查询与领域事务共用同一列序。
-pub(crate) const ROUND_COLUMNS: &str = "owner_id, result_id, private_revision, consent_generation, consent_revision, summary_digest, \
-     summary, method_revision, comparison_key, saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms";
-
 macro_rules! round_projection {
     ($prefix:literal $(, $suffix:literal)?) => {
         concat!(
             $prefix,
-            "owner_id, result_id, private_revision, consent_generation, consent_revision, summary_digest, \
-             summary, method_revision, comparison_key, saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms"
+            "owner_id, result_id, private_revision, summary_digest, summary, method_revision, \
+             comparison_key, saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms"
             $(, $suffix)?
         )
     };
@@ -556,8 +434,6 @@ pub(crate) struct RoundRow {
     pub(crate) owner_id: i64,
     pub(crate) result_id: Uuid,
     pub(crate) private_revision: Uuid,
-    pub(crate) consent_generation: i64,
-    pub(crate) consent_revision: Uuid,
     pub(crate) summary_digest: Vec<u8>,
     pub(crate) summary: Option<serde_json::Value>,
     pub(crate) method_revision: Option<String>,
@@ -622,12 +498,10 @@ impl RoundRow {
     pub(crate) fn original<'a>(
         &self,
         key: SaveKey,
-        generation: &'a Generation,
         current_record: Option<&'a PrivateRecord>,
     ) -> Result<OriginalSave<'a>> {
         Ok(OriginalSave {
             key,
-            generation,
             current_record,
             result_id: self.result_id,
             digest: SummaryDigest::from_bytes(
@@ -639,13 +513,6 @@ impl RoundRow {
             applied_at_ms: ms(self.saved_at_ms)?,
             receipt_until_ms: ms(self.receipt_until_ms)?,
             replay_until_ms: ms(self.replay_until_ms)?,
-        })
-    }
-
-    pub(crate) fn generation(&self) -> Result<Generation> {
-        Ok(Generation {
-            sequence: u64::try_from(self.consent_generation).map_err(|_| StoreError::Invariant)?,
-            revision: token(&self.consent_revision.to_string())?,
         })
     }
 
@@ -661,15 +528,12 @@ impl RoundRow {
 }
 
 impl LockedSubject<'_> {
-    pub(crate) fn save_context<'a>(
-        &'a self,
-        notice: Option<&'a ApprovedNotice>,
-    ) -> SaveContext<'a> {
+    pub(crate) fn save_context<'a>(&'a self, policy: &'a ReportingPolicy) -> SaveContext<'a> {
         SaveContext {
             now: self.now,
             actor: &self.actor,
-            consent: &self.consent,
-            notice,
+            reporting_enabled: self.reporting.enabled,
+            policy,
         }
     }
 
@@ -687,39 +551,35 @@ impl LockedSubject<'_> {
     pub(crate) async fn save(
         self,
         input: &SaveInput<'_>,
-        notice: Option<&ApprovedNotice>,
-        new_admission: Option<(&ReportingPolicy, &ReportingRegistration<'_>)>,
+        policy: &ReportingPolicy,
         receipt_ttl_ms: u64,
     ) -> Result<StoredSave> {
         let key = SaveKey {
             origin: self.actor.scope(),
             round: input.round,
         };
-        let ctx = self.save_context(notice);
+        let ctx = self.save_context(policy);
         let row = self.round(key.round)?;
-        let generation = row.map(RoundRow::generation).transpose()?;
         let record = row.map(|r| r.owner_record(&self)).transpose()?.flatten();
         let original = row
-            .zip(generation.as_ref())
-            .map(|(row, generation)| row.original(key, generation, record.as_ref()))
+            .map(|row| row.original(key, record.as_ref()))
             .transpose()?;
         // 主体锁覆盖空槽和首写，查询失败不会进入空槽分支。
         let slot = original
             .as_ref()
             .map_or(SaveSlot::Vacant(key), SaveSlot::Applied);
-        match ctx.decide_save(input, slot, new_admission)? {
+        match ctx.decide_save(input, slot)? {
+            SaveDecision::Disabled => Ok(StoredSave::Disabled),
             SaveDecision::Unresolved => Ok(StoredSave::Unresolved),
             SaveDecision::ReturnOriginal(view) => row.ok_or(StoreError::Invariant)?.receipt(view),
             SaveDecision::Propose(plan) => {
-                let revision = Uuid::parse_str(plan.generation.revision.as_str())
-                    .map_err(|_| StoreError::Invariant)?;
                 let summary =
                     serde_json::to_value(plan.summary).map_err(|_| StoreError::Invariant)?;
                 let saved: RoundRow = decode(self.tx.query_one_raw(sql!(round_projection!("INSERT INTO precision_speed_private_rounds
-                    (origin_id, owner_id, round_id, consent_generation, consent_revision, summary_digest, summary,
-                    method_revision, saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms, deployment_id, app_id)
-                    VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING "), self.id, plan.key.round,
-                    number(plan.generation.sequence)?, revision, plan.digest.bytes().to_vec(), summary, plan.method_revision.as_str(),
+                    (origin_id, owner_id, round_id, summary_digest, summary, method_revision,
+                    saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms, deployment_id, app_id)
+                    VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING "), self.id, plan.key.round,
+                    plan.digest.bytes().to_vec(), summary, plan.method_revision.as_str(),
                     number(plan.saved_at_ms)?, number(plan.retained_until_ms)?, number(plan.replay_until_ms)?, window(self.now, receipt_ttl_ms)?,
                     plan.key.origin.deployment, plan.key.origin.app.as_uuid()
                 )).await?.ok_or(StoreError::Invariant)?)?;
@@ -728,11 +588,7 @@ impl LockedSubject<'_> {
         }
     }
 
-    pub(crate) async fn save_receipt(
-        &self,
-        round: Uuid,
-        notice: Option<&ApprovedNotice>,
-    ) -> Result<StoredSave> {
+    pub(crate) async fn save_receipt(&self, round: Uuid) -> Result<StoredSave> {
         let Some(row) = self.round(round)? else {
             return Ok(StoredSave::Unresolved);
         };
@@ -740,12 +596,16 @@ impl LockedSubject<'_> {
             origin: self.actor.scope(),
             round,
         };
-        let generation = row.generation()?;
         let record = row.owner_record(self)?;
-        let original = row.original(key, &generation, record.as_ref())?;
+        let original = row.original(key, record.as_ref())?;
         row.receipt(
-            self.save_context(notice)
-                .receipt(key, SaveSlot::Applied(&original)),
+            SaveContext {
+                now: self.now,
+                actor: &self.actor,
+                reporting_enabled: self.reporting.enabled,
+                policy: &NO_POLICY,
+            }
+            .receipt(key, SaveSlot::Applied(&original)),
         )
     }
 
@@ -762,7 +622,7 @@ impl LockedSubject<'_> {
         receipt_ttl_ms: u64,
     ) -> Result<Option<u64>> {
         let round = self.prelocked(Target::Delete(result_id, action_id))?;
-        if let Some(row) = self.action(3, action_id).await? {
+        if let Some(row) = self.action(action_kind(), action_id).await? {
             let now = number(self.now.ms())?;
             if !(row.applied_at_ms..row.lookup_until_ms).contains(&now) {
                 return Ok(None);
@@ -812,7 +672,7 @@ impl LockedSubject<'_> {
 
     pub(crate) async fn delete_receipt(&self, action_id: Uuid) -> Result<Option<(Uuid, u64)>> {
         let now = number(self.now.ms())?;
-        self.action(3, action_id)
+        self.action(action_kind(), action_id)
             .await?
             .filter(|row| (row.applied_at_ms..row.lookup_until_ms).contains(&now))
             .map(|row| {
@@ -822,6 +682,26 @@ impl LockedSubject<'_> {
                 ))
             })
             .transpose()
+    }
+}
+
+/// 回执读取只需要回执窗与主体，不重新判定新政策；
+/// 该哨兵只用于让 `SaveContext` 构造完整，不会被 `receipt` 读取。
+static NO_POLICY: ReportingPolicy = ReportingPolicy {
+    retention_ms: 1,
+    max_future_skew_ms: 0,
+    max_submit_age_ms: 1,
+    max_readings: [MAX_SAFE; 3],
+};
+
+pub(crate) fn policy_from_config(
+    settings: &crate::miniapps::precision_speed::startup::ResultsSettings,
+) -> ReportingPolicy {
+    ReportingPolicy {
+        retention_ms: settings.retention_ms,
+        max_future_skew_ms: settings.max_future_skew_ms,
+        max_submit_age_ms: settings.max_submit_age_ms,
+        max_readings: settings.max_readings,
     }
 }
 
