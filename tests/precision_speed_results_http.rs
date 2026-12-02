@@ -596,6 +596,166 @@ async fn count_rounds(db: &DatabaseConnection) -> i64 {
     .unwrap()
 }
 
+async fn set_reporting(
+    router: &axum::Router,
+    token: &str,
+    enabled: bool,
+    action_key: Uuid,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/reporting"
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header("idempotency-key", action_key.to_string())
+                .body(Body::from(json!({"enabled": enabled}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+/// 回执查询；`token` 为 `None` 时不带认证头，用于覆盖 401。
+async fn get_receipt(
+    router: &axum::Router,
+    token: Option<&str>,
+    action: &str,
+    key: &str,
+) -> axum::response::Response {
+    let mut request = Request::builder().uri(format!(
+        "/api/v1/apps/{APP}/precision-speed/me/results/receipts/{action}/{key}"
+    ));
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    router
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn reporting_receipt_returns_original_action_only_for_its_key() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (_, token) = login(&router).await;
+
+        // 从未写入过开关：既没有行也没有动作键，只能 unresolved。
+        let never = Uuid::new_v4();
+        let response = get_receipt(&router, Some(&token), "reporting", &never.to_string()).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            body_json(response).await,
+            json!({
+                "action": "reporting",
+                "key": never.to_string(),
+                "outcome": "unresolved",
+            })
+        );
+
+        // 关闭开关，并按原动作键查证。
+        let off_key = Uuid::new_v4();
+        let off = set_reporting(&router, &token, false, off_key).await;
+        assert_eq!(off.status(), 200);
+        let off = body_json(off).await;
+        assert_eq!(off["result"]["enabled"], json!(false));
+
+        let response = get_receipt(&router, Some(&token), "reporting", &off_key.to_string()).await;
+        assert_eq!(response.status(), 200);
+        let applied = body_json(response).await;
+        let mut keys = applied
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(
+            keys,
+            ["action", "appliedAtMs", "key", "outcome", "result"],
+            "body: {applied}"
+        );
+        assert_eq!(applied["action"], json!("reporting"));
+        assert_eq!(applied["key"], json!(off_key.to_string()));
+        assert_eq!(applied["outcome"], json!("applied"));
+        assert!(applied["appliedAtMs"].as_u64().is_some(), "{applied}");
+        // 前端只接受恰有 `enabled` 一个字段的结果。
+        let result = applied["result"].as_object().unwrap();
+        assert_eq!(result.len(), 1, "body: {applied}");
+        assert_eq!(result["enabled"], json!(false));
+
+        // 换键写入后，旧键不再是「原动作」，新键返回当前值。
+        let on_key = Uuid::new_v4();
+        let on = set_reporting(&router, &token, true, on_key).await;
+        assert_eq!(on.status(), 200);
+        assert_eq!(body_json(on).await["result"]["enabled"], json!(true));
+
+        let stale = get_receipt(&router, Some(&token), "reporting", &off_key.to_string()).await;
+        assert_eq!(stale.status(), 200);
+        assert_eq!(
+            body_json(stale).await,
+            json!({
+                "action": "reporting",
+                "key": off_key.to_string(),
+                "outcome": "unresolved",
+            })
+        );
+        let current = get_receipt(&router, Some(&token), "reporting", &on_key.to_string()).await;
+        assert_eq!(current.status(), 200);
+        let current = body_json(current).await;
+        assert_eq!(current["outcome"], json!("applied"));
+        assert_eq!(current["result"], json!({"enabled": true}));
+
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn reporting_receipt_requires_session_and_rejects_unknown_actions() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db).await?;
+        let (_, token) = login(&router).await;
+        let key = Uuid::new_v4();
+
+        // 未认证优先于动作解析：回执查询是本人接口。
+        let unauthenticated = get_receipt(&router, None, "reporting", &key.to_string()).await;
+        assert_eq!(unauthenticated.status(), 401);
+        assert_eq!(
+            unauthenticated.headers()[header::WWW_AUTHENTICATE],
+            "Bearer"
+        );
+
+        // 未接入的动作仍是 422，不新增 consent-* 兼容分支。
+        for action in ["consent-grant", "consent-withdraw", "unknown"] {
+            let response = get_receipt(&router, Some(&token), action, &key.to_string()).await;
+            assert_eq!(response.status(), 422, "action: {action}");
+            assert_eq!(
+                body_json(response).await["code"],
+                json!("invalid_input"),
+                "action: {action}"
+            );
+        }
+
+        // 键必须是规范化 UUID，与请求路径一致。
+        let response = get_receipt(&router, Some(&token), "reporting", "not-a-uuid").await;
+        assert_eq!(response.status(), 422);
+
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn save_without_consent_revision_persists_private_record() {
     common::Scope::run(async |scope| {

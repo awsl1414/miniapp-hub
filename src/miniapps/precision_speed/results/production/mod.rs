@@ -699,6 +699,35 @@ impl Results {
         }
     }
 
+    /// 上报开关原动作回执；只按原动作键查证，不新开动作。
+    pub async fn reporting_receipt(
+        &self,
+        db: &DatabaseConnection,
+        credential: &Credential,
+        app: AppId,
+        action_key: Uuid,
+    ) -> Result<Receipt<PreferenceView>> {
+        let deployment = self.deployment.id();
+        let now = now_ms(db).await?;
+        let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
+        let actor =
+            CurrentActor::verify(credential.facts(), deployment, app, at).map_err(Failure::from)?;
+        let found =
+            registry::reporting_action(db, deployment, app, actor.scope(), action_key).await?;
+        match found {
+            Some((enabled, applied_at_ms)) => Ok(Receipt::Applied {
+                action: "reporting",
+                key: action_key.to_string(),
+                applied_at_ms,
+                result: Some(PreferenceView { enabled }),
+            }),
+            None => Ok(Receipt::Unresolved {
+                action: "reporting",
+                key: action_key.to_string(),
+            }),
+        }
+    }
+
     /// 本人私存列表页。
     pub async fn list(
         &self,

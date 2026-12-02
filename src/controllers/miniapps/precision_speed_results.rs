@@ -947,7 +947,7 @@ pub(crate) async fn claim(
 
 #[utoipa::path(get, path = RECEIPT_PATH, tag = TAG, operation_id = "getPrecisionResultReceipt",
     summary = "读取原动作回执",
-    description = "`action` 为 `save|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
+    description = "`action` 为 `save|reporting|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，`reporting` 为开关动作键，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
     params(
         ("app" = String, Path), ("action" = String, Path), ("key" = String, Path)
     ),
@@ -979,6 +979,15 @@ pub(crate) async fn receipt(
             let receipt = access
                 .results
                 .delete_receipt(&ctx.db, &credential.inner, access.app, action_key)
+                .await
+                .map_err(HttpError::Failure)?;
+            serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?
+        }
+        // 上报开关按原动作键查证；未命中返回 unresolved，不推断未写入。
+        "reporting" => {
+            let receipt = access
+                .results
+                .reporting_receipt(&ctx.db, &credential.inner, access.app, action_key)
                 .await
                 .map_err(HttpError::Failure)?;
             serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?

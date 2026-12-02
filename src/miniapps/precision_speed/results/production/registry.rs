@@ -85,6 +85,50 @@ pub(crate) async fn reporting_preference(
     })
 }
 
+/// 上报开关原动作查证；只有最近一次动作键与查询键一致时才返回原效果。
+///
+/// 只看 `last_action_key`，不为查询新开动作，也不把缺行或旧键解释成「未写入」。
+pub(crate) async fn reporting_action(
+    db: &impl ConnectionTrait,
+    deployment: Uuid,
+    app: AppId,
+    scope: super::super::scope::Scope,
+    action_key: Uuid,
+) -> Result<Option<(bool, u64)>, StoreError> {
+    let (kind, subject) = match scope.subject {
+        super::super::scope::Subject::Guest(id) => (1_i16, id),
+        super::super::scope::Subject::Account(id) => (2_i16, id),
+    };
+    let row = db
+        .query_one_raw(statement(
+            "SELECT last_action_key, last_action_enabled, updated_at_ms
+             FROM precision_speed_result_reporting_prefs
+             WHERE deployment_id=$1 AND app_id=$2 AND subject_kind=$3 AND subject_id=$4",
+            [
+                deployment.into(),
+                app.as_uuid().into(),
+                kind.into(),
+                subject.into(),
+            ],
+        ))
+        .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let key: Option<Uuid> = row.try_get("", "last_action_key")?;
+    let enabled: Option<bool> = row.try_get("", "last_action_enabled")?;
+    let updated_at_ms: i64 = row.try_get("", "updated_at_ms")?;
+    let (key, enabled) = match (key, enabled) {
+        (Some(key), Some(enabled)) => (key, enabled),
+        (None, None) => return Ok(None),
+        _ => return Err(StoreError::Invariant),
+    };
+    if key != action_key {
+        return Ok(None);
+    }
+    Ok(Some((enabled, ms(updated_at_ms)?)))
+}
+
 /// 本人行投影；`owner_id` 列由调用方回填，改列时与 `RoundRow` 两处同时改。
 const OWN_COLUMNS: &str = "owner_id, result_id, private_revision, summary_digest, summary, \
      method_revision, comparison_key, saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms";

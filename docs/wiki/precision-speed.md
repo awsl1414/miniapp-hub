@@ -95,6 +95,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 
 - 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、节点 ID 与标签、方法 ID、原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`，不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
 - 上报：`PUT /me/results/{resultId}` 的路径参数是轮次 UUID，即幂等键；不再要求 `consentRevision`，带该字段按未知字段 `422` 拒绝。`GET/PUT /me/results/reporting` 读写本人开关，开关默认开启；关闭后保存返回 `200 {outcome:"disabled"}` 且不落库，已存数据仍可读删。旧 `/me/results/reporting-consent` 已删除，返回 `404`。
+- 开关写入结果未知时用 `GET /me/results/receipts/reporting/{actionKey}` 按原动作键查证：该主体的 `last_action_key` 与键一致时返回 `applied`，`result` 恰为 `{enabled}`，`appliedAtMs` 取该行 `updated_at_ms`；行不存在、键不符或从未写入返回 `unresolved`。`unresolved` 只表示查不到这一条原动作，不能据此判定未写入，也不应重试成新动作键。动作枚举为 `save|reporting|delete|claim|publish|unpublish`，其他值仍 `422 invalid_input`。
 - 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
 - 上榜开关 `leaderboard_enabled` 关闭时，预览、公开与撤回返回 `403 leaderboard_disabled`；比较开关 `comparison_enabled` 关闭时匿名比较返回 `403 comparison_disabled`。这是显式功能状态，不是空结果，也不能据此推断「没有样本」或「已经写入」。
 - 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；`claim` 回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
@@ -107,7 +108,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 cargo test --locked --test precision_speed_results_http
 ```
 
-九个用例覆盖匿名榜单空页、缺会话的 `401`、跨应用与未知应用、本人/他人结果隔离、未知字段与重复键、20 条门槛下的空比较、无同意代次保存、旧字段与旧路由拒绝、关闭开关不写入且已存数据可读删，以及上榜/比较配置开关。真实部署秘密、生产配置值与游客凭证仍需单独交付，不随本页自动放开。
+十一个用例覆盖匿名榜单空页、缺会话的 `401`、跨应用与未知应用、本人/他人结果隔离、未知字段与重复键、20 条门槛下的空比较、无同意代次保存、旧字段与旧路由拒绝、关闭开关不写入且已存数据可读删、上报开关回执的同键/异键语义，以及上榜/比较配置开关。真实部署秘密、生产配置值与游客凭证仍需单独交付，不随本页自动放开。
 
 ## 查询参数被拒绝时
 

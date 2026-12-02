@@ -129,6 +129,7 @@ make docs
 - 上报已改为默认开启的用户开关：`PUT /me/results/{resultId}` 不再要求同意代次，带旧 `consentRevision` 字段按未知字段 `422` 拒绝；关闭开关后保存返回 `200 {outcome:"disabled"}` 且不落库，已存数据仍可读删。上榜与匿名比较各由 `settings.products.precision_speed.results` 的 `leaderboard_enabled`、`comparison_enabled` 控制；关闭时分别返回 `403 leaderboard_disabled`、`403 comparison_disabled`。旧的 `/me/results/reporting-consent` 与四张用途登记表已删除，无别名。
 - 匿名榜单无 `roundId`、主体、设备或网络字段，`source` 固定为 `userShare`；比较使用 POST 避免读数进入 URL，少于 20 条时两个百分位均为 `null`。
 - 游客认领（`claim-previews`、`claim`）的游客凭证服务端 verifier 解析尚未接线，标准路由显式返回 `503`；`claim` 的回执查询返回 `outcome: "unresolved"`，不伪造已应用。
+- 原动作回执的 `action` 取 `save|reporting|delete|claim|publish|unpublish`。`reporting` 只按原开关动作键查证：与 `precision_speed_result_reporting_prefs.last_action_key` 一致时返回 `applied`、`result.enabled` 取 `last_action_enabled`、`appliedAtMs` 取该行 `updated_at_ms`；行不存在、键不符或为 `NULL` 时返回 `unresolved`，不据此判定「未写入」。对照前端 `src/platform/hub/reporting-preference.ts` 的 `readChange()`，`result` 恰含 `enabled` 一个布尔字段。未列出的动作仍返回 `422 invalid_input`，不保留 `consent-grant`／`consent-withdraw`。
 - 该接口的正式启用仍需真实配置开关与生产部署输入；当前 `cargo api-docs` 只声明契约，派生自控制器签名与上述配置。
 
 ### 候选契约现状
