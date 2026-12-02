@@ -107,6 +107,15 @@ fn hub_candidates_url(config: &loco_rs::config::Config) -> Option<String> {
     Some(raw.to_owned())
 }
 
+/// 社区是否作为整组路由登记。
+///
+/// 配置在加载与 `before_run` 阶段已校验，能走到路由装配说明配置有效；解析失败
+/// 只可能来自直接调用 `App::routes` 的测试，此时保留登记（与开关引入前的装配一致），
+/// 不因一个读不出的开关悄悄隐藏整组接口。
+fn community_module_enabled(config: &loco_rs::config::Config) -> bool {
+    start_settings(config).is_ok_and(|(_, product)| product.community_enabled())
+}
+
 fn resolve_community(
     ctx: &AppContext,
     key: &str,
@@ -166,6 +175,7 @@ impl Hooks for App {
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
         let (platform, product) = start_settings(&ctx.config)?;
+        let community_enabled = product.community_enabled();
         let public_egress = PublicEgress::new(
             product.public_egress,
             Arc::clone(&product.ingress),
@@ -216,7 +226,12 @@ impl Hooks for App {
         let (community, results) =
             PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review| {
                 let results = product.results.prepare(secrets)?;
-                let community = product.community.prepare(secrets, clock, review)?;
+                // 关闭的模块不装运行时：既没有路由会用到它，也不该为它读秘密。
+                let community = if community_enabled {
+                    product.community.prepare(secrets, clock, review)?
+                } else {
+                    None
+                };
                 Ok((community, results))
             })
             .await?;
@@ -276,9 +291,16 @@ impl Hooks for App {
         stack
     }
 
-    fn routes(_ctx: &AppContext) -> AppRoutes {
-        AppRoutes::with_default_routes()
-            .add_route(precision_speed_community::routes(resolve_community))
+    fn routes(ctx: &AppContext) -> AppRoutes {
+        let routes = AppRoutes::with_default_routes();
+        // 社区是部署级模块开关：关闭时整组 /community/** 不挂载，这些路径因此不存在
+        // （404），而不是逐接口返回「临时故障」。
+        let routes = if community_module_enabled(&ctx.config) {
+            routes.add_route(precision_speed_community::routes(resolve_community))
+        } else {
+            routes
+        };
+        routes
             .add_route(controllers::webhooks::wechat_media_read::routes())
             .add_route(controllers::miniapps::precision_speed::routes())
             .add_route(controllers::miniapps::precision_speed_results::routes())

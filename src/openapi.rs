@@ -48,7 +48,7 @@ use crate::{
     tags(
         (name = "platform", description = "平台公共接口"),
         (name = "precision-speed", description = "Precision Speed 匿名候选；仅显式绑定且启用的应用"),
-        (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用"),
+        (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用。部署可用 settings.products.precision_speed.community.enabled 整组关闭社区模块，关闭时本标签全部路径返回 404"),
         (name = "precision-speed-results", description = "Precision Speed 成绩私存、公开、认领与匿名榜单；写入需已批准用途登记")
     )
 )]

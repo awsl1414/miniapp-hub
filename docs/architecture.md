@@ -2,7 +2,7 @@
 
 Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一的小程序是 Precision Speed。Rust 模块名为 `precision_speed`，接口文档和业务事件使用 `precision-speed`。
 
-标准启动注册 Loco 探针、微信回调、应用会话、本人资料与隐私、手机号、头像、私有暂存、精准测速候选入口和文字社区。按应用开启能力或声明 `product` 后才可使用；默认应用清单为空。图片审核另有仅供微信抓取的内部路由。接口分两册导出：小程序客户端册与服务间微信回调册。见[接口清单](api/README.md#接口范围)和[功能状态](wiki/status.md)。
+标准启动注册 Loco 探针、微信回调、应用会话、本人资料与隐私、手机号、头像、私有暂存、精准测速候选入口和文字社区。按应用开启能力或声明 `product` 后才可使用；默认应用清单为空。文字社区另有一个部署级模块开关（见[运行与配置](#运行与配置)）。图片审核另有仅供微信抓取的内部路由。接口分两册导出：小程序客户端册与服务间微信回调册。见[接口清单](api/README.md#接口范围)和[功能状态](wiki/status.md)。
 
 ## 两部分组成：通用能力与小程序业务
 
@@ -65,6 +65,14 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 `config/development.yaml`、`config/production.yaml` 和 `config/test.yaml` 分别定义运行环境。生产环境通过 `DATABASE_URL` 连接 PostgreSQL，通过 `HOST` 设置对外地址。开发和生产用 `PORT` 设置进程监听端口，默认均为 `5150`。Compose 用 `APP_PORT` 设置宿主机的映射端口。测试从 `TEST_DATABASE_URL` 连接独立数据库。
 
 平台只接受 [`settings.platform`](platform-configuration.md)，默认关闭。普通 `start` 先构造全部启用依赖，再在同一事务核对登记与声明，收到提交确认后才挂载运行态。`routes` 和 `task` 仅列出入口，不代表能力已启用。
+
+### 部署级模块开关
+
+Precision Speed 的文字社区是唯一一个可以整组关掉的模块：`settings.products.precision_speed.community.enabled`（环境变量 `PS_COMMUNITY_ENABLED`，默认 `true`）。关闭时 `src/app.rs` 不注册 `/api/v1/apps/{app}/precision-speed/community/**` 整组路由，启动也不为社区装配运行时或读游标秘密；请求得到 `404`，因为这里没有这个资源，而不是表示临时故障的 `503`。候选与成绩路由不受影响。
+
+这个开关回答的是「这个部署有没有社区模块」，与 D-10 不冲突。D-10 反对的是同一部署里把某项功能半开着（例如能发布却不能比较），那是产品内的残缺状态；模块级开关是把整个模块连同入口一起拿掉，小程序端也必须在构建时同步去掉社区 tab、举报入口和所有跳转（构建期变量 `VITE_PRECISION_COMMUNITY_ENABLED`，与 Hub 的 `PS_COMMUNITY_ENABLED` 必须同值，两边不做运行期同步）。**不要**把它延伸成社区内部的功能开关；社区内部不设开关。
+
+OpenAPI 由 `cargo api-docs` 静态生成，不随部署配置变化，因此关掉的部署里文档仍列出社区路径，以部署配置为准。
 
 [Redis](platform-configuration.md#可选-redis) 是默认关闭的独立连接能力。显式启用时，平台在登记事务前验证身份和 `PING`；没有消费者，不接入 PostgreSQL、Loco 缓存、队列、会话或 HTTP 探针。
 

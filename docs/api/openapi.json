@@ -18409,7 +18409,7 @@
     },
     {
       "name": "precision-speed-community",
-      "description": "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用"
+      "description": "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用。部署可用 settings.products.precision_speed.community.enabled 整组关闭社区模块，关闭时本标签全部路径返回 404"
     },
     {
       "name": "precision-speed-results",
