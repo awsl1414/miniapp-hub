@@ -223,6 +223,7 @@ var i={q:this.keyword,page:this.page,domainType:2,limitNodePage:1,use_cdn:1}
 ## 七、对既有文档与代码的影响
 
 - `src/miniapps/precision_speed/catalog/web_job/source.rs` 的 `PARAMETER_SETS` 注释「`https=1` 反而少下发，不纳入」需要更新：`https=1` 单独用确实少下发，但与 `domainType=2` 组合会切换到 HTTPS 池。`tests.rs` 里「网页接口今天整池只下发明文节点」的合成假设也需随之修正。**本次未改代码**，仅记录。
+- **T11 已按上一条落地**（2026-12-02）：`PARAMETER_SETS` 改为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1` 两集取并集，注释改记联合生效的实测结论；明文池参数已移除，因为同一节点 ID 在明文池与 HTTPS 池的端点不同，并集会把整批判为冲突身份。`tests.rs` 新增 `parameter_sets_request_the_https_pool` 与 `https_pool_is_accepted_and_plaintext_pool_is_excluded`，后者直接读本目录 `fixtures/node-source-20261202/out_https_nodes.json` 的 15 条样本。
 - 既有 `docs/miniapps/precision-speed/` 下的文档没有直接写「上游只下发明文池」，其协议结论（ver=2 端点行为）不受本调研影响，无需更正；需要跟进的是上述代码注释与测试夹具。
 - `openspec/changes/add-precision-speed-testing/specs/precision-speed-testing/spec.md` 中「不做协议降级」和「唯一国内来源 MUST 为 speedtest.cn 网页当前目录的节点」仍然成立，本方向不涉及降级，也不更换来源。
 

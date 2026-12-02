@@ -19,7 +19,7 @@
 | `precision_speed_catalog_bridge` | 错开一分钟 | 把完整批次推进为发布事实与端点技术事实，不写健康或计量。 |
 | `precision_speed_health_measure` | 每 30 分钟错开五分钟 | 对当前目录节点做真实延迟与双向吞吐测量，写健康与计量证据。 |
 
-采集参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000）和 `concurrency`（1–8）；健康测量参数为同产品块下的 `health.timeout_ms`（1000–15000）、`health.max_nodes`（1–16）和 `health.ttl_ms`（60000–1800000）。旧的 `precision_speed_health` 名称已退役，不再注册也不再出现在调度列表。
+采集参数集为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1`，两集并集去重；`https` 与 `domainType` 联合生效，缺 `domainType=2` 时接口只返回明文池，所以明文参数集不能与 HTTPS 池并集，否则同一节点 ID 的端点不一致会让整批判为冲突身份。作业参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000）和 `concurrency`（1–8）；健康测量参数为同产品块下的 `health.timeout_ms`（1000–15000）、`health.max_nodes`（1–16）和 `health.ttl_ms`（60000–1800000）。旧的 `precision_speed_health` 名称已退役，不再注册也不再出现在调度列表。
 
 生产候选仍缺微信双栏读取和真实健康／计量写入口，因此保持 `503`；能拿到 `200` 的只有隔离 Rust 用例。操作与排障见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)，链路证据见[T2 验收](t2-candidate-chain-verification.md)。
 

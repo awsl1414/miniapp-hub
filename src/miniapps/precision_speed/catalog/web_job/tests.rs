@@ -79,6 +79,18 @@ fn envelope(nodes: &[Value]) -> Vec<u8> {
     serde_json::to_vec(&json!({ "data": inner })).unwrap()
 }
 
+/// T10 调研样本 `out_https_nodes.json` 中 `domainType=2&https=1&limitNodePage=1`
+/// 的 `data` 数组，原样保留 15 条字段。
+const HTTPS_POOL_FIXTURE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/docs/miniapps/precision-speed/fixtures/node-source-20261202/out_https_nodes.json"
+));
+
+fn https_pool() -> Vec<Value> {
+    let fixture: Value = serde_json::from_str(HTTPS_POOL_FIXTURE).unwrap();
+    fixture["data"].as_array().unwrap().clone()
+}
+
 #[test]
 fn cipher_matches_browser_vectors() {
     // 与前端 CryptoJS（UTF-8 文本密钥、PKCS7、CBC）实际产物对齐的固定向量。
@@ -453,12 +465,15 @@ fn settings() -> Settings {
 fn all_sets(nodes: Vec<Value>) -> FakeFetch {
     FakeFetch {
         responses: vec![
-            ("default", Ok(nodes.clone())),
-            ("limitNodePage=1", Ok(nodes.clone())),
-            ("https=0", Ok(nodes)),
+            (SET_BASE, Ok(nodes.clone())),
+            (SET_PAGED, Ok(nodes.clone())),
         ],
     }
 }
+
+/// 与 `source::PARAMETER_SETS` 的键一致；`FakeFetch` 按键回放，键漂移会直接失败。
+const SET_BASE: &str = "domainType=2&https=1";
+const SET_PAGED: &str = "domainType=2&https=1&limitNodePage=1";
 
 fn clock() -> Arc<AtomicU64> {
     Arc::new(AtomicU64::new(1_000))
@@ -535,9 +550,8 @@ async fn failed_batches_never_replace_the_valid_directory() {
         // 超时、非 200、解密失败与冲突身份都只追加批次，指针留在上一份完整批次。
         let timeout = FakeFetch {
             responses: vec![
-                ("default", Err(FetchFailure::Timeout)),
-                ("limitNodePage=1", Ok(nodes.clone())),
-                ("https=0", Ok(nodes.clone())),
+                (SET_BASE, Err(FetchFailure::Timeout)),
+                (SET_PAGED, Ok(nodes.clone())),
             ],
         };
         let report = run_with(
@@ -556,9 +570,8 @@ async fn failed_batches_never_replace_the_valid_directory() {
 
         let status = FakeFetch {
             responses: vec![
-                ("default", Ok(nodes.clone())),
-                ("limitNodePage=1", Err(FetchFailure::Status)),
-                ("https=0", Ok(nodes.clone())),
+                (SET_BASE, Ok(nodes.clone())),
+                (SET_PAGED, Err(FetchFailure::Status)),
             ],
         };
         let report = run_with(
@@ -576,9 +589,8 @@ async fn failed_batches_never_replace_the_valid_directory() {
 
         let undecryptable = FakeFetch {
             responses: vec![
-                ("default", Ok(nodes.clone())),
-                ("limitNodePage=1", Err(FetchFailure::Undecryptable)),
-                ("https=0", Ok(nodes)),
+                (SET_BASE, Ok(nodes.clone())),
+                (SET_PAGED, Err(FetchFailure::Undecryptable)),
             ],
         };
         let report = run_with(
@@ -597,14 +609,13 @@ async fn failed_batches_never_replace_the_valid_directory() {
         let conflict = FakeFetch {
             responses: vec![
                 (
-                    "default",
+                    SET_BASE,
                     Ok(vec![https_node("429984", "node-a.speedtest.cn:51090")]),
                 ),
                 (
-                    "limitNodePage=1",
+                    SET_PAGED,
                     Ok(vec![https_node("429984", "node-b.speedtest.cn:51090")]),
                 ),
-                ("https=0", Ok(Vec::new())),
             ],
         };
         let report = run_with(
@@ -674,7 +685,7 @@ async fn complete_empty_batch_retires_previous_members() {
         )
         .await
         .unwrap();
-        // 网页接口今天整池只下发明文节点：完整可信的空目录要撤上批成员。
+        // 网页接口对当前出口只下发明文节点：完整可信的空目录要撤上批成员。
         let plaintext = vec![plaintext_node("429238", "58.49.35.34:51090")];
         let report = run_with(
             scope.db(),
@@ -688,9 +699,9 @@ async fn complete_empty_batch_retires_previous_members() {
         .await
         .unwrap();
         assert_eq!(report.classification, Classification::Complete);
-        // 三个参数集都下发同一明文节点：报告 3 条，按身份去重后只排除 1 条。
-        assert_eq!(report.reported, 3);
-        assert_eq!(report.duplicates, 2);
+        // 两个参数集都下发同一明文节点：报告 2 条，按身份去重后只排除 1 条。
+        assert_eq!(report.reported, 2);
+        assert_eq!(report.duplicates, 1);
         assert_eq!(report.accepted, 0);
         assert_eq!(report.exclusions.get("plaintext-transport"), Some(&1));
         let current = store::current(scope.db(), source::SOURCE).await?.unwrap();
@@ -743,4 +754,90 @@ async fn replayed_batch_keeps_its_generation() {
     })
     .await
     .unwrap();
+}
+
+#[test]
+fn parameter_sets_request_the_https_pool() {
+    let sets = source::parameter_sets().collect::<Vec<_>>();
+    assert_eq!(sets.len(), 2);
+    for set in &sets {
+        let params: Value = serde_json::from_str(set.params).unwrap();
+        assert_eq!(params["domainType"], 2, "{}", set.key);
+        assert_eq!(params["https"], 1, "{}", set.key);
+    }
+    // 采集作业按参数集键回放与记账，键重复会让并集少取一页。
+    let keys = sets
+        .iter()
+        .map(|set| set.key)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(keys.len(), sets.len());
+}
+
+/// 端到端覆盖 T10 的实测结论：https 池被接受，明文池仍被排除。
+#[tokio::test]
+async fn https_pool_is_accepted_and_plaintext_pool_is_excluded() {
+    db::Scope::run(async |scope| {
+        let clock = clock();
+        let now = || clock.fetch_add(10, Ordering::Relaxed);
+        let pool = https_pool();
+        // 15 条全部 `https="1"`、DNS 主机、`ver=2`、四条端点同源，应当全部入目录。
+        let report = run_with(
+            scope.db(),
+            &settings(),
+            &all_sets(pool.clone()),
+            &FakeProbe {
+                state: ProbeState::HandshakeOk,
+            },
+            &now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.classification, Classification::Complete);
+        assert_eq!(report.reported, 30);
+        assert_eq!(report.duplicates, 15);
+        assert_eq!(report.accepted, 15);
+        assert_eq!(report.exclusions, Default::default());
+        let current = store::current(scope.db(), source::SOURCE).await?.unwrap();
+        assert_eq!(current.members.len(), 15);
+
+        let plaintext = vec![
+            plaintext_node("429238", "58.49.35.34:51090"),
+            plaintext_node("429244", "59.175.206.86:51090"),
+        ];
+        let report = run_with(
+            scope.db(),
+            &settings(),
+            &all_sets(plaintext),
+            &FakeProbe {
+                state: ProbeState::HandshakeOk,
+            },
+            &now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.classification, Classification::Complete);
+        assert_eq!(report.accepted, 0);
+        assert_eq!(report.exclusions.get("plaintext-transport"), Some(&2));
+        let current = store::current(scope.db(), source::SOURCE).await?.unwrap();
+        assert!(current.members.is_empty());
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 两个参数集取并集要覆盖整个 HTTPS 池：只带 `limitNodePage=1` 时少下发的
+/// `429984` 必须由基础集补齐，否则目录会长期缺该节点。
+#[test]
+fn union_covers_nodes_only_one_parameter_set_returns() {
+    let base_only = https_node("429984", "node-103-27-27-20.speedtest.cn:51090");
+    let paged = https_pool()
+        .into_iter()
+        .filter(|node| node["id"] != "429984")
+        .collect::<Vec<_>>();
+    let merged = node::merge([std::slice::from_ref(&base_only), paged.as_slice()]);
+    assert_eq!(merged.conflict, None);
+    assert_eq!(merged.reported, 15);
+    assert_eq!(merged.members.len(), 15);
+    assert!(merged.members.iter().any(|member| member.id == "429984"));
 }

@@ -16,11 +16,20 @@ const REFERER: &str = "https://www.speedtest.cn/";
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// 接口只下发固定候选池，`page >= 2` 恒为空，因此不实现翻页。
-/// 三个参数集取并集去重即可覆盖当前池；`https=1` 反而少下发，不纳入。
-const PARAMETER_SETS: [(&str, &str); 3] = [
-    ("default", "{}"),
-    ("limitNodePage=1", r#"{"limitNodePage":1}"#),
-    ("https=0", r#"{"https":0}"#),
+///
+/// 实测 `https` 与 `domainType` 联合生效：只带 `https=1` 或缺少 `domainType=2`
+/// 时仍返回明文池（`https="0"`、IP 字面量、`http/ws` 端点），两者同时给出才
+/// 返回 HTTPS 池（`https="1"`、DNS 主机、`https/wss` 端点）。两个参数集都落在
+/// HTTPS 池，并集去重后覆盖当前全部 15 条。
+///
+/// 明文池参数（`{}`、只带 `limitNodePage`、`https=0`）不能与这里并存：同一
+/// 节点 ID 在明文池与 HTTPS 池中的端点不同，并集会把整批判为冲突身份。
+const PARAMETER_SETS: [(&str, &str); 2] = [
+    ("domainType=2&https=1", r#"{"domainType":2,"https":1}"#),
+    (
+        "domainType=2&https=1&limitNodePage=1",
+        r#"{"domainType":2,"https":1,"limitNodePage":1}"#,
+    ),
 ];
 
 pub(crate) struct ParameterSet {

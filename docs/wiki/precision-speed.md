@@ -13,7 +13,7 @@
 
 以下为当前 `dev@ba9ce86` 的实现：目录改由网页接口采集作业维护，不再读取固定 `CN.csv`，也没有同步、补导、回退、准入或独立健康任务。采集与桥接只跑在独立调度进程，HTTP 副本只读发布结果。链路和隔离证据见[候选链路验收](../miniapps/precision-speed/t2-candidate-chain-verification.md)。
 
-- **采集**：`precision_speed_web_job` 每轮从 `https://nodes-api.speedtest.cn/` 取并集去重；只有全部参数集都拿到完整可解结果才推进当前目录，失败只追加批次、保留上一份有效目录。参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000，默认 4000）和 `concurrency`（1–8，默认 3）。
+- **采集**：`precision_speed_web_job` 每轮从 `https://nodes-api.speedtest.cn/` 取并集去重；只有全部参数集都拿到完整可解结果才推进当前目录，失败只追加批次、保留上一份有效目录。参数集为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1`：`https` 与 `domainType` 联合生效，缺 `domainType=2` 时接口只返回明文池，因此明文参数集不能与 HTTPS 池并集，否则同一节点 ID 的端点不一致会让整批判为冲突身份。作业参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000，默认 4000）和 `concurrency`（1–8，默认 3）。
 - **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记三个作业，采集、桥接、健康测量依次错开，全部 `run_on_start: false`。
 
 按[标准文字社区候选](#标准文字社区候选)登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动；旧 `settings.precision_speed_catalog` 与 `capabilities.speed_test_candidates` 会被预检拒绝。本机可依次执行：
