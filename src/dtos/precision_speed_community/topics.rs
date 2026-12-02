@@ -47,15 +47,18 @@ impl From<PublicTopic> for Topic {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TopicSearch {
     items: Vec<Topic>,
+    /// 本次搜索读取快照的可信毫秒时点；搜索不分页，因此没有 `nextCursor`。
+    as_of_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     exact_topic_id: Option<String>,
 }
 
-impl From<SearchResult> for TopicSearch {
-    fn from(search: SearchResult) -> Self {
+impl TopicSearch {
+    pub(crate) fn new(search: SearchResult, as_of_ms: i64) -> Self {
         Self {
             items: search.items.into_iter().map(Topic::from).collect(),
+            as_of_ms,
             exact_topic_id: search.exact_topic_id.map(|id| id.to_string()),
         }
     }

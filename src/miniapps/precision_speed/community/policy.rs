@@ -18,6 +18,8 @@ pub(crate) enum Error {
     NotFound,
     Unauthorized,
     Forbidden,
+    /// 通用状态冲突：资源行（帖子、回执、槽位）已变或与当前状态不符。
+    /// HTTP 层落成 `409 conflict` + `details.kind:"revision_conflict"`。
     Conflict,
     SubmissionSuperseded,
     ActionUnattributed,
@@ -67,8 +69,10 @@ pub enum Field {
     Limit,
     Query,
     Topics,
-    /// 有序图片槽位；能力未交付前只用于回显拒绝。
+    /// 有序图片槽位；`CreatePost`/`RevisePost` 的请求体字段。
     ImageIds,
+    /// 预留请求的 `images` 数组；预留与替换槽的问题按它回显。
+    Images,
     /// 取授权的读者依据：`public`｜`mine`｜`report`。
     View,
     /// 取授权与取字节的变体：`thumb`｜`full`。

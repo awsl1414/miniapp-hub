@@ -152,8 +152,8 @@ impl Credential {
 pub enum SaveOutcome {
     /// 已按原动作保存或返回原效果。
     Applied(Receipt<SaveReceipt>),
-    /// 部署配置关闭自动上报：本轮未写入，也不产生原动作。
-    Disabled,
+    /// 部署配置关闭自动上报：本轮未写入，不产生原动作，但仍给出 `Receipt` 判别联合。
+    Disabled(Receipt<SaveReceipt>),
 }
 
 /// 上报意图。`auto` 是测速结束后的自动上报，`explicit` 是用户在客户端主动选择上传。
@@ -407,6 +407,11 @@ pub enum Receipt<T> {
         action: &'static str,
         key: String,
     },
+    /// 部署未接收本轮上报：没有写入任何行，因此只有动作与键。
+    Disabled {
+        action: &'static str,
+        key: String,
+    },
 }
 
 /// 装配期确定的部署标识与成绩配置；秘密或配置缺失时整体不装配。
@@ -557,7 +562,7 @@ impl Results {
     /// 部署配置关闭自动上报时在开启事务前返回 `Disabled`：不写任何行，也不占原动作键。
     /// 只有 `intent = auto` 会被拦；`explicit` 是用户显式选择，必定写入。
     /// 关停是部署侧动作，客户端无权逐人改写，因此已保存轮次的自动重放同样只得到
-    /// `Disabled`——响应形状不变，语义是「本站不接收自动上报」。
+    /// `Disabled`——回执仍是同一个 `Receipt` 判别联合，语义是「本站不接收自动上报」。
     pub async fn save(
         &self,
         db: &DatabaseConnection,
@@ -567,8 +572,12 @@ impl Results {
         summary: &Summary,
         intent: SaveIntent,
     ) -> Result<SaveOutcome> {
+        // 两个条件都要满足才拦：关停只约束自动上报，用户显式选择必定写入。
         if intent == SaveIntent::Auto && !self.settings.reporting_enabled {
-            return Ok(SaveOutcome::Disabled);
+            return Ok(SaveOutcome::Disabled(Receipt::Disabled {
+                action: "save",
+                key: round.to_string(),
+            }));
         }
         let policy = policy_from_config(&self.settings);
         let deployment = self.deployment.id();

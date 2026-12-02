@@ -128,13 +128,23 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
         assert!(matches!(writes.reserve_images(&env,source,&batch,Intent::Verify,&inputs).await,Ok(Reservations::Absent)));
         let Reservations::First(forms) = writes.reserve_images(&env,source,&batch,Intent::Confirm,&inputs).await.unwrap() else { panic!("期待原表单") };
         assert_eq!(forms.iter().map(|(local,_)| local).collect::<Vec<_>>(),names.iter().collect::<Vec<_>>());
-        // 别的会话不能复用别人的回执：按契约这是「回执与当前状态不符」的 409，不是存储故障 503。
+        // 别的会话复用别人的回执：内部不变量不符（HTTP 层落 422 + `field:"input"`）。
         assert!(matches!(wrong.reserve_images(&env,source,&batch,Intent::Verify,&inputs).await,Err(Error::Conflict)));
         let one = [ImageInput::new("ninth-a",65536,"image/jpeg",None).unwrap()];
         let two = [ImageInput::new("ninth-b",65536,"image/jpeg",None).unwrap()];
         let (a_action,b_action) = (action("ninth-a"),action("ninth-b"));
         let (a,b) = tokio::join!(writes.reserve_images(&env,source,&a_action,Intent::Confirm,&one),writes.reserve_images(&env,source,&b_action,Intent::Confirm,&two));
-        assert!(matches!((a,b),(Ok(Reservations::First(_)),Err(Error::Conflict)) | (Err(Error::Conflict),Ok(Reservations::First(_)))));
+        // 并发第九张：一个成功，另一个按 `images` 的 length 整批拒绝。
+        let overflow = |result: &Result<Reservations>| {
+            matches!(result, Err(Error::Issues(issues)) if issues.len()==1
+                && issues[0].field == crate::miniapps::precision_speed::community::policy::Field::Images
+                && issues[0].reason == crate::miniapps::precision_speed::community::policy::Reason::Length)
+        };
+        assert!(
+            (matches!(&a, Ok(Reservations::First(_))) && overflow(&b))
+                || (overflow(&a) && matches!(&b, Ok(Reservations::First(_)))),
+            "并发第九张必须一侧成功、一侧整批拒绝"
+        );
         assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_private_files").await,9);
         let form = &forms[0].1;
         let admitted = files.admit_form(app_id,form.slot.id,form.upload_grant.as_bytes()).await.unwrap();
@@ -145,7 +155,11 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
         assert_eq!(writes.cancel_images(&env,source,&cancel,Intent::Verify,&[form.slot.id]).await.unwrap(),Some(vec![form.slot.id]));
         let next = [ImageInput::new(&forms[0].0,65536,"image/jpeg",Some(form.slot.id)).unwrap()];
         assert!(matches!(writes.reserve_images(&env,source,&action("replace"),Intent::Confirm,&next).await,Ok(Reservations::First(_))));
-        assert!(matches!(writes.reserve_images(&env,source,&action("replace-again"),Intent::Confirm,&next).await,Err(Error::Conflict)));
+        // 批内已满 9 个在用槽：再次预留按 `images` 的 length 整批拒绝，而不是冒充状态冲突。
+        assert!(matches!(writes.reserve_images(&env,source,&action("replace-again"),Intent::Confirm,&next).await,
+            Err(Error::Issues(ref issues)) if issues.len()==1
+                && issues[0].field == crate::miniapps::precision_speed::community::policy::Field::Images
+                && issues[0].reason == crate::miniapps::precision_speed::community::policy::Reason::Length));
         // 原批次已含关闭槽：整单落 `409 upload_expired`，不再冒充「可重放」。
         assert!(matches!(writes.reserve_images(&env,source,&batch,Intent::Verify,&inputs).await,Ok(Reservations::Expired(slots)) if slots[0].id == form.slot.id && slots[0].state == SlotState::Closed && slots[1].local == names[1] && slots[1].state == SlotState::Unsealed));
         assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts").await,0);

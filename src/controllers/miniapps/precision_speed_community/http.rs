@@ -268,14 +268,14 @@ impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         match self {
             Self::Status(status) => status_response(status, None),
-            // 422 只说明本次请求不能完成，`not_implemented` 把原因固定在「能力尚未交付」，
-            // 不用 `invalid_input`，免得客户端把平台缺口当成用户填写错误。
-            Self::Unsupported(issues) => ApiError {
-                code: "not_implemented".into(),
-                message: "该能力尚未实现".into(),
-                details: Some(json!({"issues": issues})),
+            // 能力尚未交付必须如实说未实现；`issues` 经 `SafeDetails` 穿过中间件，否则客户端无法定位未交付字段。
+            Self::Unsupported(issues) => {
+                let details = SafeDetails(json!({"issues": issues}));
+                let mut response =
+                    status_response(StatusCode::NOT_IMPLEMENTED, Some(details.0.clone()));
+                response.extensions_mut().insert(details);
+                response
             }
-            .respond(StatusCode::UNPROCESSABLE_ENTITY),
             Self::InvalidQuery(issues) => ApiError {
                 code: "invalid_input".into(),
                 message: "请求数据无效".into(),
@@ -320,22 +320,22 @@ fn error_response(error: Error) -> Response {
         ),
         Error::CursorInvalid => (
             StatusCode::UNPROCESSABLE_ENTITY,
-            "cursor_invalid",
+            "invalid_input",
             "分页游标无效，请从首屏读取",
-            None,
+            Some(json!({"kind": "cursor_invalid"})),
         ),
         Error::Expired => (
             StatusCode::CONFLICT,
-            "request_expired",
+            "conflict",
             "请求已超出动作确认窗口",
-            None,
+            Some(json!({"kind": "request_expired"})),
         ),
         // 槽位或上传窗已过：不是「稍后重试」，而是必须重新预留。
         Error::UploadExpired => (
             StatusCode::CONFLICT,
-            "upload_expired",
+            "conflict",
             "上传已过期，请重新预留",
-            None,
+            Some(json!({"kind": "upload_expired"})),
         ),
         Error::NotReplayable => (
             StatusCode::CONFLICT,
@@ -343,11 +343,18 @@ fn error_response(error: Error) -> Response {
             "请求与当前资源状态冲突",
             Some(json!({"kind": "reservation_not_replayable"})),
         ),
+        Error::Conflict => (
+            StatusCode::CONFLICT,
+            "conflict",
+            "请求与当前资源状态冲突",
+            // 通用状态冲突：资源行（帖子、回执、槽位）已变，客户端应重读后重试。
+            Some(json!({"kind": "revision_conflict"})),
+        ),
         Error::MediaInvalid => (
             StatusCode::UNPROCESSABLE_ENTITY,
-            "media_invalid",
+            "invalid_input",
             "图片未通过校验",
-            None,
+            Some(json!({"kind": "media_invalid"})),
         ),
         Error::Issues(issues) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -377,7 +384,6 @@ fn error_response(error: Error) -> Response {
                 .into_response();
         }
         Error::NotFound => return status_response(StatusCode::NOT_FOUND, None),
-        Error::Conflict => return status_response(StatusCode::CONFLICT, None),
         Error::SubmissionSuperseded => {
             return status_response(
                 StatusCode::CONFLICT,
@@ -420,6 +426,7 @@ fn status_response(status: StatusCode, details: Option<serde_json::Value>) -> Re
         StatusCode::PAYLOAD_TOO_LARGE => ("payload_too_large", "请求体过大"),
         StatusCode::UNSUPPORTED_MEDIA_TYPE => ("unsupported_media_type", "不支持此请求格式"),
         StatusCode::TOO_MANY_REQUESTS => ("too_many_requests", "请求过于频繁"),
+        StatusCode::NOT_IMPLEMENTED => ("not_implemented", "该能力尚未实现"),
         StatusCode::SERVICE_UNAVAILABLE => ("service_unavailable", "服务暂不可用"),
         _ => ("request_failed", "请求未完成"),
     };
@@ -429,4 +436,169 @@ fn status_response(status: StatusCode, details: Option<serde_json::Value>) -> Re
         details,
     }
     .respond(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HttpError, error_response};
+    use crate::miniapps::precision_speed::community::policy::{
+        Error, Field, Issue, LocatedIssue, Reason, ReviewFailure,
+    };
+    use axum::{
+        body::to_bytes,
+        http::StatusCode,
+        response::{IntoResponse, Response},
+    };
+    use serde_json::Value;
+
+    /// 契约 1.4 的 409 `details.kind` 闭集。
+    const CONFLICT_KINDS: [&str; 8] = [
+        "idempotency_conflict",
+        "revision_conflict",
+        "claim_conflict",
+        "submission_superseded",
+        "action_unattributed",
+        "reservation_not_replayable",
+        "request_expired",
+        "upload_expired",
+    ];
+    /// 契约 1.4 的 422 `details.kind` 闭集。
+    const INVALID_KINDS: [&str; 3] = ["result_ineligible", "cursor_invalid", "media_invalid"];
+
+    /// 穷尽 match：新增 `Error` 变体而不登记到 [`every_error`] 时，这里编译失败。
+    fn tag(error: &Error) -> usize {
+        match error {
+            Error::Invalid(_) => 0,
+            Error::CursorInvalid => 1,
+            Error::NotFound => 2,
+            Error::Unauthorized => 3,
+            Error::Forbidden => 4,
+            Error::Conflict => 5,
+            Error::SubmissionSuperseded => 6,
+            Error::ActionUnattributed => 7,
+            Error::Expired => 8,
+            Error::UploadExpired => 9,
+            Error::NotReplayable => 10,
+            Error::MediaInvalid => 11,
+            Error::Issues(_) => 12,
+            Error::Review(ReviewFailure::Rejected(_)) => 13,
+            Error::Review(ReviewFailure::Unavailable(_)) => 14,
+            Error::RateLimited(_) => 15,
+            Error::Storage => 16,
+            Error::RetryTransaction => 17,
+        }
+    }
+
+    fn every_error() -> [Error; 18] {
+        [
+            Error::Invalid(Issue {
+                field: Field::Input,
+                reason: Reason::Invalid,
+            }),
+            Error::CursorInvalid,
+            Error::NotFound,
+            Error::Unauthorized,
+            Error::Forbidden,
+            Error::Conflict,
+            Error::SubmissionSuperseded,
+            Error::ActionUnattributed,
+            Error::Expired,
+            Error::UploadExpired,
+            Error::NotReplayable,
+            Error::MediaInvalid,
+            Error::Issues(vec![LocatedIssue::at(Field::ImageIds, 1, Reason::Length)]),
+            Error::Review(ReviewFailure::Rejected(vec![Field::Title])),
+            Error::Review(ReviewFailure::Unavailable(vec![Field::Title])),
+            Error::RateLimited(30),
+            Error::Storage,
+            Error::RetryTransaction,
+        ]
+    }
+
+    async fn body(response: Response) -> Value {
+        let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// 逐变体校契约 1.4：状态、顶层 `code`，以及 409/422 的 `details` 不得为裸 null。
+    #[tokio::test]
+    async fn every_domain_error_variant_matches_the_contract_envelope() {
+        for (index, error) in every_error().into_iter().enumerate() {
+            assert_eq!(tag(&error), index, "每个 Error 变体恰好登记一次");
+            let response = error_response(error);
+            let status = response.status();
+            let body = body(response).await;
+            let code = body["code"].as_str().unwrap();
+            let details = &body["details"];
+            match status {
+                StatusCode::CONFLICT => {
+                    assert_eq!(code, "conflict");
+                    // 409 必须带 kind 且在闭集内：漏一个 kind 就失败。
+                    let kind = details["kind"]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("409 必须带 details.kind，实际 {details}"));
+                    assert!(CONFLICT_KINDS.contains(&kind), "闭集外的 409 kind: {kind}");
+                }
+                StatusCode::UNPROCESSABLE_ENTITY => {
+                    assert!(!details.is_null(), "422 的 details 不得为裸 null");
+                    assert!(
+                        code == "invalid_input" || code == "content_rejected",
+                        "422 只允许 invalid_input 或 content_rejected，实际 {code}"
+                    );
+                    match details["kind"].as_str() {
+                        Some(kind) => {
+                            assert!(INVALID_KINDS.contains(&kind), "闭集外的 422 kind: {kind}")
+                        }
+                        None => assert!(
+                            details["issues"]
+                                .as_array()
+                                .is_some_and(|issues| !issues.is_empty()),
+                            "422 没有 kind 时必须回显 issues，实际 {details}"
+                        ),
+                    }
+                }
+                StatusCode::SERVICE_UNAVAILABLE => {
+                    assert_eq!(code, "service_unavailable");
+                    // 审核不可用是 503 唯一的 kind；依赖不可用不带 kind。
+                    if let Some(kind) = details["kind"].as_str() {
+                        assert_eq!(kind, "review_unavailable");
+                    }
+                }
+                StatusCode::UNAUTHORIZED => assert_eq!(code, "unauthorized"),
+                StatusCode::FORBIDDEN => assert_eq!(code, "forbidden"),
+                StatusCode::NOT_FOUND => assert_eq!(code, "not_found"),
+                StatusCode::TOO_MANY_REQUESTS => assert_eq!(code, "too_many_requests"),
+                other => panic!("未登记的状态码: {other}"),
+            }
+        }
+    }
+
+    /// 能力未交付是 501 而不是 422：`issues[]` 必须穿过中间件回给客户端。
+    #[tokio::test]
+    async fn unsupported_capability_is_not_implemented_with_issues() {
+        let response = HttpError::Unsupported(vec![Issue {
+            field: Field::ScoreReport,
+            reason: Reason::Unsupported,
+        }])
+        .into_response();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = body(response).await;
+        assert_eq!(body["code"], "not_implemented");
+        assert_eq!(
+            body["details"],
+            serde_json::json!({"issues": [{"field": "scoreReport", "reason": "unsupported"}]})
+        );
+    }
+
+    #[tokio::test]
+    async fn cursor_failure_is_invalid_input_with_kind() {
+        let response = HttpError::Domain(Error::CursorInvalid).into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body(response).await;
+        assert_eq!(body["code"], "invalid_input");
+        assert_eq!(
+            body["details"],
+            serde_json::json!({"kind": "cursor_invalid"})
+        );
+    }
 }

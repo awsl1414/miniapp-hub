@@ -46,7 +46,7 @@ impl<'a> ImageInput<'a> {
             || replaces.is_some_and(|id| id.is_nil())
             || format(mime).is_none()
         {
-            return Err(Issue::invalid(Field::ImageIds));
+            return Err(Issue::invalid(Field::Images));
         }
         Ok(Self {
             local,
@@ -66,31 +66,29 @@ pub(crate) struct ImageSpec<'a> {
     pub(crate) replaces: Option<Uuid>,
 }
 
-/// 逐项校验预留输入：非法项按 `images` 零基序号回显，超过 9 个按 `length` 标到首个越界位置。
+/// 逐项校验预留输入：非法项按 `images` 零基序号回显；超过 9 张是整批 `length`，不带序号。
 /// 与状态冲突分开：这里是 `422 invalid_input`，不是 `409`。
 pub(crate) fn validated<'a>(specs: &'a [ImageSpec<'a>]) -> Result<Vec<ImageInput<'a>>> {
+    if specs.len() > MAX_IMAGES {
+        return Err(Error::Issues(vec![LocatedIssue {
+            field: Field::Images,
+            reason: Reason::Length,
+            index: None,
+        }]));
+    }
     let mut issues = Vec::new();
     let mut seen = HashSet::new();
     for (index, spec) in specs.iter().enumerate() {
-        let reason = if index >= MAX_IMAGES {
-            Some(Reason::Length)
-        } else {
-            let duplicated = !seen.insert(spec.local);
-            (spec.local.trim().is_empty()
-                || spec.local.len() > 128
-                || spec.local.contains('\0')
-                || duplicated
-                || !(1..=MAX_INPUT_BYTES as i64).contains(&spec.bytes)
-                || spec.replaces.is_some_and(|id| id.is_nil())
-                || format(spec.mime).is_none())
-            .then_some(Reason::Invalid)
-        };
-        if let Some(reason) = reason {
-            issues.push(LocatedIssue::at(
-                Field::ImageIds,
-                index.min(MAX_IMAGES),
-                reason,
-            ));
+        let duplicated = !seen.insert(spec.local);
+        let invalid = spec.local.trim().is_empty()
+            || spec.local.len() > 128
+            || spec.local.contains('\0')
+            || duplicated
+            || !(1..=MAX_INPUT_BYTES as i64).contains(&spec.bytes)
+            || spec.replaces.is_some_and(|id| id.is_nil())
+            || format(spec.mime).is_none();
+        if invalid {
+            issues.push(LocatedIssue::at(Field::Images, index, Reason::Invalid));
         }
     }
     if !issues.is_empty() {
@@ -101,7 +99,7 @@ pub(crate) fn validated<'a>(specs: &'a [ImageSpec<'a>]) -> Result<Vec<ImageInput
         .map(|spec| {
             ImageInput::new(
                 spec.local,
-                i32::try_from(spec.bytes).map_err(|_| Issue::invalid(Field::ImageIds))?,
+                i32::try_from(spec.bytes).map_err(|_| Issue::invalid(Field::Images))?,
                 spec.mime,
                 spec.replaces,
             )
@@ -336,20 +334,30 @@ impl<'a> DraftLock<'a> {
                 .zip(inputs)
                 .all(|(entry, input)| entry.0 == input.local)
         {
-            return Err(Error::Conflict);
+            return Err(Error::Issues(vec![LocatedIssue {
+                field: Field::Images,
+                reason: Reason::Invalid,
+                index: None,
+            }]));
         }
         let mut order: Vec<_> = (0..ids.len()).collect();
         order.sort_unstable_by_key(|&i| ids[i].1);
         let mut rows = Vec::with_capacity(order.len());
         for i in order {
-            let row = self.by_id(ids[i].1).await?.ok_or(Error::Conflict)?;
+            let row = self.by_id(ids[i].1).await?.ok_or_else(|| {
+                Error::Issues(vec![LocatedIssue::at(Field::Images, i, Reason::Invalid)])
+            })?;
             let same = self.exact(&row)
                 && !row.occupied
                 && row.local_image_id == inputs[i].local
                 && row.size_bytes == inputs[i].bytes
                 && declares(inputs[i].mime, row.format);
             if !same {
-                return Err(Error::Conflict);
+                return Err(Error::Issues(vec![LocatedIssue::at(
+                    Field::Images,
+                    i,
+                    Reason::Invalid,
+                )]));
             }
             rows.push((i, row));
         }
@@ -392,10 +400,14 @@ impl<'a> DraftLock<'a> {
         let count: i64 = self.tx.query_one_raw(sql(format!("SELECT count(*) n FROM {TABLE} WHERE (app_id,user_id,draft_id)=($1,$2,$3) AND NOT closed AND expires_at_ms > $4"), self.scope().into_iter().chain([now(self.tx).await?.into()])))
             .await?.ok_or(Error::Storage)?.try_get("", "n")?;
         if count + inputs.len() as i64 > MAX_IMAGES as i64 {
-            return Err(Error::Conflict);
+            return Err(Error::Issues(vec![LocatedIssue {
+                field: Field::Images,
+                reason: Reason::Length,
+                index: None,
+            }]));
         }
         let mut forms = Vec::with_capacity(inputs.len());
-        for input in inputs {
+        for (index, input) in inputs.iter().enumerate() {
             let prior = Reservation::find_by_statement(sql(format!("SELECT * FROM {TABLE} WHERE (app_id,user_id,draft_id,local_image_id)=($1,$2,$3,$4) AND (NOT closed OR replaced_by IS NULL) ORDER BY id FOR UPDATE"), self.scope().into_iter().chain([input.local.into()]))).all(self.tx).await?;
             match (prior.as_slice(), input.replaces) {
                 ([], None) => (),
@@ -407,7 +419,12 @@ impl<'a> DraftLock<'a> {
                 {
                     if !row.closed {
                         if row.expires_at_ms > now(self.tx).await? {
-                            return Err(Error::Conflict);
+                            // 原槽仍在上传窗内：不能当「被替换」重新签发。
+                            return Err(Error::Issues(vec![LocatedIssue::at(
+                                Field::Images,
+                                index,
+                                Reason::Invalid,
+                            )]));
                         }
                         fence.cancel(id).await.map_err(|_| Error::Storage)?;
                         self.tx
@@ -418,7 +435,14 @@ impl<'a> DraftLock<'a> {
                             .await?;
                     }
                 }
-                _ => return Err(Error::Conflict),
+                // 替换目标不存在、错归属、已占用或已被替换：按项回显，不宣称状态冲突。
+                _ => {
+                    return Err(Error::Issues(vec![LocatedIssue::at(
+                        Field::Images,
+                        index,
+                        Reason::Invalid,
+                    )]));
+                }
             }
             let form = fence.issue(files, input.bytes).await.map_err(file_error)?;
             self.tx.execute_raw(sql(format!("INSERT INTO {TABLE} (app_id,user_id,draft_id,id,source_revision,local_image_id,format,size_bytes,session_id,expires_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"),self.scope().into_iter().chain([form.slot.id.into(),self.source.expected_revision.into(),input.local.into(),(format_code(input.mime)?).into(),input.bytes.into(),self.session.into(),form.expires_at_ms.into()]))).await?;
@@ -485,18 +509,19 @@ impl Writes<'_> {
                 })
                 .await;
         }
+        // `validated` 已拦下越界与重复；这里只是同一约束的防御性复核，形状与它保持一致。
         if inputs.len() > MAX_IMAGES
             || inputs.iter().map(|i| i.local).collect::<HashSet<_>>().len() != inputs.len()
         {
-            return Err(Error::Issues(vec![LocatedIssue::at(
-                Field::ImageIds,
-                inputs.len().min(MAX_IMAGES),
-                if inputs.len() > MAX_IMAGES {
+            return Err(Error::Issues(vec![LocatedIssue {
+                field: Field::Images,
+                reason: if inputs.len() > MAX_IMAGES {
                     Reason::Length
                 } else {
                     Reason::Invalid
                 },
-            )]));
+                index: None,
+            }]));
         }
         let author = self.author();
         self.transaction(Authorization::Write, |tx| Box::pin(async move {
@@ -536,8 +561,21 @@ impl Writes<'_> {
         source.validate()?;
         let mut order = ids.to_vec();
         order.sort_unstable();
-        if ids.is_empty() || ids.len() > MAX_IMAGES || order.windows(2).any(|p| p[0] == p[1]) {
-            return Err(Error::Conflict);
+        if ids.is_empty() || ids.len() > MAX_IMAGES {
+            return Err(Error::Issues(vec![LocatedIssue {
+                field: Field::ImageIds,
+                reason: Reason::Length,
+                index: None,
+            }]));
+        }
+        // 批内重复指「后出现的那一项」：它在清单里的零基位置才是要回显的下标。
+        let mut seen = HashSet::new();
+        if let Some(index) = ids.iter().position(|id| !seen.insert(*id)) {
+            return Err(Error::Issues(vec![LocatedIssue::at(
+                Field::ImageIds,
+                index,
+                Reason::Invalid,
+            )]));
         }
         let order = &order;
         let author = self.author();
@@ -563,16 +601,28 @@ impl Writes<'_> {
                     {
                         Some(slots)
                     }
-                    Some(_) => return Err(Error::Conflict),
+                    Some(_) => {
+                        return Err(Error::Issues(vec![LocatedIssue {
+                            field: Field::ImageIds,
+                            reason: Reason::Invalid,
+                            index: None,
+                        }]));
+                    }
                     None if matches!(intent, Intent::Verify) => None,
                     None => {
                         let mut rows = Vec::with_capacity(order.len());
-                        for &id in order {
+                        for (index, &id) in order.iter().enumerate() {
                             let row = draft
                                 .by_id(id)
                                 .await?
                                 .filter(|row| draft.exact(row) && !row.occupied)
-                                .ok_or(Error::Conflict)?;
+                                .ok_or_else(|| {
+                                    Error::Issues(vec![LocatedIssue::at(
+                                        Field::ImageIds,
+                                        index,
+                                        Reason::Invalid,
+                                    )])
+                                })?;
                             rows.push(row);
                         }
                         for row in rows.into_iter().filter(|r| !r.closed) {

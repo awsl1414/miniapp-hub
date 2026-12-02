@@ -259,7 +259,7 @@ fn draft(id: &str, title: &str, body: &str) -> Value {
     json!({ "draftId": id, "category": "networkExperience", "title": title, "body": body })
 }
 
-/// 未交付的富字段只允许这一种信封：`422 not_implemented` + 逐字段 `unsupported`。
+/// 未交付的富字段只允许这一种信封：`501 not_implemented` + 逐字段 `unsupported`。
 ///
 /// 不能退回 `invalid_input` 或其他字段名：那会让页面把平台能力缺口说成用户填写错误。
 fn assert_unsupported(response: Value, field: &str) {
@@ -449,7 +449,10 @@ async fn standard_topics_authentication_review_and_quota() {
             404,
         )
         .await;
-        assert_eq!(t.read(&format!("{OTHER}/topics"), None, 200).await, json!({"items":[]}));
+        assert_eq!(
+            t.read(&format!("{OTHER}/topics"), None, 200).await["items"],
+            json!([])
+        );
         t.read(&format!("{OTHER}/topics/{tid}/posts"), Some(&other), 404).await;
         t.read("/api/v1/apps/text-no-capability/precision-speed/community/topics", None, 404).await;
         t.remove(
@@ -462,7 +465,7 @@ async fn standard_topics_authentication_review_and_quota() {
         let known = t.read(&aggregate, None, 200).await;
         assert_eq!(known["items"], json!([]));
         assert_eq!(known["topic"]["publicPostCount"], 0);
-        assert_eq!(t.read(&search, None, 200).await, json!({"items":[]}));
+        assert_eq!(t.read(&search, None, 200).await["items"], json!([]));
         let invalid_query = format!("{search}?query=%25");
         for _ in 0..594 {
             let response = t
@@ -713,7 +716,7 @@ async fn review_failures_revision_and_strict_input() {
     // 未交付的富字段在重提上同样是能力缺口，不回显成用户输入错误。
     let mut rich = retry.clone();
     rich["scoreReport"] = json!({});
-    assert_unsupported(t.write(&rev, &a, "strict-revision", &rich, 422).await, "scoreReport");
+    assert_unsupported(t.write(&rev, &a, "strict-revision", &rich, 501).await, "scoreReport");
     let legacy = json!({"retryUnchanged":true,"expectedRevision":1});
     assert_eq!(t.write(&rev, &a, "strict-revision", &legacy, 422).await["code"], "invalid_input");
     assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
@@ -749,7 +752,7 @@ async fn review_failures_revision_and_strict_input() {
     }
     let mut rich = draft("rich", "标题", "正文");
     rich["scoreReport"] = Value::Null;
-    assert_unsupported(t.write(&posts, &a, "scoreReport", &rich, 422).await, "scoreReport");
+    assert_unsupported(t.write(&posts, &a, "scoreReport", &rich, 501).await, "scoreReport");
     let duplicated = t.server.post(&posts).authorization_bearer(token(&a)).add_header("Idempotency-Key", "duplicate")
         .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
         .text(r#"{"draftId":"duplicated","category":"networkExperience","title":"甲","title":"乙","body":"正文"}"#).content_type("application/json").await;
@@ -769,10 +772,7 @@ async fn image_ids_are_accepted_but_shape_errors_point_at_the_index() {
         let mut both = draft("both", "标题", "正文");
         both["imageIds"] = json!([]);
         both["scoreReport"] = json!({"v":1,"roundId":"r","nodeId":"n","methodId":"m"});
-        assert_eq!(
-            t.write(&posts, &a, "both", &both, 422).await["details"],
-            json!({"issues":[{"field":"scoreReport","reason":"unsupported"}]})
-        );
+        assert_unsupported(t.write(&posts, &a, "both", &both, 501).await, "scoreReport");
 
         // 形状错误按 `imageIds` 的零基位置逐条回显，且不区分「不存在」与「不是你的」。
         let valid = "0b3a4f1c-1111-4111-8111-111111111111";
@@ -956,7 +956,8 @@ async fn legacy_submit_receipts_are_not_attributed_or_overwritten() {
         assert_eq!(old["code"], "conflict");
         assert_eq!(old["details"], json!({"kind":"action_unattributed"}));
         assert_eq!(old.as_object().unwrap().len(), 3);
-        assert!(t.write(&posts, &a, "legacy-other-key", &input, 409).await["details"].is_null());
+        // 409 必须带 kind：通用状态冲突按 revision_conflict 表达，不再回裸 null。
+        assert_eq!(t.write(&posts, &a, "legacy-other-key", &input, 409).await["details"], json!({"kind":"revision_conflict"}));
         assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
         let record = db.query_one_raw(sea_orm::Statement::from_string(sea_orm::DbBackend::Postgres,
             "SELECT result, count(*) OVER () AS count FROM precision_speed_community_text_receipts"))
@@ -1013,7 +1014,7 @@ async fn concurrent_nickname_draft_receipt_and_parent_removal() {
             ("parallel-2", "parallel-1")
         };
         t.write(&posts, &a, winner, &same, 200).await;
-        assert!(t.write(&posts, &a, loser, &same, 409).await["details"].is_null());
+        assert_eq!(t.write(&posts, &a, loser, &same, 409).await["details"], json!({"kind":"revision_conflict"}));
         let rows = t.isolated.db.query_one_raw(sea_orm::Statement::from_string(
             sea_orm::DbBackend::Postgres,
             "SELECT count(*) AS count FROM precision_speed_community_text_receipts WHERE action_key IN ('parallel-1', 'parallel-2')",
@@ -1153,7 +1154,8 @@ async fn reply_review_finishing_at_action_deadline_does_not_commit() {
             t.reviewer.resume.notify_one();
         };
         let (result, ()) = tokio::join!(t.write(&path, &actor, "deadline", &body, 409), finish_review);
-        assert_eq!(result["code"], "request_expired");
+        assert_eq!(result["code"], "conflict");
+        assert_eq!(result["details"], json!({"kind": "request_expired"}));
         assert_eq!(t.read(&parent, None, 200).await["replyCount"], 0);
         assert_eq!(t.read(&path, None, 200).await["items"], json!([]));
         assert_eq!(t.read(&format!("{ROOT}/me/context"), Some(&actor), 200).await["nickname"], Value::Null);
@@ -1202,7 +1204,7 @@ async fn cursor_window_current_visibility_and_scope() {
         assert_eq!(
             t.read(&format!("{second_url}&category=broadbandPlan"), None, 422)
                 .await["code"],
-            "cursor_invalid"
+            "invalid_input"
         );
         assert_eq!(
             t.read(&format!("{posts}?category=unknown"), None, 422)
@@ -1238,23 +1240,22 @@ async fn cursor_window_current_visibility_and_scope() {
         assert_eq!(third["items"][0], all["items"][6]);
         t.clock
             .store(fixture::NOW + 30 * 60 * 1000, Ordering::Release);
-        assert_eq!(
-            t.read(&second_url, None, 422).await["code"],
-            "cursor_invalid"
-        );
+        let stale = t.read(&second_url, None, 422).await;
+        assert_eq!(stale["code"], "invalid_input");
+        assert_eq!(stale["details"], json!({"kind": "cursor_invalid"}));
         t.clock
             .store(fixture::NOW + 7 * 24 * 60 * 60 * 1000, Ordering::Release);
-        assert_eq!(
-            t.write(
+        let expired = t
+            .write(
                 &posts,
                 &a,
                 "create-0",
                 &draft("paging-0", "标题", "正文"),
-                409
+                409,
             )
-            .await["code"],
-            "request_expired"
-        );
+            .await;
+        assert_eq!(expired["code"], "conflict");
+        assert_eq!(expired["details"], json!({"kind": "request_expired"}));
         Ok(())
     })
     .await
@@ -1338,6 +1339,32 @@ async fn unknown_query_keys_are_echoed_on_community_reads_and_removals() {
             )
             .await["details"],
             unknown
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 话题搜索是搜索而不是分页列表：带可信快照时点，`limit` 与分页共用 1–50。
+#[tokio::test]
+async fn topic_search_reports_snapshot_time_and_accepts_fifty() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let search = format!("{ROOT}/topics");
+        let found = t.read(&search, None, 200).await;
+        assert_eq!(found["asOfMs"], json!(fixture::NOW));
+        assert!(found["items"].is_array());
+        // 搜索不返回 `nextCursor`。
+        assert!(found.get("nextCursor").is_none(), "{found}");
+        // 上限与分页一致：50 接受，51 拒绝。
+        let capped = t.read(&format!("{search}?limit=50"), None, 200).await;
+        assert!(capped["asOfMs"].as_u64().is_some());
+        let too_many = t.read(&format!("{search}?limit=51"), None, 422).await;
+        assert_eq!(too_many["code"], "invalid_input");
+        assert_eq!(
+            too_many["details"],
+            json!({"issues":[{"field":"limit","reason":"invalid"}]})
         );
         Ok(())
     })
