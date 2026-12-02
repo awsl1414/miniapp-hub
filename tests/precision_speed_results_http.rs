@@ -85,8 +85,6 @@ fn settings_with(overrides: Value) -> Value {
         })
         .collect::<Vec<_>>();
     let mut results = json!({
-        "leaderboard_enabled": true,
-        "comparison_enabled": true,
         "retention_ms": 1_209_600_000,
         "max_submit_age_ms": 60_000,
         "max_future_skew_ms": 3_000,
@@ -965,99 +963,22 @@ async fn deployment_switch_stops_new_reports_but_keeps_reads_deletes_and_publish
     .unwrap();
 }
 
+/// 撤回不受任何部署开关影响：本人始终能撤回自己的公开，且真的退出公开投影。
 #[tokio::test]
-async fn leaderboard_and_comparison_follow_config_switches() {
+async fn withdraw_retires_own_publication_from_leaderboard() {
     common::Scope::run(async |scope| {
         let db = scope.db().clone();
-        let router = router_with(
-            db.clone(),
-            json!({"leaderboard_enabled": false, "comparison_enabled": false}),
-        )
-        .await?;
+        let router = router(db.clone()).await?;
         let (_, token) = login(&router).await;
-
-        let leaderboard = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/api/v1/apps/{APP}/precision-speed/leaderboard"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(leaderboard.status(), 200);
-
-        let comparison = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"
-                    ))
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(json!({"summary": summary_at(1)}).to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(comparison.status(), 403);
-        let body = body_json(comparison).await;
-        assert_eq!(body["code"], json!("comparison_disabled"));
-        // 文案只说本部署当前不可用，不用「功能未启用」这类产品策略表述。
-        assert_eq!(body["message"], json!("匿名比较服务暂不可用，请稍后重试"));
-
-        // 上报仍默认开启，即使上榜与比较关闭。
-        let saved = save_request(
-            &router,
-            &token,
-            Uuid::new_v4(),
-            save_body(current_ms(&db).await - 1_000),
-        )
-        .await;
-        assert_eq!(saved.status(), 200);
-        let saved = body_json(saved).await;
-        let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
-        let revision = saved["result"]["revision"].as_str().unwrap().to_owned();
-
-        // 上榜读取不受部署参数影响；预览与发布在未提供公开投影时都拒绝。
-        // 关榜检查先于版本比对，因此这里用当前成绩版就能命中同一个错误分支。
-        let preview = preview_publication(&router, &token, &result_id).await;
-        assert_eq!(preview.status(), 403);
-        let body = body_json(preview).await;
-        assert_eq!(body["code"], json!("leaderboard_disabled"));
-        assert_eq!(body["message"], json!("上榜公开服务暂不可用，请稍后重试"));
-
-        let publish = publish_result(&router, &token, &result_id, &revision).await;
-        assert_eq!(publish.status(), 403);
-        let body = body_json(publish).await;
-        assert_eq!(body["code"], json!("leaderboard_disabled"));
-        assert_eq!(body["message"], json!("上榜公开服务暂不可用，请稍后重试"));
-        Ok(())
-    })
-    .await
-    .unwrap();
-}
-
-/// D-10：关榜只停止接收新公开，不剥夺本人对已公开内容的处置权。
-#[tokio::test]
-async fn withdraw_keeps_working_after_leaderboard_closed() {
-    common::Scope::run(async |scope| {
-        let db = scope.db().clone();
-        // 同一专库上两套部署：先在本部署公开，再在关榜部署撤回。
-        let open = router(db.clone()).await?;
-        let closed = router_with(db.clone(), json!({"leaderboard_enabled": false})).await?;
-        let (_, token) = login(&open).await;
         let now = current_ms(&db).await;
         seed_catalog_node_label(&db, "fixture-site-a", "夹具站点 A").await;
 
-        let saved = save_request(&open, &token, Uuid::new_v4(), save_body(now - 1_000)).await;
+        let saved = save_request(&router, &token, Uuid::new_v4(), save_body(now - 1_000)).await;
         assert_eq!(saved.status(), 200);
         let saved = body_json(saved).await;
         let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
 
-        let preview = body_json(preview_publication(&open, &token, &result_id).await).await;
+        let preview = body_json(preview_publication(&router, &token, &result_id).await).await;
         assert_eq!(
             preview["state"],
             json!("notPublished"),
@@ -1065,7 +986,7 @@ async fn withdraw_keeps_working_after_leaderboard_closed() {
         );
         let preview_revision = preview["publicationRevision"].as_str().unwrap().to_owned();
 
-        let published = publish_result(&open, &token, &result_id, &preview_revision).await;
+        let published = publish_result(&router, &token, &result_id, &preview_revision).await;
         let published_status = published.status();
         let published = body_json(published).await;
         assert_eq!(published_status, 200, "body: {published}");
@@ -1075,15 +996,32 @@ async fn withdraw_keeps_working_after_leaderboard_closed() {
             .unwrap()
             .to_owned();
 
-        // 关榜部署仍按本人权限执行撤回，且撤回真实退出公开投影。
-        let withdrawn = withdraw_result(&closed, &token, &result_id, &published_revision).await;
+        // 公开后榜单能读到这条，撤回必须让它退出投影。
+        let listed = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/leaderboard"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(listed.status(), 200);
+        let listed = body_json(listed).await;
+        assert_eq!(
+            listed["items"].as_array().unwrap().len(),
+            1,
+            "body: {listed}"
+        );
+
+        let withdrawn = withdraw_result(&router, &token, &result_id, &published_revision).await;
         let withdrawn_status = withdrawn.status();
         let withdrawn = body_json(withdrawn).await;
         assert_eq!(withdrawn_status, 200, "body: {withdrawn}");
         assert_eq!(withdrawn["result"]["state"], json!("withdrawn"));
 
-        // 榜单读取本身不受部署参数影响，撤回后只剩空列表。
-        let leaderboard = closed
+        let leaderboard = router
             .clone()
             .oneshot(
                 Request::builder()

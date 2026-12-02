@@ -10997,33 +10997,6 @@
               }
             }
           },
-          "403": {
-            "description": "comparison_disabled：本部署未提供匿名比较，服务暂不可用",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "404": {
             "description": "not_found",
             "headers": {
@@ -13605,33 +13578,6 @@
               }
             }
           },
-          "403": {
-            "description": "leaderboard_disabled：本部署未提供上榜公开，服务暂不可用",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "404": {
             "description": "not_found",
             "headers": {
@@ -13840,7 +13786,7 @@
           "precision-speed-results"
         ],
         "summary": "撤回本人成绩的公开",
-        "description": "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。不受 `leaderboard_enabled` 影响：关榜后仍可撤回本人已公开的成绩。",
+        "description": "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。本人始终能撤回自己的公开，不受任何部署配置影响。",
         "operationId": "withdrawPrecisionResultPublication",
         "parameters": [
           {
@@ -14272,33 +14218,6 @@
                   ]
                 },
                 "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "leaderboard_disabled：本部署未提供上榜公开，服务暂不可用",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
               },
               "x-request-id": {
                 "schema": {

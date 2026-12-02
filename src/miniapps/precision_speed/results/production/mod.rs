@@ -1,9 +1,9 @@
 //! 成绩/榜单的生产适配：把领域事务接到会话、部署配置与 HTTP 调用方。
 //!
-//! 上榜与匿名比较是产品直接功能，不是可开关的能力；`leaderboard_enabled`、
-//! `comparison_enabled` 只应表达本部署当前的公开投影范围（D-10），
-//! 不表达「功能是否存在」，对外文案也不得使用「功能未启用」这类表述。
-//! 上报受理范围同样来自部署配置 `reporting_enabled`，属履行服务所必需。
+//! 上榜与匿名比较是产品直接功能（D-10），不设部署开关：发布、榜单读取与匿名比较
+//! 始终可用，对外文案也不得使用「功能未启用」这类表述。
+//! 唯一的部署受理范围来自 `reporting_enabled`：它决定是否接收用户成绩上报，
+//! 属履行服务所必需。
 
 pub(crate) mod registry;
 
@@ -60,13 +60,6 @@ pub enum Failure {
     ///
     /// 与 `Unavailable` 区分，避免把「未实现」伪装成可重试的临时故障。
     NotImplemented,
-    /// 部署参数 `leaderboard_enabled` 为假，本部署不提供上榜公开。
-    ///
-    /// 按 D-10 产品功能一体的裁定，该分支不应表达「产品功能被禁用」，
-    /// 只描述本部署当前未提供公开投影；文案不得使用「功能未启用」。
-    LeaderboardDisabled,
-    /// 部署参数 `comparison_enabled` 为假，本部署不提供匿名比较；语义同上。
-    ComparisonDisabled,
 }
 
 type Result<T> = std::result::Result<T, Failure>;
@@ -816,7 +809,7 @@ impl Results {
         }
     }
 
-    /// 公共预览；不发布。本部署未提供公开投影时显式拒绝。
+    /// 公共预览；不发布。
     pub async fn publication_preview(
         &self,
         db: &DatabaseConnection,
@@ -824,9 +817,6 @@ impl Results {
         app: AppId,
         result_id: Uuid,
     ) -> Result<PublicationPreviewView> {
-        if !self.settings.leaderboard_enabled {
-            return Err(Failure::LeaderboardDisabled);
-        }
         let deployment = self.deployment.id();
         let now = now_ms(db).await?;
         let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
@@ -870,9 +860,6 @@ impl Results {
         expected_publication_revision: &str,
         action_key: Uuid,
     ) -> Result<Receipt<PublicationChange>> {
-        if !self.settings.leaderboard_enabled {
-            return Err(Failure::LeaderboardDisabled);
-        }
         self.publication_change(
             db,
             credential,
@@ -887,8 +874,8 @@ impl Results {
 
     /// 撤回公开；已撤回/未公开按当前版幂等无副作用。
     ///
-    /// 撤回不读 `leaderboard_enabled`：那是部署是否接收新公开的受理范围，
-    /// 不是对本人已公开内容的处置权。关榜后仍须能撤回，否则记录会一直挂在公开投影上。
+    /// 撤回不受任何部署开关影响，本人始终能撤回自己的公开：否则记录会一直挂在
+    /// 公开投影上，用户没有其他退出路径。
     pub async fn withdraw(
         &self,
         db: &DatabaseConnection,
@@ -1170,9 +1157,6 @@ impl Results {
         summary: &Summary,
         comparison_key: Option<&str>,
     ) -> Result<Comparison> {
-        if !self.settings.comparison_enabled {
-            return Err(Failure::ComparisonDisabled);
-        }
         let deployment = self.deployment.id();
         let authority = registry::ReadAuthority::new(
             db.clone(),

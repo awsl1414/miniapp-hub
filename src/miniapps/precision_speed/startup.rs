@@ -22,21 +22,16 @@ use crate::{
     },
 };
 
-/// 成绩域配置；上报、上榜与比较各一条部署开关，数值政策带安全默认值。
+/// 成绩域配置；只有上报受理范围是部署开关，其余是数值政策。
 ///
 /// 上报属服务条款范围（履行服务所必需），默认接收，客户端无权逐人关闭；
 /// 是否接收新轮次由部署侧 `reporting_enabled` 决定。只有公开上榜需要逐条确认。
-/// 上榜与比较是产品直接功能（D-10），开关默认恒真，仅在某个部署确实要隐藏时
-/// 由配置文件显式关闭；不得把开关当成「功能是否存在」。
+/// 上榜与匿名比较是产品直接功能（D-10），不设开关，始终可用。
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]
 pub(crate) struct ResultsSettings {
     /// 部署侧成绩上报总开关。关闭时客户端保存一律返回 disabled、不落库。
     pub(crate) reporting_enabled: bool,
-    /// 上榜开关；关闭不删除既有公开事实，但拒绝新预览与发布。
-    pub(crate) leaderboard_enabled: bool,
-    /// 匿名比较开关。
-    pub(crate) comparison_enabled: bool,
     /// 私有保留期（毫秒）。
     pub(crate) retention_ms: u64,
     /// 允许的完成时间超前量（毫秒）。
@@ -60,8 +55,6 @@ impl Default for ResultsSettings {
         Self {
             // 默认接收上报，与部署显式关闭前的行为一致。
             reporting_enabled: true,
-            leaderboard_enabled: true,
-            comparison_enabled: true,
             retention_ms: 30 * 24 * 60 * 60 * 1_000,
             max_future_skew_ms: 5 * 60 * 1_000,
             max_submit_age_ms: 60 * 60 * 1_000,
@@ -257,14 +250,11 @@ impl ResultsStartup {
 mod tests {
     use super::ResultsSettings;
 
-    /// D-10 的功能一体化：上榜与比较是产品直接功能，缺省即对外提供。
-    /// 只有部署确实要隐藏时才在配置里显式关闭，因此默认值不能再回到 `false`。
+    /// D-01：上报受理范围仍由部署自己决定，缺省接收，不能悄悄变成拒收。
+    /// 上榜与比较没有开关可断言，它们不再有「关闭」这个状态。
     #[test]
-    fn results_flags_default_to_available() {
+    fn results_default_to_accepting_reports() {
         let settings = ResultsSettings::default();
-        assert!(settings.leaderboard_enabled);
-        assert!(settings.comparison_enabled);
-        // 上报受理范围仍由部署自己决定（D-01），不随这两个默认值变化。
         assert!(settings.reporting_enabled);
     }
 }

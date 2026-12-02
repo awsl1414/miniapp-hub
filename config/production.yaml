@@ -52,12 +52,10 @@ settings:
         timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
         max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="3") %>
         ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="1800000") %>
-      # 成绩域：上报由部署总开关控制（默认接收）；上榜与比较默认对外提供（D-10），
-      # 仅在某个部署确实要隐藏时显式置 false。
+      # 成绩域：是否接收上报由部署总开关控制（默认接收）；上报是唯一的受理开关，
+      # 上榜与匿名比较是产品直接功能，不设开关。
       results:
         reporting_enabled: <%= get_env(name="PS_RESULTS_REPORTING", default="true") %>
-        leaderboard_enabled: <%= get_env(name="PS_RESULTS_LEADERBOARD", default="true") %>
-        comparison_enabled: <%= get_env(name="PS_RESULTS_COMPARISON", default="true") %>
         retention_ms: <%= get_env(name="PS_RESULTS_RETENTION_MS", default="2592000000") %>
         max_submit_age_ms: <%= get_env(name="PS_RESULTS_SUBMIT_AGE_MS", default="3600000") %>
         max_future_skew_ms: <%= get_env(name="PS_RESULTS_FUTURE_SKEW_MS", default="300000") %>

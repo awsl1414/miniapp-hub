@@ -3,7 +3,7 @@
 **基线：** Hub `dev@eea3d26`，分支 `awsl1414/t16-design-reconcile`。核对日期 2026-12-02。
 **范围：** 只改设计文档与规格，运行时代码、迁移和前端仓未改。
 
-> **已被取代：** 本节记录的「用户可在设置关闭的上报开关」已由[决策记录 D-01](decisions-2026-12-02.md)推翻：上报开关是部署配置 `settings.products.precision_speed.results.reporting_enabled`，用户无权关闭，用户级开关路由已删除。本页其余内容保持当时的对账记录，涉及上报开关处以后者为准。
+> **已被取代：** 本节记录的「用户可在设置关闭的上报开关」已由[决策记录 D-01](decisions-2026-12-02.md)推翻：上报开关是部署配置 `settings.products.precision_speed.results.reporting_enabled`，用户无权关闭，用户级开关路由已删除。`leaderboard_enabled`／`comparison_enabled` 也已删除（见[决策记录 D-10](decisions-2026-12-02.md)结论），下文提到的这两个键与对应 `403` 错误码仅作当时的对账记录。本页其余内容保持当时的对账记录，涉及上报开关处以后者为准。
 
 ## 一、用户最终决定
 
