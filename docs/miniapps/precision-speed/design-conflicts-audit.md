@@ -28,6 +28,7 @@
 
 ### C-03 端点契约：Hub 只要求“同主机”，客户端要求“同主机同端口”
 
+- **状态**：已修复（T19，2026-12-02）。范围限定为 socket/download/upload；control 端口独立性为既有设计，保持不变。
 - **冲突类型**：跨仓契约
 - **位置 A**：Hub `openspec/changes/extend-precision-speed-throughput-endpoints/specs/precision-speed-testing/spec.md:7`「三类端点 MUST 同属一个完整多标签 DNS 主机」；`src/miniapps/precision_speed/catalog/publication_gate.rs:145-155` 的 `validated()` 只比较 `endpoint.host != socket.host`
 - **位置 B**：小程序仓 `src/platform/wechat/measurement-adapter.ts:99-106` 的 `hasSameAuthority` 要求 `socket.effectivePort === download.effectivePort === upload.effectivePort`，且 `authorize` 在 543-547 行据此拒绝整条候选；前端活动设计 `openspec/changes/add-network-speed-test/design.md:53` 又写「端口可按真实用途不同」
@@ -200,7 +201,7 @@
 
 ### 必须用户决策的（产品/合规取舍）
 
-1. **C-03 同端口约束**：确定“Hub 保证同主机同端口”还是“客户端放宽为允许不同端口”。前者改契约与校验，后者改客户端与安全假设，属产品/安全取舍。
+1. **C-03 同端口约束**：已于 T19（2026-12-02）采信“Hub 保证 socket/download/upload 同主机同端口”，`validated()` 与活动规格已收紧；control 入口保持同主机、端口由 requestdomain 精确登记。前端 `design.md:53` 的同步另行派发。
 2. **C-04 / C-05 上报开关与同意模型的前端落地**：确认前端设置页开关的文案、默认值与“关闭后不补传”的用户告知；这决定前端规格与页面范围。
 3. **C-13 前端接线状态口径**：确认是否以“已门控接线、默认闭锁、未真机”作为对外状态，避免与“未接线”二选一继续漂移。
 
@@ -221,7 +222,7 @@
 ### 需要代码改造的
 
 1. **C-01 成绩保存入口**：按新合同实现 `PUT /results/{roundId}`（或明确不做并改文档），同时删除 `consentRevision` 依赖。
-2. **C-03 端口校验**：在 `publication_gate::Endpoints::validated()` 增加同端口约束，或在客户端 `hasSameAuthority` 放宽，二选一。
+2. **C-03 端口校验**：已修复（T19，2026-12-02），在 `publication_gate::Endpoints::validated()` 对 download/upload 增加与 socket 的端口一致约束；control 入口维持同主机、端口由 requestdomain 精确登记。
 3. **C-04 前端上报改造**：`SaveBody` 去掉 `consentRevision`，新增 `GET/PUT /me/results/reporting`，处理 `{outcome:"disabled"}`。
 4. **C-10 / C-11 主规格同步**：随对应变更归档更新 `openspec/specs/precision-speed-testing/spec.md` 与 `precision-speed-community/spec.md`；归档前加提示。
 5. **C-16 启动前置校验的文档化**：若希望缺 `community_cursor_key_env` 时给出可操作错误，可在启动错误信息中指向配置页（现为固定错误串）。

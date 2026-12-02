@@ -223,6 +223,13 @@ fn malformed_and_ineligible_nodes_are_classified() {
     assert!(merged.members.is_empty());
     assert_eq!(merged.exclusions.get("endpoint-mismatch"), Some(&1));
 
+    // 同主机不同端口同样是端点不一致：上层的同端口约束不能替代采集层这一步。
+    let mut other_port = https_node("6", "node-f.speedtest.cn:51090");
+    other_port["downloadUrl"] = json!("https://node-f.speedtest.cn:443/download");
+    let merged = node::merge([std::slice::from_ref(&other_port)]);
+    assert!(merged.members.is_empty());
+    assert_eq!(merged.exclusions.get("endpoint-mismatch"), Some(&1));
+
     let no_endpoints = json!({ "id": "5", "https": "1", "ver": "2" });
     let merged = node::merge([std::slice::from_ref(&no_endpoints)]);
     assert!(merged.members.is_empty());

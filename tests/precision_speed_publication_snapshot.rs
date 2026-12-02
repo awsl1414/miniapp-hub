@@ -96,7 +96,11 @@ fn batch(id: &str, generation: i64, deadline: Option<u64>) -> Batch {
 
 fn domains() -> DomainColumns {
     DomainColumns {
-        requestdomain: vec![HUB.into(), "https://node.example.invalid:443".into()],
+        requestdomain: vec![
+            HUB.into(),
+            "https://node.example.invalid:443".into(),
+            "https://node.example.invalid:8443".into(),
+        ],
         wsrequestdomain: vec!["wss://node.example.invalid".into()],
     }
 }

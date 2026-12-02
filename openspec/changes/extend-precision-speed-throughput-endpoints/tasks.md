@@ -2,7 +2,7 @@
 
 ## 1. 契约与投影
 
-- [x] 1.1 `Endpoints` 增加 `downloadUrl`、`uploadUrl`，纳入指纹；`validated()` 要求三端点同主机。
+- [x] 1.1 `Endpoints` 增加 `downloadUrl`、`uploadUrl`，纳入指纹；`validated()` 要求 socket/download/upload 三端点同主机同端口，control 入口只要求同主机。
 - [x] 1.2 投影输出 `downloadUrl`/`uploadUrl`；缺任一端点的节点排除。
 - [x] 1.3 微信双栏对账覆盖全部 HTTPS 端点，显式端口与省略端口不互认。
 - [x] 1.4 更新 `docs/api/openapi.json` 并跑 `cargo api-docs --check`。

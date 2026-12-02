@@ -109,8 +109,9 @@ impl Budget {
 /// 节点的实测端点。按 T5 协议实测：延迟走 `wss://…/ws` 文本回显，
 /// 吞吐分别走同主机同端口的 `GET /download` 与 `POST /upload`。
 ///
-/// 三类端点都必须存在并同属一个完整主机名；缺任一端点时节点不可下发，
-/// 否则客户端即使拿到候选也无处执行吞吐测量，健康证据也就无从产生。
+/// socket、下载、上传三类端点都必须存在、同属一个完整主机名且端口一致；
+/// 缺任一端点时节点不可下发，否则客户端即使拿到候选也无处执行吞吐测量，
+/// 健康证据也就无从产生。
 #[derive(Clone)]
 pub(crate) struct Endpoints {
     pub socket_url: String,
@@ -141,13 +142,16 @@ impl Endpoints {
     }
 
     /// 返回 socket 与全部 HTTPS 端点（下载、上传及可选控制入口）。
-    /// 所有 HTTPS 端点必须与 socket 同主机，微信 request 栏才可能同时覆盖它们。
+    /// 下载与上传必须与 socket 同主机同端口：客户端按三项 effective port 一致
+    /// 才授权整条候选，Hub 放行不同端口会让候选表面 200、客户端整条丢弃。
+    /// 控制入口只要求同主机，其端口由 requestdomain 逐端口精确登记。
     pub(crate) fn validated(&self) -> Option<(Endpoint, Vec<Endpoint>)> {
         let socket = Endpoint::parse(&self.socket_url, "wss")?;
         let mut https = Vec::with_capacity(3);
         for raw in [&self.download_url, &self.upload_url] {
             let endpoint = Endpoint::parse(raw, "https")?;
-            if endpoint.host != socket.host {
+            if endpoint.host != socket.host || endpoint.effective_port() != socket.effective_port()
+            {
                 return None;
             }
             https.push(endpoint);

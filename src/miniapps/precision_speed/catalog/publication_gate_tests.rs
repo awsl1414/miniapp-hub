@@ -261,6 +261,51 @@ fn n02_filters_in_order_deduplicates_wss_limits_count_and_rejects_identity_confl
 }
 
 #[test]
+fn n03_throughput_endpoints_must_share_the_socket_port() {
+    // 客户端 hasSameAuthority 要求 socket/download/upload 三者 effectivePort 相同；
+    // Hub 放行不同端口会让候选表面 200、客户端整条丢弃。
+    let mut snapshot = fixture();
+    let node = &mut snapshot.ranked_nodes[0];
+    node.endpoints.download_url = "https://node-a.example.invalid:443/download".into();
+    rebind_endpoint(node);
+    snapshot
+        .domains
+        .as_mut()
+        .unwrap()
+        .requestdomain
+        .push("https://node-a.example.invalid:443".into());
+    rejects(&snapshot);
+
+    let mut snapshot = fixture();
+    let node = &mut snapshot.ranked_nodes[0];
+    node.endpoints.upload_url = "https://node-a.example.invalid:443/upload".into();
+    rebind_endpoint(node);
+    snapshot
+        .domains
+        .as_mut()
+        .unwrap()
+        .requestdomain
+        .push("https://node-a.example.invalid:443".into());
+    rejects(&snapshot);
+
+    // 省略端口等价于 :443；socket 在 :443 时，隐式与显式端口的吞吐端点都应放行。
+    let mut same_default_port = fixture();
+    let node = &mut same_default_port.ranked_nodes[0];
+    node.endpoints.socket_url = "wss://node-a.example.invalid/ws".into();
+    node.endpoints.download_url = "https://node-a.example.invalid/download".into();
+    node.endpoints.upload_url = "https://node-a.example.invalid:443/upload".into();
+    node.endpoints.control = Control::Socket;
+    rebind_endpoint(node);
+    node.endpoint_facts.as_mut().unwrap().socket_port = 443;
+    same_default_port.domains.as_mut().unwrap().requestdomain = vec![
+        "https://hub.example.invalid".into(),
+        "https://node-a.example.invalid".into(),
+        "https://node-a.example.invalid:443".into(),
+    ];
+    assert!(project(&same_default_port, NOW).is_ok());
+}
+
+#[test]
 fn n03_request_port_form_and_socket_port_are_independent() {
     let mut snapshot = fixture();
     let node = &mut snapshot.ranked_nodes[0];
