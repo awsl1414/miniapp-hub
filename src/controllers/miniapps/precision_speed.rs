@@ -35,7 +35,7 @@ pub fn routes() -> Routes {
 }
 
 #[utoipa::path(
-    get, path = CANDIDATES_PATH, tag = TAG, operation_id = "listPrecisionSpeedCandidates",
+    get, path = CANDIDATES_PATH, tag = TAG, operation_id = "precisionSpeedListCandidates",
     summary = "读取当次测速候选（无需登录）",
     description = "只接受文档中的两个查询键，各键至多一次；其他键一律 422，并在 `details.issues[].key` 回显客户端原始键名。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
     security(()),
@@ -93,7 +93,7 @@ pub(crate) struct PublicEgressResponse {
 }
 
 #[utoipa::path(
-    get, path = PUBLIC_EGRESS_PATH, tag = TAG, operation_id = "getPrecisionPublicEgress",
+    get, path = PUBLIC_EGRESS_PATH, tag = TAG, operation_id = "precisionSpeedGetPublicEgress",
     summary = "自查当次连接的公网出口（无需登录）",
     description = "不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
     security(()),

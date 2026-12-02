@@ -262,7 +262,7 @@ fn documents_candidates_as_anonymous_with_conditional_retry_headers() {
     assert!(path.get("head").is_none());
     assert_eq!(get["security"], json!([{}]));
     assert_eq!(get["tags"], json!(["precision-speed"]));
-    assert_eq!(get["operationId"], "listPrecisionSpeedCandidates");
+    assert_eq!(get["operationId"], "precisionSpeedListCandidates");
     assert!(
         value["paths"]
             .get("/api/v1/apps/{app}/speed-test-candidates")
@@ -293,7 +293,7 @@ fn documents_public_egress_as_anonymous_with_implicit_head() {
     let path = &doc["paths"][PUBLIC_EGRESS_PATH];
     let op = &path["get"];
     assert!(path.get("head").is_none());
-    assert_eq!(op["operationId"], "getPrecisionPublicEgress");
+    assert_eq!(op["operationId"], "precisionSpeedGetPublicEgress");
     assert_eq!(op["security"], json!([{}]));
     assert_eq!(op["parameters"].as_array().unwrap().len(), 1);
     assert_eq!(op["parameters"][0]["name"], "app");
@@ -428,17 +428,23 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     }
     for operation in [report, resolution] {
         let parameters = operation["parameters"].as_array().unwrap();
-        for name in ["Idempotency-Key", "X-Mutation-Started-At-Ms"] {
-            assert!(
-                parameters
-                    .iter()
-                    .any(|p| p["name"] == name && p["in"] == "header" && p["required"] == true)
-            );
-        }
+        assert!(parameters.iter().any(|p| p["name"] == "Idempotency-Key"
+            && p["in"] == "header"
+            && p["required"] == true));
+        // 客户端动作时间头已删除：窗口改由服务端时钟决定。
+        assert!(
+            parameters
+                .iter()
+                .all(|p| p["name"] != "X-Mutation-Started-At-Ms")
+        );
     }
+    // 话题搜索接受可选会话：带有效 A 时按本人视角计数配额，不带仍是匿名。
     let search = &paths[path("/topics")]["get"];
-    assert_eq!(search["security"], json!([{}]));
-    assert!(search["responses"].get("401").is_none());
+    assert_eq!(search["security"], json!([{}, {"sessionBearer": []}]));
+    assert_eq!(
+        search["responses"]["401"]["headers"]["WWW-Authenticate"]["schema"]["enum"],
+        json!(["Bearer"])
+    );
     for status in ["200", "400", "404", "422", "429", "503"] {
         assert_eq!(
             search["responses"][status]["headers"]["Cache-Control"]["schema"]["enum"],
@@ -470,14 +476,27 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     }
     for operation in [submit, revoke] {
         let parameters = operation["parameters"].as_array().unwrap();
-        for name in ["Idempotency-Key", "X-Mutation-Started-At-Ms"] {
-            assert!(
-                parameters
-                    .iter()
-                    .any(|p| p["name"] == name && p["in"] == "header" && p["required"] == true)
-            );
-        }
+        assert!(parameters.iter().any(|p| p["name"] == "Idempotency-Key"
+            && p["in"] == "header"
+            && p["required"] == true));
+        assert!(
+            parameters
+                .iter()
+                .all(|p| p["name"] != "X-Mutation-Started-At-Ms")
+        );
     }
+    // 无正文的删除把版本前置条件放请求头，查询串不再接受 `expectedRevision`。
+    let revoke_parameters = revoke["parameters"].as_array().unwrap();
+    assert!(
+        revoke_parameters
+            .iter()
+            .any(|p| p["name"] == "X-Expected-Revision" && p["in"] == "header")
+    );
+    assert!(
+        revoke_parameters
+            .iter()
+            .all(|p| p["name"] != "expectedRevision")
+    );
     assert!(revoke.get("requestBody").is_none());
     for status in ["200", "201", "409", "422", "503"] {
         let response = &submit["responses"][status];
@@ -570,7 +589,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     );
     assert!(schemas["PublicPost"]["properties"].get("userId").is_none());
     assert_eq!(
-        schemas["Page_PostSummary"]["properties"]["items"]["items"]["$ref"],
+        schemas["CursorPage_PostSummary"]["properties"]["items"]["items"]["$ref"],
         "#/components/schemas/PostSummary"
     );
     assert_eq!(
@@ -849,4 +868,127 @@ fn documents_session_input_bearer_and_every_public_result() {
             );
         }
     }
+}
+
+/// 契约 1.2：precision-speed 的操作 ID 全表；社区段再带 `Community` 子前缀。
+/// 断全表而不是抽样，改名时不会漏掉仍在旧命名下的操作。
+#[test]
+fn every_precision_speed_operation_carries_the_product_prefix() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let mut actual = BTreeSet::new();
+    for (_, path, op) in operations(&doc) {
+        if path.starts_with("/api/v1/apps/{app}/precision-speed") {
+            actual.insert(op["operationId"].as_str().unwrap().to_owned());
+        }
+    }
+    let expected = [
+        "precisionSpeedClaimResult",
+        "precisionSpeedCommunityCancelImages",
+        "precisionSpeedCommunityCompleteImage",
+        "precisionSpeedCommunityCreatePost",
+        "precisionSpeedCommunityCreateReply",
+        "precisionSpeedCommunityDeletePost",
+        "precisionSpeedCommunityDeleteReply",
+        "precisionSpeedCommunityGetContext",
+        "precisionSpeedCommunityGetDraftSubmission",
+        "precisionSpeedCommunityGetMyPost",
+        "precisionSpeedCommunityGetPost",
+        "precisionSpeedCommunityGetReport",
+        "precisionSpeedCommunityGrantImageReads",
+        "precisionSpeedCommunityListMyPosts",
+        "precisionSpeedCommunityListPosts",
+        "precisionSpeedCommunityListReplies",
+        "precisionSpeedCommunityListReports",
+        "precisionSpeedCommunityListTopicPosts",
+        "precisionSpeedCommunityReadImageBytes",
+        "precisionSpeedCommunityReport",
+        "precisionSpeedCommunityReserveImages",
+        "precisionSpeedCommunityResolveReport",
+        "precisionSpeedCommunityRevisePost",
+        "precisionSpeedCommunitySearchTopics",
+        "precisionSpeedCompareSamples",
+        "precisionSpeedDeleteOwnResult",
+        "precisionSpeedGetOwnResult",
+        "precisionSpeedGetPublicEgress",
+        "precisionSpeedGetResultReceipt",
+        "precisionSpeedIssueGuestCredential",
+        "precisionSpeedListCandidates",
+        "precisionSpeedListLeaderboard",
+        "precisionSpeedListOwnResults",
+        "precisionSpeedPreviewResultClaim",
+        "precisionSpeedPreviewResultPublication",
+        "precisionSpeedPublishResult",
+        "precisionSpeedSaveResult",
+        "precisionSpeedWithdrawResultPublication",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<BTreeSet<_>>();
+    assert_eq!(actual, expected);
+}
+
+/// 契约 1.9：社区列表用 `CursorPage<T>`，与平台分页 `Page<T>` 不同名。
+#[test]
+fn community_lists_publish_cursor_page_not_the_platform_page() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let schemas = doc["components"]["schemas"].as_object().unwrap();
+    for name in [
+        "CursorPage_AuthorSummary",
+        "CursorPage_PostSummary",
+        "CursorPage_Reply",
+        "CursorPage_ReportItem",
+    ] {
+        assert!(schemas.contains_key(name), "缺少 {name}");
+        let shape = &schemas[name]["properties"];
+        assert_eq!(shape["items"]["type"], "array");
+        assert_eq!(shape["asOfMs"]["type"], "integer");
+        assert!(
+            shape.get("totalPages").is_none(),
+            "{name} 是游标分页，不带平台分页的页码字段"
+        );
+    }
+    assert!(
+        !schemas
+            .keys()
+            .any(|name| name == "Page" || name.starts_with("Page_")),
+        "社区不得再产出与平台同名的 Page 组件"
+    );
+}
+
+/// 契约 1.2/1.6：成绩域版本字段叫 `resultRevision`，无正文的删除用 `X-Expected-Result-Revision`。
+#[test]
+fn results_revision_fields_and_delete_header_are_renamed() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    for schema in ["PrivateResult", "ClaimPreviewView"] {
+        let properties = schemas[schema]["properties"].as_object().unwrap();
+        assert!(properties.contains_key("resultRevision"), "{schema}");
+        assert!(
+            !properties.contains_key("revision"),
+            "{schema} 不得再有裸 revision"
+        );
+    }
+    // 公开槽版本保持自己的名字。
+    assert!(
+        schemas["PrivateResult"]["properties"]["publication"]
+            .as_object()
+            .is_some()
+    );
+    let delete =
+        &doc["paths"]["/api/v1/apps/{app}/precision-speed/me/results/{resultId}"]["delete"];
+    let names = delete["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|parameter| parameter["name"].as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "app",
+            "resultId",
+            "X-Expected-Result-Revision",
+            "Idempotency-Key"
+        ])
+    );
 }

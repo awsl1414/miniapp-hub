@@ -864,7 +864,7 @@ async fn deployment_switch_stops_new_reports_but_keeps_reads_deletes_and_publish
         assert_eq!(first.status(), 200);
         let saved = body_json(first).await;
         let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
-        let revision = saved["result"]["revision"].as_str().unwrap().to_owned();
+        let revision = saved["result"]["resultRevision"].as_str().unwrap().to_owned();
         assert_eq!(count_rounds(&db).await, 1);
         // 公开预览要读目录里的节点标签，补一条最小目录事实。
         seed_catalog_node_label(&db, "fixture-site-a", "夹具站点 A").await;
@@ -967,7 +967,7 @@ async fn deployment_switch_stops_new_reports_but_keeps_reads_deletes_and_publish
                         "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}"
                     ))
                     .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                    .header("x-expected-revision", revision)
+                    .header("x-expected-result-revision", revision)
                     .header("idempotency-key", Uuid::new_v4().to_string())
                     .body(Body::empty())
                     .unwrap(),
@@ -1234,7 +1234,10 @@ async fn conflicts_and_cursor_errors_carry_details_kind() {
             body_json(save_request(&router, &token, Uuid::new_v4(), save_body(now - 1_000)).await)
                 .await;
         let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
-        let revision = saved["result"]["revision"].as_str().unwrap().to_owned();
+        let revision = saved["result"]["resultRevision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         // 动作键必须是规范小写 UUID v4；两次删除共用同一个键才能验到幂等冲突。
         let reused_key = Uuid::new_v4().to_string();
 
@@ -1349,7 +1352,7 @@ async fn delete_request(
                     "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}"
                 ))
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                .header("x-expected-revision", revision)
+                .header("x-expected-result-revision", revision)
                 .header("idempotency-key", key)
                 .body(Body::empty())
                 .unwrap(),
@@ -2060,4 +2063,162 @@ async fn anonymous_entries_ignore_authorization() {
     })
     .await
     .unwrap();
+}
+
+/// 契约 1.3/4.1/4.2：榜单与匿名比较是不解析认证信息的匿名入口。
+///
+/// 带有效会话、坏令牌或不认识的方案都得到同一份结果，也不出现 `401`。
+#[tokio::test]
+async fn leaderboard_and_comparison_ignore_authorization() -> Result<()> {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let now = current_ms(&db).await;
+        let router = router(db).await?;
+        let (_user, token) = login(&router).await;
+        let mut responses = Vec::new();
+        for authorization in [
+            None,
+            Some(format!("Bearer {token}")),
+            Some("Bearer not-a-real-token".to_string()),
+            Some("PrecisionGuest synthetic".to_string()),
+        ] {
+            let mut leaderboard =
+                Request::builder().uri(format!("/api/v1/apps/{APP}/precision-speed/leaderboard"));
+            if let Some(value) = &authorization {
+                leaderboard = leaderboard.header(header::AUTHORIZATION, value);
+            }
+            let leaderboard = router
+                .clone()
+                .oneshot(leaderboard.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(leaderboard.status(), 200, "{authorization:?}");
+            let mut comparison = Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"
+                ))
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(value) = &authorization {
+                comparison = comparison.header(header::AUTHORIZATION, value);
+            }
+            let comparison = router
+                .clone()
+                .oneshot(
+                    comparison
+                        .body(Body::from(
+                            json!({"summary": summary_at(now - 1_000)}).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(comparison.status(), 200, "{authorization:?}");
+            responses.push((
+                body_json(leaderboard).await["items"].clone(),
+                body_json(comparison).await,
+            ));
+        }
+        // 与匿名完全一致：除读取快照时点外逐字段相同，不只是状态码相同。
+        let (items, comparison) = responses.first().cloned().unwrap();
+        for (other_items, other_comparison) in &responses[1..] {
+            assert_eq!(items, *other_items);
+            assert_eq!(comparison["sampleCount"], other_comparison["sampleCount"]);
+            assert_eq!(
+                comparison["downloadPercentile"],
+                other_comparison["downloadPercentile"]
+            );
+            assert_eq!(
+                comparison["uploadPercentile"],
+                other_comparison["uploadPercentile"]
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// 契约 1.2/1.6：成绩域版本只在 `resultRevision` 与 `X-Expected-Result-Revision` 上表达。
+///
+/// 旧字段名与旧头都不留别名：`revision` 当作未知字段/未知头，不再参与判定。
+#[tokio::test]
+async fn results_version_is_named_result_revision_everywhere() -> Result<()> {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (_, token) = login(&router).await;
+        let now = current_ms(&db).await;
+        let round = Uuid::new_v4();
+        let saved =
+            body_json(save_request(&router, &token, round, save_body(now - 1_000)).await).await;
+        let receipt = &saved["result"];
+        let revision = receipt["resultRevision"].as_str().unwrap().to_owned();
+        assert!(receipt.get("revision").is_none(), "回执不得再有裸 revision");
+
+        let result_id = receipt["resultId"].as_str().unwrap().to_owned();
+        let listed = body_json(
+            router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/v1/apps/{APP}/precision-speed/me/results"))
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap(),
+        )
+        .await;
+        let item = &listed["items"][0];
+        assert_eq!(item["resultRevision"], json!(revision));
+        assert!(item.get("revision").is_none(), "列表项不得再有裸 revision");
+
+        // 旧头名不再被读取：只发旧头等于没有版本前置条件，按字段问题拒绝。
+        let legacy_header = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}"
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header("x-expected-revision", &revision)
+                    .header("idempotency-key", Uuid::new_v4().to_string())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(legacy_header.status(), 422);
+
+        let removed = delete_request(
+            &router,
+            &token,
+            &result_id,
+            &revision,
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
+        assert_eq!(removed.status(), 200);
+        // 删除是私读投影退出：行仍在，私读与列表都不再返回它。
+        let after = body_json(
+            router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/v1/apps/{APP}/precision-speed/me/results"))
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(after["items"], json!([]));
+        Ok(())
+    })
+    .await
 }

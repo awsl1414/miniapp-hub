@@ -103,9 +103,28 @@ impl Test {
             .server
             .post(path)
             .authorization_bearer(token(viewer))
-            .add_header("Idempotency-Key", key)
+            .add_header("Idempotency-Key", common::action::action_key(key))
             .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
             .json(body)
+            .await;
+        check!(&response, status)
+    }
+
+    /// 社区帖子删除：无正文，版本前置条件走 `X-Expected-Revision`。
+    async fn remove_post(
+        &self,
+        path: &str,
+        viewer: &Value,
+        key: &str,
+        revision: i64,
+        status: u16,
+    ) -> Value {
+        let response = self
+            .server
+            .delete(path)
+            .authorization_bearer(token(viewer))
+            .add_header("Idempotency-Key", common::action::action_key(key))
+            .add_header("X-Expected-Revision", revision.to_string())
             .await;
         check!(&response, status)
     }
@@ -115,7 +134,7 @@ impl Test {
             .server
             .delete(path)
             .authorization_bearer(token(viewer))
-            .add_header("Idempotency-Key", key)
+            .add_header("Idempotency-Key", common::action::action_key(key))
             .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
             .await;
         check!(&response, status)
@@ -391,9 +410,17 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
     let reply_case = format!("{REPORTS}/{}", rr["reportId"].as_str().unwrap());
     let resolve_post = format!("{post_case}/resolution");
     let expected = json!({"expectedTargetRevision":1});
-    sql(&t, "ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT fail_moderation_receipt CHECK (action_key NOT IN ('fail-moderation', 'fail-author'))").await;
-    let removed = format!("{post_url}?expectedRevision=1");
-    t.remove(&removed, &a, "fail-author", 503).await;
+    sql(
+        &t,
+        &format!(
+            "ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT fail_moderation_receipt CHECK (action_key NOT IN ('{}', '{}'))",
+            common::action::action_key("fail-moderation"),
+            common::action::action_key("fail-author")
+        ),
+    )
+    .await;
+    let removed = post_url.clone();
+    t.remove_post(&removed, &a, "fail-author", 1, 503).await;
     assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 1);
     assert_eq!(t.read(&post_case, Some(&a), 200).await["state"], "pending");
     assert_eq!(count(&t, "actions").await, 0);
@@ -435,22 +462,26 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
     assert_eq!(owner["revision"], 2);
     assert!(owner.get("body").is_none());
     let post_evidence = t.read(&post_case, Some(&a), 200).await;
-    let delete = format!("{post_url}?expectedRevision=2");
+    let delete = post_url.clone();
     let other = t.login("text-other", "text-login-other").await;
     role(&t, 2, &other).await;
-    t.remove(&delete.replace(ROOT, OTHER), &other, "foreign-target", 404).await;
-    t.remove(&delete, &other, "foreign-token", 401).await;
-    t.remove(&delete, &b, "not-owner", 404).await;
-    t.remove(&removed, &a, "old-revision", 409).await;
-    t.remove(&format!("{delete}&unpublishedOnly=true"), &a, "limited", 409).await;
-    t.remove(&delete, &a, "fail-author", 503).await;
+    t.remove_post(&delete.replace(ROOT, OTHER), &other, "foreign-target", 2, 404).await;
+    t.remove_post(&delete, &other, "foreign-token", 2, 401).await;
+    t.remove_post(&delete, &b, "not-owner", 2, 404).await;
+    t.remove_post(&removed, &a, "old-revision", 1, 409).await;
+    t.remove_post(&format!("{delete}?unpublishedOnly=true"), &a, "limited", 2, 409).await;
+    t.remove_post(&delete, &a, "fail-author", 2, 503).await;
     assert_eq!(t.read(&owner_url, Some(&a), 200).await, owner);
     assert_eq!(count(&t, "actions").await, 1);
     t.clock.fetch_add(1, Ordering::Release);
     for _ in 0..2 {
-        assert_eq!(t.remove(&delete, &a, "author-delete", 200).await, json!({"removed":true}));
+        assert_eq!(
+            t.remove_post(&delete, &a, "author-delete", 2, 200).await,
+            json!({"removed":true})
+        );
     }
-    t.remove(&removed, &a, "author-delete", 409).await;
+    // 同键换前置版本是异摘要：`409 conflict` + `idempotency_conflict`。
+    t.remove_post(&removed, &a, "author-delete", 1, 409).await;
     t.read(&owner_url, Some(&a), 404).await;
     t.read(&post_url, None, 404).await;
     t.read(&replies, None, 404).await;
@@ -490,10 +521,18 @@ async fn takedown_is_atomic_and_reply_evidence_survives_parent() {
     t.read(&post_case, Some(&a), 403).await;
     t.write(&resolve_post, &a, "resolve-post", &expected, 403).await;
     role(&t, 1, &a).await;
-    sql(&t, r#"UPDATE precision_speed_community_text_receipts
+    sql(
+        &t,
+        &format!(
+            r#"UPDATE precision_speed_community_text_receipts
         SET result = '"ReplyRejected"'::jsonb
-        WHERE action_key IN ('author-delete', 'resolve-post')"#).await;
-    t.remove(&delete, &a, "author-delete", 503).await;
+        WHERE action_key IN ('{}', '{}')"#,
+            common::action::action_key("author-delete"),
+            common::action::action_key("resolve-post")
+        ),
+    )
+    .await;
+    t.remove_post(&delete, &a, "author-delete", 2, 503).await;
     t.write(&resolve_post, &a, "resolve-post", &expected, 503).await;
     assert_eq!(t.read(&post_case, Some(&a), 200).await, post_evidence);
     assert_eq!(count(&t, "actions").await, 2);
@@ -557,7 +596,7 @@ async fn post_removal_serializes_both_orders() {
                 )
                 .await;
             let id = post["postId"].as_str().unwrap();
-            let delete = format!("{ROOT}/posts/{id}?expectedRevision=1");
+            let delete = format!("{ROOT}/posts/{id}");
             let report = t
                 .write(
                     REPORTS,
@@ -583,10 +622,11 @@ async fn post_removal_serializes_both_orders() {
                 .await
                 .unwrap();
             let expected = json!({"expectedTargetRevision":1});
-            let remove = t.remove(
+            let remove = t.remove_post(
                 &delete,
                 &author,
                 "delete",
+                1,
                 if author_first { 200 } else { 409 },
             );
             let resolve = t.write(&resolution, &maintainer, "resolve", &expected, 200);
@@ -601,8 +641,8 @@ async fn post_removal_serializes_both_orders() {
                     let first = wait_for_first_removal(&observer, &barrier).await;
                     tokio::join!(remove, release_post_barrier(&observer, barrier, first))
                 });
-                let latest = format!("{ROOT}/posts/{id}?expectedRevision=2");
-                t.remove(&latest, &author, "delete", 200).await;
+                let latest = format!("{ROOT}/posts/{id}");
+                t.remove_post(&latest, &author, "delete", 2, 200).await;
                 decision
             };
             assert_eq!(
@@ -692,7 +732,14 @@ async fn author_and_maintainer_share_one_reply_removal() {
         let resolution = format!("{report}/resolution");
         let remove = format!("{ROOT}/replies/{}", id.as_str().unwrap());
         let expectation = json!({"expectedTargetRevision":1});
-        sql(&t, "ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT fail_reply_removal CHECK (action_key <> 'fail-reply-delete')").await;
+        sql(
+            &t,
+            &format!(
+                "ALTER TABLE precision_speed_community_text_receipts ADD CONSTRAINT fail_reply_removal CHECK (action_key <> '{}')",
+                common::action::action_key("fail-reply-delete")
+            ),
+        )
+        .await;
         t.remove(&remove, &b, "fail-reply-delete", 503).await;
         assert_eq!(reply_state(&t, id).await, "published");
         assert_eq!(t.read(&post_url, None, 200).await["replyCount"], 1);
@@ -767,7 +814,7 @@ async fn report_routes_are_standard_and_snapshot_bound() {
                     t.server
                         .post(&path)
                         .authorization_bearer(token(&reporter))
-                        .add_header("Idempotency-Key", "retired")
+                        .add_header("Idempotency-Key", common::action::action_key("retired"))
                         .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
                         .json(&payload)
                         .await

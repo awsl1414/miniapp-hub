@@ -3838,18 +3838,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -4218,18 +4208,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -4635,18 +4615,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -5285,7 +5255,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_AuthorSummary"
+                  "$ref": "#/components/schemas/CursorPage_AuthorSummary"
                 }
               }
             }
@@ -5787,7 +5757,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_PostSummary"
+                  "$ref": "#/components/schemas/CursorPage_PostSummary"
                 }
               }
             }
@@ -6000,19 +5970,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "description": "当次动作开始时的 UTC 毫秒",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -6647,7 +6606,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
+        "description": "无正文的 DELETE 把版本前置条件放请求头；未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunityDeletePost",
         "parameters": [
           {
@@ -6670,17 +6629,6 @@
             }
           },
           {
-            "name": "expectedRevision",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "maximum": 9007199254740991,
-              "minimum": 1
-            }
-          },
-          {
             "name": "unpublishedOnly",
             "in": "query",
             "required": false,
@@ -6694,15 +6642,14 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           },
           {
-            "name": "X-Mutation-Started-At-Ms",
+            "name": "X-Expected-Revision",
             "in": "header",
-            "description": "当次动作开始时的 UTC 毫秒",
+            "description": "删除依据的当前版本",
             "required": true,
             "schema": {
               "type": "string",
@@ -7410,7 +7357,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_Reply"
+                  "$ref": "#/components/schemas/CursorPage_Reply"
                 }
               }
             }
@@ -7632,19 +7579,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "description": "当次动作开始时的 UTC 毫秒",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -8039,19 +7975,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "description": "当次动作开始时的 UTC 毫秒",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -8473,19 +8398,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "description": "当次动作开始时的 UTC 毫秒",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -8827,7 +8741,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_ReportItem"
+                  "$ref": "#/components/schemas/CursorPage_ReportItem"
                 }
               }
             }
@@ -9066,19 +8980,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "description": "当次动作开始时的 UTC 毫秒",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -9768,19 +9671,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[!-~]+$"
-            }
-          },
-          {
-            "name": "X-Mutation-Started-At-Ms",
-            "in": "header",
-            "description": "当次动作开始时的 UTC 毫秒",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]+$"
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             }
           }
         ],
@@ -10148,7 +10040,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
+        "description": "公开搜索话题：可带可选会话（A）按本人视角计数配额，不带仍然匿名。未知查询参数返回 422，`details.issues[].key` 指明键名。",
         "operationId": "precisionSpeedCommunitySearchTopics",
         "parameters": [
           {
@@ -10184,7 +10076,7 @@
         ],
         "responses": {
           "200": {
-            "description": "匿名搜索公开话题",
+            "description": "话题搜索结果",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -10221,6 +10113,42 @@
                   ]
                 },
                 "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
               },
               "x-request-id": {
                 "schema": {
@@ -10408,7 +10336,10 @@
           }
         },
         "security": [
-          {}
+          {},
+          {
+            "sessionBearer": []
+          }
         ]
       }
     },
@@ -10736,7 +10667,7 @@
         ],
         "summary": "读取匿名榜单",
         "description": "只读当前公开投影，按完成时间、发布时间、公开 ID 倒序；不含主体、设备或轮次字段。",
-        "operationId": "listPrecisionLeaderboard",
+        "operationId": "precisionSpeedListLeaderboard",
         "parameters": [
           {
             "name": "app",
@@ -11002,7 +10933,7 @@
         ],
         "summary": "匿名比较本轮读数",
         "description": "无写入、不缓存；使用 POST 避免读数进入 URL。排除本轮键时只按其绑定的应用与摘要匹配。少于 20 条时返回样本数与两个 `null` 百分位。",
-        "operationId": "comparePrecisionLeaderboardSamples",
+        "operationId": "precisionSpeedCompareSamples",
         "parameters": [
           {
             "name": "app",
@@ -11260,7 +11191,7 @@
         ],
         "summary": "读取本人私存成绩",
         "description": "只返回当前会话本人、未到期、未删除的记录，按完成时间倒序。`limit` 1–50，默认 20；`cursor` 为上一页返回的不透明游标。",
-        "operationId": "listOwnPrecisionResults",
+        "operationId": "precisionSpeedListOwnResults",
         "parameters": [
           {
             "name": "app",
@@ -11564,7 +11495,7 @@
         ],
         "summary": "读取原动作回执",
         "description": "`action` 为 `save|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
-        "operationId": "getPrecisionResultReceipt",
+        "operationId": "precisionSpeedGetResultReceipt",
         "parameters": [
           {
             "name": "app",
@@ -11858,7 +11789,7 @@
           "precision-speed-results"
         ],
         "summary": "读取单条本人私存成绩",
-        "operationId": "getOwnPrecisionResult",
+        "operationId": "precisionSpeedGetOwnResult",
         "parameters": [
           {
             "name": "app",
@@ -12150,7 +12081,7 @@
         ],
         "summary": "上报一轮成绩为私有记录",
         "description": "路径参数是轮次 UUID，即幂等键；不再要求同意代次。`intent` 缺省 `auto`，受部署上报开关约束；`intent:\"explicit\"` 是用户显式选择，绕过开关但仍受资格判定。开关关闭且 `intent` 为 `auto` 时返回 `200 {outcome:\"disabled\",action:\"save\",key:\"<resultId>\"}` 且不写入。",
-        "operationId": "savePrecisionResult",
+        "operationId": "precisionSpeedSaveResult",
         "parameters": [
           {
             "name": "app",
@@ -12471,8 +12402,8 @@
           "precision-speed-results"
         ],
         "summary": "删除单条本人私存成绩",
-        "description": "需要 `X-Expected-Revision` 与 `Idempotency-Key`；同事务退出私读、榜单与对比。",
-        "operationId": "deleteOwnPrecisionResult",
+        "description": "需要 `X-Expected-Result-Revision` 与 `Idempotency-Key`；同事务退出私读、榜单与对比。",
+        "operationId": "precisionSpeedDeleteOwnResult",
         "parameters": [
           {
             "name": "app",
@@ -12491,7 +12422,7 @@
             }
           },
           {
-            "name": "X-Expected-Revision",
+            "name": "X-Expected-Result-Revision",
             "in": "header",
             "required": true,
             "schema": {
@@ -12809,7 +12740,7 @@
         ],
         "summary": "确认认领游客成绩",
         "description": "需要当前账号 Bearer、原游客专用头 `X-Precision-Guest-Token`、短票与 `Idempotency-Key`。首个有效账号绑定永久不可改绑；已属他人返回 `409 conflict` 且 `details.kind` 为 `claim_conflict`。",
-        "operationId": "claimPrecisionResult",
+        "operationId": "precisionSpeedClaimResult",
         "parameters": [
           {
             "name": "app",
@@ -13157,7 +13088,7 @@
         ],
         "summary": "预览游客成绩认领",
         "description": "需要当前账号 Bearer 与原游客专用头 `X-Precision-Guest-Token`。短票绑定应用、游客主体、原结果版本与当前精确会话行，到期取这几项与成绩保留期的最早值；不批量、不自动确认。",
-        "operationId": "previewPrecisionResultClaim",
+        "operationId": "precisionSpeedPreviewResultClaim",
         "parameters": [
           {
             "name": "app",
@@ -13487,7 +13418,7 @@
         ],
         "summary": "确认公开一条本人成绩",
         "description": "只接受预览返回的同一 `expectedPublicationRevision`，并带 `Idempotency-Key`。",
-        "operationId": "publishPrecisionResult",
+        "operationId": "precisionSpeedPublishResult",
         "parameters": [
           {
             "name": "app",
@@ -13824,7 +13755,7 @@
         ],
         "summary": "撤回本人成绩的公开",
         "description": "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。本人始终能撤回自己的公开，不受任何部署配置影响。",
-        "operationId": "withdrawPrecisionResultPublication",
+        "operationId": "precisionSpeedWithdrawResultPublication",
         "parameters": [
           {
             "name": "app",
@@ -14161,7 +14092,7 @@
         ],
         "summary": "预览本人成绩公开版本",
         "description": "不发布。不可发布时 `publicItem` 为 null，仍可用独立版本识别可撤回的已公开版。",
-        "operationId": "previewPrecisionResultPublication",
+        "operationId": "precisionSpeedPreviewResultPublication",
         "parameters": [
           {
             "name": "app",
@@ -14455,7 +14386,7 @@
         ],
         "summary": "自查当次连接的公网出口（无需登录）",
         "description": "不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
-        "operationId": "getPrecisionPublicEgress",
+        "operationId": "precisionSpeedGetPublicEgress",
         "parameters": [
           {
             "name": "app",
@@ -14683,7 +14614,7 @@
         ],
         "summary": "签发游客身份凭证",
         "description": "匿名，不需要任何认证头，也不需要 `Idempotency-Key`；携带动作头按 `422 invalid_input` 拒绝。凭证绑定本部署与本应用，有效期取部署配置；只证明身份，不承载上报权限，丢失后不可恢复原归属。",
-        "operationId": "issuePrecisionGuestCredential",
+        "operationId": "precisionSpeedIssueGuestCredential",
         "parameters": [
           {
             "name": "app",
@@ -14850,7 +14781,7 @@
         ],
         "summary": "读取当次测速候选（无需登录）",
         "description": "只接受文档中的两个查询键，各键至多一次；其他键一律 422，并在 `details.issues[].key` 回显客户端原始键名。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
-        "operationId": "listPrecisionSpeedCandidates",
+        "operationId": "precisionSpeedListCandidates",
         "parameters": [
           {
             "name": "app",
@@ -16400,7 +16331,7 @@
           "claimToken",
           "expiresAtMs",
           "resultId",
-          "revision",
+          "resultRevision",
           "summary",
           "retainedUntilMs"
         ],
@@ -16417,13 +16348,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "resultRevision": {
+            "type": "string"
+          },
           "retainedUntilMs": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
-          },
-          "revision": {
-            "type": "string"
           },
           "summary": {
             "$ref": "#/components/schemas/SummaryView"
@@ -16685,6 +16616,198 @@
           }
         }
       },
+      "CursorPage_AuthorSummary": {
+        "type": "object",
+        "required": [
+          "items",
+          "asOfMs"
+        ],
+        "properties": {
+          "asOfMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "postId",
+                "title",
+                "revision",
+                "submittedAtMs",
+                "state"
+              ],
+              "properties": {
+                "postId": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/PostState"
+                },
+                "submittedAtMs": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CursorPage_PostSummary": {
+        "type": "object",
+        "required": [
+          "items",
+          "asOfMs"
+        ],
+        "properties": {
+          "asOfMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CursorPage_Reply": {
+        "type": "object",
+        "required": [
+          "items",
+          "asOfMs"
+        ],
+        "properties": {
+          "asOfMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "replyId",
+                "nickname",
+                "body",
+                "publishedAtMs"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "mine": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "nickname": {
+                  "type": "string"
+                },
+                "publishedAtMs": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "replyId": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CursorPage_ReportItem": {
+        "type": "object",
+        "required": [
+          "items",
+          "asOfMs"
+        ],
+        "properties": {
+          "asOfMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "reportId",
+                "targetType",
+                "preview",
+                "reason",
+                "reportedAtMs",
+                "state"
+              ],
+              "properties": {
+                "outcome": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Outcome"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "preview": {
+                  "type": "string"
+                },
+                "reason": {
+                  "$ref": "#/components/schemas/ReportReason"
+                },
+                "reportId": {
+                  "type": "string"
+                },
+                "reportedAtMs": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/ReportState"
+                },
+                "targetType": {
+                  "$ref": "#/components/schemas/TargetKind"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "DraftStatus": {
         "type": "object",
         "properties": {
@@ -16720,8 +16843,7 @@
           "variant",
           "reportId",
           "scoreReport",
-          "idempotencyKey",
-          "mutationStartedAtMs"
+          "Idempotency-Key"
         ]
       },
       "GrantConsent": {
@@ -17027,198 +17149,6 @@
           }
         }
       },
-      "Page_AuthorSummary": {
-        "type": "object",
-        "required": [
-          "items",
-          "asOfMs"
-        ],
-        "properties": {
-          "asOfMs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "postId",
-                "title",
-                "revision",
-                "submittedAtMs",
-                "state"
-              ],
-              "properties": {
-                "postId": {
-                  "type": "string"
-                },
-                "revision": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "state": {
-                  "$ref": "#/components/schemas/PostState"
-                },
-                "submittedAtMs": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "title": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "Page_PostSummary": {
-        "type": "object",
-        "required": [
-          "items",
-          "asOfMs"
-        ],
-        "properties": {
-          "asOfMs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PostSummary"
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "Page_Reply": {
-        "type": "object",
-        "required": [
-          "items",
-          "asOfMs"
-        ],
-        "properties": {
-          "asOfMs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "replyId",
-                "nickname",
-                "body",
-                "publishedAtMs"
-              ],
-              "properties": {
-                "body": {
-                  "type": "string"
-                },
-                "mine": {
-                  "type": [
-                    "boolean",
-                    "null"
-                  ]
-                },
-                "nickname": {
-                  "type": "string"
-                },
-                "publishedAtMs": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "replyId": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "Page_ReportItem": {
-        "type": "object",
-        "required": [
-          "items",
-          "asOfMs"
-        ],
-        "properties": {
-          "asOfMs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "reportId",
-                "targetType",
-                "preview",
-                "reason",
-                "reportedAtMs",
-                "state"
-              ],
-              "properties": {
-                "outcome": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Outcome"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "preview": {
-                  "type": "string"
-                },
-                "reason": {
-                  "$ref": "#/components/schemas/ReportReason"
-                },
-                "reportId": {
-                  "type": "string"
-                },
-                "reportedAtMs": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "state": {
-                  "$ref": "#/components/schemas/ReportState"
-                },
-                "targetType": {
-                  "$ref": "#/components/schemas/TargetKind"
-                }
-              }
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
       "PatchProfile": {
         "type": "object",
         "required": [
@@ -17389,7 +17319,7 @@
         "required": [
           "resultId",
           "roundId",
-          "revision",
+          "resultRevision",
           "summary",
           "savedAtMs",
           "retainedUntilMs",
@@ -17407,13 +17337,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "resultRevision": {
+            "type": "string"
+          },
           "retainedUntilMs": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
-          },
-          "revision": {
-            "type": "string"
           },
           "roundId": {
             "type": "string",
@@ -18610,7 +18540,7 @@
       "TopicFeed": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/Page_PostSummary"
+            "$ref": "#/components/schemas/CursorPage_PostSummary"
           },
           {
             "type": "object",

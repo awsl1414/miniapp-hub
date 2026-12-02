@@ -1,3 +1,4 @@
+pub mod action;
 pub mod db;
 
 #[allow(dead_code)]

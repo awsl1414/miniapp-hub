@@ -85,7 +85,7 @@ async fn fixture(
 }
 
 fn action(key: &str) -> Action {
-    Action::new(key, &NOW.to_string()).unwrap()
+    Action::for_test(key)
 }
 
 fn draft(key: &str, category: Category) -> Draft {

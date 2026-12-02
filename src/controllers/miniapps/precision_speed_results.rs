@@ -97,8 +97,6 @@ pub fn routes() -> Routes {
 /// 成绩路由的认证要求；决定是否解析 `Authorization`，以及 401 声明的挑战。
 #[derive(Clone, Copy)]
 enum Requirement {
-    /// 榜单与匿名比较：不解析认证信息，带什么头都不影响结果。
-    Anonymous,
     /// 列表、读取、保存、删除、回执：A 或 G 任选其一。
     AccountOrGuest,
     /// 公开预览、发布、撤回、认领：只接受 A。
@@ -109,7 +107,7 @@ impl Requirement {
     fn challenge(self) -> Challenge {
         match self {
             Self::AccountOrGuest => Challenge::Either,
-            Self::Anonymous | Self::Account => Challenge::Bearer,
+            Self::Account => Challenge::Bearer,
         }
     }
 }
@@ -176,7 +174,29 @@ struct Access {
     challenge: Challenge,
 }
 
+/// 应用绑定与成绩网关：两处入口共用的「产品已绑定本应用」判定。
+fn binding(ctx: &AppContext, key: &str) -> Result<(std::sync::Arc<Results>, AppId), Failure> {
+    let runtime = PlatformRuntime::get(ctx).ok_or(Failure::Unavailable)?;
+    let app = runtime
+        .products
+        .resolve(key, Product::PrecisionSpeed)
+        .ok_or(Failure::NotFound)?;
+    let results = Results::in_context(ctx).ok_or(Failure::Unavailable)?;
+    Ok((results, app))
+}
+
 impl Access {
+    /// 匿名入口：不读 `Authorization`，带任何认证头都不改变结果，也不回 `401`。
+    async fn resolve_anonymous(ctx: &AppContext, key: &str) -> Result<Self, HttpError> {
+        let (results, app) = binding(ctx, key).map_err(HttpError::Failure)?;
+        Ok(Self {
+            results,
+            app,
+            principal: Principal::Anonymous,
+            challenge: Challenge::Bearer,
+        })
+    }
+
     async fn resolve(
         ctx: &AppContext,
         key: &str,
@@ -197,7 +217,6 @@ impl Access {
         let challenge = requirement.challenge();
         let unauthenticated = || HttpError::Unauthenticated(challenge);
         let principal = match requirement {
-            Requirement::Anonymous => Principal::Anonymous,
             Requirement::Account => {
                 let token = bearer(headers).ok_or_else(unauthenticated)?;
                 let session = enabled
@@ -761,7 +780,7 @@ impl SummaryRequest {
 
 // ---- 路由 ----
 
-#[utoipa::path(post, path = GUEST_CREDENTIALS_PATH, tag = TAG, operation_id = "issuePrecisionGuestCredential",
+#[utoipa::path(post, path = GUEST_CREDENTIALS_PATH, tag = TAG, operation_id = "precisionSpeedIssueGuestCredential",
     summary = "签发游客身份凭证",
     description = "匿名，不需要任何认证头，也不需要 `Idempotency-Key`；携带动作头按 `422 invalid_input` 拒绝。凭证绑定本部署与本应用，有效期取部署配置；只证明身份，不承载上报权限，丢失后不可恢复原归属。",
     params(("app" = String, Path)),
@@ -779,7 +798,7 @@ pub(crate) async fn guest_credential(
         return Err(HttpError::Failure(Failure::InvalidInput));
     }
     let key = path_app(path)?;
-    let access = Access::resolve(&ctx, &key, &headers, Requirement::Anonymous).await?;
+    let access = Access::resolve_anonymous(&ctx, &key).await?;
     let issued = access
         .results
         .issue_guest(&ctx.db, access.app)
@@ -788,7 +807,7 @@ pub(crate) async fn guest_credential(
     Ok((StatusCode::CREATED, Json(issued)).into_response())
 }
 
-#[utoipa::path(get, path = RESULTS_PATH, tag = TAG, operation_id = "listOwnPrecisionResults",
+#[utoipa::path(get, path = RESULTS_PATH, tag = TAG, operation_id = "precisionSpeedListOwnResults",
     summary = "读取本人私存成绩",
     description = "只返回当前会话本人、未到期、未删除的记录，按完成时间倒序。`limit` 1–50，默认 20；`cursor` 为上一页返回的不透明游标。",
     params(("app" = String, Path), ("limit" = Option<u32>, Query), ("cursor" = Option<String>, Query)),
@@ -829,7 +848,7 @@ pub(crate) async fn list(
     Ok(Json(body).into_response())
 }
 
-#[utoipa::path(put, path = RESULT_PATH, tag = TAG, operation_id = "savePrecisionResult",
+#[utoipa::path(put, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeedSaveResult",
     summary = "上报一轮成绩为私有记录",
     description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。`intent` 缺省 `auto`，受部署上报开关约束；`intent:\"explicit\"` 是用户显式选择，绕过开关但仍受资格判定。开关关闭且 `intent` 为 `auto` 时返回 `200 {outcome:\"disabled\",action:\"save\",key:\"<resultId>\"}` 且不写入。",
     params(("app" = String, Path), ("resultId" = String, Path)),
@@ -866,7 +885,7 @@ pub(crate) async fn save(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(get, path = RESULT_PATH, tag = TAG, operation_id = "getOwnPrecisionResult",
+#[utoipa::path(get, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeedGetOwnResult",
     summary = "读取单条本人私存成绩",
     params(("app" = String, Path), ("resultId" = String, Path)),
     security(("sessionBearer" = []), ("precisionGuest" = [])),
@@ -889,12 +908,12 @@ pub(crate) async fn show(
     Ok(Json(result).into_response())
 }
 
-#[utoipa::path(delete, path = RESULT_PATH, tag = TAG, operation_id = "deleteOwnPrecisionResult",
+#[utoipa::path(delete, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeedDeleteOwnResult",
     summary = "删除单条本人私存成绩",
-    description = "需要 `X-Expected-Revision` 与 `Idempotency-Key`；同事务退出私读、榜单与对比。",
+    description = "需要 `X-Expected-Result-Revision` 与 `Idempotency-Key`；同事务退出私读、榜单与对比。",
     params(
         ("app" = String, Path), ("resultId" = String, Path),
-        ("X-Expected-Revision" = String, Header), ("Idempotency-Key" = String, Header)
+        ("X-Expected-Result-Revision" = String, Header), ("Idempotency-Key" = String, Header)
     ),
     security(("sessionBearer" = []), ("precisionGuest" = [])),
     responses((status = 200, description = "删除回执", body = Receipt<Deleted>)))]
@@ -906,7 +925,7 @@ pub(crate) async fn remove(
 ) -> Result<Response, HttpError> {
     let (key, id) = path_pair(path)?;
     let id = result_id(&id)?;
-    let revision = expected_revision(&headers, "x-expected-revision")?.to_owned();
+    let revision = expected_revision(&headers, "x-expected-result-revision")?.to_owned();
     let action_key = idempotency_key(&headers)?;
     let access = Access::resolve(&ctx, &key, &headers, Requirement::AccountOrGuest).await?;
     let credential = access.credential(&ctx).await?;
@@ -918,7 +937,7 @@ pub(crate) async fn remove(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(get, path = PUBLICATION_PREVIEW_PATH, tag = TAG, operation_id = "previewPrecisionResultPublication",
+#[utoipa::path(get, path = PUBLICATION_PREVIEW_PATH, tag = TAG, operation_id = "precisionSpeedPreviewResultPublication",
     summary = "预览本人成绩公开版本",
     description = "不发布。不可发布时 `publicItem` 为 null，仍可用独立版本识别可撤回的已公开版。",
     params(("app" = String, Path), ("resultId" = String, Path)),
@@ -943,7 +962,7 @@ pub(crate) async fn publication_preview(
     Ok(Json(preview).into_response())
 }
 
-#[utoipa::path(put, path = PUBLICATION_PATH, tag = TAG, operation_id = "publishPrecisionResult",
+#[utoipa::path(put, path = PUBLICATION_PATH, tag = TAG, operation_id = "precisionSpeedPublishResult",
     summary = "确认公开一条本人成绩",
     description = "只接受预览返回的同一 `expectedPublicationRevision`，并带 `Idempotency-Key`。",
     params(
@@ -991,7 +1010,7 @@ pub(crate) async fn publish(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(delete, path = PUBLICATION_PATH, tag = TAG, operation_id = "withdrawPrecisionResultPublication",
+#[utoipa::path(delete, path = PUBLICATION_PATH, tag = TAG, operation_id = "precisionSpeedWithdrawResultPublication",
     summary = "撤回本人成绩的公开",
     description = "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。本人始终能撤回自己的公开，不受任何部署配置影响。",
     params(
@@ -1020,7 +1039,7 @@ pub(crate) async fn withdraw(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(post, path = CLAIM_PREVIEWS_PATH, tag = TAG, operation_id = "previewPrecisionResultClaim",
+#[utoipa::path(post, path = CLAIM_PREVIEWS_PATH, tag = TAG, operation_id = "precisionSpeedPreviewResultClaim",
     summary = "预览游客成绩认领",
     description = "需要当前账号 Bearer 与原游客专用头 `X-Precision-Guest-Token`。短票绑定应用、游客主体、原结果版本与当前精确会话行，到期取这几项与成绩保留期的最早值；不批量、不自动确认。",
     params(
@@ -1050,7 +1069,7 @@ pub(crate) async fn claim_preview(
     Ok((StatusCode::CREATED, Json(preview)).into_response())
 }
 
-#[utoipa::path(put, path = CLAIM_PATH, tag = TAG, operation_id = "claimPrecisionResult",
+#[utoipa::path(put, path = CLAIM_PATH, tag = TAG, operation_id = "precisionSpeedClaimResult",
     summary = "确认认领游客成绩",
     description = "需要当前账号 Bearer、原游客专用头 `X-Precision-Guest-Token`、短票与 `Idempotency-Key`。首个有效账号绑定永久不可改绑；已属他人返回 `409 conflict` 且 `details.kind` 为 `claim_conflict`。",
     params(
@@ -1092,7 +1111,7 @@ pub(crate) async fn claim(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(get, path = RECEIPT_PATH, tag = TAG, operation_id = "getPrecisionResultReceipt",
+#[utoipa::path(get, path = RECEIPT_PATH, tag = TAG, operation_id = "precisionSpeedGetResultReceipt",
     summary = "读取原动作回执",
     description = "`action` 为 `save|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
     params(
@@ -1159,7 +1178,7 @@ pub(crate) async fn receipt(
     Ok(Json(value).into_response())
 }
 
-#[utoipa::path(get, path = LEADERBOARD_PATH, tag = TAG, operation_id = "listPrecisionLeaderboard",
+#[utoipa::path(get, path = LEADERBOARD_PATH, tag = TAG, operation_id = "precisionSpeedListLeaderboard",
     summary = "读取匿名榜单",
     description = "只读当前公开投影，按完成时间、发布时间、公开 ID 倒序；不含主体、设备或轮次字段。",
     params(("app" = String, Path), ("limit" = Option<u32>, Query), ("cursor" = Option<String>, Query)),
@@ -1170,11 +1189,10 @@ pub(crate) async fn leaderboard(
     State(ctx): State<AppContext>,
     path: std::result::Result<Path<String>, PathRejection>,
     RawQuery(query): RawQuery,
-    headers: HeaderMap,
 ) -> Result<Response, HttpError> {
     let key = path_app(path)?;
     let (limit, cursor) = list_query(query.as_deref())?;
-    let access = Access::resolve(&ctx, &key, &headers, Requirement::Anonymous).await?;
+    let access = Access::resolve_anonymous(&ctx, &key).await?;
     let cursor = cursor
         .map(|token| decode_leaderboard_cursor(&token))
         .transpose()
@@ -1199,7 +1217,7 @@ pub(crate) async fn leaderboard(
     Ok(Json(body).into_response())
 }
 
-#[utoipa::path(post, path = COMPARISON_PATH, tag = TAG, operation_id = "comparePrecisionLeaderboardSamples",
+#[utoipa::path(post, path = COMPARISON_PATH, tag = TAG, operation_id = "precisionSpeedCompareSamples",
     summary = "匿名比较本轮读数",
     description = "无写入、不缓存；使用 POST 避免读数进入 URL。排除本轮键时只按其绑定的应用与摘要匹配。少于 20 条时返回样本数与两个 `null` 百分位。",
     params(("app" = String, Path)),
@@ -1211,11 +1229,10 @@ pub(crate) async fn leaderboard(
 pub(crate) async fn comparison(
     State(ctx): State<AppContext>,
     path: std::result::Result<Path<String>, PathRejection>,
-    headers: HeaderMap,
     request: Request,
 ) -> Result<Response, HttpError> {
     let key = path_app(path)?;
-    let access = Access::resolve(&ctx, &key, &headers, Requirement::Anonymous).await?;
+    let access = Access::resolve_anonymous(&ctx, &key).await?;
     let ComparisonBody {
         summary,
         comparison_key,

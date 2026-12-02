@@ -388,7 +388,6 @@ impl Writes<'_> {
             action.receipt(
                 author,
                 Operation::Submit,
-                submitted,
                 &("mediaV1", "first", draft, &intent, images.ids),
             )
         } else if let Some(images) = images {
@@ -396,7 +395,6 @@ impl Writes<'_> {
                 TopicSubmission::Retry { post_id, expected } => action.receipt(
                     author,
                     Operation::Submit,
-                    submitted,
                     &("mediaV1", "retryUnchanged", post_id, expected, images.ids),
                 ),
                 TopicSubmission::Revise {
@@ -407,7 +405,6 @@ impl Writes<'_> {
                 } => action.receipt(
                     author,
                     Operation::Submit,
-                    submitted,
                     &(
                         "mediaV1", "revise", post_id, expected, text, &intent, images.ids,
                     ),
@@ -420,13 +417,11 @@ impl Writes<'_> {
                     .receipt(
                         author,
                         Operation::Submit,
-                        submitted,
                         &("topicsV1", "first", draft, &intent),
                     ),
                 TopicSubmission::Retry { post_id, expected } => action.receipt(
                     author,
                     Operation::Submit,
-                    submitted,
                     &("topicsV1", "retryUnchanged", post_id, expected),
                 ),
                 TopicSubmission::Revise {
@@ -437,7 +432,6 @@ impl Writes<'_> {
                 } => action.receipt(
                     author,
                     Operation::Submit,
-                    submitted,
                     &("topicsV1", "revise", post_id, expected, text, &intent),
                 ),
             }
@@ -446,16 +440,12 @@ impl Writes<'_> {
             None
         } else {
             match &input {
-                TopicSubmission::FirstOmitted(draft) => Some(action.receipt(
-                    author,
-                    Operation::Submit,
-                    submitted,
-                    &(draft, Option::<()>::None),
-                )?),
+                TopicSubmission::FirstOmitted(draft) => {
+                    Some(action.receipt(author, Operation::Submit, &(draft, Option::<()>::None))?)
+                }
                 TopicSubmission::Retry { post_id, expected } => Some(action.receipt(
                     author,
                     Operation::Submit,
-                    submitted,
                     &SubmissionInput::Revision(Revision {
                         post_id: *post_id,
                         expected: *expected,
@@ -470,7 +460,6 @@ impl Writes<'_> {
                 } => Some(action.receipt(
                     author,
                     Operation::Submit,
-                    submitted,
                     &SubmissionInput::Revision(Revision {
                         post_id: *post_id,
                         expected: *expected,
@@ -484,10 +473,7 @@ impl Writes<'_> {
             .transaction(Authorization::Write, |tx| {
                 let (receipt, input, legacy) = (&receipt, &input, legacy.as_ref());
                 Box::pin(async move {
-                    let found =
-                        target(&tx, author, receipt, legacy, input, self.community, images).await?;
-                    receipt.validate_window(self.community.now()?)?;
-                    Ok(found)
+                    target(&tx, author, receipt, legacy, input, self.community, images).await
                 })
             })
             .await?;
@@ -574,7 +560,6 @@ impl Writes<'_> {
                     };
                     let mut reused = Vec::new();
                     let decided = self.community.now()?;
-                    receipt.validate_window(decided)?;
                     let row = match current {
                         Target::Replay(row) => return Ok((row, true)),
                         Target::Fresh if before.is_none() => {
@@ -657,7 +642,6 @@ impl Writes<'_> {
                             crate::platform::auth::AuthError::Unauthorized => Error::Unauthorized,
                             _ => Error::Storage,
                         })?;
-                    receipt.validate_window(self.community.now()?)?;
                     if let Some(deadline) = deadline
                         && deadline <= reservation::now(&tx).await?
                     {

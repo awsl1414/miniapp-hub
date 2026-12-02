@@ -7,7 +7,7 @@ use sea_orm::{
 
 use crate::{
     dtos::precision_speed_community::{
-        Page,
+        CursorPage,
         moderation::{Outcome, ReportDetail, ReportItem, ReportReason, ReportState, Resolution},
     },
     models::{
@@ -190,7 +190,7 @@ impl Report {
         scan: Scan,
         state: Option<ReportState>,
         now: i64,
-    ) -> Result<Page<ReportItem>> {
+    ) -> Result<CursorPage<ReportItem>> {
         use reports::Column as C;
         let mut candidates = reports::Entity::find()
             .filter(C::AppId.eq(app.as_uuid()))

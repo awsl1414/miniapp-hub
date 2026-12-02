@@ -102,16 +102,16 @@
 
 ## 批次 F：命名与幂等
 
-- [ ] F.1 社区 `Idempotency-Key` 改规范小写 UUID v4。
-- [ ] F.2 删除 `X-Mutation-Started-At-Ms` 解析与 OpenAPI 参数。
-- [ ] F.3 社区删除帖子的版本前置条件从查询移到 `X-Expected-Revision` 头。
-- [ ] F.4 成绩删除头改名 `X-Expected-Result-Revision`。
-- [ ] F.5 成绩 `revision` 改名 `resultRevision`（DTO、回执、认领视图、OpenAPI）。
-- [ ] F.6 operationId 统一 `precisionSpeed*` / `precisionSpeedCommunity*`。
-- [ ] F.7 社区 `Page<T>` 改名 `CursorPage<T>`。
-- [ ] F.8 话题搜索接受可选 Bearer。
-- [ ] F.9 榜单与匿名比较不再解析 `Authorization`（匿名入口）。
-- [ ] F.10 用例：动作键格式、重放、版本冲突、改名后的 OpenAPI 断言。
+- [x] F.1 社区 `Idempotency-Key` 改规范小写 UUID v4。
+- [x] F.2 删除 `X-Mutation-Started-At-Ms` 解析与 OpenAPI 参数。
+- [x] F.3 社区删除帖子的版本前置条件从查询移到 `X-Expected-Revision` 头。
+- [x] F.4 成绩删除头改名 `X-Expected-Result-Revision`。
+- [x] F.5 成绩 `revision` 改名 `resultRevision`（DTO、回执、认领视图、OpenAPI）。
+- [x] F.6 operationId 统一 `precisionSpeed*` / `precisionSpeedCommunity*`。
+- [x] F.7 社区 `Page<T>` 改名 `CursorPage<T>`。
+- [x] F.8 话题搜索接受可选 Bearer。
+- [x] F.9 榜单与匿名比较不再解析 `Authorization`（匿名入口）。
+- [x] F.10 用例：动作键格式、重放、版本冲突、改名后的 OpenAPI 断言。
 
 ## 批次 G：OpenAPI、Bruno 与文档
 

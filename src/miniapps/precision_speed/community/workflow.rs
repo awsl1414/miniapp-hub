@@ -99,25 +99,17 @@ impl Writes<'_> {
         let submitted = self.community.now()?;
         // 首提保持既有摘要；重提以路径、前置修订、模式和规范化编辑字段为准。
         let receipt = match &input {
-            SubmissionInput::First(draft) => action.receipt(
-                author,
-                Operation::Submit,
-                submitted,
-                &(draft, Option::<()>::None),
-            )?,
-            SubmissionInput::Revision(_) => {
-                action.receipt(author, Operation::Submit, submitted, &input)?
+            SubmissionInput::First(draft) => {
+                action.receipt(author, Operation::Submit, &(draft, Option::<()>::None))?
             }
+            SubmissionInput::Revision(_) => action.receipt(author, Operation::Submit, &input)?,
         };
         let initial = self
             .transaction(Authorization::Write, |tx| {
                 let receipt = &receipt;
                 let input = &input;
                 Box::pin(async move {
-                    let target =
-                        submission_target(&tx, author, receipt, input, self.community).await?;
-                    receipt.validate_window(self.community.now()?)?;
-                    Ok(target)
+                    submission_target(&tx, author, receipt, input, self.community).await
                 })
             })
             .await?;
@@ -152,7 +144,6 @@ impl Writes<'_> {
                     let target =
                         submission_target(&tx, author, receipt, input, self.community).await?;
                     let decided = self.community.now()?;
-                    receipt.validate_window(decided)?;
                     let row = match target {
                         SubmissionTarget::Replay(post) => return Ok((post, true)),
                         SubmissionTarget::Fresh(current) if &current == draft => {
@@ -189,19 +180,13 @@ impl Writes<'_> {
         body: String,
     ) -> Result<Mutation<CreatedReply>> {
         let author = self.author();
-        let receipt = action.receipt(
-            author,
-            Operation::Reply,
-            self.community.now()?,
-            &(post_id, &body),
-        )?;
+        let receipt = action.receipt(author, Operation::Reply, &(post_id, &body))?;
         if let Some(already) = self
             .transaction(Authorization::Write, |tx| {
                 let receipt = &receipt;
                 Box::pin(async move {
                     let (parent, recorded) =
                         reply_target(&tx, author, receipt, post_id, self.community).await?;
-                    receipt.validate_window(self.community.now()?)?;
                     reply_replay(&tx, author, &parent, recorded).await
                 })
             })
@@ -229,7 +214,6 @@ impl Writes<'_> {
                 let (parent, recorded) =
                     reply_target(&tx, author, receipt, post_id, self.community).await?;
                 let now = self.community.now()?;
-                receipt.validate_window(now)?;
                 if let Some(already) = reply_replay(&tx, author, &parent, recorded).await? {
                     return Ok(Ok(already));
                 }
@@ -266,7 +250,6 @@ impl Writes<'_> {
         let receipt = action.receipt(
             self.author(),
             Operation::RemovePost,
-            self.community.now()?,
             &(id, revision, unpublished_only),
         )?;
         self.remove_author_target(
@@ -280,12 +263,7 @@ impl Writes<'_> {
     }
 
     pub(crate) async fn remove_reply(&self, action: Action, id: Uuid) -> Result<Removal> {
-        let receipt = action.receipt(
-            self.author(),
-            Operation::RemoveReply,
-            self.community.now()?,
-            &id,
-        )?;
+        let receipt = action.receipt(self.author(), Operation::RemoveReply, &id)?;
         self.remove_author_target(receipt, Target::Reply(id), 1, false, no_post_cleanup)
             .await
     }
@@ -325,7 +303,6 @@ impl Writes<'_> {
                         .remember(&tx, now, Recorded::Target(target.id()))
                         .await?;
                 }
-                receipt.validate_window(self.community.now()?)?;
                 Ok(Removal { removed: true })
             })
         })
@@ -339,12 +316,7 @@ impl Writes<'_> {
         reason: ReportReason,
     ) -> Result<Mutation<ReportConfirmation>> {
         let author = self.author();
-        let receipt = action.receipt(
-            author,
-            Operation::Report,
-            self.community.now()?,
-            &(target, reason),
-        )?;
+        let receipt = action.receipt(author, Operation::Report, &(target, reason))?;
         self.transaction(Authorization::Write, |tx| {
             let receipt = &receipt;
             Box::pin(async move {
@@ -390,12 +362,7 @@ impl Writes<'_> {
         cleanup: PostCleanup,
     ) -> Result<Resolution> {
         let author = self.author();
-        let receipt = action.receipt(
-            author,
-            Operation::ResolveReport,
-            self.community.now()?,
-            &(id, expected),
-        )?;
+        let receipt = action.receipt(author, Operation::ResolveReport, &(id, expected))?;
         self.transaction(Authorization::Write, |tx| {
             let receipt = &receipt;
             Box::pin(async move {
@@ -404,7 +371,6 @@ impl Writes<'_> {
                 let report = Report::find(&*tx, author.app, id, self.community.now()?).await?;
                 let locked = report.target()?.lock_in(&tx, author.app).await?;
                 let now = self.community.now()?;
-                receipt.validate_window(now)?;
                 let report = Report::find(&*tx, author.app, id, now).await?;
                 if let Some(record) = replay {
                     if !matches!(record, Recorded::ReportResolved(report_id) if report_id == id) {
@@ -430,7 +396,6 @@ impl Writes<'_> {
                 receipt
                     .remember(&tx, now, Recorded::ReportResolved(id))
                     .await?;
-                receipt.validate_window(self.community.now()?)?;
                 Ok(resolution)
             })
         })
@@ -441,7 +406,7 @@ impl Writes<'_> {
         &self,
         query: crate::dtos::precision_speed_community::moderation::ReportQuery,
     ) -> Result<
-        crate::dtos::precision_speed_community::Page<
+        crate::dtos::precision_speed_community::CursorPage<
             crate::dtos::precision_speed_community::moderation::ReportItem,
         >,
     > {

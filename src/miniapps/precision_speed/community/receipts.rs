@@ -6,15 +6,30 @@ use sha2::{Digest, Sha256};
 
 use crate::models::precision_speed_community_text_receipts as records;
 
-use super::policy::{Author, Error, Field, Issue, MAX_SAFE_INTEGER, Result, decimal};
+use super::policy::{Author, Error, Field, Issue, Result};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-const ACTION_WINDOW_MS: i64 = 7 * DAY_MS;
-const FUTURE_SKEW_MS: i64 = 5 * 60 * 1000;
+
+/// 回执保留期，由服务端时钟起算。
+///
+/// 动作键在窗口内可重放与查证；过期后同一键按新动作处理，不能延长原窗口。
+const RECEIPT_WINDOW_MS: i64 = 30 * DAY_MS;
 
 pub(crate) struct Action {
     key: String,
-    started_at_ms: i64,
+}
+
+/// 用例动作键的字面值。
+///
+/// 注入触发器与约束的用例要在 SQL 里引用同一串键，所以派生只在这里一处。
+#[cfg(test)]
+pub(crate) fn test_key(label: &str) -> String {
+    let digest = Sha256::digest(label.as_bytes());
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes).to_string()
 }
 
 #[derive(Clone, Copy)]
@@ -78,27 +93,29 @@ pub(crate) struct Receipt<'a> {
 }
 
 impl Action {
-    pub(crate) fn new(key: &str, started: &str) -> Result<Self> {
-        if !(1..=128).contains(&key.len()) || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+    /// 只接受规范小写 UUID v4：幂等索引一种写法，不做规范化或大小写猜测。
+    pub(crate) fn new(key: &str) -> Result<Self> {
+        if crate::miniapps::precision_speed::results::scope::canonical_v4(key).is_none() {
             return Err(Issue::invalid(Field::IdempotencyKey));
         }
-        let started_at_ms = decimal(started, 0, MAX_SAFE_INTEGER, Field::MutationStartedAtMs)?;
         Ok(Self {
             key: key.to_owned(),
-            started_at_ms,
         })
+    }
+
+    #[cfg(test)]
+    /// 用例的动作键：由标签派生稳定的规范 UUID v4。
+    pub(crate) fn for_test(label: &str) -> Self {
+        Self::new(&test_key(label)).expect("派生键必是规范 UUID v4")
     }
 
     pub(crate) fn receipt(
         &self,
         author: Author,
         operation: Operation,
-        now: i64,
         payload: &impl Serialize,
     ) -> Result<Receipt<'_>> {
-        self.validate_window(now)?;
-        let bytes =
-            serde_json::to_vec(&(self.started_at_ms, payload)).map_err(|_| Error::Storage)?;
+        let bytes = serde_json::to_vec(payload).map_err(|_| Error::Storage)?;
         Ok(Receipt {
             author,
             action: self,
@@ -106,24 +123,12 @@ impl Action {
             digest: Sha256::digest(bytes).into(),
         })
     }
-
-    fn validate_window(&self, now: i64) -> Result<()> {
-        if self.started_at_ms <= now - ACTION_WINDOW_MS || self.started_at_ms > now + FUTURE_SKEW_MS
-        {
-            return Err(Error::Expired);
-        }
-        Ok(())
-    }
 }
 
 impl Receipt<'_> {
     pub(crate) async fn lock(&self, tx: &DatabaseTransaction) -> Result<Option<Recorded>> {
         self.lock_record(tx, None::<fn() -> Result<i64>>, None)
             .await
-    }
-
-    pub(crate) fn validate_window(&self, now: i64) -> Result<()> {
-        self.action.validate_window(now)
     }
 
     pub(crate) async fn lock_reviewed(
@@ -175,9 +180,6 @@ impl Receipt<'_> {
             .one(tx)
             .await?;
         let now = clock.map(|now| now()).transpose()?;
-        if let Some(now) = now {
-            self.validate_window(now)?;
-        }
         match row {
             Some(row) => {
                 let old = row.payload_digest != self.digest;
@@ -209,7 +211,7 @@ impl Receipt<'_> {
             action_key: Set(self.action.key.clone()),
             payload_digest: Set(self.digest.to_vec()),
             result: Set(serde_json::to_value(result).map_err(|_| Error::Storage)?),
-            purge_at_ms: Set(now + 30 * DAY_MS),
+            purge_at_ms: Set(now + RECEIPT_WINDOW_MS),
             ..Default::default()
         })
         .on_conflict(
