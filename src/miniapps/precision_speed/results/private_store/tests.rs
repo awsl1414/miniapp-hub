@@ -234,8 +234,7 @@ impl Fixture {
             policy: ReportingPolicy {
                 retention_ms: get("retentionMs"),
                 max_future_skew_ms: get("maxFutureSkewMs"),
-                max_submit_age_ms: get("maxSubmitAgeMs"),
-                max_readings: [1_000_000_000, 1_000_000_000, 6000],
+                max_readings: [8_000_000_000, 800_000_000, 6000],
             },
             // 方法口径版本取摘要的 methodId；登记表移除后不再有独立方法版本。
             method: token(score["summary"]["methodId"].as_str().unwrap()).unwrap(),
@@ -475,7 +474,12 @@ async fn postgres_concurrent_saves_of_same_round_serialize_on_subject_lock() {
 async fn postgres_clock_is_read_after_wait_and_observed_expiry_does_not_revive() {
     db::Scope::run_with::<PrivateSchema, _>(async |db| {
         let mut f = Fixture::new();
+        // 保留期同时就是提交窗：缩到 10 ms 后，完成时刻也必须落在窗内，
+        // 所以这轮上报按「刚完成就提交」构造，否则首写就被判不合格。
         f.policy.retention_ms = 10;
+        let mut summary = serde_json::to_value(&f.summary).unwrap();
+        summary["completedAtMs"] = serde_json::json!(f.now);
+        let summary: Summary = serde_json::from_value(summary).unwrap();
         let writer = db.reconnect().await?;
         let waiting = db.reconnect().await?;
         f.run(&writer, f.now, Target::OriginRound(f.round), async |_| {
@@ -486,7 +490,7 @@ async fn postgres_clock_is_read_after_wait_and_observed_expiry_does_not_revive()
         let tx = writer.begin().await.unwrap();
         let StoredSave::Created(saved) = f
             .lock(&tx, f.now, Target::OriginRound(f.round), async |s| {
-                f.save(s, f.round, &f.summary).await
+                f.save(s, f.round, &summary).await
             })
             .await
             .unwrap()

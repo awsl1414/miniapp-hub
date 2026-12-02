@@ -42,12 +42,11 @@
       "policyEndsAtMs": 1796169600000,
       "retentionMs": 1209600000,
       "maxFutureSkewMs": 3000,
-      "maxSubmitAgeMs": 60000,
       "guestTtlMs": 604800000,
       "claimTtlMs": 60000,
       "receiptTtlMs": 300000,
-      "maxDownloadBps": 1000000000,
-      "maxUploadBps": 1000000000,
+      "maxDownloadBps": 8000000000,
+      "maxUploadBps": 800000000,
       "maxLatencyMs": 6000
     }
   },

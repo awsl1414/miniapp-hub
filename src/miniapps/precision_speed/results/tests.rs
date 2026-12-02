@@ -36,6 +36,16 @@ fn time(ms: u64) -> TransactionTime {
     TransactionTime::new(ms, 0).unwrap()
 }
 
+/// 提交窗与重放窗现在都等于保留期，窗边界晚于游客凭证的有效期；
+/// 断言窗边界时按同主体、顺延有效期的凭证取样，其余事实不变。
+fn credential_through(scope: Scope, expires_at_ms: u64) -> CredentialFacts {
+    CredentialFacts {
+        scope,
+        expires_at_ms,
+        revoked: false,
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         let json: Value = serde_json::from_str(include_str!("fixture.json")).unwrap();
@@ -63,7 +73,6 @@ impl Fixture {
             policy: ReportingPolicy {
                 retention_ms: ms("retentionMs"),
                 max_future_skew_ms: ms("maxFutureSkewMs"),
-                max_submit_age_ms: ms("maxSubmitAgeMs"),
                 max_readings: ["maxDownloadBps", "maxUploadBps", "maxLatencyMs"]
                     .map(|k| policy[k].as_u64().unwrap()),
             },
@@ -144,7 +153,7 @@ impl Fixture {
                 + self.json["score"]["fixturePolicy"]["receiptTtlMs"]
                     .as_u64()
                     .unwrap(),
-            replay_until_ms: self.body.summary.completed_at_ms() + self.policy.max_submit_age_ms,
+            replay_until_ms: self.body.summary.completed_at_ms() + self.policy.retention_ms,
             current_record: Some(record),
         }
     }
@@ -215,13 +224,16 @@ fn s01_default_reporting_proposes_private_save_without_consent() {
 #[test]
 fn s01_rejects_out_of_policy_rounds_and_equal_deadlines() {
     let f = Fixture::new();
+    let submit_until = f.body.summary.completed_at_ms() + f.policy.retention_ms;
+    // 提交窗就是保留期，窗边界晚于游客凭证有效期；断言边界时顺延凭证有效期。
+    let credential = credential_through(f.scope, submit_until + 1);
     let check = |ms| {
-        let actor = f.actor(ms);
+        let actor =
+            CurrentActor::verify(&credential, f.scope.deployment, f.scope.app, time(ms)).unwrap();
         f.context(&actor, ms)
             .decide_save(&f.input(), SaveSlot::Vacant(f.key()))
             .map(|_| ())
     };
-    let submit_until = f.body.summary.completed_at_ms() + f.policy.max_submit_age_ms;
     assert_eq!(check(submit_until - 1), Ok(()));
     assert_eq!(check(submit_until), Err(Denial::Ineligible));
     let completed = f.body.summary.completed_at_ms();
@@ -259,9 +271,39 @@ fn s01_completion_must_fit_future_skew() {
     };
     assert_eq!(
         check(f.now + 100, &policy),
-        Ok((f.now + 100) + f.policy.max_submit_age_ms)
+        Ok((f.now + 100) + f.policy.retention_ms)
     );
     assert_eq!(check(f.now + 101, &policy), Err(Denial::Ineligible));
+}
+
+/// 读数上限只管保存时的数值政策，不随提交窗变化；边界值本身合格，多一就拒。
+#[test]
+fn s01_rejects_readings_above_the_configured_caps() {
+    let f = Fixture::new();
+    let policy = ReportingPolicy {
+        retention_ms: f.policy.retention_ms,
+        max_future_skew_ms: f.policy.max_future_skew_ms,
+        max_readings: [8_000_000_000, 800_000_000, 6_000],
+    };
+    let check = |download: u64, upload: u64| {
+        let mut value = f.json["score"]["summary"].clone();
+        value["downloadBps"] = serde_json::json!(download);
+        value["uploadBps"] = serde_json::json!(upload);
+        let summary: Summary = serde_json::from_value(value).unwrap();
+        let actor = f.actor(f.now);
+        f.context_with(&actor, f.now, &policy)
+            .decide_save(
+                &SaveInput {
+                    summary: &summary,
+                    ..f.input()
+                },
+                SaveSlot::Vacant(f.key()),
+            )
+            .map(|_| ())
+    };
+    assert_eq!(check(8_000_000_000, 800_000_000), Ok(()));
+    assert_eq!(check(8_000_000_001, 800_000_000), Err(Denial::Ineligible));
+    assert_eq!(check(8_000_000_000, 800_000_001), Err(Denial::Ineligible));
 }
 
 #[test]
@@ -304,12 +346,18 @@ fn s02_only_original_action_is_replayable() {
             .receipt(f.key(), SaveSlot::Applied(&original)),
         ReceiptView::Unresolved
     );
-    let actor = f.actor(original.replay_until_ms);
-    let ctx = f.context(&actor, original.replay_until_ms);
-    assert_eq!(
-        ctx.receipt(f.key(), SaveSlot::Applied(&original)),
-        ReceiptView::OriginalEffect
-    );
+    // 重放窗跟随提交窗（等于保留期），比回执窗长；回执窗一关就不再返回原效果，
+    // 重放窗到期后同轮保存也不再重放。
+    let replay_until = original.replay_until_ms;
+    let credential = credential_through(f.scope, replay_until + 1);
+    let actor = CurrentActor::verify(
+        &credential,
+        f.scope.deployment,
+        f.scope.app,
+        time(replay_until),
+    )
+    .unwrap();
+    let ctx = f.context(&actor, replay_until);
     assert_eq!(
         ctx.decide_save(&f.input(), SaveSlot::Applied(&original)),
         Ok(SaveDecision::Unresolved)
