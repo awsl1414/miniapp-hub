@@ -47,8 +47,8 @@
     "socketUrl": "wss://node-a.example.invalid:51090/ws",
     "control": {"kind": "https-request", "url": "https://node-a.example.invalid:51090/hello"},
     "budget": {"selectionMaxMs": 1200, "selectionMaxRequests": 1,
-      "downloadMaxMs": 6000, "uploadMaxMs": 6000,
-      "downloadMaxBytes": 65536, "uploadMaxBytes": 65536, "totalMaxBytes": 131072}
+      "downloadMaxMs": 10000, "uploadMaxMs": 10000,
+      "downloadMaxBytes": 1073741824, "uploadMaxBytes": 104857600, "totalMaxBytes": 1178599424}
   }]
 }
 ```
@@ -57,7 +57,7 @@
 - `adapterId` 仅选择已支持且获准的适配器；当前无生产可用值。示例值只注入测试，不实现节点帧。`control` 是标记联合：`{kind:"https-request",url:<HTTPS>}` 表示选站/测延迟实际用 `wx.request`；`{kind:"socket"}` 表示相关操作由获准 WSS 适配器完成。两者均需 `socketUrl`。HTTPS 控制如获准只作请求时延/存活，不称 TCP RTT；具体调用、延迟起止与呈现来自获准协议。不冻结示例路径、端口、参数、节点确认或应答细节，不得派生或补猜 URL。真实适配器只接运营方获准的精确端点和参数规则；缺证据不连接或下发。
 - URL 必须是绝对 HTTPS/WSS、同一规范完整多标签 ASCII DNS 主机，端口可按真实用途不同，无凭据、片段、跳转、IP、尾点、通配、控制字符或未获准参数。在 URL 库折叠默认端口前保留原始 authority 的显式形态（端口 1–65535）；端点按验证后的原文使用。外层或结构畸形、重复 ID/目的地拒绝整批；未知适配器不连接，过滤后空则不可用；禁止回退或复用旧响应。
 - 时间为 JSON 安全整数 Unix 毫秒。节点截止取目录、域名、健康及发行有效期最早；已知撤销、故障、代次或端点变化在下一次读取即时阻断。 `expiresAtMs` 取该批节点截止及发布上界的最小值，不能晚于任何节点；`asOfMs >= expiresAtMs` 不返回 200。客户端用请求发起的单调时刻加 `(expiresAtMs-asOfMs)` 保守算截止，再取全轮 30 秒/阶段更短限制；收到时、阶段前、运行中抵达等号均终止，迟到不续期。已在途物理传输不保证追回。
-- 预算为正整数，取产品上界：`selectionMaxMs` ≤2000（普通仍最多 3 站共 ≤1200 ms、弱网最多 2 站共 ≤2000 ms），`selectionMaxRequests=1` 指每站一次测量交换而非帧数；每方向 ≤6000 ms，方向载荷不超过总上限；有效载荷总上限取声明与 Wi-Fi 12,681,216 字节或蜂窝/未知 3,244,032 字节的较低者。预算另涵盖握手、控制、帧、尾量及计费，无法表达或执行则不发布。达到预算且有效窗口不足 1000 ms 时，仅完整有效方向显示受限读数；不为凑时间额外发样本，部分/无有效完结不算成功。
+- 预算为正整数，取产品上界：`selectionMaxMs` ≤2000（普通仍最多 3 站共 ≤1200 ms、弱网最多 2 站共 ≤2000 ms），`selectionMaxRequests=1` 指每站一次测量交换而非帧数；每方向 ≤6000 ms，方向载荷不超过总上限；有效载荷总上限取声明与 Wi-Fi 12,681,216 字节或蜂窝/未知 3,244,032 字节的较低者。预算另涵盖握手、控制、帧、尾量及计费，无法表达或执行则不发布。达到预算且有效窗口不足 1000 ms 时，仅完整有效方向显示受限读数；不为凑时间额外发样本，部分/无有效完结不算成功。（**T79 起取代本段的上限数值**：预算改为 `settings.products.precision_speed.budget` 可配，默认每方向「10 秒或流量上限，先到先停」——各 10000ms、下行 1 GiB、上行 100 MiB，总量为两者之和；`selectionMaxMs` 与 `selectionMaxRequests` 不变。见 `openspec/changes/configure-precision-speed-budget/`。）
 - 域名按实际请求方对账：Hub HTTPS API 与必要的 `wx.request` HTTPS 控制入口 → 目标真实 AppID 的 `requestdomain`，精确主机、协议和端口形态，省略与显式 `:443` 不互认；`wx.connectSocket` WSS → `wsrequestdomain`，完整主机、协议，微信该栏按域名覆盖端口（如权威只读证据不同先更合同和夹具），并另按目录给出的实际端口验证连通。仅后台采集/探针不要求微信栏，但都验 TLS 和公网目的地。两栏不互代，不用父域/通配，不写微信配置。
 
 ## 网络详情公网自查

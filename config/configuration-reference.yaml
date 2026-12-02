@@ -500,6 +500,40 @@
 #         max_nodes: 3
 #         ttl_ms: 1800000
 
+# ── budget：下发给客户端的测速预算 ───────────────────────────────────────
+# 整块可选；省略即为下面的默认值。桥接作业把它原样写进每个节点的端点事实，
+# 客户端拿到后在候选响应里读到同一组值。规则：上行、下行各自「时长或流量先到
+# 先停」——一个方向测满时长或收/发到该方向上限就停；两种结束都算正常，只有
+# 该方向一个有效字节都没拿到才算失败。读侧不再二次裁剪：越界值在启动预检就拒启。
+#
+# 键 settings.products.precision_speed.budget.download_max_ms
+#   层 PS   环境变量 PS_BUDGET_DOWNLOAD_MAX_MS   必填 否   默认 10000   范围 1-10000
+#   下行最多测多久（毫秒）。
+# 键 settings.products.precision_speed.budget.upload_max_ms
+#   层 PS   环境变量 PS_BUDGET_UPLOAD_MAX_MS   必填 否   默认 10000   范围 1-10000
+#   上行最多测多久（毫秒）。
+# 键 settings.products.precision_speed.budget.download_max_bytes
+#   层 PS   环境变量 PS_BUDGET_DOWNLOAD_MAX_BYTES   必填 否   默认 1073741824（1 GiB）
+#   范围 1-1073741824
+#   下行累计流量上限（字节）。
+# 键 settings.products.precision_speed.budget.upload_max_bytes
+#   层 PS   环境变量 PS_BUDGET_UPLOAD_MAX_BYTES   必填 否   默认 104857600（100 MiB）
+#   范围 1-104857600
+#   上行累计流量上限（字节）。
+#
+# 没有 total_max_bytes 键：总量由下行与上行相加（默认 1178599424），客户端在
+# 候选响应的 budget.totalMaxBytes 里读到的就是该和。单独配一个总量会和方向上限
+# 形成两套边界，健康测量按总量切分时会悄悄削减上传目标。
+# 选择预算不在这里：selectionMaxMs（默认 1200，上限 2000）与 selectionMaxRequests
+# （固定 1）是延迟段门槛，不随测速预算变化。
+# 健康测量作业只传每方向 64 KiB 的验证载荷，不把这里的上限当成每轮探测传输量。
+# 判定 保留
+#       budget:
+#         download_max_ms: 10000
+#         upload_max_ms: 10000
+#         download_max_bytes: 1073741824
+#         upload_max_bytes: 104857600
+
 # ── results：成绩域的数值政策与部署开关 ────────────────────────────────────
 # 整块可选；省略即为下面的默认值。
 # 全部数值都要满足 0 < 值 ≤ 2^53-1（部分项允许 0），否则拒启

@@ -7,7 +7,10 @@ use loco_rs::{Error, Result};
 use serde::Deserialize;
 
 use super::{
-    candidates::CandidateSettings, community::Community, ingress::Ingress,
+    candidates::CandidateSettings,
+    catalog::publication_gate::{Budget, DIRECTION_MAX_MS, DOWNLOAD_MAX_BYTES, UPLOAD_MAX_BYTES},
+    community::Community,
+    ingress::Ingress,
     public_egress::PublicEgressSettings,
 };
 use crate::{
@@ -120,11 +123,61 @@ impl ResultsSettings {
     }
 }
 
+/// 候选下发的测速预算：`settings.products.precision_speed.budget`。
+///
+/// 只配四个方向上限，总量取两者之和：单独配一个总量会和方向上限形成两套
+/// 互相矛盾的边界，健康测量按总量切分时又会悄悄削减上传目标。
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct BudgetSettings {
+    pub(crate) download_max_ms: u64,
+    pub(crate) upload_max_ms: u64,
+    pub(crate) download_max_bytes: u64,
+    pub(crate) upload_max_bytes: u64,
+}
+
+impl Default for BudgetSettings {
+    fn default() -> Self {
+        Self {
+            download_max_ms: DIRECTION_MAX_MS,
+            upload_max_ms: DIRECTION_MAX_MS,
+            download_max_bytes: DOWNLOAD_MAX_BYTES,
+            upload_max_bytes: UPLOAD_MAX_BYTES,
+        }
+    }
+}
+
+impl BudgetSettings {
+    /// 越界值在启动预检就拒启；通过后的额度原样下发，读侧不再裁剪。
+    fn validated(self) -> Result<Budget> {
+        let in_range = |value: u64, max: u64| (1..=max).contains(&value);
+        if !in_range(self.download_max_ms, DIRECTION_MAX_MS)
+            || !in_range(self.upload_max_ms, DIRECTION_MAX_MS)
+            || !in_range(self.download_max_bytes, DOWNLOAD_MAX_BYTES)
+            || !in_range(self.upload_max_bytes, UPLOAD_MAX_BYTES)
+        {
+            return Err(Error::string("精准测速预算超出允许范围"));
+        }
+        Ok(Budget {
+            // 选择预算只测 `PING` 回显往返，不随吞吐预算变化。
+            selection_max_ms: 1_200,
+            selection_max_requests: 1,
+            download_max_ms: self.download_max_ms,
+            upload_max_ms: self.upload_max_ms,
+            download_max_bytes: self.download_max_bytes,
+            upload_max_bytes: self.upload_max_bytes,
+            total_max_bytes: self.download_max_bytes + self.upload_max_bytes,
+        })
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     /// 社区模块部署开关；省略即开启。
     community: CommunitySettings,
+    /// 候选下发的测速预算；省略即用默认值。
+    budget: BudgetSettings,
     /// 成绩部署标识；同一部署共享公开版本签名域。缺失时成绩路由不装配。
     #[serde(deserialize_with = "crate::platform::settings::present_secret_ref")]
     results_deployment_env: Option<SecretRef>,
@@ -148,6 +201,8 @@ pub(crate) struct Startup {
     pub(crate) ingress: Arc<Ingress>,
     pub(crate) public_egress: PublicEgressSettings,
     pub(crate) results: ResultsStartup,
+    /// 候选下发的测速预算，桥接时写进每个节点的端点事实。
+    pub(crate) budget: Budget,
 }
 
 /// 成绩路由的部署标识；缺失时保持闭锁，不生成合成部署。
@@ -182,6 +237,7 @@ impl Settings {
                 deployment: self.results_deployment_env,
                 settings: self.results.validate()?,
             },
+            budget: self.budget.validated()?,
         })
     }
 }
@@ -239,7 +295,7 @@ impl ResultsStartup {
 
 #[cfg(test)]
 mod tests {
-    use super::ResultsSettings;
+    use super::{BudgetSettings, ResultsSettings};
 
     /// D-01：上报受理范围仍由部署自己决定，缺省接收，不能悄悄变成拒收。
     /// 上榜与比较没有开关可断言，它们不再有「关闭」这个状态。
@@ -247,5 +303,61 @@ mod tests {
     fn results_default_to_accepting_reports() {
         let settings = ResultsSettings::default();
         assert!(settings.reporting_enabled);
+    }
+
+    /// 不写 budget 也要能用：默认就是用户裁定的「每方向 10 秒或流量上限，先到先停」。
+    #[test]
+    fn budget_defaults_to_ten_seconds_or_traffic_cap() {
+        let budget = BudgetSettings::default().validated().unwrap();
+        assert_eq!(budget.download_max_ms, 10_000);
+        assert_eq!(budget.upload_max_ms, 10_000);
+        assert_eq!(budget.download_max_bytes, 1_073_741_824);
+        assert_eq!(budget.upload_max_bytes, 104_857_600);
+        // 总量由两个方向相加，不再单独配置，也不在运行期裁剪。
+        assert_eq!(budget.total_max_bytes, 1_178_599_424);
+    }
+
+    /// 越界值在启动预检拒启，不留给运行期悄悄收窄。
+    #[test]
+    fn budget_rejects_zero_and_over_limit_values() {
+        let invalid = [
+            BudgetSettings {
+                download_max_ms: 0,
+                ..Default::default()
+            },
+            BudgetSettings {
+                upload_max_ms: 10_001,
+                ..Default::default()
+            },
+            BudgetSettings {
+                download_max_bytes: 0,
+                ..Default::default()
+            },
+            BudgetSettings {
+                download_max_bytes: 1_073_741_825,
+                ..Default::default()
+            },
+            BudgetSettings {
+                upload_max_bytes: 104_857_601,
+                ..Default::default()
+            },
+        ];
+        for settings in invalid {
+            assert!(settings.validated().is_err(), "{settings:?}");
+        }
+    }
+
+    /// 配置只接受四个方向上限；写总量会被当作未知键拒启，避免出现第二套边界。
+    #[test]
+    fn budget_settings_accept_only_direction_caps() {
+        let parsed: BudgetSettings = serde_json::from_str(
+            r#"{"download_max_ms":1000,"upload_max_ms":2000,"download_max_bytes":4096,"upload_max_bytes":1024}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.download_max_ms, 1_000);
+        assert!(
+            serde_json::from_str::<BudgetSettings>(r#"{"total_max_bytes":2048}"#).is_err(),
+            "总量是派生值，不作为配置键"
+        );
     }
 }

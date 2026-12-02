@@ -8,7 +8,15 @@ pub(crate) const VERSION: u8 = 1;
 pub(crate) const MAX_CANDIDATES: usize = 3;
 pub(crate) const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 pub(crate) const MAX_RESPONSE_BYTES: usize = 32 * 1024;
-pub(crate) const WIFI_PAYLOAD_MAX: u64 = 12_681_216;
+
+/// 测速预算的上界。客户端契约、OpenAPI 的 `maximum` 与配置预检共用这三个上限；
+/// 具体取值由 `settings.products.precision_speed.budget` 给出，读侧不再二次裁剪。
+///
+/// 业务规则：上行、下行各自「时长或流量先到先停」——各最多测 10 秒，下行累计
+/// 最多 1 GiB、上行累计最多 100 MiB；总量是两个方向上限之和，不单独配置。
+pub(crate) const DIRECTION_MAX_MS: u64 = 10_000;
+pub(crate) const DOWNLOAD_MAX_BYTES: u64 = 1_073_741_824;
+pub(crate) const UPLOAD_MAX_BYTES: u64 = 104_857_600;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +71,10 @@ pub(crate) enum Control {
     Socket,
 }
 
+/// 节点下发的测速预算。
+///
+/// 取值来自 `settings.products.precision_speed.budget`，由启动预检保证落在上界内；
+/// 这里不再按产品上限裁剪，避免同一件事同时由配置和运行期两层表达。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Budget {
@@ -70,40 +82,16 @@ pub(crate) struct Budget {
     pub selection_max_ms: u64,
     #[schema(minimum = 1, maximum = 1)]
     pub selection_max_requests: u64,
-    #[schema(minimum = 1, maximum = 6000)]
+    #[schema(minimum = 1, maximum = 10_000)]
     pub download_max_ms: u64,
-    #[schema(minimum = 1, maximum = 6000)]
+    #[schema(minimum = 1, maximum = 10_000)]
     pub upload_max_ms: u64,
-    #[schema(minimum = 1, maximum = 12_681_216)]
+    #[schema(minimum = 1, maximum = 1_073_741_824)]
     pub download_max_bytes: u64,
-    #[schema(minimum = 1, maximum = 12_681_216)]
+    #[schema(minimum = 1, maximum = 104_857_600)]
     pub upload_max_bytes: u64,
-    #[schema(minimum = 2, maximum = 12_681_216)]
+    #[schema(minimum = 2, maximum = 1_178_599_424)]
     pub total_max_bytes: u64,
-}
-
-impl Budget {
-    pub(crate) fn limited_by_product(self) -> Option<Self> {
-        let total = self.total_max_bytes.min(WIFI_PAYLOAD_MAX);
-        let effective = Self {
-            selection_max_ms: self.selection_max_ms.min(2_000),
-            selection_max_requests: self.selection_max_requests.min(1),
-            download_max_ms: self.download_max_ms.min(6_000),
-            upload_max_ms: self.upload_max_ms.min(6_000),
-            download_max_bytes: self.download_max_bytes.min(total),
-            upload_max_bytes: self.upload_max_bytes.min(total),
-            total_max_bytes: total,
-        };
-        // 每个方向至少需要一个有效字节，单字节总额不可能完成双向。
-        (effective.selection_max_ms > 0
-            && effective.selection_max_requests > 0
-            && effective.download_max_ms > 0
-            && effective.upload_max_ms > 0
-            && effective.download_max_bytes > 0
-            && effective.upload_max_bytes > 0
-            && total >= 2)
-            .then_some(effective)
-    }
 }
 
 /// 节点的实测端点。按 T5 协议实测：延迟走 `wss://…/ws` 文本回显，
@@ -579,7 +567,7 @@ impl Snapshot {
                 health.expires_at_ms,
             ],
         )?;
-        let budget = endpoint_facts.payload_limits.limited_by_product()?;
+        let budget = endpoint_facts.payload_limits;
         let binding = MeasurementBinding {
             app_id: self.app_id.clone(),
             node_id: node.id.clone(),

@@ -100,12 +100,11 @@ pub(crate) struct Target {
     pub(crate) upload_url: Url,
 }
 
-/// 一轮内单个节点的测量计划。`budget` 是按产品上限收窄后的测量额度，
-/// `raw_budget` 是端点事实里的原值，必须原样写进计量记录供读侧对上。
+/// 一轮内单个节点的测量计划。`budget` 就是端点事实里的测速预算，
+/// 既用于测量，也原样写进计量记录供读侧对上（读侧不再裁剪）。
 pub(crate) struct NodePlan {
     pub(crate) binding: MeasurementBinding,
     pub(crate) budget: Budget,
-    raw_budget: Budget,
     pub(crate) expires_at_ms: u64,
     pub(crate) target: Target,
 }
@@ -255,8 +254,7 @@ fn node_plan(
     {
         return None;
     }
-    let raw_budget = fact.payload_limits;
-    let budget = raw_budget.limited_by_product()?;
+    let budget = fact.payload_limits;
     let deadline = draft
         .now_ms
         .checked_add(draft.ttl_ms)?
@@ -280,7 +278,6 @@ fn node_plan(
             adapter_id: fact.adapter_id.clone(),
         },
         budget,
-        raw_budget,
         expires_at_ms: deadline,
         target: Target {
             host: socket.host,
@@ -450,7 +447,7 @@ pub(crate) async fn execute(
                     plan.app,
                     &MeteringRecord {
                         binding: node.binding.clone(),
-                        budget: node.raw_budget,
+                        budget: node.budget,
                         state: Capacity::Available,
                         expires_at_ms: node.expires_at_ms,
                     },
@@ -499,11 +496,26 @@ pub(crate) async fn execute(
     Ok(counts)
 }
 
+/// 健康测量的单方向验证载荷。
+///
+/// 健康作业只验证双向协议可用（并据此写计量状态），不采集速度读数：读数由
+/// 客户端按 T5 协议自行测量并上报。因此每次探测只传一个固定的小载荷，不能
+/// 把下发给客户端的测速预算（1 GiB / 100 MiB）当成健康探测的传输量——
+/// 那样每轮每个节点都会传上百 MB，慢节点还会因 10 秒到点而误判失败。
+const PROBE_BYTES: u64 = 64 * 1024;
+
 /// 两处不可相减方向的字节目标：先给下载留出至少一个字节，再让上传使用剩余额度。
+/// 两个方向都不得超过端点事实的预算与验证载荷。
 fn payload_targets(budget: Budget) -> Option<(u64, u64)> {
     let total = budget.total_max_bytes;
-    let download = budget.download_max_bytes.min(total.checked_sub(1)?);
-    let upload = budget.upload_max_bytes.min(total - download);
+    let download = budget
+        .download_max_bytes
+        .min(PROBE_BYTES)
+        .min(total.checked_sub(1)?);
+    let upload = budget
+        .upload_max_bytes
+        .min(PROBE_BYTES)
+        .min(total - download);
     (download >= 1 && upload >= 1).then_some((download, upload))
 }
 

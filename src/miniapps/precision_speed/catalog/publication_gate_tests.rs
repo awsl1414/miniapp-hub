@@ -21,11 +21,11 @@ pub(crate) fn fixture() -> Snapshot {
     let limits = Budget {
         selection_max_ms: 1200,
         selection_max_requests: 1,
-        download_max_ms: 6000,
-        upload_max_ms: 6000,
-        download_max_bytes: 65536,
-        upload_max_bytes: 65536,
-        total_max_bytes: 131072,
+        download_max_ms: 10_000,
+        upload_max_ms: 10_000,
+        download_max_bytes: 1_073_741_824,
+        upload_max_bytes: 104_857_600,
+        total_max_bytes: 1_178_599_424,
     };
     Snapshot {
         version: 1,
@@ -141,8 +141,9 @@ fn n02_fixture_projection_matches_v1_and_default_path_accepts_no_fixture_adapter
             "uploadUrl": "https://node-a.example.invalid:51090/upload",
             "control": {"kind": "https-request", "url": "https://node-a.example.invalid:51090/hello"},
             "budget": {"selectionMaxMs": 1200, "selectionMaxRequests": 1,
-                       "downloadMaxMs": 6000, "uploadMaxMs": 6000,
-                       "downloadMaxBytes": 65536, "uploadMaxBytes": 65536, "totalMaxBytes": 131072}
+                       "downloadMaxMs": 10000, "uploadMaxMs": 10000,
+                       "downloadMaxBytes": 1073741824, "uploadMaxBytes": 104857600,
+                       "totalMaxBytes": 1178599424}
         }]
     });
     assert_eq!(actual, expected);
@@ -451,42 +452,59 @@ fn n04_current_scope_revocation_empty_directory_and_capacity_are_closed() {
 }
 
 #[test]
-fn n04_caps_endpoint_budget_and_rejects_impossible_limits() {
-    let mut snapshot = fixture();
-    let permissive = Budget {
-        selection_max_ms: u64::MAX,
-        selection_max_requests: u64::MAX,
-        download_max_ms: u64::MAX,
-        upload_max_ms: u64::MAX,
-        download_max_bytes: u64::MAX,
-        upload_max_bytes: u64::MAX,
-        total_max_bytes: u64::MAX,
+fn n04_endpoint_budget_is_published_as_stored() {
+    // 额度由配置预检保证在契约上界内，读侧原样下发，不再按产品上限二次裁剪。
+    let configured = Budget {
+        selection_max_ms: 1_200,
+        selection_max_requests: 1,
+        download_max_ms: 10_000,
+        upload_max_ms: 10_000,
+        download_max_bytes: 1_073_741_824,
+        upload_max_bytes: 104_857_600,
+        total_max_bytes: 1_178_599_424,
     };
+    let mut snapshot = fixture();
     snapshot.ranked_nodes[0]
         .endpoint_facts
         .as_mut()
         .unwrap()
-        .payload_limits = permissive;
-    let limited = project(&snapshot, NOW).unwrap().candidates[0].budget;
+        .payload_limits = configured;
     assert_eq!(
-        limited,
-        Budget {
-            selection_max_ms: 2000,
-            selection_max_requests: 1,
-            download_max_ms: 6000,
-            upload_max_ms: 6000,
-            download_max_bytes: WIFI_PAYLOAD_MAX,
-            upload_max_bytes: WIFI_PAYLOAD_MAX,
-            total_max_bytes: WIFI_PAYLOAD_MAX,
-        }
+        project(&snapshot, NOW).unwrap().candidates[0].budget,
+        configured
     );
+    // 总额小于双向已用字节时证据作废：不靠裁剪额度让超发证据变得合法。
     snapshot.ranked_nodes[0]
         .endpoint_facts
         .as_mut()
         .unwrap()
         .payload_limits
-        .total_max_bytes = 131071;
+        .total_max_bytes = 131_071;
     rejects(&snapshot);
+}
+
+#[test]
+fn n04_schema_maxima_match_budget_contract() {
+    // `maximum` 在 utoipa 里只能写字面量，这里把它们钉在契约常量上，避免两处漂移。
+    // 选择预算不随吞吐预算可配，两个上限仍写在 `Budget` 的 schema 属性上。
+    let schema = serde_json::to_value(<Budget as utoipa::PartialSchema>::schema()).unwrap();
+    let properties = &schema["properties"];
+    let maxima = [
+        ("selectionMaxMs", 2_000),
+        ("selectionMaxRequests", 1),
+        ("downloadMaxMs", DIRECTION_MAX_MS),
+        ("uploadMaxMs", DIRECTION_MAX_MS),
+        ("downloadMaxBytes", DOWNLOAD_MAX_BYTES),
+        ("uploadMaxBytes", UPLOAD_MAX_BYTES),
+        ("totalMaxBytes", DOWNLOAD_MAX_BYTES + UPLOAD_MAX_BYTES),
+    ];
+    for (field, expected) in maxima {
+        assert_eq!(
+            properties[field]["maximum"].as_u64(),
+            Some(expected),
+            "{field}"
+        );
+    }
 }
 
 #[test]
@@ -500,8 +518,8 @@ fn n05_same_round_requires_both_effective_ends_and_stays_within_budget() {
         |c| c.download_end.as_mut().unwrap().round = "other-round".into(),
         |c| c.round = "other-round".into(),
         |c| c.download_end.as_mut().unwrap().elapsed_ms = 0,
-        |c| c.upload_end_receipt.as_mut().unwrap().elapsed_ms = 6001,
-        |c| c.consumed_payload.upload_bytes += 1,
+        |c| c.upload_end_receipt.as_mut().unwrap().elapsed_ms = 10_001,
+        |c| c.consumed_payload.upload_bytes = UPLOAD_MAX_BYTES + 1,
         |c| c.completed_at_ms = NOW + 1,
     ];
     for change in changes {
