@@ -203,6 +203,8 @@ pub(crate) enum HttpError {
     Status(StatusCode),
     /// 查询键被拒绝：未知键或已声明键的非法取值，逐条带回显项。
     InvalidQuery(Vec<KeyIssue>),
+    /// 请求携带了尚未交付的能力字段（图片、测速附件），逐字段回显 `unsupported`。
+    Unsupported(Vec<Issue>),
     Domain(Error),
     Topic(TopicError),
 }
@@ -245,6 +247,14 @@ impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         match self {
             Self::Status(status) => status_response(status, None),
+            // 422 只说明本次请求不能完成，`not_implemented` 把原因固定在「能力尚未交付」，
+            // 不用 `invalid_input`，免得客户端把平台缺口当成用户填写错误。
+            Self::Unsupported(issues) => ApiError {
+                code: "not_implemented".into(),
+                message: "该能力尚未实现".into(),
+                details: Some(json!({"issues": issues})),
+            }
+            .respond(StatusCode::UNPROCESSABLE_ENTITY),
             Self::InvalidQuery(issues) => ApiError {
                 code: "invalid_input".into(),
                 message: "请求数据无效".into(),

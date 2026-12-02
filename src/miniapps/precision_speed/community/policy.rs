@@ -56,6 +56,10 @@ pub enum Field {
     Limit,
     Query,
     Topics,
+    /// 有序图片槽位；能力未交付前只用于回显拒绝。
+    ImageIds,
+    /// 测速记录附件；能力未交付前只用于回显拒绝。
+    ScoreReport,
     IdempotencyKey,
     MutationStartedAtMs,
 }
@@ -64,6 +68,8 @@ pub enum Field {
 #[serde(rename_all = "camelCase")]
 pub enum Reason {
     Invalid,
+    /// 平台尚未实现该能力，与用户输入错误区分开，客户端据此不把缺口说成填写问题。
+    Unsupported,
     Length,
     Rejected,
     Unavailable,

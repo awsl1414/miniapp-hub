@@ -4989,7 +4989,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / content_rejected",
+            "description": "invalid_input / content_rejected / not_implemented",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6640,7 +6640,7 @@
             }
           },
           "422": {
-            "description": "invalid_input / content_rejected",
+            "description": "invalid_input / content_rejected / not_implemented",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -14814,6 +14814,18 @@
           "draftId": {
             "type": "string"
           },
+          "imageIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**，不保存、不回显内容。",
+            "maxItems": 9
+          },
+          "scoreReport": {
+            "type": "object",
+            "description": "测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**，不保存、不回显内容。"
+          },
           "title": {
             "type": "string",
             "description": "裁剪及 NFC 后为 1–40 个扩展字素。",
@@ -14919,6 +14931,8 @@
           "limit",
           "query",
           "topics",
+          "imageIds",
+          "scoreReport",
           "idempotencyKey",
           "mutationStartedAtMs"
         ]
@@ -15734,6 +15748,7 @@
         "type": "string",
         "enum": [
           "invalid",
+          "unsupported",
           "length",
           "rejected",
           "unavailable"
@@ -16162,11 +16177,23 @@
                 "maximum": 9007199254740991,
                 "minimum": 1
               },
+              "imageIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**。",
+                "maxItems": 9
+              },
               "mode": {
                 "type": "string",
                 "enum": [
                   "retryUnchanged"
                 ]
+              },
+              "scoreReport": {
+                "type": "object",
+                "description": "测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。"
               }
             }
           },
@@ -16190,11 +16217,23 @@
                 "maximum": 9007199254740991,
                 "minimum": 1
               },
+              "imageIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**。",
+                "maxItems": 9
+              },
               "mode": {
                 "type": "string",
                 "enum": [
                   "revise"
                 ]
+              },
+              "scoreReport": {
+                "type": "object",
+                "description": "测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。"
               },
               "title": {
                 "type": "string",

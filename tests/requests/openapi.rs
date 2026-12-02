@@ -460,11 +460,50 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     let schemas = &spec["components"]["schemas"];
     assert_eq!(schemas["CreatePost"]["additionalProperties"], false);
     assert!(submit["responses"].get("202").is_none());
-    assert!(
-        schemas["CreatePost"]["properties"]
-            .get("imageIds")
-            .is_none()
+    // 两个未交付字段只用于按字段拒绝：文档要列出它们，但读侧依旧没有图片或附件字段。
+    for (field, kind) in [("imageIds", "array"), ("scoreReport", "object")] {
+        let property = &schemas["CreatePost"]["properties"][field];
+        assert_eq!(property["type"], kind, "{field}");
+        assert!(
+            property["description"].as_str().unwrap().contains("422"),
+            "{field} 必须说明携带即拒绝"
+        );
+    }
+    assert_eq!(
+        schemas["CreatePost"]["properties"]["imageIds"]["maxItems"],
+        9
     );
+    for (path, method) in [
+        ("/api/v1/apps/{app}/precision-speed/community/posts", "post"),
+        (
+            "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/submissions",
+            "post",
+        ),
+    ] {
+        assert!(
+            spec["paths"][path][method]["responses"]["422"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("not_implemented"),
+            "{path} 的 422 必须列出 not_implemented"
+        );
+    }
+    // 只拒绝发帖与重提：回复本身不识别这两个字段。
+    assert!(
+        !spec["paths"]["/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies"]
+            ["post"]["responses"]["422"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("not_implemented")
+    );
+    for field in ["imageIds", "imageCount", "attachment"] {
+        assert!(
+            schemas["PostSummary"]["allOf"][1]["properties"]
+                .get(field)
+                .is_none(),
+            "读侧不得提前投影 {field}"
+        );
+    }
     assert_eq!(
         schemas["Context"]["properties"]["nickname"]["type"],
         json!(["string", "null"])

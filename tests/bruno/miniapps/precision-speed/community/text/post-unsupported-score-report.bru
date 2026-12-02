@@ -1,0 +1,41 @@
+meta {
+  name: post-unsupported-score-report
+  type: http
+  seq: 28
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-post-unsupported-score-report
+  Authorization: Bearer {{textTokenA}}
+  Idempotency-Key: unsupported-score
+  X-Mutation-Started-At-Ms: 1800000000000
+}
+
+body:json {
+  {"draftId":"bruno-score","title":"标题","body":"正文","category":"networkExperience","scoreReport":{"v":1,"roundId":"round","nodeId":"node","methodId":"method","finishedAtMs":1800000000000,"downloadBps":1000,"uploadBps":1000,"latencyMs":10,"networkType":"wifi"}}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-post-unsupported-score-report");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("测速附件未交付按字段回显，不报成输入错误", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("not_implemented");
+    expect(body.message).to.equal("该能力尚未实现");
+    expect(body.details.issues).to.deep.equal([{ field: "scoreReport", reason: "unsupported" }]);
+  });
+}
