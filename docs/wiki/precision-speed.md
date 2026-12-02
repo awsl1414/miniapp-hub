@@ -92,11 +92,15 @@ settings:
 ### 按依赖顺序跑证据作业
 
 ```sh
-cargo loco task precision_speed_web_job        # 采集：写本轮目录批次
-# 等这一轮采集跑完（通常不到 1 分钟），桥接排在采集之后
-cargo loco task precision_speed_catalog_bridge # 桥接：把完整批次推进为发布事实与端点技术事实
-cargo loco task precision_speed_health_measure # 健康测量：写健康与计量证据
+# 先按下一节加载 .env，再逐条跑；四条固定顺序，前一条没产出就不要跑下一条
+cargo loco task precision_speed_web_job         # 采集：写本轮目录批次
+# 等这一轮采集跑完（本机实测十几秒到 1 分钟），桥接排在采集之后
+cargo loco task precision_speed_catalog_bridge  # 桥接：把完整批次推进为发布事实与端点技术事实
+cargo loco task precision_speed_domain_sync     # 微信双栏：读 getDomainInfo，推进当前代 domains 事实
+cargo loco task precision_speed_health_measure  # 健康测量：写健康与计量证据（依赖前三步推进到同一代）
 ```
+
+`precision_speed_domain_sync` 需要目标 AppID 的真实凭证，缺凭证时它不写双栏事实，后面的健康测量会跳过全部节点；凭证与错误码口径见[微信双栏同步作业](#微信双栏同步作业)。
 
 按本机启动的环境补 `--environment <env>`，与应用启动使用同一套配置和进程变量。
 
@@ -118,10 +122,11 @@ cargo loco task precision_speed_health_measure # 健康测量：写健康与计�
 括号是子 shell，`.env` 只在里面生效，不污染当前终端。也可以先 `set -a; . ./.env; set +a` 再逐条跑。当前终端已导出的值优先于 `.env`，与 `./scripts/dev` 的规则一致。
 
 - **为什么必须按顺序**：健康测量只测「具备当前代端点事实」的成员，没有端点事实的节点在计划阶段就被跳过，也不占名额（`src/miniapps/precision_speed/catalog/health.rs` 的 `node_plan`）；端点事实由桥接维护；桥接又需要一整批采集结果。顺序错了，后一步只会打印 `nodes=0` 就退出，不写任何证据。
-- **微信双栏同样是前置**：健康测量的一致性视图同时要求当前代目录与当前代微信双栏事实，缺任一项就直接读到空计划。本机还没推进当前代双栏时，`precision_speed_health_measure` 会跳过全部节点；双栏写入口是 `precision_speed_domain_sync`，需要目标 AppID 的真实凭证（见[微信双栏同步作业](#微信双栏同步作业)）。
+- **微信双栏同样是前置**：健康测量的一致性视图同时要求当前代目录与当前代微信双栏事实，缺任一项就直接读到空计划。本机还没推进当前代双栏时，`precision_speed_health_measure` 会跳过全部节点；双栏写入口是 `precision_speed_domain_sync`，需要目标 AppID 的真实凭证（见[微信双栏同步作业](#微信双栏同步作业)）。因此四条作业的固定顺序是采集 → 桥接 → 双栏 → 健康；把 `precision_speed_health_measure` 排在 `precision_speed_domain_sync` 之前，只会打印 `nodes=0` 而不写任何证据。
 - **TTL 与过期表现**：健康证据 TTL 默认 30 分钟（`settings.products.precision_speed.health.ttl_ms`，允许 60000–1800000）。过期后读侧筛不出合格节点（`nodes` 为空），候选如实返回 `503 service_unavailable`，带 `Cache-Control: no-store` 与 `x-request-id`。**这是台账口径正确的表现，不是缺陷**：宁可 `503`，也不下发过期证据或示例节点。
-- **本机可选做法**：长时间联调不想手工触发时，复制一份 `config/scheduler.local.yaml`（`.gitignore` 已忽略 `**/config/*.local.yaml`），把要跑的作业改成 `run_on_start: true`，再用 `cargo loco scheduler --config config/scheduler.local.yaml` 启动独立调度进程。改的只是这份本机副本，仓库里的 `config/scheduler.yaml` 不动。作业定义只在 `--config` 指定的那份文件里读；不传 `--config` 时才从环境配置的 `scheduler` 块取，但那里要重复整份作业清单，不如复制文件直白。
-- **`run_on_start: true` 是安全的**：作业在没有可测节点时，在建立网络客户端之前就返回，不访问公网（`src/tasks/precision_speed_health_measure.rs` 的 `plan.nodes.is_empty()` 分支）。
+- **本机可选做法**：长时间联调不想手工触发时，复制一份 `config/scheduler.local.yaml`（`.gitignore` 已忽略 `**/config/*.local.yaml`），只登记这条链路要跑的作业（例如四个 `precision_speed_*`，排除无关作业），再用 `cargo loco scheduler --config config/scheduler.local.yaml` 启动独立调度进程。改的只是这份本机副本，仓库里的 `config/scheduler.yaml` 不动。作业定义只在 `--config` 指定的那份文件里读；不传 `--config` 时才从环境配置的 `scheduler` 块取，但那里要重复整份作业清单，不如复制文件直白。
+- **不要靠 `run_on_start: true` 保证顺序**：loco 1.3.1 的 scheduler 对每个 `run_on_start` 作业各起一个 `spawn_blocking` 并发执行（`loco-rs` `src/scheduler.rs`），四个一起起会打乱采集 → 桥接 → 双栏 → 健康的依赖顺序。要常驻就保留仓库的错峰排程（`:00/:30` 采集、`:30s` 桥接、`:05/:35` 健康、`:10/:40` 双栏）并让 `run_on_start` 保持 `false`。
+- **顺序错时的表现是安全的**：作业在没有可测节点时，在建立网络客户端之前就返回，不访问公网（`src/tasks/precision_speed_health_measure.rs` 的 `plan.nodes.is_empty()` 分支），所以错序只会空跑，不会写错证据。
 
 恢复验证：把 origin 与应用键换成部署值后请求候选，期望 `200`。
 
@@ -130,7 +135,9 @@ curl -s -o /dev/null -w '%{http_code}\n' \
   'https://<origin>/api/v1/apps/<app>/precision-speed/speed-tests/candidates'
 ```
 
-仍是 `503` 就按同一顺序往回查：端点事实（桥接是否推进）→ 健康证据（健康作业是否真的测到节点）→ 计量证据。逐级排查口径见[匿名选站](#匿名选站)的 `503` 清单。
+仍是 `503` 就按同一顺序往回查：当前目录版本 → 微信双栏（`precision_speed_domain_sync` 是否推进到当前代）→ 端点事实（桥接是否推进）→ 健康证据（健康作业是否真的测到节点）→ 计量证据。逐级排查口径见[匿名选站](#匿名选站)的 `503` 清单。
+
+候选条数少于健康作业的 `measured` 数时，先看双栏的主机名过滤：节点即使有当前代端点与健康证据，只要它的主机不在 `requestdomain`／`wsrequestdomain` 里，`publication_gate` 也会把它滤掉，这类节点记在 `precision_speed_domain_missing`。这不是缺陷，补站要在微信公众平台的服务器域名里加该主机。
 
 ## 自查本次连接的公网出口
 
