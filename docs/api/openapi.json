@@ -12068,7 +12068,7 @@
           "precision-speed-results"
         ],
         "summary": "上报一轮成绩为私有记录",
-        "description": "路径参数是轮次 UUID，即幂等键；不再要求同意代次。本部署不接收新上报时返回 `200 {outcome:\"disabled\"}` 且不写入。",
+        "description": "路径参数是轮次 UUID，即幂等键；不再要求同意代次。`intent` 缺省 `auto`，受部署上报开关约束；`intent:\"explicit\"` 是用户显式选择，绕过开关但仍受资格判定。开关关闭且 `intent` 为 `auto` 时返回 `200 {outcome:\"disabled\"}` 且不写入。",
         "operationId": "savePrecisionResult",
         "parameters": [
           {
@@ -18114,11 +18114,22 @@
           "summary"
         ],
         "properties": {
+          "intent": {
+            "$ref": "#/components/schemas/SaveIntent"
+          },
           "summary": {
             "$ref": "#/components/schemas/SummaryRequest"
           }
         },
         "additionalProperties": false
+      },
+      "SaveIntent": {
+        "type": "string",
+        "description": "上报意图。`auto` 是测速结束后的自动上报，`explicit` 是用户在客户端主动选择上传。\n\n只有 `auto` 受部署开关 `reporting_enabled` 约束：用户显式选择的记录必定上传，\n部署方无权拦截，否则用户会以为已保存而实际丢失。两种意图都不放宽资格判定。",
+        "enum": [
+          "auto",
+          "explicit"
+        ]
       },
       "SessionUser": {
         "type": "object",

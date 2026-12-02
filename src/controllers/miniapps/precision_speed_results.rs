@@ -25,8 +25,8 @@ use crate::{
         production::{
             ClaimAppliedView, ClaimPreviewView, ComparisonView, Deleted, Failure, LeaderboardPage,
             OwnResultsPage, PrivateResult, PublicationChange, PublicationPreviewView, Receipt,
-            Results, decode_leaderboard_cursor, decode_own_cursor, encode_leaderboard_cursor,
-            encode_own_cursor,
+            Results, SaveIntent, decode_leaderboard_cursor, decode_own_cursor,
+            encode_leaderboard_cursor, encode_own_cursor,
         },
         scope::Scope,
         summary::Summary,
@@ -203,6 +203,10 @@ pub(crate) enum HttpError {
     Failure(Failure),
     Status(StatusCode),
     InvalidQuery(Vec<crate::platform::query::KeyIssue>),
+    /// 请求体里能定位到具体字段的取值问题；`field` 是契约声明的 camelCase 字段名。
+    InvalidBody {
+        field: &'static str,
+    },
 }
 
 impl From<Failure> for HttpError {
@@ -219,6 +223,14 @@ impl IntoResponse for HttpError {
                 code: "invalid_input".into(),
                 message: "请求数据无效".into(),
                 details: Some(crate::platform::query::details(&issues)),
+            }
+            .respond(StatusCode::UNPROCESSABLE_ENTITY),
+            Self::InvalidBody { field } => ApiError {
+                code: "invalid_input".into(),
+                message: "请求数据无效".into(),
+                details: Some(serde_json::json!({
+                    "issues": [{"field": field, "reason": "invalid"}]
+                })),
             }
             .respond(StatusCode::UNPROCESSABLE_ENTITY),
             Self::Failure(failure) => error_response(failure, status_of(failure)),
@@ -325,6 +337,12 @@ async fn json_body<T: DeserializeOwned>(
     ctx: &AppContext,
     request: Request,
 ) -> Result<T, HttpError> {
+    let value = json_value(ctx, request).await?;
+    serde_json::from_value(value).map_err(|_| HttpError::Failure(Failure::InvalidInput))
+}
+
+/// 只做传输与结构校核，保留原始 `Value` 供调用方自己定位字段。
+async fn json_value(ctx: &AppContext, request: Request) -> Result<serde_json::Value, HttpError> {
     let mut content_types = request.headers().get_all(header::CONTENT_TYPE).iter();
     let media = content_types
         .next()
@@ -340,16 +358,32 @@ async fn json_body<T: DeserializeOwned>(
         .await
         .map_err(|error| HttpError::Status(error.status()))?;
     let text = raw.get();
-    if serde_json::from_str::<serde_json::Value>(text).is_err() {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
         // 语法无效：400，而不是把坏报文当成字段问题。
         return Err(HttpError::Status(StatusCode::BAD_REQUEST));
-    }
+    };
     if duplicate_keys(text) {
         return Err(HttpError::Failure(Failure::InvalidInput));
     }
-    let value =
-        serde_json::from_str::<T>(text).map_err(|_| HttpError::Failure(Failure::InvalidInput))?;
     Ok(value)
+}
+
+/// 保存请求体。契约要求未知 `intent` 回 `details.issues[].field = "intent"`，
+/// 而 serde 的枚举错误不说明是哪个成员，所以只在整包解析失败时回查该成员。
+async fn save_body(ctx: &AppContext, request: Request) -> Result<SaveBody, HttpError> {
+    let value = json_value(ctx, request).await?;
+    match serde_json::from_value::<SaveBody>(value.clone()) {
+        Ok(body) => Ok(body),
+        Err(_) => {
+            if value
+                .get("intent")
+                .is_some_and(|raw| serde_json::from_value::<SaveIntent>(raw.clone()).is_err())
+            {
+                return Err(HttpError::InvalidBody { field: "intent" });
+            }
+            Err(HttpError::Failure(Failure::InvalidInput))
+        }
+    }
 }
 
 /// 检测任意层级对象内的重复键；语法已核，只需跟踪对象键集合。
@@ -534,6 +568,8 @@ pub(crate) struct ClaimBody {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SaveBody {
     summary: SummaryRequest,
+    #[serde(default)]
+    intent: SaveIntent,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -614,7 +650,7 @@ pub(crate) async fn list(
 
 #[utoipa::path(put, path = RESULT_PATH, tag = TAG, operation_id = "savePrecisionResult",
     summary = "上报一轮成绩为私有记录",
-    description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。本部署不接收新上报时返回 `200 {outcome:\"disabled\"}` 且不写入。",
+    description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。`intent` 缺省 `auto`，受部署上报开关约束；`intent:\"explicit\"` 是用户显式选择，绕过开关但仍受资格判定。开关关闭且 `intent` 为 `auto` 时返回 `200 {outcome:\"disabled\"}` 且不写入。",
     params(("app" = String, Path), ("resultId" = String, Path)),
     request_body = SaveBody,
     security(("sessionBearer" = [])),
@@ -631,12 +667,19 @@ pub(crate) async fn save(
     let (key, round) = path_pair(path)?;
     let round = canonical_uuid(&round).map_err(|_| HttpError::Failure(Failure::NotFound))?;
     let access = Access::resolve(&ctx, &key, &headers, true).await?;
-    let SaveBody { summary } = json_body(&ctx, request).await?;
+    let SaveBody { summary, intent } = save_body(&ctx, request).await?;
     let summary = summary.into_summary()?;
     let credential = access.credential(&ctx).await?;
     let outcome = access
         .results
-        .save(&ctx.db, &credential.inner, access.app, round, &summary)
+        .save(
+            &ctx.db,
+            &credential.inner,
+            access.app,
+            round,
+            &summary,
+            intent,
+        )
         .await
         .map_err(HttpError::Failure)?;
     Ok(match outcome {

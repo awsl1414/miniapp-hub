@@ -5,11 +5,15 @@ use serde_json::Value;
 use crate::platform::applications::AppId;
 
 use super::{records::*, scope::*, summary::Summary};
+use crate::miniapps::precision_speed::results::production::SaveIntent;
 
+/// 控制器 `SaveBody` 的镜像：字段与 serde 属性保持一致，才能验证严格拒绝。
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SaveBody {
     summary: Summary,
+    #[serde(default)]
+    intent: SaveIntent,
 }
 
 struct Fixture {
@@ -442,4 +446,26 @@ fn s06_attachment_depends_on_confirmed_private_version_not_board() {
         attachment(&actor, time(f.now), id, &expected, Some(&record)),
         Err(Denial::NotFound)
     );
+}
+
+#[test]
+fn s07_intent_defaults_to_auto_and_unknown_values_are_rejected() {
+    let f = Fixture::new();
+    let summary = f.json["score"]["summary"].clone();
+    let parse = |intent: Option<&str>| {
+        let mut body = serde_json::json!({ "summary": summary.clone() });
+        if let Some(intent) = intent {
+            body["intent"] = serde_json::json!(intent);
+        }
+        serde_json::from_value::<SaveBody>(body)
+    };
+    assert_eq!(parse(None).unwrap().intent, SaveIntent::Auto);
+    assert_eq!(parse(Some("auto")).unwrap().intent, SaveIntent::Auto);
+    assert_eq!(
+        parse(Some("explicit")).unwrap().intent,
+        SaveIntent::Explicit
+    );
+    // 未知取值由 serde 拒绝，控制器再把它归到 `intent` 字段上。
+    assert!(parse(Some("bogus")).is_err());
+    assert!(parse(Some("")).is_err());
 }
