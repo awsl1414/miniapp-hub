@@ -2,6 +2,7 @@ use crate::platform::{
     applications::AppId,
     auth::{AuthError, Authenticated},
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -13,6 +14,28 @@ impl Secret {
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).map_err(|_| Denial::Unavailable)?;
         Ok(Self(bytes))
+    }
+
+    /// 对外只交付编码后的秘密；服务端只保存 [`Self::verifier`] 摘要，原文不落库。
+    pub(crate) fn to_token(&self) -> String {
+        URL_SAFE_NO_PAD.encode(self.0)
+    }
+
+    /// 客户端交回的秘密必须与签发时同一形状：32 字节 base64url 无填充。
+    pub(crate) fn parse(token: &str) -> Option<Self> {
+        if token.len() != 43
+            || !token
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return None;
+        }
+        URL_SAFE_NO_PAD
+            .decode(token)
+            .ok()?
+            .try_into()
+            .ok()
+            .map(Self)
     }
 
     pub(crate) fn verifier(&self, purpose: &[u8]) -> Vec<u8> {
@@ -37,6 +60,38 @@ pub(crate) async fn issue_guest(
         (deployment_id, app_id, guest_subject, verifier, expires_at_ms) VALUES ($1,$2,gen_random_uuid(),$3,$4)",
         deployment, app.as_uuid(), secret.verifier(GUEST), number(expires_at_ms)?)).await?;
     Ok(secret)
+}
+
+/// 游客凭证解析结果：只暴露认证需要的两个事实，不暴露行 id 或撤销状态。
+pub(crate) struct Guest {
+    pub(crate) subject: Uuid,
+    pub(crate) expires_at_ms: u64,
+}
+
+/// 按部署、应用与秘密摘要查在世游客凭证；过期或已撤销视为不存在。
+pub(crate) async fn resolve_guest(
+    db: &impl ConnectionTrait,
+    deployment: Uuid,
+    app: AppId,
+    secret: &Secret,
+) -> Result<Option<Guest>> {
+    let row = db
+        .query_one_raw(sql!(
+            "SELECT guest_subject, expires_at_ms FROM precision_speed_guest_credentials
+             WHERE deployment_id=$1 AND app_id=$2 AND verifier=$3 AND NOT revoked
+               AND expires_at_ms > floor(extract(epoch FROM clock_timestamp())*1000)::bigint",
+            deployment,
+            app.as_uuid(),
+            secret.verifier(GUEST)
+        ))
+        .await?;
+    row.map(|row| {
+        Ok(Guest {
+            subject: row.try_get("", "guest_subject")?,
+            expires_at_ms: ms(row.try_get("", "expires_at_ms")?)?,
+        })
+    })
+    .transpose()
 }
 
 pub(crate) struct ClaimAuthority<'a> {

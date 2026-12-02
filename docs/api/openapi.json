@@ -11358,12 +11358,9 @@
               },
               "WWW-Authenticate": {
                 "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
+                  "type": "string"
                 },
-                "description": "Bearer"
+                "description": "认证失败；同时声明 `Bearer` 与 `PrecisionGuest` 两个挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -11553,6 +11550,9 @@
         "security": [
           {
             "sessionBearer": []
+          },
+          {
+            "precisionGuest": []
           }
         ]
       }
@@ -11653,12 +11653,9 @@
               },
               "WWW-Authenticate": {
                 "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
+                  "type": "string"
                 },
-                "description": "Bearer"
+                "description": "认证失败；`claim` 动作只声明 `Bearer`，其余动作同时声明 `Bearer` 与 `PrecisionGuest`"
               },
               "x-request-id": {
                 "schema": {
@@ -11848,6 +11845,9 @@
         "security": [
           {
             "sessionBearer": []
+          },
+          {
+            "precisionGuest": []
           }
         ]
       }
@@ -11946,12 +11946,9 @@
               },
               "WWW-Authenticate": {
                 "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
+                  "type": "string"
                 },
-                "description": "Bearer"
+                "description": "认证失败；同时声明 `Bearer` 与 `PrecisionGuest` 两个挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -12141,6 +12138,9 @@
         "security": [
           {
             "sessionBearer": []
+          },
+          {
+            "precisionGuest": []
           }
         ]
       },
@@ -12241,12 +12241,9 @@
               },
               "WWW-Authenticate": {
                 "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
+                  "type": "string"
                 },
-                "description": "Bearer"
+                "description": "认证失败；同时声明 `Bearer` 与 `PrecisionGuest` 两个挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -12463,6 +12460,9 @@
         "security": [
           {
             "sessionBearer": []
+          },
+          {
+            "precisionGuest": []
           }
         ]
       },
@@ -12576,12 +12576,9 @@
               },
               "WWW-Authenticate": {
                 "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
+                  "type": "string"
                 },
-                "description": "Bearer"
+                "description": "认证失败；同时声明 `Bearer` 与 `PrecisionGuest` 两个挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -12798,6 +12795,9 @@
         "security": [
           {
             "sessionBearer": []
+          },
+          {
+            "precisionGuest": []
           }
         ]
       }
@@ -12808,7 +12808,7 @@
           "precision-speed-results"
         ],
         "summary": "确认认领游客成绩",
-        "description": "需要当前账号 Bearer、原游客专用头、短票与 `Idempotency-Key`。游客凭证的服务端解析与签发尚未实现，因此本接口如实返回 `501 not_implemented`。",
+        "description": "需要当前账号 Bearer、原游客专用头 `X-Precision-Guest-Token`、短票与 `Idempotency-Key`。首个有效账号绑定永久不可改绑；已属他人返回 `409 conflict` 且 `details.kind` 为 `claim_conflict`。",
         "operationId": "claimPrecisionResult",
         "parameters": [
           {
@@ -12928,7 +12928,7 @@
                     "Bearer"
                   ]
                 },
-                "description": "Bearer"
+                "description": "认证失败；只声明 `Bearer` 挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -13114,33 +13114,6 @@
               }
             }
           },
-          "501": {
-            "description": "not_implemented：该能力尚未实现",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "503": {
             "description": "service_unavailable；用途登记或依赖暂不可用",
             "headers": {
@@ -13171,6 +13144,7 @@
         },
         "security": [
           {
+            "precisionGuestClaim": [],
             "sessionBearer": []
           }
         ]
@@ -13182,7 +13156,7 @@
           "precision-speed-results"
         ],
         "summary": "预览游客成绩认领",
-        "description": "需要当前账号 Bearer 与原游客专用头。游客凭证的服务端解析与签发尚未实现，因此本接口如实返回 `501 not_implemented`，不伪造认领。",
+        "description": "需要当前账号 Bearer 与原游客专用头 `X-Precision-Guest-Token`。短票绑定应用、游客主体、原结果版本与当前精确会话行，到期取这几项与成绩保留期的最早值；不批量、不自动确认。",
         "operationId": "previewPrecisionResultClaim",
         "parameters": [
           {
@@ -13196,6 +13170,14 @@
           {
             "name": "resultId",
             "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Precision-Guest-Token",
+            "in": "header",
             "required": true,
             "schema": {
               "type": "string"
@@ -13276,7 +13258,7 @@
                     "Bearer"
                   ]
                 },
-                "description": "Bearer"
+                "description": "认证失败；只声明 `Bearer` 挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -13462,33 +13444,6 @@
               }
             }
           },
-          "501": {
-            "description": "not_implemented：该能力尚未实现",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "503": {
             "description": "service_unavailable；用途登记或依赖暂不可用",
             "headers": {
@@ -13519,6 +13474,7 @@
         },
         "security": [
           {
+            "precisionGuestClaim": [],
             "sessionBearer": []
           }
         ]
@@ -13642,7 +13598,7 @@
                     "Bearer"
                   ]
                 },
-                "description": "Bearer"
+                "description": "认证失败；只声明 `Bearer` 挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -13977,7 +13933,7 @@
                     "Bearer"
                   ]
                 },
-                "description": "Bearer"
+                "description": "认证失败；只声明 `Bearer` 挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -14298,7 +14254,7 @@
                     "Bearer"
                   ]
                 },
-                "description": "Bearer"
+                "description": "认证失败；只声明 `Bearer` 挑战"
               },
               "x-request-id": {
                 "schema": {
@@ -14689,6 +14645,173 @@
           },
           "503": {
             "description": "service_unavailable：服务暂不可用，可稍后重试；本部署未观测到可信公网出口来源时同样返回该状态",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/precision-speed/results/guest-credentials": {
+      "post": {
+        "tags": [
+          "precision-speed-results"
+        ],
+        "summary": "签发游客身份凭证",
+        "description": "匿名，不需要任何认证头，也不需要 `Idempotency-Key`；携带动作头按 `422 invalid_input` 拒绝。凭证绑定本部署与本应用，有效期取部署配置；只证明身份，不承载上报权限，丢失后不可恢复原归属。",
+        "operationId": "issuePrecisionGuestCredential",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "游客凭证",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestCredentialView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input；签发不要求也不接受动作头",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable；依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -16677,6 +16800,24 @@
           }
         }
       },
+      "GuestCredentialView": {
+        "type": "object",
+        "description": "游客凭证签发结果；秘密原文只在这里交付一次，服务端只留摘要。",
+        "required": [
+          "guestToken",
+          "expiresAtMs"
+        ],
+        "properties": {
+          "expiresAtMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "guestToken": {
+            "type": "string"
+          }
+        }
+      },
       "ImageCancellation": {
         "type": "object",
         "required": [
@@ -18560,6 +18701,19 @@
         "type": "apiKey",
         "in": "header",
         "name": "Authorization"
+      },
+      "precisionGuest": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+        "description": "游客身份凭证：`Authorization: PrecisionGuest <opaque>`。绑定本部署与本应用，过期即失效。",
+        "x-http-scheme": "PrecisionGuest"
+      },
+      "precisionGuestClaim": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Precision-Guest-Token",
+        "description": "认领专用：原游客凭证秘密。缺头、重复头或不属于该游客一律 `401`。"
       },
       "sessionBearer": {
         "type": "http",

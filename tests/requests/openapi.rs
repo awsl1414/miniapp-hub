@@ -83,7 +83,8 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let standard = public_contract_routes(&ctx);
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
-    assert_eq!(client.len(), 56);
+    // 包含游客凭证签发在内的公开客户端操作总数；增删路径时同步修正。
+    assert_eq!(client.len(), 57);
     assert!(
         client
             .iter()

@@ -15,7 +15,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
     private_store::{
-        RoundRow, SaveInput, StoreError, StoredSave, Target, on_subject, policy_from_config,
+        RoundRow, SaveInput, StoreError, StoredSave, Target,
+        claim::{
+            ClaimAuthority, ClaimInput, ClaimPolicy, ClaimReply, Receipt as ClaimReceipt, Secret,
+            issue_guest,
+        },
+        on_subject, policy_from_config,
         publication::{
             Action as PublicationAction, Authority as PublicationAuthority, CurrentFact,
             Receipt as PublicationReceipt, Registration as PublicationRegistration,
@@ -25,15 +30,18 @@ use super::{
     },
     public_projection::{Comparison, PUBLIC_WINDOW_MS, PublicItem, ReadError},
     scope::{CredentialFacts, CurrentActor, Denial, Revision, Scope, Subject, TransactionTime},
-    summary::Summary,
+    summary::{MAX_SAFE, Summary},
 };
 use crate::{
     miniapps::precision_speed::{
         community::posts::{Cursor, CursorError},
         startup::ResultsSettings,
     },
-    platform::applications::AppId,
+    platform::{applications::AppId, auth::Authenticated},
 };
+
+/// 认证层需要的游客身份事实（主体 + 到期）：只转发，不另建类型。
+pub(crate) use super::private_store::claim::Guest;
 
 /// 一次请求内不变的部署范围；由产品装配提供，不从请求声明推断。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,10 +70,6 @@ pub enum Failure {
     ClaimConflict,
     InvalidInput,
     Unavailable,
-    /// 该能力尚未实现：如游客认领的服务端 verifier 解析。
-    ///
-    /// 与 `Unavailable` 区分，避免把「未实现」伪装成可重试的临时故障。
-    NotImplemented,
 }
 
 type Result<T> = std::result::Result<T, Failure>;
@@ -328,6 +332,14 @@ impl PublicItemView {
     }
 }
 
+/// 游客凭证签发结果；秘密原文只在这里交付一次，服务端只留摘要。
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestCredentialView {
+    pub guest_token: String,
+    pub expires_at_ms: u64,
+}
+
 /// 认领预览。
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -466,6 +478,53 @@ impl Results {
 
     pub(crate) fn in_context(ctx: &loco_rs::app::AppContext) -> Option<std::sync::Arc<Self>> {
         ctx.shared_store.get::<std::sync::Arc<Self>>()
+    }
+
+    /// 签发游客身份凭证：绑定本部署与本应用，有效期取 `results.guest_ttl_ms`。
+    pub async fn issue_guest(
+        &self,
+        db: &DatabaseConnection,
+        app: AppId,
+    ) -> Result<GuestCredentialView> {
+        let now = now_ms(db).await?;
+        // 到期时刻也必须是可安全传输的整数毫秒，跟游客凭证列的 CHECK 同一上界。
+        let expires_at_ms = now
+            .checked_add(self.settings.guest_ttl_ms)
+            .filter(|end| *end <= MAX_SAFE)
+            .ok_or(Failure::Unavailable)?;
+        let secret = issue_guest(db, self.deployment.id(), app, expires_at_ms)
+            .await
+            .map_err(Failure::from)?;
+        Ok(GuestCredentialView {
+            guest_token: secret.to_token(),
+            expires_at_ms,
+        })
+    }
+
+    /// 解析 `Authorization: PrecisionGuest <opaque>`；未知、已撤销或已过期一律未认证。
+    pub async fn resolve_guest(
+        &self,
+        db: &DatabaseConnection,
+        app: AppId,
+        token: &str,
+    ) -> Result<Guest> {
+        let secret = Secret::parse(token).ok_or(Failure::Unauthenticated)?;
+        super::private_store::claim::resolve_guest(db, self.deployment.id(), app, &secret)
+            .await
+            .map_err(Failure::from)?
+            .ok_or(Failure::Unauthenticated)
+    }
+
+    /// 认领政策：短票与回执期限来自部署配置，没有额外的部署级认领截止。
+    ///
+    /// 真正的边界是游客凭证、精确会话行与成绩保留期；存储层签发短票时已取三者最早到期，
+    /// 所以这里不再叠第二层开关。
+    fn claim_policy(&self) -> ClaimPolicy {
+        ClaimPolicy {
+            ends_at_ms: MAX_SAFE,
+            ticket_ttl_ms: self.settings.claim_ticket_ttl_ms,
+            receipt_ttl_ms: self.settings.receipt_ttl_ms,
+        }
     }
 }
 
@@ -976,32 +1035,112 @@ impl Results {
 
     /// 认领预览：需要原游客秘密与当前账号双证。
     ///
-    /// 游客秘密的服务端 verifier 解析尚未实现，也无签发入口，因此如实返回
-    /// `NotImplemented`，不伪造绑定，也不把它说成临时故障或部署策略。
+    /// 短票绑定应用、游客主体、原结果版本、精确会话行和目标账号，取这几项与成绩保留期
+    /// 的最早到期；不批量、不自动确认。
     pub async fn claim_preview(
         &self,
-        _db: &DatabaseConnection,
-        _credential: &Credential,
-        _app: AppId,
-        _guest_token: &str,
-        _result_id: Uuid,
+        db: &DatabaseConnection,
+        account: &Authenticated,
+        app: AppId,
+        guest_token: &str,
+        result_id: Uuid,
     ) -> Result<ClaimPreviewView> {
-        Err(Failure::NotImplemented)
+        let guest = Secret::parse(guest_token).ok_or(Failure::Unauthenticated)?;
+        let policy = self.claim_policy();
+        let authority = ClaimAuthority {
+            deployment: self.deployment.id(),
+            app,
+            account,
+            guest: &guest,
+        };
+        let reply = authority
+            .run(db, ClaimInput::Preview(result_id), Some(&policy), None)
+            .await
+            .map_err(Failure::from)?;
+        // `Preview` 输入只会得到预览；其余分支属于输入与回复错配。
+        let ClaimReply::Preview(preview) = reply else {
+            return Err(Failure::Unavailable);
+        };
+        Ok(ClaimPreviewView {
+            claim_token: preview.secret.to_token(),
+            expires_at_ms: preview.expires_at_ms,
+            result_id: preview.record.result_id,
+            revision: preview.record.revision.as_str().to_owned(),
+            summary: SummaryView::of(&preview.record.summary),
+            retained_until_ms: preview.record.retained_until_ms,
+        })
     }
 
     /// 认领确认：短票绑定应用、游客、原版本、精确会话与账号。
+    ///
+    /// 失败与失效的分工（因为「已提交」与「未提交」都不可伪造）：
+    /// - 同账号换了一条会话、或游客秘密不属于任何在世凭证：`401`，不补签、不改绑。
+    /// - 结果已属别的账号、或版本已变：`409 claim_conflict`；相同动作键换短票：`409 idempotency_conflict`。
+    /// - 短票自身过期：回 `outcome:"unresolved"`（`200`）而不是冲突——过期只说明无法核实，
+    ///   不能断言未提交；同理不能拿另一张短票兑换已生效的原动作。
     #[allow(clippy::too_many_arguments, reason = "参数与 HTTP 合同字段一一对应")]
     pub async fn claim(
         &self,
-        _db: &DatabaseConnection,
-        _credential: &Credential,
-        _app: AppId,
-        _guest_token: &str,
-        _result_id: Uuid,
-        _claim_token: &str,
-        _action_key: Uuid,
+        db: &DatabaseConnection,
+        account: &Authenticated,
+        app: AppId,
+        guest_token: &str,
+        result_id: Uuid,
+        claim_token: &str,
+        action_key: Uuid,
     ) -> Result<Receipt<ClaimAppliedView>> {
-        Err(Failure::NotImplemented)
+        let guest = Secret::parse(guest_token).ok_or(Failure::Unauthenticated)?;
+        let ticket = Secret::parse(claim_token).ok_or(Failure::InvalidInput)?;
+        let policy = self.claim_policy();
+        let authority = ClaimAuthority {
+            deployment: self.deployment.id(),
+            app,
+            account,
+            guest: &guest,
+        };
+        let reply = authority
+            .run(
+                db,
+                ClaimInput::Confirm {
+                    result: result_id,
+                    action: action_key,
+                    ticket: &ticket,
+                },
+                Some(&policy),
+                None,
+            )
+            .await
+            .map_err(Failure::from)?;
+        let ClaimReply::Receipt(receipt) = reply else {
+            return Err(Failure::Unavailable);
+        };
+        Ok(claim_receipt(action_key, receipt))
+    }
+
+    /// 认领原动作回执；查不到或超出回执窗时如实返回 `unresolved`。
+    pub async fn claim_action_receipt(
+        &self,
+        db: &DatabaseConnection,
+        account: &Authenticated,
+        app: AppId,
+        guest_token: &str,
+        action_key: Uuid,
+    ) -> Result<Receipt<ClaimAppliedView>> {
+        let guest = Secret::parse(guest_token).ok_or(Failure::Unauthenticated)?;
+        let authority = ClaimAuthority {
+            deployment: self.deployment.id(),
+            app,
+            account,
+            guest: &guest,
+        };
+        let reply = authority
+            .run(db, ClaimInput::Receipt(action_key), None, None)
+            .await
+            .map_err(Failure::from)?;
+        let ClaimReply::Receipt(receipt) = reply else {
+            return Err(Failure::Unavailable);
+        };
+        Ok(claim_receipt(action_key, receipt))
     }
 
     /// 登记行由调用方在同一作用域持有；authority 只借用其中的登记字段。
@@ -1239,6 +1378,33 @@ fn save_receipt(effect: super::private_store::SaveEffect) -> SaveReceipt {
         revision: effect.private_revision.as_str().to_owned(),
         retained_until_ms: effect.retained_until_ms,
         comparison_key: effect.comparison_key.to_string(),
+    }
+}
+
+/// 认领回执：`Redacted` 仍保留动作时效，但不回放已脱敏的载荷。
+fn claim_receipt(key: Uuid, receipt: ClaimReceipt) -> Receipt<ClaimAppliedView> {
+    match receipt {
+        ClaimReceipt::Applied(effect) => Receipt::Applied {
+            action: "claim",
+            key: key.to_string(),
+            applied_at_ms: effect.applied_at_ms,
+            result: Some(ClaimAppliedView {
+                result_id: effect.result_id,
+                revision: effect.private_revision.as_str().to_owned(),
+                retained_until_ms: effect.retained_until_ms,
+                comparison_key: effect.comparison_key.to_string(),
+            }),
+        },
+        ClaimReceipt::Redacted(applied_at_ms) => Receipt::Applied {
+            action: "claim",
+            key: key.to_string(),
+            applied_at_ms,
+            result: None,
+        },
+        ClaimReceipt::Unresolved => Receipt::Unresolved {
+            action: "claim",
+            key: key.to_string(),
+        },
     }
 }
 

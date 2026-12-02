@@ -625,7 +625,7 @@ pub(crate) fn policy_from_config(
 }
 
 #[path = "private_store/claim.rs"]
-mod claim;
+pub(crate) mod claim;
 
 #[path = "private_store/public_read.rs"]
 pub(crate) mod public_read;

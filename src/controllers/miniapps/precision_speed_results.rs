@@ -1,8 +1,8 @@
 //! Precision Speed 成绩与榜单的 HTTP 入口。
 //!
-//! 路由只在应用显式绑定 `product: precision-speed` 时挂载。读取使用既有
-//! `Authorization: Bearer`；写入还要求登记表已批准对应用途，否则返回 `503`。
-//! 这里只解析和转发，业务判断在 `results::production`。
+//! 路由只在应用显式绑定 `product: precision-speed` 时挂载。成绩写读接受两种凭据：
+//! 平台会话 `Authorization: Bearer`，或本域游客凭证 `Authorization: PrecisionGuest`；
+//! 公开写入与认领只接受账号会话。这里只解析和转发，业务判断在 `results::production`。
 
 use std::collections::HashSet;
 
@@ -23,12 +23,13 @@ use crate::{
     dtos::common::{ApiError, RoutePolicy},
     miniapps::precision_speed::results::{
         production::{
-            ClaimAppliedView, ClaimPreviewView, ComparisonView, Deleted, Failure, LeaderboardPage,
-            OwnResultsPage, PrivateResult, PublicationChange, PublicationPreviewView, Receipt,
-            Results, SaveIntent, decode_leaderboard_cursor, decode_own_cursor,
-            encode_leaderboard_cursor, encode_own_cursor,
+            ClaimAppliedView, ClaimPreviewView, ComparisonView, Credential as ResultCredential,
+            Deleted, Failure, Guest, GuestCredentialView, LeaderboardPage, OwnResultsPage,
+            PrivateResult, PublicationChange, PublicationPreviewView, Receipt, Results, SaveIntent,
+            decode_leaderboard_cursor, decode_own_cursor, encode_leaderboard_cursor,
+            encode_own_cursor,
         },
-        scope::Scope,
+        scope::{Scope, Subject},
         summary::Summary,
     },
     platform::{
@@ -42,6 +43,8 @@ const TAG: &str = "precision-speed-results";
 const PREFIX: &str = "/api/v1/apps/{app}/precision-speed";
 
 pub(crate) const RESULTS_PATH: &str = "/api/v1/apps/{app}/precision-speed/me/results";
+pub(crate) const GUEST_CREDENTIALS_PATH: &str =
+    "/api/v1/apps/{app}/precision-speed/results/guest-credentials";
 pub(crate) const RESULT_PATH: &str = "/api/v1/apps/{app}/precision-speed/me/results/{resultId}";
 pub(crate) const PUBLICATION_PREVIEW_PATH: &str =
     "/api/v1/apps/{app}/precision-speed/me/results/{resultId}/publication-preview";
@@ -73,6 +76,7 @@ pub(crate) const fn results_policy() -> RoutePolicy {
 pub fn routes() -> Routes {
     Routes::new()
         .prefix(PREFIX)
+        .add("/results/guest-credentials", post(guest_credential))
         .add("/me/results", get(list))
         .add("/me/results/receipts/{action}/{key}", get(receipt))
         .add("/me/results/{resultId}", get(show).delete(remove).put(save))
@@ -90,11 +94,86 @@ pub fn routes() -> Routes {
         .add("/leaderboard/comparisons", post(comparison))
 }
 
-/// 解析应用绑定与当前会话；`required` 为假时匿名请求放行。
+/// 成绩路由的认证要求；决定是否解析 `Authorization`，以及 401 声明的挑战。
+#[derive(Clone, Copy)]
+enum Requirement {
+    /// 榜单与匿名比较：不解析认证信息，带什么头都不影响结果。
+    Anonymous,
+    /// 列表、读取、保存、删除、回执：A 或 G 任选其一。
+    AccountOrGuest,
+    /// 公开预览、发布、撤回、认领：只接受 A。
+    Account,
+}
+
+impl Requirement {
+    fn challenge(self) -> Challenge {
+        match self {
+            Self::AccountOrGuest => Challenge::Either,
+            Self::Anonymous | Self::Account => Challenge::Bearer,
+        }
+    }
+}
+
+/// 401 的挑战头：契约 1.3 要求 A/G 路由同时声明两种方案。
+#[derive(Clone, Copy)]
+pub(crate) enum Challenge {
+    Bearer,
+    Either,
+}
+
+impl Challenge {
+    fn values(self) -> &'static [&'static str] {
+        match self {
+            Self::Bearer => &["Bearer"],
+            Self::Either => &["Bearer", "PrecisionGuest"],
+        }
+    }
+}
+
+/// 已解析的调用方身份；匿名入口不解出任何主体。
+enum Principal {
+    Anonymous,
+    Session(Authenticated),
+    Guest(Guest),
+}
+
+/// `Authorization` 的两种方案：`Bearer` 是平台会话，`PrecisionGuest` 是本域游客凭证。
+enum Presented<'a> {
+    Session(&'a str),
+    Guest(&'a str),
+}
+
+/// 单值 `Authorization` 按 scheme 分支；重复头、逗号折叠和未知 scheme 一律不猜。
+fn presented(headers: &HeaderMap) -> Option<Presented<'_>> {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let (scheme, token) = values.next()?.to_str().ok()?.split_once(' ')?;
+    if values.next().is_some() {
+        return None;
+    }
+    let token = token.trim_start_matches(' ');
+    // 两种方案共用同一不透明秘密形状：32 字节 base64url，43 个字符。
+    if token.len() != 43
+        || !token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return None;
+    }
+    if scheme.eq_ignore_ascii_case("Bearer") {
+        Some(Presented::Session(token))
+    } else if scheme.eq_ignore_ascii_case("PrecisionGuest") {
+        Some(Presented::Guest(token))
+    } else {
+        None
+    }
+}
+
+/// 解析应用绑定与当前凭据；`Requirement` 决定解析哪种方案。
 struct Access {
     results: std::sync::Arc<Results>,
     app: AppId,
-    session: Option<Authenticated>,
+    principal: Principal,
+    challenge: Challenge,
 }
 
 impl Access {
@@ -102,72 +181,110 @@ impl Access {
         ctx: &AppContext,
         key: &str,
         headers: &HeaderMap,
-        required: bool,
-    ) -> Result<Self, Failure> {
-        let runtime = PlatformRuntime::get(ctx).ok_or(Failure::Unavailable)?;
+        requirement: Requirement,
+    ) -> Result<Self, HttpError> {
+        let runtime = PlatformRuntime::get(ctx).ok_or(HttpError::Failure(Failure::Unavailable))?;
         let app = runtime
             .products
             .resolve(key, Product::PrecisionSpeed)
-            .ok_or(Failure::NotFound)?;
-        let sessions = Sessions::get(ctx).ok_or(Failure::Unavailable)?;
+            .ok_or(HttpError::Failure(Failure::NotFound))?;
+        let sessions = Sessions::get(ctx).ok_or(HttpError::Failure(Failure::Unavailable))?;
         let enabled = sessions
             .resolve(key)
             .filter(|enabled| enabled.id() == app)
-            .ok_or(Failure::Unavailable)?;
-        let token = if required || headers.contains_key(header::AUTHORIZATION) {
-            Some(bearer(headers).ok_or(Failure::Unauthenticated)?)
-        } else {
-            None
-        };
-        let session = match token {
-            Some(token) => Some(
-                enabled
+            .ok_or(HttpError::Failure(Failure::Unavailable))?;
+        let results = Results::in_context(ctx).ok_or(HttpError::Failure(Failure::Unavailable))?;
+        let challenge = requirement.challenge();
+        let unauthenticated = || HttpError::Unauthenticated(challenge);
+        let principal = match requirement {
+            Requirement::Anonymous => Principal::Anonymous,
+            Requirement::Account => {
+                let token = bearer(headers).ok_or_else(unauthenticated)?;
+                let session = enabled
                     .authenticate(&ctx.db, token)
                     .await
-                    .map_err(auth_failure)?,
-            ),
-            None => None,
+                    .map_err(|error| failure_response(auth_failure(error), challenge))?;
+                Principal::Session(session)
+            }
+            Requirement::AccountOrGuest => match presented(headers).ok_or_else(unauthenticated)? {
+                Presented::Session(token) => {
+                    let session = enabled
+                        .authenticate(&ctx.db, token)
+                        .await
+                        .map_err(|error| failure_response(auth_failure(error), challenge))?;
+                    Principal::Session(session)
+                }
+                Presented::Guest(token) => {
+                    let guest = results
+                        .resolve_guest(&ctx.db, app, token)
+                        .await
+                        .map_err(|failure| failure_response(failure, challenge))?;
+                    Principal::Guest(guest)
+                }
+            },
         };
-        let results =
-            crate::miniapps::precision_speed::results::production::Results::in_context(ctx)
-                .ok_or(Failure::Unavailable)?;
         Ok(Self {
             results,
             app,
-            session,
+            principal,
+            challenge,
         })
     }
 
-    async fn credential(&self, ctx: &AppContext) -> Result<Credential, Failure> {
-        let session = self.session.as_ref().ok_or(Failure::Unauthenticated)?;
-        // 精确会话行来自原 Bearer 摘要的引用；后续公开写入必须绑定同一行。
-        let reference = session
-            .session_reference(&ctx.db)
-            .await
-            .map_err(auth_failure)?;
-        let row_id = reference.row_id();
-        let expires_at_ms = active_session_expiry_ms(&ctx.db, self.app, row_id)
-            .await
-            .ok_or(Failure::Unauthenticated)?;
-        Ok(Credential {
-            inner: crate::miniapps::precision_speed::results::production::Credential::new(
-                Scope {
-                    deployment: self.results.deployment().id(),
-                    app: self.app,
-                    subject: crate::miniapps::precision_speed::results::scope::Subject::Account(
-                        session.user_id(),
-                    ),
-                },
-                expires_at_ms,
+    async fn credential(&self, ctx: &AppContext) -> Result<ResultCredential, HttpError> {
+        let scope = |subject| Scope {
+            deployment: self.results.deployment().id(),
+            app: self.app,
+            subject,
+        };
+        let inner = match &self.principal {
+            Principal::Session(session) => {
+                // 精确会话行来自原 Bearer 摘要的引用；后续公开写入必须绑定同一行。
+                let reference = session
+                    .session_reference(&ctx.db)
+                    .await
+                    .map_err(|error| self.error(auth_failure(error)))?;
+                let row_id = reference.row_id();
+                let expires_at_ms = active_session_expiry_ms(&ctx.db, self.app, row_id)
+                    .await
+                    .ok_or(HttpError::Unauthenticated(self.challenge))?;
+                ResultCredential::new(
+                    scope(Subject::Account(session.user_id())),
+                    expires_at_ms,
+                    false,
+                )
+                .with_session(row_id)
+            }
+            // 游客凭证没有会话行：公开写入本就不接受 G，不补签也不借用别的会话。
+            Principal::Guest(guest) => ResultCredential::new(
+                scope(Subject::Guest(guest.subject)),
+                guest.expires_at_ms,
                 false,
-            )
-            .with_session(row_id),
-        })
+            ),
+            Principal::Anonymous => return Err(HttpError::Unauthenticated(self.challenge)),
+        };
+        Ok(inner)
+    }
+
+    /// 账号凭据；认领类接口的挑战头固定为 `Bearer`，与契约 1.3 的 AG 行一致。
+    fn account(&self, challenge: Challenge) -> Result<&Authenticated, HttpError> {
+        match &self.principal {
+            Principal::Session(session) => Ok(session),
+            _ => Err(HttpError::Unauthenticated(challenge)),
+        }
+    }
+
+    /// 领域失败按本路由的认证要求转成 HTTP 错误：挑战头不能由失败本身推断。
+    fn error(&self, failure: Failure) -> HttpError {
+        failure_response(failure, self.challenge)
     }
 }
 
-struct Credential {
-    inner: crate::miniapps::precision_speed::results::production::Credential,
+fn failure_response(failure: Failure, challenge: Challenge) -> HttpError {
+    match failure {
+        Failure::Unauthenticated => HttpError::Unauthenticated(challenge),
+        other => HttpError::Failure(other),
+    }
 }
 
 /// 读取精确会话行的到期时刻；行已撤销或过期时返回 `None`。
@@ -201,6 +318,8 @@ fn auth_failure(error: AuthError) -> Failure {
 
 pub(crate) enum HttpError {
     Failure(Failure),
+    /// `401` 的挑战头由路由决定，不能从失败本身推断。
+    Unauthenticated(Challenge),
     Status(StatusCode),
     InvalidQuery(Vec<crate::platform::query::KeyIssue>),
     /// 请求体里能定位到具体字段的取值问题；`field` 是契约声明的 camelCase 字段名。
@@ -209,12 +328,6 @@ pub(crate) enum HttpError {
     },
     /// 游标无法解码或不属于本列表：与字段错误分开，靠 `details.kind` 告诉客户端从首屏重读。
     CursorInvalid,
-}
-
-impl From<Failure> for HttpError {
-    fn from(value: Failure) -> Self {
-        Self::Failure(value)
-    }
 }
 
 impl IntoResponse for HttpError {
@@ -241,6 +354,7 @@ impl IntoResponse for HttpError {
                 details: Some(serde_json::json!({"kind": "cursor_invalid"})),
             }
             .respond(StatusCode::UNPROCESSABLE_ENTITY),
+            Self::Unauthenticated(challenge) => challenge_response(challenge),
             Self::Failure(failure) => error_response(failure, status_of(failure)),
         }
     }
@@ -253,8 +367,6 @@ fn status_of(failure: Failure) -> StatusCode {
         Failure::RevisionConflict | Failure::ClaimConflict => StatusCode::CONFLICT,
         Failure::NotFound => StatusCode::NOT_FOUND,
         Failure::Ineligible | Failure::InvalidInput => StatusCode::UNPROCESSABLE_ENTITY,
-        // 能力未接线用 501：不把「未实现」伪装成可重试的临时故障。
-        Failure::NotImplemented => StatusCode::NOT_IMPLEMENTED,
         Failure::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
@@ -289,7 +401,6 @@ fn error_response(failure: Failure, status: StatusCode) -> Response {
             // 422 的 `details` 不得为裸 null：没有具体字段时回一个整体输入问题。
             Some(serde_json::json!({"issues": [{"field": "input", "reason": "invalid"}]})),
         ),
-        Failure::NotImplemented => ("not_implemented", "该能力尚未实现", None),
         Failure::Unavailable => ("service_unavailable", "服务暂不可用", None),
     };
     let mut response = ApiError {
@@ -306,6 +417,20 @@ fn error_response(failure: Failure, status: StatusCode) -> Response {
         response
             .headers_mut()
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
+    response
+}
+
+/// `401` 的挑战头按路由声明：A/G 路由同时声明两种方案，只 A 的路由只声明 `Bearer`。
+fn challenge_response(challenge: Challenge) -> Response {
+    let mut response = error_response(Failure::Unauthenticated, StatusCode::UNAUTHORIZED);
+    let headers = response.headers_mut();
+    let mut values = challenge.values().iter();
+    if let Some(first) = values.next() {
+        headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(first));
+    }
+    for value in values {
+        headers.append(header::WWW_AUTHENTICATE, HeaderValue::from_static(value));
     }
     response
 }
@@ -534,6 +659,14 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &'static str) -> Result<&'a s
     Ok(value)
 }
 
+/// AG 的游客半边：专用头单值出现且属于当前游客，否则按契约 1.3 一律 `401`。
+///
+/// 缺头、重复头与「头不属于该游客」都是认证失败，不是请求格式错误；不自动补签。
+fn guest_header(headers: &HeaderMap, challenge: Challenge) -> Result<&str, HttpError> {
+    single_header(headers, "x-precision-guest-token")
+        .map_err(|_| HttpError::Unauthenticated(challenge))
+}
+
 fn idempotency_key(headers: &HeaderMap) -> Result<Uuid, HttpError> {
     canonical_uuid(single_header(headers, "idempotency-key")?)
 }
@@ -628,11 +761,38 @@ impl SummaryRequest {
 
 // ---- 路由 ----
 
+#[utoipa::path(post, path = GUEST_CREDENTIALS_PATH, tag = TAG, operation_id = "issuePrecisionGuestCredential",
+    summary = "签发游客身份凭证",
+    description = "匿名，不需要任何认证头，也不需要 `Idempotency-Key`；携带动作头按 `422 invalid_input` 拒绝。凭证绑定本部署与本应用，有效期取部署配置；只证明身份，不承载上报权限，丢失后不可恢复原归属。",
+    params(("app" = String, Path)),
+    security(()),
+    responses(
+        (status = 201, description = "游客凭证", body = GuestCredentialView)))]
+#[axum::debug_handler]
+pub(crate) async fn guest_credential(
+    State(ctx): State<AppContext>,
+    path: std::result::Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    // 签发不是安全动作：调用方带着动作键说明误解了幂等语义，明确拒绝而不是默默忽略。
+    if headers.contains_key("idempotency-key") {
+        return Err(HttpError::Failure(Failure::InvalidInput));
+    }
+    let key = path_app(path)?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::Anonymous).await?;
+    let issued = access
+        .results
+        .issue_guest(&ctx.db, access.app)
+        .await
+        .map_err(|failure| access.error(failure))?;
+    Ok((StatusCode::CREATED, Json(issued)).into_response())
+}
+
 #[utoipa::path(get, path = RESULTS_PATH, tag = TAG, operation_id = "listOwnPrecisionResults",
     summary = "读取本人私存成绩",
     description = "只返回当前会话本人、未到期、未删除的记录，按完成时间倒序。`limit` 1–50，默认 20；`cursor` 为上一页返回的不透明游标。",
     params(("app" = String, Path), ("limit" = Option<u32>, Query), ("cursor" = Option<String>, Query)),
-    security(("sessionBearer" = [])),
+    security(("sessionBearer" = []), ("precisionGuest" = [])),
     responses((status = 200, description = "本人私存页", body = OwnResultsPage)))]
 #[axum::debug_handler]
 pub(crate) async fn list(
@@ -643,7 +803,7 @@ pub(crate) async fn list(
 ) -> Result<Response, HttpError> {
     let key = path_app(path)?;
     let (limit, cursor) = list_query(query.as_deref())?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::AccountOrGuest).await?;
     let credential = access.credential(&ctx).await?;
     let cursor = cursor
         .map(|token| decode_own_cursor(&token))
@@ -651,14 +811,14 @@ pub(crate) async fn list(
         .map_err(|_| HttpError::CursorInvalid)?;
     let page = access
         .results
-        .list(&ctx.db, &credential.inner, access.app, limit, cursor)
+        .list(&ctx.db, &credential, access.app, limit, cursor)
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     let next = page
         .next_cursor
         .map(encode_own_cursor)
         .transpose()
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     let mut body = serde_json::to_value(&OwnResultsPage {
         items: page.items,
         next_cursor: page.next_cursor,
@@ -674,7 +834,7 @@ pub(crate) async fn list(
     description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。`intent` 缺省 `auto`，受部署上报开关约束；`intent:\"explicit\"` 是用户显式选择，绕过开关但仍受资格判定。开关关闭且 `intent` 为 `auto` 时返回 `200 {outcome:\"disabled\",action:\"save\",key:\"<resultId>\"}` 且不写入。",
     params(("app" = String, Path), ("resultId" = String, Path)),
     request_body = SaveBody,
-    security(("sessionBearer" = [])),
+    security(("sessionBearer" = []), ("precisionGuest" = [])),
     responses(
         (status = 200, description = "保存回执；`outcome:\"disabled\"` 表示本部署未写入"),
         (status = 422, description = "请求数据无效或本轮不合格")))]
@@ -687,22 +847,15 @@ pub(crate) async fn save(
 ) -> Result<Response, HttpError> {
     let (key, round) = path_pair(path)?;
     let round = canonical_uuid(&round).map_err(|_| HttpError::Failure(Failure::NotFound))?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::AccountOrGuest).await?;
     let SaveBody { summary, intent } = save_body(&ctx, request).await?;
     let summary = summary.into_summary()?;
     let credential = access.credential(&ctx).await?;
     let outcome = access
         .results
-        .save(
-            &ctx.db,
-            &credential.inner,
-            access.app,
-            round,
-            &summary,
-            intent,
-        )
+        .save(&ctx.db, &credential, access.app, round, &summary, intent)
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     // `applied`、`unresolved`、`disabled` 是同一个 `Receipt` 判别联合，序列化只在领域层一处定义。
     let receipt = match outcome {
         crate::miniapps::precision_speed::results::production::SaveOutcome::Applied(receipt)
@@ -716,7 +869,7 @@ pub(crate) async fn save(
 #[utoipa::path(get, path = RESULT_PATH, tag = TAG, operation_id = "getOwnPrecisionResult",
     summary = "读取单条本人私存成绩",
     params(("app" = String, Path), ("resultId" = String, Path)),
-    security(("sessionBearer" = [])),
+    security(("sessionBearer" = []), ("precisionGuest" = [])),
     responses((status = 200, description = "私存详情", body = PrivateResult)))]
 #[axum::debug_handler]
 pub(crate) async fn show(
@@ -726,13 +879,13 @@ pub(crate) async fn show(
 ) -> Result<Response, HttpError> {
     let (key, id) = path_pair(path)?;
     let id = result_id(&id)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::AccountOrGuest).await?;
     let credential = access.credential(&ctx).await?;
     let result = access
         .results
-        .get(&ctx.db, &credential.inner, access.app, id)
+        .get(&ctx.db, &credential, access.app, id)
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     Ok(Json(result).into_response())
 }
 
@@ -743,7 +896,7 @@ pub(crate) async fn show(
         ("app" = String, Path), ("resultId" = String, Path),
         ("X-Expected-Revision" = String, Header), ("Idempotency-Key" = String, Header)
     ),
-    security(("sessionBearer" = [])),
+    security(("sessionBearer" = []), ("precisionGuest" = [])),
     responses((status = 200, description = "删除回执", body = Receipt<Deleted>)))]
 #[axum::debug_handler]
 pub(crate) async fn remove(
@@ -755,20 +908,13 @@ pub(crate) async fn remove(
     let id = result_id(&id)?;
     let revision = expected_revision(&headers, "x-expected-revision")?.to_owned();
     let action_key = idempotency_key(&headers)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::AccountOrGuest).await?;
     let credential = access.credential(&ctx).await?;
     let receipt = access
         .results
-        .delete(
-            &ctx.db,
-            &credential.inner,
-            access.app,
-            id,
-            &revision,
-            action_key,
-        )
+        .delete(&ctx.db, &credential, access.app, id, &revision, action_key)
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     Ok(Json(receipt).into_response())
 }
 
@@ -787,13 +933,13 @@ pub(crate) async fn publication_preview(
 ) -> Result<Response, HttpError> {
     let (key, id) = path_pair(path)?;
     let id = result_id(&id)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::Account).await?;
     let credential = access.credential(&ctx).await?;
     let preview = access
         .results
-        .publication_preview(&ctx.db, &credential.inner, access.app, id)
+        .publication_preview(&ctx.db, &credential, access.app, id)
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     Ok(Json(preview).into_response())
 }
 
@@ -818,7 +964,7 @@ pub(crate) async fn publish(
     let (key, id) = path_pair(path)?;
     let id = result_id(&id)?;
     let action_key = idempotency_key(&headers)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::Account).await?;
     let PublishBody {
         expected_publication_revision,
     } = json_body(&ctx, request).await?;
@@ -834,14 +980,14 @@ pub(crate) async fn publish(
         .results
         .publish(
             &ctx.db,
-            &credential.inner,
+            &credential,
             access.app,
             id,
             &expected_publication_revision,
             action_key,
         )
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     Ok(Json(receipt).into_response())
 }
 
@@ -864,31 +1010,27 @@ pub(crate) async fn withdraw(
     let id = result_id(&id)?;
     let revision = expected_revision(&headers, "x-expected-publication-revision")?.to_owned();
     let action_key = idempotency_key(&headers)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::Account).await?;
     let credential = access.credential(&ctx).await?;
     let receipt = access
         .results
-        .withdraw(
-            &ctx.db,
-            &credential.inner,
-            access.app,
-            id,
-            &revision,
-            action_key,
-        )
+        .withdraw(&ctx.db, &credential, access.app, id, &revision, action_key)
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     Ok(Json(receipt).into_response())
 }
 
 #[utoipa::path(post, path = CLAIM_PREVIEWS_PATH, tag = TAG, operation_id = "previewPrecisionResultClaim",
     summary = "预览游客成绩认领",
-    description = "需要当前账号 Bearer 与原游客专用头。游客凭证的服务端解析与签发尚未实现，因此本接口如实返回 `501 not_implemented`，不伪造认领。",
-    params(("app" = String, Path), ("resultId" = String, Path)),
-    security(("sessionBearer" = [])),
+    description = "需要当前账号 Bearer 与原游客专用头 `X-Precision-Guest-Token`。短票绑定应用、游客主体、原结果版本与当前精确会话行，到期取这几项与成绩保留期的最早值；不批量、不自动确认。",
+    params(
+        ("app" = String, Path), ("resultId" = String, Path),
+        ("X-Precision-Guest-Token" = String, Header)
+    ),
+    security(("sessionBearer" = [], "precisionGuestClaim" = [])),
     responses(
         (status = 201, description = "认领预览", body = ClaimPreviewView),
-        (status = 501, description = "not_implemented：该能力尚未实现", body = ApiError)))]
+        (status = 409, description = "conflict；该成绩已不属于原游客或被其他账号认领", body = ApiError)))]
 #[axum::debug_handler]
 pub(crate) async fn claim_preview(
     State(ctx): State<AppContext>,
@@ -897,29 +1039,29 @@ pub(crate) async fn claim_preview(
 ) -> Result<Response, HttpError> {
     let (key, id) = path_pair(path)?;
     let id = result_id(&id)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
-    let guest = single_header(&headers, "x-precision-guest-token")?;
-    let credential = access.credential(&ctx).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::Account).await?;
+    let account = access.account(Challenge::Bearer)?;
+    let guest = guest_header(&headers, Challenge::Bearer)?;
     let preview = access
         .results
-        .claim_preview(&ctx.db, &credential.inner, access.app, guest, id)
+        .claim_preview(&ctx.db, account, access.app, guest, id)
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     Ok((StatusCode::CREATED, Json(preview)).into_response())
 }
 
 #[utoipa::path(put, path = CLAIM_PATH, tag = TAG, operation_id = "claimPrecisionResult",
     summary = "确认认领游客成绩",
-    description = "需要当前账号 Bearer、原游客专用头、短票与 `Idempotency-Key`。游客凭证的服务端解析与签发尚未实现，因此本接口如实返回 `501 not_implemented`。",
+    description = "需要当前账号 Bearer、原游客专用头 `X-Precision-Guest-Token`、短票与 `Idempotency-Key`。首个有效账号绑定永久不可改绑；已属他人返回 `409 conflict` 且 `details.kind` 为 `claim_conflict`。",
     params(
         ("app" = String, Path), ("resultId" = String, Path),
         ("X-Precision-Guest-Token" = String, Header), ("Idempotency-Key" = String, Header)
     ),
     request_body = ClaimBody,
-    security(("sessionBearer" = [])),
+    security(("sessionBearer" = [], "precisionGuestClaim" = [])),
     responses(
         (status = 200, description = "认领回执", body = Receipt<ClaimAppliedView>),
-        (status = 501, description = "not_implemented：该能力尚未实现", body = ApiError)))]
+        (status = 409, description = "conflict；details.kind 区分 idempotency_conflict / claim_conflict", body = ApiError)))]
 #[axum::debug_handler]
 pub(crate) async fn claim(
     State(ctx): State<AppContext>,
@@ -929,16 +1071,16 @@ pub(crate) async fn claim(
 ) -> Result<Response, HttpError> {
     let (key, id) = path_pair(path)?;
     let id = result_id(&id)?;
-    let guest = single_header(&headers, "x-precision-guest-token")?.to_owned();
     let action_key = idempotency_key(&headers)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::Account).await?;
+    let account = access.account(Challenge::Bearer)?;
+    let guest = guest_header(&headers, Challenge::Bearer)?.to_owned();
     let ClaimBody { claim_token } = json_body(&ctx, request).await?;
-    let credential = access.credential(&ctx).await?;
     let receipt = access
         .results
         .claim(
             &ctx.db,
-            &credential.inner,
+            account,
             access.app,
             &guest,
             id,
@@ -946,7 +1088,7 @@ pub(crate) async fn claim(
             action_key,
         )
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     Ok(Json(receipt).into_response())
 }
 
@@ -956,7 +1098,7 @@ pub(crate) async fn claim(
     params(
         ("app" = String, Path), ("action" = String, Path), ("key" = String, Path)
     ),
-    security(("sessionBearer" = [])),
+    security(("sessionBearer" = []), ("precisionGuest" = [])),
     responses((status = 200, description = "原动作回执")))]
 #[axum::debug_handler]
 pub(crate) async fn receipt(
@@ -968,24 +1110,24 @@ pub(crate) async fn receipt(
         return Err(HttpError::Failure(Failure::NotFound));
     };
     let action_key = canonical_uuid(&action_key)?;
-    let access = Access::resolve(&ctx, &key, &headers, true).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::AccountOrGuest).await?;
     let credential = access.credential(&ctx).await?;
     let value = match action.as_str() {
         "save" => {
             let round = action_key;
             let receipt = access
                 .results
-                .save_receipt(&ctx.db, &credential.inner, access.app, round)
+                .save_receipt(&ctx.db, &credential, access.app, round)
                 .await
-                .map_err(HttpError::Failure)?;
+                .map_err(|failure| access.error(failure))?;
             serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?
         }
         "delete" => {
             let receipt = access
                 .results
-                .delete_receipt(&ctx.db, &credential.inner, access.app, action_key)
+                .delete_receipt(&ctx.db, &credential, access.app, action_key)
                 .await
-                .map_err(HttpError::Failure)?;
+                .map_err(|failure| access.error(failure))?;
             serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?
         }
         "publish" | "unpublish" => {
@@ -996,17 +1138,22 @@ pub(crate) async fn receipt(
             };
             let receipt = access
                 .results
-                .publication_receipt(&ctx.db, &credential.inner, access.app, action, action_key)
+                .publication_receipt(&ctx.db, &credential, access.app, action, action_key)
                 .await
-                .map_err(HttpError::Failure)?;
+                .map_err(|failure| access.error(failure))?;
             serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?
         }
-        // 认领回执依赖尚未接线的游客路径；保持显式未解决而非伪造成已应用。
-        "claim" => serde_json::json!({
-            "action": action,
-            "key": action_key.to_string(),
-            "outcome": "unresolved",
-        }),
+        // 认领回执需要 AG：账号会话加原游客专用头，缺一个都按未认证处理。
+        "claim" => {
+            let account = access.account(Challenge::Bearer)?;
+            let guest = guest_header(&headers, Challenge::Bearer)?;
+            let receipt = access
+                .results
+                .claim_action_receipt(&ctx.db, account, access.app, guest, action_key)
+                .await
+                .map_err(|failure| access.error(failure))?;
+            serde_json::to_value(receipt).map_err(|_| HttpError::Failure(Failure::Unavailable))?
+        }
         _ => return Err(HttpError::Failure(Failure::InvalidInput)),
     };
     Ok(Json(value).into_response())
@@ -1027,7 +1174,7 @@ pub(crate) async fn leaderboard(
 ) -> Result<Response, HttpError> {
     let key = path_app(path)?;
     let (limit, cursor) = list_query(query.as_deref())?;
-    let access = Access::resolve(&ctx, &key, &headers, false).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::Anonymous).await?;
     let cursor = cursor
         .map(|token| decode_leaderboard_cursor(&token))
         .transpose()
@@ -1036,12 +1183,12 @@ pub(crate) async fn leaderboard(
         .results
         .leaderboard(&ctx.db, access.app, limit, cursor)
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     let next = page
         .next_cursor
         .map(encode_leaderboard_cursor)
         .transpose()
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     let mut body = serde_json::to_value(&LeaderboardPage {
         items: page.items,
         next_cursor: page.next_cursor,
@@ -1068,7 +1215,7 @@ pub(crate) async fn comparison(
     request: Request,
 ) -> Result<Response, HttpError> {
     let key = path_app(path)?;
-    let access = Access::resolve(&ctx, &key, &headers, false).await?;
+    let access = Access::resolve(&ctx, &key, &headers, Requirement::Anonymous).await?;
     let ComparisonBody {
         summary,
         comparison_key,
@@ -1078,7 +1225,7 @@ pub(crate) async fn comparison(
         .results
         .comparison(&ctx.db, access.app, &summary, comparison_key.as_deref())
         .await
-        .map_err(HttpError::Failure)?;
+        .map_err(|failure| access.error(failure))?;
     Ok(Json(ComparisonView::of(&value)).into_response())
 }
 
@@ -1116,12 +1263,11 @@ mod tests {
             Failure::RevisionConflict => 4,
             Failure::ClaimConflict => 5,
             Failure::InvalidInput => 6,
-            Failure::NotImplemented => 7,
-            Failure::Unavailable => 8,
+            Failure::Unavailable => 7,
         }
     }
 
-    fn every_failure() -> [Failure; 9] {
+    fn every_failure() -> [Failure; 8] {
         [
             Failure::Unauthenticated,
             Failure::NotFound,
@@ -1130,7 +1276,6 @@ mod tests {
             Failure::RevisionConflict,
             Failure::ClaimConflict,
             Failure::InvalidInput,
-            Failure::NotImplemented,
             Failure::Unavailable,
         ]
     }
@@ -1176,7 +1321,6 @@ mod tests {
                 }
                 StatusCode::UNAUTHORIZED => assert_eq!(code, "unauthorized"),
                 StatusCode::NOT_FOUND => assert_eq!(code, "not_found"),
-                StatusCode::NOT_IMPLEMENTED => assert_eq!(code, "not_implemented"),
                 StatusCode::SERVICE_UNAVAILABLE => assert_eq!(code, "service_unavailable"),
                 other => panic!("未登记的状态码: {other}"),
             }
