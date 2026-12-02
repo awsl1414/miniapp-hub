@@ -1,4 +1,5 @@
 mod http;
+pub(crate) mod media;
 pub(crate) mod moderation;
 pub(crate) mod topics;
 
@@ -55,6 +56,9 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add("/me/posts", get(mine))
         .add("/me/posts/{postId}", get(owner_post))
         .add("/me/drafts/{draftId}/submission", get(draft_status))
+        .add(media::RESERVE, post(media::reserve))
+        .add(media::COMPLETE, post(media::complete))
+        .add(media::CANCEL, post(media::cancel))
         .add("/me/context", get(context))
         .add("/topics", get(topics::search))
         .add("/topics/{topicId}/posts", get(topics::posts))

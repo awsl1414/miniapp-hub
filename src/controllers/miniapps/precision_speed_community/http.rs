@@ -21,12 +21,14 @@ use crate::{
         posts::topic_reads::PublicReadError,
         receipts::Action,
         topics::reads::ReadError,
+        workflow::reservation::FileEnv,
         workflow::{Writes, topics::TopicError},
     },
     platform::{
         applications::AppId,
         auth::{AuthError, Authenticated, EnabledApp, Sessions, bearer},
         query::{self, KeyIssue, QueryError, QueryParams},
+        storage::PrivateFiles,
     },
 };
 
@@ -94,6 +96,20 @@ impl Access {
             app: session_app(&self.sessions, &self.key, self.viewer.app)?,
             session: self.session.ok_or(Error::Unauthorized)?,
         })
+    }
+
+    /// 私有文件端口的借用：调用方须自己持有 `PrivateFiles` 的 `Arc`，使引用在整个写事务内有效。
+    pub(super) fn file_env<'a>(
+        &'a self,
+        ctx: &'a AppContext,
+        files: &'a PrivateFiles,
+    ) -> FileEnv<'a> {
+        FileEnv {
+            ctx,
+            files,
+            sessions: &self.sessions,
+            key: &self.key,
+        }
     }
 }
 
@@ -308,6 +324,31 @@ fn error_response(error: Error) -> Response {
             "request_expired",
             "请求已超出动作确认窗口",
             None,
+        ),
+        // 槽位或上传窗已过：不是「稍后重试」，而是必须重新预留。
+        Error::UploadExpired => (
+            StatusCode::CONFLICT,
+            "upload_expired",
+            "上传已过期，请重新预留",
+            None,
+        ),
+        Error::NotReplayable => (
+            StatusCode::CONFLICT,
+            "conflict",
+            "请求与当前资源状态冲突",
+            Some(json!({"kind": "reservation_not_replayable"})),
+        ),
+        Error::MediaInvalid => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "media_invalid",
+            "图片未通过校验",
+            None,
+        ),
+        Error::Issues(issues) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_input",
+            "请求数据无效",
+            Some(json!({"issues": issues})),
         ),
         Error::Review(failure @ ReviewFailure::Rejected(_)) => (
             StatusCode::UNPROCESSABLE_ENTITY,

@@ -128,7 +128,8 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
         assert!(matches!(writes.reserve_images(&env,source,&batch,Intent::Verify,&inputs).await,Ok(Reservations::Absent)));
         let Reservations::First(forms) = writes.reserve_images(&env,source,&batch,Intent::Confirm,&inputs).await.unwrap() else { panic!("期待原表单") };
         assert_eq!(forms.iter().map(|(local,_)| local).collect::<Vec<_>>(),names.iter().collect::<Vec<_>>());
-        assert!(matches!(wrong.reserve_images(&env,source,&batch,Intent::Verify,&inputs).await,Err(Error::Storage)));
+        // 别的会话不能复用别人的回执：按契约这是「回执与当前状态不符」的 409，不是存储故障 503。
+        assert!(matches!(wrong.reserve_images(&env,source,&batch,Intent::Verify,&inputs).await,Err(Error::Conflict)));
         let one = [ImageInput::new("ninth-a",65536,"image/jpeg",None).unwrap()];
         let two = [ImageInput::new("ninth-b",65536,"image/jpeg",None).unwrap()];
         let (a_action,b_action) = (action("ninth-a"),action("ninth-b"));
@@ -145,7 +146,8 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
         let next = [ImageInput::new(&forms[0].0,65536,"image/jpeg",Some(form.slot.id)).unwrap()];
         assert!(matches!(writes.reserve_images(&env,source,&action("replace"),Intent::Confirm,&next).await,Ok(Reservations::First(_))));
         assert!(matches!(writes.reserve_images(&env,source,&action("replace-again"),Intent::Confirm,&next).await,Err(Error::Conflict)));
-        assert!(matches!(writes.reserve_images(&env,source,&batch,Intent::Verify,&inputs).await,Ok(Reservations::NotReplayable(slots)) if slots[0].id == form.slot.id && slots[0].state == SlotState::Closed && slots[1].local == names[1] && slots[1].state == SlotState::Unsealed));
+        // 原批次已含关闭槽：整单落 `409 upload_expired`，不再冒充「可重放」。
+        assert!(matches!(writes.reserve_images(&env,source,&batch,Intent::Verify,&inputs).await,Ok(Reservations::Expired(slots)) if slots[0].id == form.slot.id && slots[0].state == SlotState::Closed && slots[1].local == names[1] && slots[1].state == SlotState::Unsealed));
         assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts").await,0);
         assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_posts").await,0);
         assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_receipts WHERE result::text LIKE '%uploadGrant%'").await,0);

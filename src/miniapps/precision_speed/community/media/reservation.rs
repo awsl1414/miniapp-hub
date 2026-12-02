@@ -10,6 +10,8 @@ use loco_rs::app::AppContext;
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement, Value};
 use std::collections::HashSet;
 
+use super::super::policy::{Issue, LocatedIssue, Reason};
+
 #[cfg(test)]
 #[path = "../../../../../tests/fixtures/precision_speed/community/media/reservations_b2.rs"]
 mod tests;
@@ -38,14 +40,14 @@ impl<'a> ImageInput<'a> {
         mime: &'a str,
         replaces: Option<Uuid>,
     ) -> Result<Self> {
-        format(mime)?;
         if local.trim().is_empty()
             || local.len() > 128
             || local.contains('\0')
             || !(1..=MAX_INPUT_BYTES as i32).contains(&bytes)
             || replaces.is_some_and(|id| id.is_nil())
+            || format(mime).is_none()
         {
-            return Err(Error::Conflict);
+            return Err(Issue::invalid(Field::ImageIds));
         }
         Ok(Self {
             local,
@@ -56,17 +58,82 @@ impl<'a> ImageInput<'a> {
     }
 }
 
-fn format(mime: &str) -> Result<InputFormat> {
-    match mime {
-        "image/jpeg" => Ok(InputFormat::Jpeg),
-        "image/png" => Ok(InputFormat::Png),
-        "image/webp" => Ok(InputFormat::Webp),
-        _ => Err(Error::Conflict),
+/// 预留请求的原始一项：字段未校验，序号由调用方按 `images` 零基位置给出。
+#[derive(Clone, Copy)]
+pub(crate) struct ImageSpec<'a> {
+    pub(crate) local: &'a str,
+    pub(crate) bytes: i64,
+    pub(crate) mime: &'a str,
+    pub(crate) replaces: Option<Uuid>,
+}
+
+/// 逐项校验预留输入：非法项按 `images` 零基序号回显，超过 9 个按 `length` 标到首个越界位置。
+/// 与状态冲突分开：这里是 `422 invalid_input`，不是 `409`。
+pub(crate) fn validated<'a>(specs: &'a [ImageSpec<'a>]) -> Result<Vec<ImageInput<'a>>> {
+    let mut issues = Vec::new();
+    let mut seen = HashSet::new();
+    for (index, spec) in specs.iter().enumerate() {
+        let reason = if index >= MAX_IMAGES {
+            Some(Reason::Length)
+        } else {
+            let duplicated = !seen.insert(spec.local);
+            (spec.local.trim().is_empty()
+                || spec.local.len() > 128
+                || spec.local.contains('\0')
+                || duplicated
+                || !(1..=MAX_INPUT_BYTES as i64).contains(&spec.bytes)
+                || spec.replaces.is_some_and(|id| id.is_nil())
+                || format(spec.mime).is_none())
+            .then_some(Reason::Invalid)
+        };
+        if let Some(reason) = reason {
+            issues.push(LocatedIssue::at(
+                Field::ImageIds,
+                index.min(MAX_IMAGES),
+                reason,
+            ));
+        }
     }
+    if !issues.is_empty() {
+        return Err(Error::Issues(issues));
+    }
+    specs
+        .iter()
+        .map(|spec| {
+            ImageInput::new(
+                spec.local,
+                i32::try_from(spec.bytes).map_err(|_| Issue::invalid(Field::ImageIds))?,
+                spec.mime,
+                spec.replaces,
+            )
+        })
+        .collect()
+}
+
+fn format(mime: &str) -> Option<InputFormat> {
+    match mime {
+        "image/jpeg" => Some(InputFormat::Jpeg),
+        "image/png" => Some(InputFormat::Png),
+        "image/webp" => Some(InputFormat::Webp),
+        _ => None,
+    }
+}
+
+/// 声明的 `mime` 对应的代次格式码（1/2/3 与 `InputFormat` 判别值一致）。
+fn format_code(mime: &str) -> Result<i16> {
+    format(mime).map(|value| value as i16).ok_or(Error::Storage)
+}
+
+/// 声明的 `mime` 是否就是库里记下的代次格式码。
+fn declares(mime: &str, code: i16) -> bool {
+    format_code(mime).is_ok_and(|value| value == code)
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Intent {
+    /// 只查证原批次是否已确认，不执行写入。契约的「回包丢失与原槽恢复」用它区分
+    /// 「未提交」与「已提交」，当前没有独立的 HTTP 入口，保留给域内与隔离验证。
+    #[allow(dead_code, reason = "只查证入口由隔离验证与后续客户端恢复流程使用")]
     Verify,
     Confirm,
 }
@@ -75,6 +142,13 @@ pub(crate) enum Reservations {
     Absent,
     First(Vec<(String, UploadForm)>),
     Ready(Vec<Original>),
+    /// 原槽已关闭或已过期：同样的表单与上传窗不能再发，只能重新预留。
+    /// 载荷保留逐槽状态供隔离验证断言，HTTP 只投影成 `409 upload_expired`。
+    #[allow(dead_code, reason = "逐槽状态供隔离验证断言，生产只投影错误码")]
+    Expired(Vec<Original>),
+    /// 原槽已写入字节但未确认封存：客户端应改调「完成」而不是重新预留。
+    /// 载荷保留逐槽状态供隔离验证断言，HTTP 只投影成 `409` + `reservation_not_replayable`。
+    #[allow(dead_code, reason = "逐槽状态供隔离验证断言，生产只投影错误码")]
     NotReplayable(Vec<Original>),
 }
 
@@ -106,6 +180,44 @@ pub(super) struct Reservation {
     replaced_by: Option<Uuid>,
 }
 
+impl Reservation {
+    /// 库里存的代次格式码（1=JPEG、2=PNG、3=WebP）。
+    fn format(&self) -> Result<InputFormat> {
+        match self.format {
+            1 => Ok(InputFormat::Jpeg),
+            2 => Ok(InputFormat::Png),
+            3 => Ok(InputFormat::Webp),
+            _ => Err(Error::Storage),
+        }
+    }
+}
+
+/// 一个候槽当前的可用阶段。过期即归入 `Closed`：客户端能做的动作完全相同（重新预留）。
+async fn slot_state(
+    fence: &CommunityFiles<'_>,
+    files: &PrivateFiles,
+    row: &Reservation,
+    reference: i64,
+) -> Result<SlotState> {
+    if row.closed {
+        return Ok(SlotState::Closed);
+    }
+    match row.generation {
+        // 已封存：只有未绑定截止有意义，上传窗对它不再生效。
+        Some(generation) => Ok(
+            match fence.unbound_until_ms(files, row.id, generation).await {
+                Ok(deadline) if deadline > reference => SlotState::Ready(deadline),
+                _ => SlotState::Closed,
+            },
+        ),
+        None if row.expires_at_ms <= reference => Ok(SlotState::Closed),
+        None => Ok(match fence.unsealed_until_ms(files, row.id).await {
+            Ok(_) => SlotState::Unsealed,
+            Err(_) => SlotState::Closed,
+        }),
+    }
+}
+
 pub(super) struct DraftLock<'a> {
     tx: &'a DatabaseTransaction,
     author: Author,
@@ -129,14 +241,16 @@ pub(super) async fn now(tx: &DatabaseTransaction) -> Result<i64> {
 }
 
 impl DraftSource<'_> {
+    /// 路径上的草稿键与预期版。草稿键不合法对客户端等同于「不存在」（不区分写得对不对）。
     fn validate(self) -> Result<()> {
-        if self.draft.trim().is_empty()
-            || self.draft.contains('\0')
-            || self
-                .expected_revision
-                .is_some_and(|r| !(1..=MAX_SAFE_INTEGER).contains(&r))
+        if self.draft.trim().is_empty() || self.draft.contains('\0') {
+            return Err(Error::NotFound);
+        }
+        if self
+            .expected_revision
+            .is_some_and(|r| !(1..=MAX_SAFE_INTEGER).contains(&r))
         {
-            return Err(Error::Conflict);
+            return Err(Issue::invalid(Field::ExpectedRevision));
         }
         Ok(())
     }
@@ -206,6 +320,10 @@ impl<'a> DraftLock<'a> {
         row.session_id == self.session && row.source_revision == self.source.expected_revision
     }
 
+    /// 重放原批次：录存只带槽 ID 清单，表单与上传窗不可重发，因此只回放当前可用状态。
+    ///
+    /// 三类结果必须分开：仍是可复用的就绪代次（`Ready`）、已关闭或已过期
+    /// （`Expired`）、已写入字节但未确认封存（`NotReplayable`）。
     async fn original(
         &self,
         fence: &CommunityFiles<'_>,
@@ -219,76 +337,51 @@ impl<'a> DraftLock<'a> {
                 .zip(inputs)
                 .all(|(entry, input)| entry.0 == input.local)
         {
-            return Err(Error::Storage);
+            return Err(Error::Conflict);
         }
         let mut order: Vec<_> = (0..ids.len()).collect();
         order.sort_unstable_by_key(|&i| ids[i].1);
         let mut rows = Vec::with_capacity(order.len());
         for i in order {
-            let row = self.by_id(ids[i].1).await?.ok_or(Error::Storage)?;
-            if !self.exact(&row)
-                || row.occupied
-                || row.local_image_id != inputs[i].local
-                || row.size_bytes != inputs[i].bytes
-                || row.format != format(inputs[i].mime)? as i16
-            {
-                return Err(Error::Storage);
+            let row = self.by_id(ids[i].1).await?.ok_or(Error::Conflict)?;
+            let same = self.exact(&row)
+                && !row.occupied
+                && row.local_image_id == inputs[i].local
+                && row.size_bytes == inputs[i].bytes
+                && declares(inputs[i].mime, row.format);
+            if !same {
+                return Err(Error::Conflict);
             }
             rows.push((i, row));
         }
+        let reference = now(self.tx).await?;
         let mut states = Vec::with_capacity(rows.len());
         for (i, row) in rows {
-            let mut until = row.expires_at_ms;
-            let state = if row.closed || row.expires_at_ms <= now(self.tx).await? {
-                SlotState::Closed
-            } else if let Some(generation) = row.generation {
-                SlotState::Ready(
-                    row.expires_at_ms.min(
-                        fence
-                            .unbound_until_ms(files, row.id, generation)
-                            .await
-                            .map_err(|_| Error::Storage)?,
-                    ),
-                )
-            } else {
-                until = until.min(
-                    fence
-                        .unsealed_until_ms(files, row.id)
-                        .await
-                        .map_err(|_| Error::Storage)?,
-                );
-                SlotState::Unsealed
-            };
-            states.push((
-                i,
-                until,
-                Original {
-                    local: row.local_image_id,
-                    id: row.id,
-                    state,
-                },
-            ));
-        }
-        let final_time = now(self.tx).await?;
-        if states.iter().any(|(_, until, slot)| match slot.state {
-            SlotState::Ready(deadline) => deadline <= final_time,
-            SlotState::Unsealed => *until <= final_time,
-            SlotState::Closed => false,
-        }) {
-            return Err(Error::Storage);
+            let state = slot_state(fence, files, &row, reference).await?;
+            states.push((i, state, row));
         }
         states.sort_unstable_by_key(|entry| entry.0);
-        let states: Vec<_> = states.into_iter().map(|entry| entry.2).collect();
-        Ok(
-            if states
-                .iter()
-                .all(|r| matches!(r.state, SlotState::Ready(_)))
-            {
-                Reservations::Ready(states)
-            } else {
-                Reservations::NotReplayable(states)
-            },
-        )
+        let expired = states
+            .iter()
+            .any(|(_, state, _)| *state == SlotState::Closed);
+        let originals: Vec<_> = states
+            .into_iter()
+            .map(|(_, state, row)| Original {
+                local: row.local_image_id,
+                id: row.id,
+                state,
+            })
+            .collect();
+        Ok(if expired {
+            Reservations::Expired(originals)
+        } else if originals
+            .iter()
+            .all(|r| matches!(r.state, SlotState::Ready(_)))
+        {
+            Reservations::Ready(originals)
+        } else {
+            Reservations::NotReplayable(originals)
+        })
     }
 
     async fn issue(
@@ -329,7 +422,7 @@ impl<'a> DraftLock<'a> {
                 _ => return Err(Error::Conflict),
             }
             let form = fence.issue(files, input.bytes).await.map_err(file_error)?;
-            self.tx.execute_raw(sql(format!("INSERT INTO {TABLE} (app_id,user_id,draft_id,id,source_revision,local_image_id,format,size_bytes,session_id,expires_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"),self.scope().into_iter().chain([form.slot.id.into(),self.source.expected_revision.into(),input.local.into(),(format(input.mime)? as i16).into(),input.bytes.into(),self.session.into(),form.expires_at_ms.into()]))).await?;
+            self.tx.execute_raw(sql(format!("INSERT INTO {TABLE} (app_id,user_id,draft_id,id,source_revision,local_image_id,format,size_bytes,session_id,expires_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"),self.scope().into_iter().chain([form.slot.id.into(),self.source.expected_revision.into(),input.local.into(),(format_code(input.mime)?).into(),input.bytes.into(),self.session.into(),form.expires_at_ms.into()]))).await?;
             if let Some(id) = input.replaces {
                 self.tx
                     .execute_raw(sql(
@@ -347,6 +440,17 @@ impl<'a> DraftLock<'a> {
 pub(super) fn file_error(error: FileError) -> Error {
     match error {
         FileError::Missing => Error::NotFound,
+        _ => Error::Storage,
+    }
+}
+
+/// 封存结果：坏图/超限解码是「图片自身不合格」，与字段填写错误的 `422 invalid_input` 分开。
+fn completion_error(error: FileError) -> Error {
+    match error {
+        FileError::Missing => Error::NotFound,
+        FileError::Conflict => Error::Conflict,
+        FileError::Image(_) | FileError::InvalidLimit => Error::MediaInvalid,
+        FileError::Object(_) => Error::MediaInvalid,
         _ => Error::Storage,
     }
 }
@@ -385,7 +489,15 @@ impl Writes<'_> {
         if inputs.len() > MAX_IMAGES
             || inputs.iter().map(|i| i.local).collect::<HashSet<_>>().len() != inputs.len()
         {
-            return Err(Error::Conflict);
+            return Err(Error::Issues(vec![LocatedIssue::at(
+                Field::ImageIds,
+                inputs.len().min(MAX_IMAGES),
+                if inputs.len() > MAX_IMAGES {
+                    Reason::Length
+                } else {
+                    Reason::Invalid
+                },
+            )]));
         }
         let author = self.author();
         self.transaction(Authorization::Write, |tx| Box::pin(async move {
@@ -393,13 +505,11 @@ impl Writes<'_> {
             let session = self.session.session_reference(tx.as_ref()).await.map_err(|_| Error::Unauthorized)?;
             let receipt = action.receipt(author, Operation::ReserveImages, now(&tx).await?, &(source.draft,source.expected_revision,inputs))?;
             let record = receipt.lock(&tx).await?;
-            let draft = DraftLock::after_receipt(&tx,author,source,session.row_id()).await.map_err(|error| {
-                if record.is_some() && error == Error::Conflict { Error::Storage } else { error }
-            })?;
+            let draft = DraftLock::after_receipt(&tx,author,source,session.row_id()).await?;
             receipt.validate_window(now(&tx).await?)?;
             let result = match record {
                 Some(Recorded::ReservedImages { session: id, slots }) if id == session.row_id() => draft.original(&fence, env.files, slots, inputs).await?,
-                Some(_) => return Err(Error::Storage),
+                Some(_) => return Err(Error::Conflict),
                 None if matches!(intent,Intent::Verify) => Reservations::Absent,
                 None => {
                     let forms = draft.issue(&fence,env.files,inputs).await?;
@@ -411,7 +521,7 @@ impl Writes<'_> {
             self.session.lock_for_write(&tx,author.app,author.user).await.map_err(|_| Error::Unauthorized)?;
             let final_time = now(&tx).await?;
             receipt.validate_window(final_time)?;
-            if matches!(&result, Reservations::First(forms) if forms.iter().any(|(_,form)| form.expires_at_ms <= final_time)) { return Err(Error::Storage); }
+            if matches!(&result, Reservations::First(forms) if forms.iter().any(|(_,form)| form.expires_at_ms <= final_time)) { return Err(Error::Conflict); }
             Ok(result)
         })).await
     }
@@ -454,7 +564,7 @@ impl Writes<'_> {
                     {
                         Some(slots)
                     }
-                    Some(_) => return Err(Error::Storage),
+                    Some(_) => return Err(Error::Conflict),
                     None if matches!(intent, Intent::Verify) => None,
                     None => {
                         let mut rows = Vec::with_capacity(order.len());
@@ -463,11 +573,14 @@ impl Writes<'_> {
                                 .by_id(id)
                                 .await?
                                 .filter(|row| draft.exact(row) && !row.occupied)
-                                .ok_or(Error::Storage)?;
+                                .ok_or(Error::Conflict)?;
                             rows.push(row);
                         }
                         for row in rows.into_iter().filter(|r| !r.closed) {
-                            fence.cancel(row.id).await.map_err(|_| Error::Storage)?;
+                            fence.cancel(row.id).await.map_err(|error| match error {
+                                FileError::Missing => Error::Conflict,
+                                _ => Error::Storage,
+                            })?;
                             tx.execute_raw(sql(
                                 format!("UPDATE {TABLE} SET closed=true WHERE id=$1"),
                                 [row.id.into()],
@@ -523,19 +636,19 @@ impl Writes<'_> {
                         .await?
                         .filter(|row| draft.exact(row) && !row.closed && !row.occupied)
                         .ok_or(Error::NotFound)?;
+                    // 已封存的槽只有未绑定截止有意义；未封存的才受预留后的上传窗约束。
                     if row.expires_at_ms <= now(&tx).await? {
-                        return Err(Error::NotFound);
+                        return Err(if row.generation.is_some() {
+                            Error::NotFound
+                        } else {
+                            Error::UploadExpired
+                        });
                     }
                     self.session
                         .lock_for_write(&tx, author.app, author.user)
                         .await
                         .map_err(|_| Error::Unauthorized)?;
-                    match row.format {
-                        1 => Ok(InputFormat::Jpeg),
-                        2 => Ok(InputFormat::Png),
-                        3 => Ok(InputFormat::Webp),
-                        _ => Err(Error::Storage),
-                    }
+                    row.format()
                 })
             })
             .await?;
@@ -549,7 +662,7 @@ impl Writes<'_> {
             .files
             .complete_as(env.ctx, &self.session, slot, Some(expected))
             .await
-            .map_err(file_error)?;
+            .map_err(completion_error)?;
         self.transaction(Authorization::Write, |tx| {
             Box::pin(async move {
                 let fence = env.fence(&tx, &self.session).await?;
@@ -567,12 +680,11 @@ impl Writes<'_> {
                 if row.generation.is_some_and(|saved| saved != generation) {
                     return Err(Error::Conflict);
                 }
-                let until = row.expires_at_ms.min(
-                    fence
-                        .unbound_until_ms(env.files, id, generation)
-                        .await
-                        .map_err(file_error)?,
-                );
+                // 裁定 1：封存后的域就绪截止就是 F1 精确未绑定截止，不再与上传窗取早。
+                let until = fence
+                    .unbound_until_ms(env.files, id, generation)
+                    .await
+                    .map_err(completion_error)?;
                 tx.execute_raw(sql(
                     format!("UPDATE {TABLE} SET generation=$2, expires_at_ms=$3 WHERE id=$1"),
                     [id.into(), generation.into(), until.into()],
