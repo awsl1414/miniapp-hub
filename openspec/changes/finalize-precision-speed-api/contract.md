@@ -106,8 +106,8 @@
 | 409 | `conflict` | 与当前状态冲突，见 `details.kind` | 操作与当前状态冲突，请刷新后重试 | 重新读取后重试 |
 | 413 | `payload_too_large` | 请求体过大 | 内容过大 | 缩小内容 |
 | 415 | `unsupported_media_type` | Content-Type 不对 | 不支持的请求格式 | 改用 `application/json` |
-| 422 | `invalid_input` | 字段或取值无效，见 `details.issues` | 填写内容有误，请检查 | 修正字段 |
-| 422 | `content_rejected` | 文字未通过审核 | 内容未通过审核 | 修改文字 |
+| 422 | `invalid_input` | 字段或取值无效，见 `details.issues`；资格判定用 `details.kind` | 填写内容有误，请检查 | 修正字段 |
+| 422 | `content_rejected` | 文字未通过审核，见 `details.issues` | 内容未通过审核 | 修改文字 |
 | 429 | `too_many_requests` | 触发配额 | 请求过于频繁，请稍后重试 | 等待 `Retry-After` 秒 |
 | 501 | `not_implemented` | 能力尚未交付 | 该功能尚未开放 | 隐藏或禁用入口 |
 | 503 | `service_unavailable` | 依赖不可用 | 服务暂不可用，请稍后重试 | 稍后重试 |
@@ -129,7 +129,8 @@
   预留重放不可复用）。字段缺失、取值非法、清单为空或批内重复、超出批量上限都是请求本身不合法，
   MUST 用 `422 invalid_input` + `details.issues[]`。
 
-`Retry-After` 只随 `429` 出现，值为正秒数。`405` 带 `Allow` 头。
+`Retry-After` 只随 `429` 出现，值为正秒数，范围 `1..=3600`。客户端 MUST 按该值等待，
+不自行缩短；缺失或越界时按 `60` 秒退避。`405` 带 `Allow` 头。
 
 ### 1.5 分页
 
@@ -288,15 +289,17 @@
 
 根为 `/api/v1/apps/{app}/precision-speed`。成绩域依赖平台会话（A）和本域游客凭证（G）。
 
-### 3.1 `POST /results/guest-credentials` — `precisionSpeedIssueGuestCredential`（已设计，未注册）
+### 3.1 `POST /results/guest-credentials` — `precisionSpeedIssueGuestCredential`
 
 - 认证：匿名，无账号头。
 - 请求体：无。
 - 成功 `201`：`{ "guestToken": "<opaque>", "expiresAtMs": 1730086400000 }`。
-- `guestToken` 高熵、不透明、持久但有界，绑定 Hub 环境、应用 UUID 和游客主体；只证明身份，不承载上报权限。
+- `guestToken` 是 32 字节随机秘密的 base64url（43 字符，仅 `[A-Za-z0-9_-]`），无结构、不可解析。
+  绑定 Hub 环境、应用 UUID 和游客主体；只证明身份，不承载上报权限。客户端 MUST 原样保存与回传，
+  MUST NOT 解析、比较或推断其内容。
 - 不可预测、可撤销；丢失后不可恢复原归属，不返回、不查找、不自动重签旧秘密。
 - 错误：`404 not_found`、`429 too_many_requests`、`503 service_unavailable`。
-- 当前实现：路由不存在（`404`）。见差距批次 C。
+- 已实现（批次 C）。携带任何动作头（如 `Idempotency-Key`）按 `422 invalid_input` 拒绝，见 1.6。
 
 ### 3.2 `GET /me/results` — `precisionSpeedListOwnResults`
 
@@ -323,6 +326,8 @@
 ```
 
 - `roundId` 只用于原动作键，不进入公开投影。
+- 列表项里的 `publication` 为 `null` 表示未公开；非 `null` 时 `expiresAtMs` **恒存在**，
+  是该条公开的到期时刻（自完成或撤回起 168 小时），到点即退出榜单与比较样本。
 - `comparisonKey` 是私存确认后发给本人的高熵不透明键，只用于从匿名比较中排除本轮。
 
 ### 3.3 `PUT /me/results/{resultId}` — `precisionSpeedSaveResult`
@@ -337,6 +342,9 @@
 
 - `intent` 缺省 `"auto"`。
 - 成功 `200`：`Receipt<SaveReceipt>` 或 `Receipt` 的 `disabled` 变体。
+  - **首次保存与重放都是 `200`**，不用 `201` 区分：`resultId` 由客户端生成且本身就是幂等键，
+    服务端只判断「这一轮是否已写入」，`Receipt.appliedAtMs` 已表达是否新写入。再加状态码区分
+    只会让客户端多一条没有可执行差异的分支。
 
 `SaveReceipt`：`{ "resultId": "<uuid>", "resultRevision": "opaque", "retainedUntilMs": 1732592000000, "comparisonKey": "opaque" }`。
 
@@ -345,6 +353,7 @@
 - `intent = "auto"`：`reportingEnabled = false` 时 MUST 返回 `{outcome:"disabled",action:"save",key:"<resultId>"}`，
   不写任何行、不占原动作键；重试得到同一结论。
 - `intent = "explicit"`：用户显式选择的记录**必定上传**，不受 `reportingEnabled` 约束。
+  游客（G）与账号（A）行为一致：游客的显式选择同样绕过开关，但仍受下面的资格约束。
 - 两种 intent 都仍受资格约束：`completedAtMs <= now + maxFutureSkewMs`、
   `now < completedAtMs + retentionMs`、读数不超过 `maxDownloadBps`／`maxUploadBps`／`maxLatencyMs`。
 - 保存成功时 `retainedUntilMs = savedAtMs + retentionMs`；配置收短时不续期。
@@ -410,7 +419,7 @@
 - 未知 action → `422 invalid_input`；`reporting` 等已作废 action 同样 `422`。
 - 错误：`401`、`404`、`422`、`503`。
 
-### 3.10 `POST /me/results/{resultId}/claim-previews` — `precisionSpeedPreviewResultClaim`（已设计，当前 `501`）
+### 3.10 `POST /me/results/{resultId}/claim-previews` — `precisionSpeedPreviewResultClaim`（已实现）
 
 - 认证：AG。
 - 请求体：无。
@@ -425,7 +434,7 @@
 - 不批量、不自动确认。
 - 错误：`401`、`404`、`409`、`503`；当前实现返回 `501 not_implemented`。
 
-### 3.11 `PUT /me/results/{resultId}/claim` — `precisionSpeedClaimResult`（已设计，当前 `501`）
+### 3.11 `PUT /me/results/{resultId}/claim` — `precisionSpeedClaimResult`（已实现）
 
 - 认证：AG。
 - 请求头：`Idempotency-Key`。
@@ -522,7 +531,10 @@
 - `scoreReport` 见第 6 节。
 - 成功：纯文字新内容 `201`，重放 `200`；带图待审 `202`。响应体为 `Submission`。
 - `Submission = {postId, revision, submittedAtMs, state, publishedAtMs?}`。
-- 错误：`401`、`409`、`422`、`501`（`scoreReport` 未交付时）、`503`。
+- 错误：`401`、`409`、`422`、`501`（`scoreReport` 能力未交付时）、`503`。
+  - **`scoreReport` 的未交付只用 `501 not_implemented`**，不用 `422`。`422` 表示「字段有误、修正后可重试」，
+    而能力未交付无论怎么改请求都不会成功，客户端应隐藏入口而不是提示改字段。这一条取代早期设计里
+    「携带即 `422 not_implemented`」的写法。
 
 `POST /posts/{postId}/submissions` 请求：
 
@@ -660,6 +672,8 @@
 - 成绩域 MUST 只向同应用、当前已登录本人、未删除未过期的私存记录提供事实；跨应用、非本人或无记录不返回事实。
 - 版本不符只对有权本人返回 `409 conflict` + `revision_conflict`；不存在的记录按 `422 invalid_input`，不暴露存在性。
 - 帖子公开投影带 `attachment` 快照：`{ "source": "userShare", "downloadBps": 100000000, "uploadBps": 20000000, "latencyMs": 20 }`。
+
+- `source` 当前只有一个取值 `"userShare"`，是闭集；新增来源必须改契约，客户端 MUST 按未知值降级为不展示来源标签。
   - 不含 `resultId`、`roundId`、节点、网络制式、IP、设备或原报告。
   - `source` 与榜单统一为 `userShare`；旧设计里的 `userShared` 与 `nodeLabel` 作废（D-06 不暴露节点）。
 - 附件不进入榜单或比较池；帖附件独立公开后，成绩撤榜、私存到期或删除不回写帖子快照。
@@ -685,4 +699,9 @@
 - 本契约的每条 MUST 都 MUST 能落到 `gaps.md` 的实现批次或 Bruno 用例。
 - 修改任何 `/api` 行为后 MUST 运行 `cargo api-docs` 并提交更新后的 `docs/api/openapi.json`。
 - OpenAPI MUST 声明 `sessionBearer`、`precisionGuest`、`imageTicket` 三个安全方案，并按 1.3 组合。
+
+**`precisionGuest` 的机器可读形式有已知限制**：utoipa 当前稳定版的 `HttpAuthScheme` 只有 RFC 7235
+固定枚举，输出不了 `type: http, scheme: PrecisionGuest`。现行做法是声明为
+`apiKey(Authorization)` 并附加 `x-http-scheme: PrecisionGuest` 扩展，同时在描述里写明实际头形状。
+契约正文的语义以本节为准，OpenAPI 里的是等价表达，不是另一套协议。
 - 不保留旧字段、旧路径别名或按开关选实现。
