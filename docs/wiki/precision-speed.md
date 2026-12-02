@@ -2,19 +2,19 @@
 
 [返回使用指南](README.md)
 
-**当前开发基线：** Hub `dev@ba9ce86`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。微信双栏读取的写入口 `precision_speed_domain_sync` 已接入但默认关闭、只在回环替身上验证，真实 AppID 未启用前双栏仍缺失；健康与计量的真实测量写入口已在 T8 交付但默认关闭，且只在回环替身上验证过，未启用或未产生有效证据时同样 `503`；成绩写入口缺已批准用途登记时也 `503`。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、排行、社区文字读写、媒体与举报维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
+**当前开发基线：** Hub `dev@3446889`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。微信双栏读取的写入口 `precision_speed_domain_sync` 与健康／计量写入口 `precision_speed_health_measure` 均已交付，默认关闭且只在回环替身上验证；真实 AppID、真实节点与生产调度未验收，缺有效证据时候选仍返回 `503`。成绩路由依赖 `settings.products.precision_speed.results_deployment_env` 引用的部署秘密，缺失同样返回 `503`；上报默认开启，只受用户开关约束，不再有数据库用途登记。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、社区媒体、举报与维护仍在原微信云开发，前端去云是待交付项，不是 Hub 失败后的回退。
 
 - **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[微信双栏同步作业](#微信双栏同步作业)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
 - **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[历史节点健康检查](#历史节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
-- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由，但写入在缺已批准用途登记时返回 `503`；游客认领仍闭锁。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器与游客成绩上报仍未交付。
+- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由；成绩路由缺部署秘密时返回 `503`，上报默认开启并受用户开关约束，旧的四张用途登记表与 `consentRevision` 已删除。游客认领仍闭锁。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器已实现；成绩上报与游客认领的页面接线仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
 
 ## 新版选站与采集桥接
 
-以下为当前 `dev@ba9ce86` 的实现：目录改由网页接口采集作业维护，不再读取固定 `CN.csv`，也没有同步、补导、回退、准入或独立健康任务。采集与桥接只跑在独立调度进程，HTTP 副本只读发布结果。链路和隔离证据见[候选链路验收](../miniapps/precision-speed/t2-candidate-chain-verification.md)。
+以下为当前 `dev` 的实现：目录改由网页接口采集作业维护，不再读取固定 `CN.csv`，也没有同步、补导、回退、准入或独立健康任务。采集与桥接只跑在独立调度进程，HTTP 副本只读发布结果。链路和隔离证据见[候选链路验收](../miniapps/precision-speed/t2-candidate-chain-verification.md)。
 
 - **采集**：`precision_speed_web_job` 每轮从 `https://nodes-api.speedtest.cn/` 取并集去重；只有全部参数集都拿到完整可解结果才推进当前目录，失败只追加批次、保留上一份有效目录。参数集为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1`：`https` 与 `domainType` 联合生效，缺 `domainType=2` 时接口只返回明文池，因此明文参数集不能与 HTTPS 池并集，否则同一节点 ID 的端点不一致会让整批判为冲突身份。作业参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000，默认 4000）和 `concurrency`（1–8，默认 3）。
-- **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记三个作业，采集、桥接、健康测量依次错开，全部 `run_on_start: false`。
+- **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记四个作业，采集、桥接、健康测量与微信双栏同步依次错开，全部 `run_on_start: false`；其中 `precision_speed_domain_sync` 是双栏事实的唯一写入口。
 
 按[标准文字社区候选](#标准文字社区候选)登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动；旧 `settings.precision_speed_catalog` 与 `capabilities.speed_test_candidates` 会被预检拒绝。本机可依次执行：
 
@@ -25,7 +25,7 @@ cargo loco --environment development task precision_speed_catalog_bridge
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
 ```
 
-替换为本机测试应用键和端口。微信双栏的读取写入口由 `precision_speed_domain_sync` 提供但默认关闭、真实 AppID 未启用（见[微信双栏同步作业](#微信双栏同步作业)）；健康与计量的真实测量写入口由 `precision_speed_health_measure` 提供但默认关闭（见[健康测量作业](#健康测量作业)）。因此即使采集和桥接成功，缺双栏或健康证据时生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
+替换为本机测试应用键和端口。微信双栏的读取写入口由 `precision_speed_domain_sync` 提供、健康与计量的真实测量写入口由 `precision_speed_health_measure` 提供，两者已交付但默认关闭（见[微信双栏同步作业](#微信双栏同步作业)与[健康测量作业](#健康测量作业)）。因此即使采集和桥接成功，未启用这两个作业或尚未产生有效双栏、健康证据时，生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
 
 如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区与成绩路由。恢复原绑定只恢复路由，不能恢复节点资格。
 
@@ -55,9 +55,9 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
 ```
 
-有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和 1–3 条 `candidates`。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 与 `budget`；客户端按 T5 实测协议直连同一站：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理传输，也不保存成绩或授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
+有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和 1–3 条 `candidates`。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 与 `budget`；客户端按 T5 实测协议直连同一站：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
 
-当前 `dev` 的生产链路仍缺已启用的微信双栏读取与健康／计量写入，所以真实部署拿不到 `200`；`200` 只由隔离 Rust 用例用合成证据验证。[Bruno 候选套件](../../tests/bruno/README.md)只断言失败码、响应头和脱敏，不覆盖 `200`：执行 `python3 tests/bruno/run.py candidates` 需要[隔离专库](local.md#postgresql-与隔离验证)。
+当前 `dev` 的生产链路需要启用微信双栏读取与健康／计量写入并产生有效证据，否则真实部署拿不到 `200`；`200` 只由隔离 Rust 用例用合成证据验证。[Bruno 候选套件](../../tests/bruno/README.md)只断言失败码、响应头和脱敏，不覆盖 `200`：执行 `python3 tests/bruno/run.py candidates` 需要[隔离专库](local.md#postgresql-与隔离验证)。
 
 - `404` 查应用与产品绑定；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 依次查当前目录版本、微信双栏事实、端点事实、健康与计量证据和数据库；不改用硬编码地址、不向旧云补站，也不把缺证据当成空结果。
 - 暂停整个应用的选站时去掉该项 `product` 并重启，复查候选与社区路径都返回 `404`。当前没有单独停用某个节点的普通 CLI 或 HTTP 端口：节点随下一轮采集不再返回，或端点变化使旧端点事实和健康证据一并失效。无合格节点时应保留 `503`。
@@ -78,7 +78,7 @@ pnpm build
 
 [去重主机清单](../miniapps/precision-speed/speedtest-node-domains.txt)包含 HTTP 域名且已去端口，仅供盘点；[单行 HTTPS 清单](../miniapps/precision-speed/speedtest-request-origins.txt)保留非默认端口，仅代表上游快照中符合格式的候选。不整批当作已下发，可从中选取测试 Hub 实际会下发且已获准的节点。见[域名与端口依据](../miniapps/precision-speed/wechat-domain-monitoring-research.md#配额生效范围与匹配)。
 
-未配置或值无效时不会发请求。先确认首页空闲无候选请求，主动开始才获取候选，并从同一站完成上传与下载。现行匿名直连版只展示本轮结果，不新增本机历史；既有历史不受影响。只有用户选择归属推荐时才传归属同意。关闭调试后在 iOS/Android 的 Wi-Fi 和蜂窝网络验收。要停止选站，先关闭服务侧能力；清空这两个构建值后重新构建可去掉客户端接入，但不会停用已发布旧包。客户端发布说明见 `src/platform/speed-test/README.md`。
+未配置或值无效时不会发请求。先确认首页空闲无候选请求，主动开始才获取候选，并从同一站完成上传与下载。现行的 V1 首页在完整成功后自动保留本机历史（最近 100 条），远端成绩上报另由受信门控与上报开关决定；Hub 只保存上报后的私有成绩，不保存本机历史。归属默认关闭：当前构建的 `readIpHintConsent` 恒为 `false`，请求固定携带 `use_ip_hint=false`，前端没有单轮归属选择入口；后续在隐私设置提供可撤回授权。关闭调试后在 iOS/Android 的 Wi-Fi 和蜂窝网络验收。要停止选站，先关闭服务侧能力；清空这两个构建值后重新构建可去掉客户端接入，但不会停用已发布旧包。客户端发布说明见 `src/platform/speed-test/README.md`。
 
 ## 成绩与榜单接口
 
@@ -99,7 +99,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 - 上榜开关 `leaderboard_enabled` 关闭时，预览、公开与撤回返回 `403 leaderboard_disabled`；比较开关 `comparison_enabled` 关闭时匿名比较返回 `403 comparison_disabled`。这是显式功能状态，不是空结果，也不能据此推断「没有样本」或「已经写入」。
 - 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；`claim` 回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
 
-> **合同已修订，运行代码尚未跟进（2026-12-02）。** 用户确认：私有上报属于履行服务所必需，默认上报、不逐次同意；用户可在设置关闭上报开关；只有公开上榜需逐条确认。用途/节点/方法登记与隐私告知改用配置项或删除，上一段描述的 `consent-grant`／`consent-withdraw`、保存时携带 `consentRevision` 与四张登记表的 `503` 闭锁均属旧合同，已作废。目标合同见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)：`GET/PUT /me/results/reporting`（`{enabled}`）、`SaveBody` 只含 `summary`、关闭期间保存返回 `{outcome:"disabled"}`、`leaderboard_enabled`／`comparison_enabled` 关闭时返回 403。在代码与 OpenAPI 按新合同改造前，本页其余运行时描述仍按当前二进制有效，不要据此认为新开关已可用。
+> **旧同意合同已作废（2026-12-02）。** 用户确认：私有上报属于履行服务所必需，默认上报、不逐次同意；用户可在设置关闭上报开关；只有公开上榜需逐条确认。旧的 `consent-grant`／`consent-withdraw`、保存时携带 `consentRevision` 与四张用途登记表的 `503` 闭锁均已删除，迁移 `m20261202_030000_precision_speed_result_reporting_prefs` 撤除登记表并改用用户级上报偏好；`PUT /me/results/{resultId}` 已按新合同实现（`SaveBody` 只含 `summary`），`GET/PUT /me/results/reporting` 已上线。设计依据见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)。
 
 用隔离专库验证读路径与错误语义：按[隔离验证](local.md#postgresql-与隔离验证)注入 `TEST_DATABASE_URL` 后运行
 
@@ -262,11 +262,14 @@ settings:
 
 ```yaml
 settings:
-  platform:
-    speed_test_candidates:
-      ingress: direct
-      xdb_directory: /opt/miniapp/data/ip-example
+  products:
+    precision_speed:
+      candidates:
+        ingress: direct
+        xdb_directory: /opt/miniapp/data/ip-example
 ```
+
+`candidates` 块与候选运行时共用同一组配置（`requests_per_minute`、`query_timeout_ms`、`adapters` 也在其中）；旧的 `settings.platform.speed_test_candidates` 已删除，写回会被 `deny_unknown_fields` 的配置预检拒绝。
 
 有反代才选 `proxy` 并配 `trusted_proxies` 为实际直接对端精确地址；入口删除用户传来的 `X-Precision-Speed-Client-IP`，只用核实的公网地址覆盖，隔离绕过入口的通路。入口不能保证可信来源则保持 `unknown`，不猜 IP。重启后，仅在获得用户同意且未明确开系统代理时随选站传 `use_ip_hint=true`；如果已知开启系统代理，可传 `has_system_proxy=true`，不传客户端 IP。无可信来源、坏/缺文件或查不到时用通用排序，不影响准入。响应不显示原始 IP；不要从回环请求的候选列表推断真实归属。
 

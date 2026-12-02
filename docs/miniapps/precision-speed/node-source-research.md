@@ -156,7 +156,7 @@ var i={q:this.keyword,page:this.page,domainType:2,limitNodePage:1,use_cdn:1}
 
 ### 实测观察
 
-- 微信侧行为引用自既有调研 [`wechat-domain-monitoring-research.md`](wechat-domain-monitoring-research.md:40-42)，本次复核官方文档与原文一致。
+- 微信侧行为引用自既有调研 [`wechat-domain-monitoring-research.md`](wechat-domain-monitoring-research.md)（第 40–42 行），本次复核官方文档与原文一致。
 - 本轮 HTTPS 节点全部满足「HTTPS + 备案域名 + 证书校验 + DNS 主机 + 显式端口 51090」，与微信要求不冲突；因此**根因上不需要走明文节点**。
 
 ### 推断：Hub 代理方案

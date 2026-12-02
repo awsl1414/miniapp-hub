@@ -26,7 +26,25 @@ EXAMPLE_WECHAT_SECRET='synthetic-only'
 
 保存为 `config/development.local.yaml`（已忽略）。基础文件由仓库提供；如已有本机覆盖，合并到已有键下，不重复写同级 `settings`。
 
+以上示例只登记通用应用，不含精准测速。给应用增加 `product: precision-speed` 时，社区与成绩各需一个独立秘密；`config/development.local.yaml` 的 `settings.products.precision_speed` 下引用环境变量，合成值示例如下（真实值不提交），详见[精准测速必填秘密](#精准测速必填秘密)。
+
+```sh
+# .env 追加（合成值，仅本机）
+MINIAPP_COMMUNITY_CURSOR_KEY='c3ludGhldGljLW9ubHktMzItYnl0ZS1rZXktZm9yLWRldg=='
+MINIAPP_RESULTS_DEPLOYMENT_SECRET='11111111-1111-4111-8111-111111111111:c3ludGhldGljLW9ubHktMzItYnl0ZS1rZXktZm9yLWRldg=='
+```
+
 ```yaml
+# config/development.local.yaml 追加（与上方 settings.platform 同级）
+settings:
+  products:
+    precision_speed:
+      community_cursor_key_env: MINIAPP_COMMUNITY_CURSOR_KEY
+      results_deployment_env: MINIAPP_RESULTS_DEPLOYMENT_SECRET
+```
+
+```yaml
+# config/development.local.yaml（通用应用示例）
 settings:
   platform:
     apps:
@@ -62,6 +80,28 @@ cargo loco config-check --environment development --target start
 
 现行模板只保留 `settings.products.precision_speed.catalog` 的采集参数（`timeout_ms`、`concurrency`），旧的 `precision_speed_catalog.sync_enabled`、`sync_slot`、`health_enabled` 与 `health_endpoints` 已随固定 CSV 目录和健康任务退役，不再被接受。合流候选的同步槽与目录通知另用 `settings.platform.notifications.catalog_discovery_enabled` 和 `routes.ops-catalog-discovery`，不在环境模板中填真实值。参见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[目录候选用法](precision-speed.md#目录调度与发现通知候选)和[通知候选用法](notifications.md#目录发现通知候选)。
 
+## 精准测速必填秘密
+
+启用 `product: precision-speed` 的应用后，社区与成绩各要求一个**独立**秘密引用。引用写成大写环境变量名，且不得与任何应用的 `wechat.secret_env` 等认证秘密复用；值只在服务进程环境注入，不进 YAML、模板或报告。
+
+```yaml
+settings:
+  products:
+    precision_speed:
+      community_cursor_key_env: MINIAPP_COMMUNITY_CURSOR_KEY
+      results_deployment_env: MINIAPP_RESULTS_DEPLOYMENT_SECRET
+```
+
+```sh
+# .env（本机，不提交）
+MINIAPP_COMMUNITY_CURSOR_KEY='<标准 Base64，解码至少 32 字节>'
+MINIAPP_RESULTS_DEPLOYMENT_SECRET='<部署 UUID>:<游标键 Base64，解码至少 32 字节>'
+```
+
+- **社区游标键**（`community_cursor_key_env`）：存在启用的 precision-speed 应用时是**启动硬依赖**，缺失、编码无效或解码不足 32 字节都会拒启。用独立高熵随机值，标准 Base64 编码。
+- **成绩部署秘密**（`results_deployment_env`）：内容为「部署 UUID」或「部署 UUID:游标键 Base64」；游标键缺省时按应用与部署派生，显式提供时解码须至少 32 字节。缺失时不装配成绩路由，本人读写与榜单返回 `503`。同一部署共享不透明游标和公开版本签名域，多副本必须使用同一值。
+- 两者都受「独立大写引用」校验：与同应用认证秘密相同会被预检拒绝。本机开发只需验证启动时填合成值；真实部署由服务管理器注入。`cargo loco config-check` 只校验引用声明，不读取秘密值。
+
 ## 常用项速查
 
 | 项 | 在哪里填，何时必填 |
@@ -72,8 +112,9 @@ cargo loco config-check --environment development --target start
 | 日志与超时 | `LOG_LEVEL=info`；`REQUEST_TIMEOUT_MS=5000`、`WECHAT_TIMEOUT_MS=2000`（启用会话时应大于零且严格小于请求总超时）、`REQUEST_BODY_LIMIT=2mb`。`MINIAPP_OTLP_TRACES_ENDPOINT` 缺失或留空均不导出。 |
 | 微信 AppSecret / 回调密钥 | 每个应用分别引用，在启用对应能力的服务进程注入。`secret_env` 是变量名；回调另用 `token_env` 与 `encoding_aes_key_env`。标识和引用放 YAML，密钥值不进 YAML 或模板。 |
 | Redis / 通知 | 仅在启用后需要。`uri_env` 指向服务进程秘密；告警渠道变量只注入[告警作业](notifications.md)，不要把它们传给所有 HTTP 副本。 |
+| 精准测速秘密 | 启用 `product: precision-speed` 时，社区需 `community_cursor_key_env`（启动硬依赖）与成绩需 `results_deployment_env`（缺失则成绩路由 `503`）。二者必须是独立的大写引用，详见[精准测速必填秘密](#精准测速必填秘密)。 |
 | 验证专库 | `TEST_DATABASE_URL` 只传给 [Rust/Bruno 的隔离验证](local.md#postgresql-与隔离验证)；它不是 `DATABASE_URL`，也不是 Compose 初始化的测试库。普通 `-e test` 不会自动套用护栏。 |
-| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的网页采集、桥接与健康测量作业，全部默认不随启动运行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)与[健康测量作业](precision-speed.md#健康测量作业)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
+| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的网页采集、桥接、健康测量与微信双栏同步四个作业，全部默认不随启动运行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[健康测量作业](precision-speed.md#健康测量作业)与[微信双栏同步作业](precision-speed.md#微信双栏同步作业)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
 
 | 场景 | 从哪里注入值 |
 | --- | --- |

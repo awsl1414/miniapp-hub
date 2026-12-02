@@ -8,7 +8,7 @@
 
 **未检查：** 线上/生产配置与实际生效值、在用小程序包版本、生产数据库库存与迁移状态、真实微信 AppID 与合法域名登记、真机、留存保留与擦除的实际执行。文中所有「已注册」「有接口」都是静态装配事实，不代表已在任何环境启用或通过真机验收。
 
-**结论（基线更新）：** 本节写于 `dev@61850c5`，当时结论是「小程序侧只有匿名选站真正接到 Hub；登录、资料、社区读写、话题、配图、成绩、榜单、举报维护全部仍走原微信云开发 `precision_business`」。此后 `dev@ba9ce86` 已把成绩与榜单接成标准 HTTP（计数见后文），但小程序侧仍未指向这些路径，结论对小程序的判断不变、对 Hub 的可用面需按后文更新。社区不再是「受控注入才挂载」，也换了路径前缀，上一版报告中第二、三节关于社区可用性的判断整体作废，详见[第五节](#五与上一版报告和协调者初查的差异)。
+**结论（基线更新）：** 本节写于 `dev@61850c5`，当时结论是「小程序侧只有匿名选站真正接到 Hub；登录、资料、社区读写、话题、配图、成绩、榜单、举报维护全部仍走原微信云开发 `precision_business`」。此后 `dev@ba9ce86` 已把成绩与榜单接成标准 HTTP（计数见后文）。小程序侧此后也推进到 `ff1fac4`：受信门控开启时历史、话题、社区文字/作者与登录会话切到 Hub R7，媒体、举报与维护仍走旧云；因此「小程序侧仍未指向这些路径」只对早期基线成立，按第六节现行结论更新。社区不再是「受控注入才挂载」，也换了路径前缀，上一版报告中第二、三节关于社区可用性的判断整体作废，详见[第五节](#五与上一版报告和协调者初查的差异)。
 
 ## 一、当前标准装配的真实操作
 
@@ -42,25 +42,27 @@
 
 | 能力 | Hub 后端 | 小程序前端与验收 |
 | --- | --- | --- |
-| 匿名选站与直连测速 | [`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates`](../../api/openapi.json) 在标准启动注册，按 `product: precision-speed` 绑定启用，另有发布代与合格节点门；只返回通过微信双栏、端点事实与当前健康／计量筛选的候选，Hub 不承载测速字节。`dev@ba9ce86` 的生产链路还缺微信双栏读取和健康／计量写入口，因此真实部署仍返回 `503`；`200` 只由隔离 Rust 用例用合成证据验证。 | 首页点「开始」或「重测」才请求候选，选定后直连同一节点测延迟、下载、上传。「按出口归属推荐并测速」才传 `use_ip_hint=true`。现行版本只展示本轮结果，不上报、不写本机历史。V0 10/10，其中 8 个场景走真实回环 Hub，共 16 次候选 `GET`；微信宿主与测速站为替身。 |
+| 匿名选站与直连测速 | [`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates`](../../api/openapi.json) 在标准启动注册，按 `product: precision-speed` 绑定启用，另有发布代与合格节点门；只返回通过微信双栏、端点事实与当前健康／计量筛选的候选，Hub 不承载测速字节。微信双栏（`precision_speed_domain_sync`）与健康／计量（`precision_speed_health_measure`）写入口已交付但默认关闭、只经回环替身验证；未启用或未产生有效证据时真实部署仍返回 `503`，`200` 只由隔离 Rust 用例用合成证据验证。 | 首页点「开始」或「重测」才请求候选，选定后直连同一节点测延迟、下载、上传。归属默认关闭：`readIpHintConsent: () => false`，当前构建恒定传 `use_ip_hint=false`，前端没有单轮归属选择入口。V1 首页在完整成功后自动保留本机历史（最近 100 条），不写 Hub 远端。V0 10/10，其中 8 个场景走真实回环 Hub，共 16 次候选 `GET`；微信宿主与测速站为替身。 |
 
-客户端调用链（`dev@6865ea3`）：`precision-speed/src/pages/index/index.vue:13` 引入运行时 → `precision-speed/src/platform/wechat/speed-test-runtime.ts:18-22` 用 `VITE_PRECISION_SPEED_HUB_ORIGIN` / `VITE_PRECISION_SPEED_HUB_APP` 构造候选源 → `precision-speed/src/platform/speed-test/hub-candidates.ts:93` 里的 `` `${base}/api/v1/apps/${app}/speed-test-candidates` `` 就是唯一一处指向 Hub 的客户端地址。Hub 侧该地址已被 `7bf820f` 改为 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，`dev@6865ea3` 的客户端仍打这个已退役地址，会得到 `404`。前端全仓扫描 `api/v1` 只命中这一处和第三方公网 IP 查询（`precision-speed/src/platform/speed-test/egress.ts:64`），没有别的 Hub 调用。
+> **历史快照（截至 `dev@6865ea3`）：** 下面的客户端调用链只描述该基线，用于保留发现过程。当前小程序已改用 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`（`src/platform/speed-test/candidate-source-v1.ts:58`），并非仍打退役地址。
+
+客户端调用链（`dev@6865ea3`）：`precision-speed/src/pages/index/index.vue:13` 引入运行时 → `precision-speed/src/platform/wechat/speed-test-runtime.ts:18-22` 用 `VITE_PRECISION_SPEED_HUB_ORIGIN` / `VITE_PRECISION_SPEED_HUB_APP` 构造候选源 → `precision-speed/src/platform/speed-test/hub-candidates.ts:93` 里的 `` `${base}/api/v1/apps/${app}/speed-test-candidates` `` 就是该基线唯一一处指向 Hub 的客户端地址。Hub 侧该地址已被 `7bf820f` 改为 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，`dev@6865ea3` 的客户端仍打这个已退役地址，会得到 `404`。该基线全仓扫描 `api/v1` 只命中这一处和第三方公网 IP 查询（`precision-speed/src/platform/speed-test/egress.ts:64`）；当前基线已另有 Hub 传输层与历史客户端，见第六节。
 
 `VITE_PRECISION_SPEED_HUB_ORIGIN` / `VITE_PRECISION_SPEED_HUB_APP` 是无凭据的公开构建值，任一缺失或非法时测速不发请求。使用配置见[匿名选站](../../wiki/precision-speed.md#匿名选站)，实测条件见[V0 记录和待用户实测](verification.md)。
 
-## 三、Hub 有接口，前端未接
+## 三、Hub 有接口，前端部分未接
 
-Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径的调用；现有页面继续走 `wx.cloud.callFunction({ name: 'precision_business' })`（`precision-speed/src/platform/wechat/cloud.ts:147`），传输装配在 `precision-speed/src/platform/wechat/cloud-runtime.ts:5-11`。
+Hub 侧接口都已导出到标准册；小程序按受信门控接入了一部分 Hub 路径，未门控或尚未迁移的页面仍走 `wx.cloud.callFunction({ name: 'precision_business' })`（`precision-speed/src/platform/wechat/cloud.ts:147`），传输装配在 `precision-speed/src/platform/wechat/cloud-runtime.ts:5-11`。门控开启时，历史、话题与社区文字/作者读写切到 Hub R7；媒体、举报与维护仍走 `cloudRuntime`（`src/features/moderation/runtime.ts:4`、`src/features/community-media/read-runtime.ts:7`）。下表标注的是每个能力当前的门控与回退边界。
 
 | 能力 | Hub 后端 | 小程序现状 | 对得上的旧云端点 |
 | --- | --- | --- | --- |
-| 登录、当前用户、会话撤销 | `POST /sessions`、`GET /me`、`DELETE /sessions/current`（[`miniapp_sessions.rs:21`](../../../src/controllers/platform/miniapp_sessions.rs#L21)） | 身份仍由 `createIdentityClient(cloud)` 提供（`precision-speed/src/platform/wechat/cloud-runtime.ts:8`），契约来自 `shared/cloud/index.ts`；页面只在 `cloudRuntime.identity` 上校验会话，没有 Hub Bearer 客户端。 | `identity.open` / `identity.session` / `identity.close` |
+| 登录、当前用户、会话撤销 | `POST /sessions`、`GET /me`、`DELETE /sessions/current`（[`miniapp_sessions.rs:21`](../../../src/controllers/platform/miniapp_sessions.rs#L21)） | 已按门控接线：`src/platform/hub/index.ts:52` 的 `createHubSessionClient` 持有 Bearer，`src/features/identity/hub-identity.ts` 从 Hub 会话投影页面身份；未门控时页面仍用 `cloudRuntime.identity` 校验。 | `identity.open` / `identity.session` / `identity.close` |
 | 本人资料、隐私声明与同意、本人数据副本与擦除 | `GET /privacy-notice`、`GET/PATCH /me/profile`、`GET/POST /me/privacy-consents`、`DELETE /me/privacy-consents/{purpose}`、`GET/DELETE /me/profile-data` | 小程序没有资料或隐私页面（`src/pages/` 下 14 个页面里没有 profile / privacy 入口），也没有消费这些路径的模块。 | 无（旧云没有对应端点） |
 | 手机号验证与解绑 | `POST /me/phone-verifications`、`DELETE /me/phone` | 同上，无页面、无调用。 | 无 |
 | 本人头像 | `POST /me/profile/avatar-uploads`、`POST /me/profile/avatar-uploads/{id}/completion`、`GET/DELETE /me/profile/avatar` | 同上，无页面、无调用。 | 无 |
-| 文字社区读 | `GET /precision-speed/community/posts`、`GET .../posts/{postId}`、`GET .../posts/{postId}/replies` | 列表、详情、回复页仍走旧云：`precision-speed/src/pages/community/index.vue:17`、`precision-speed/src/pages/community/detail.vue:29`、`precision-speed/src/features/community/runtime.ts:5`。 | `community.list` / `community.post` / `community.replies` |
-| 文字社区写 | `POST .../posts`、`POST .../posts/{postId}/replies`、`DELETE .../posts/{postId}`、`DELETE .../replies/{replyId}`、`POST .../posts/{postId}/submissions` | 发帖、回复、删除、修订仍走旧云：`precision-speed/src/pages/community/compose.vue:36`、`precision-speed/src/features/community-author/runtime.ts:5`、`precision-speed/src/features/community-author/AuthorDeleteAction.vue:5`。 | `community.submitPost` / `community.createReply` / `community.deletePost` / `community.deleteReply` |
-| 作者行权（我的发帖、作者详情、草稿查证） | `GET .../me/posts`、`GET .../me/posts/{postId}`、`GET .../me/drafts/{draftId}/submission` | 我的发帖列表与作者详情仍走旧云：`precision-speed/src/pages/community/mine.vue:20`、`precision-speed/src/features/community-author/client.ts:62`。 | `community.mine` / `community.myPost` / `community.draftStatus` |
+| 文字社区读 | `GET /precision-speed/community/posts`、`GET .../posts/{postId}`、`GET .../posts/{postId}/replies` | 已按门控接线：`src/features/community-author/sources.ts:42-60` 在 `hubCommunityRuntime` 存在时用 `createHubCommunityReads`，否则回退 `cloudRuntime`；门控关闭时页面保持旧云行为。 | `community.list` / `community.post` / `community.replies` |
+| 文字社区写 | `POST .../posts`、`POST .../posts/{postId}/replies`、`DELETE .../posts/{postId}`、`DELETE .../replies/{replyId}`、`POST .../posts/{postId}/submissions` | 已按门控接线：同一 `sources.ts` 用 `createHubCommunityWriter`，门控关闭时回退 `cloudRuntime`。 | `community.submitPost` / `community.createReply` / `community.deletePost` / `community.deleteReply` |
+| 作者行权（我的发帖、作者详情、草稿查证） | `GET .../me/posts`、`GET .../me/posts/{postId}`、`GET .../me/drafts/{draftId}/submission` | 已按门控接线：`createHubCommunityAuthor` 在门控开启时消费 Hub，关闭时用 `communityAuthor` 旧云客户端。 | `community.mine` / `community.myPost` / `community.draftStatus` |
 | 社区上下文（昵称与维护能力） | `GET .../me/context` | 前端没有对应调用，旧云也没有等价端点。该接口当前固定返回 `can_moderate: false`（[`precision_speed_community.rs:400`](../../../src/controllers/miniapps/precision_speed_community.rs#L400)），因此拿到它也不能进入维护流程。 | 无 |
 | 举报与维护 | `POST /precision-speed/community/reports`、`GET .../reports`、`GET .../reports/{reportId}`、`POST .../reports/{reportId}/resolution` | 前端举报与维护页仍走旧云：`precision-speed/src/features/moderation/runtime.ts:4`、`precision-speed/src/pages/moderation/detail.vue:20`；Hub 侧维护者判定读维护角色表，`/me/context` 固定 `can_moderate: false`，接入前需要先补能力声明。 |
 | 话题搜索与话题聚合读 | `GET .../topics`（匿名）、`GET .../topics/{topicId}/posts` | 前端话题页与发布页话题选择器仍走旧云：`precision-speed/src/features/community-hashtags/public-runtime.ts:7`、`precision-speed/src/pages/community/topic.vue:10`。话题只能随发帖提交（`topics` 最多 5 条），没有独立的话题写接口。 | 无等价端点（旧云只在帖子内带话题标签） |
@@ -74,7 +76,7 @@ Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径�
 
 | 能力 | 已有证据 | 缺口与前端状态 |
 | --- | --- | --- |
-| 成绩私传、本人查删、逐条公开/撤回、榜单与匿名比较 | [成绩与榜单接口](../../wiki/precision-speed.md#成绩与榜单接口)、候选验收记录见 [`add-precision-speed-result-reporting/tasks.md`](../../../openspec/changes/add-precision-speed-result-reporting/tasks.md) | `dev@ba9ce86` 已把成绩与榜单接成标准 HTTP：`/precision-speed/me/results**` 与 `/precision-speed/leaderboard**` 已按成绩榜单标签进入客户端册（标签 `precision-speed-results`，计数见第一节与 API README）。写入口缺已批准用途登记时返回 `503`，游客认领与同意回执仍闭锁。前端排行、比较、历史公开/撤回仍走旧云：`precision-speed/src/features/ranking/ranking-services.ts:24`、`precision-speed/src/features/ranking/ranking-runtime.ts:11`、`precision-speed/src/pages/ranking/index.vue:18`、`precision-speed/src/pages/history/detail.vue:13`。 |
+| 成绩私传、本人查删、逐条公开/撤回、榜单与匿名比较 | [成绩与榜单接口](../../wiki/precision-speed.md#成绩与榜单接口)、候选验收记录见 [`add-precision-speed-result-reporting/tasks.md`](../../../openspec/changes/add-precision-speed-result-reporting/tasks.md) | `dev@ba9ce86` 已把成绩与榜单接成标准 HTTP：`/precision-speed/me/results**` 与 `/precision-speed/leaderboard**` 已按成绩榜单标签进入客户端册（标签 `precision-speed-results`，计数见第一节与 API README）。`PUT /me/results/{resultId}` 已按新合同实现（默认上报 + 用户开关，`SaveBody` 只含 `summary`），旧四张用途登记表与 `consentRevision` 已删除；游客认领仍闭锁。前端历史页门控开启时消费 Hub 本人结果（含 `DELETE`）；排行/比较的页面接线仍待真机验收。 |
 | 社区配图 | 分段验证了原子预留、私有受理、审核取图、同版发布与公开/已绑定本人读图（[b3-image-read-verification.md](b3-image-read-verification.md)） | 标准册没有社区预留/封存/取消、异步发图 `202` 或社区读图接口；[`community/media/`](../../../src/miniapps/precision_speed/community/media) 下的预留、认领与收敛代码没有挂进模块树，也不对外注册。提交 DTO 不接受 `imageIds`，携带即 `422`（[`post-unsupported-image.bru`](../../../tests/bruno/miniapps/precision-speed/community/text/post-unsupported-image.bru)）。前端配图完全建在旧云上（`precision-speed/src/features/community-media/compose-runtime.ts:50`、`precision-speed/src/features/community-media/read-runtime.ts:7`）。平台私有暂存与头像接口都不是社区配图接口。 |
 | 帖子内测速附件 | 仅有合成登记下的准入与字段裁剪（[b4-attachment-admission-verification.md](b4-attachment-admission-verification.md)） | 本人归属、帖子同版提交、公开投影与真实登记未交付；Hub 无对应路径。发帖页附件仍取自旧登记与本机历史。 |
 | 客服回复、反馈及附件、一次性订阅 | Hub 能通过微信回调接收规定的客服文本；后续能力有部分受控验证（[通用能力状态](../../wiki/status.md#客服回复反馈与订阅消息)） | 标准册 `controllers/` 下没有客服回复、反馈或订阅的 HTTP 控制器；客服只有服务间回调入口，订阅与反馈未接线。小程序没有对应页面。 |
@@ -107,14 +109,14 @@ Hub 侧接口都已导出到标准册，小程序没有指向这些 Hub 路径�
 | Hub OpenAPI 与服务端一致 | `cargo api-docs --check` 通过，两册均报已同步；静态枚举 `openapi.json` 得到 40 路径 / 53 操作、`openapi-service.json` 得到 1 路径 / 2 操作，与 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs#L86) 的断言数字一致。 |
 | 文档计数与生成物对账 | `python3 -B scripts/check-api-docs-counts.py` 解析 `docs/api/README.md` 与本报告的「N 条路径、M 个操作」类声明和路径表，逐项与两册生成物比对，不一致即非零退出；已接入 `make check` 与 CI。 |
 | Hub 路由装配 | 逐个读 [`src/app.rs`](../../../src/app.rs#L219) 的 `routes()` 与各控制器 `PREFIX`/`*_PATH` 常量，与标准册逐条对齐；旧社区根、受控举报前缀、`/internal/` 取图前缀单独确认为未导出。 |
-| 前端接入面 | 全仓 `grep`：`api/v1` 仅 2 处（Hub 候选、第三方公网 IP）；`cloud-runtime` 被 8 个 feature 模块与 7 个页面直接引用；无 `VITE_*HUB*` 之外的 Hub 配置、无 Hub Bearer/JSON 客户端。 |
+| 前端接入面 | 静态读已提交代码：`api/v1` 命中候选与第三方公网 IP，另在 Hub 传输层与历史客户端出现；`cloud-runtime` 仍被 `community`、`community-author`（未门控时的回退）、`community-media`、`moderation` 模块与页面的旧云路径引用；Hub Bearer/JSON 客户端已存在（`src/platform/hub/`），门控开启时历史、话题与社区文字/作者切到 Hub R7。 |
 | 未做 | 没有运行 Bruno、工作区数据库回归、真实微信、真机或生产迁移；没有重跑 V0/B6/B3/B4 的受控回环，只引用各自冻结组合的记录。上文「已接入」「有接口」都是静态装配判断。 |
 
-另有一处与前端后续接入相关的静态事实：现有 Hub 传输通道 `precision-speed/src/platform/speed-test/http-request.ts:21` 只支持 `GET` 和带二进制体的 `POST`，旧云封装 `precision-speed/src/platform/wechat/request.ts:10` 同样只有 `GET`/`POST`；标准册里的 `PATCH`、`DELETE` 操作和 Bearer 会话在客户端尚无可用通道。这不构成阻塞结论，但说明「换地址」不足以完成迁移。
+此外，小程序已具备 Hub 传输与 Bearer 会话通道，旧结论「无通道」不再成立：`precision-speed/src/platform/hub/transport.ts:8` 的 `HubHttpRequest['method']` 为 `GET|POST|PUT|DELETE`，`:67-68` 用 Bearer 调用 `/me` 与 `/sessions/current`；`src/platform/hub/index.ts:52` 的 `createHubSessionClient` 持有 Bearer；`src/features/history/hub-results-client.ts:284,330` 已发 `DELETE`。`PATCH` 仍未使用（现行成绩与社区写路径不需要），但标准册里的 `PUT`/`DELETE` 操作已有可用通道。「换地址」仍不足以完成全部迁移，还需逐页接线与验收。
 
 ## 七、下一步
 
 - **仅验收测速：** 用获准健康节点确认候选实际 `200`，再按[真机清单](verification.md#待用户实测)在目标 AppID 下用关闭调试的 iOS／Android 分别验证 Wi-Fi 与蜂窝的同站直连。域名已配置或入口可达不能替代这些证据。
-- **接线前先对齐文档：** `docs/api/README.md` 已按现行两册对账（并用 `scripts/check-api-docs-counts.py` 定期复核）；第五节列出的 `docs/wiki/precision-speed.md` 与 `stage-handoff.md` 第三节还停在旧基线，按现行代码对账后才能互相引用。
+- **接线前先对齐文档：** `docs/api/README.md` 已按现行两册对账（并用 `scripts/check-api-docs-counts.py` 定期复核）；第五节列出的 `docs/wiki/precision-speed.md` 与 `stage-handoff.md` 第三节还停在旧基线，按现行代码对账后才能互相引用。本报告第三、六节的前端通道与门控接线判断已按小程序 `ff1fac4` 复核。
 - **完整替换微信云开发：** 顺序与通过标准见[迁移、真机、发布与关停](dispatch-plan.md#第四批迁移真机发布与关停)。会话、成绩、话题、配图、附件与维护授权各自补齐后，才能把实际页面接到同一 Hub 目标包，并证明失败时不回退旧云、不双写、不跨后端重放未知动作。
 - **生产切换另签：** 本报告和 C4 类终验都不代替 D1 库存与恢复、D2 目标环境与真机、D3 授权单写切换。条件齐备前，不关闭旧云写入，也不撤旧服务。

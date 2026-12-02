@@ -11,13 +11,14 @@
 
 ## 现行采集与桥接
 
-现行实现已不再读取 `CN.csv`，也没有 `precision_speed_sync`、`precision_speed_import`、`precision_speed_rollback` 或 `precision_speed_catalog_batch` 任务。`config/scheduler.yaml` 登记三个作业，全部 `run_on_start: false`，只在独立调度进程运行，HTTP 副本不启动调度：
+现行实现已不再读取 `CN.csv`，也没有 `precision_speed_sync`、`precision_speed_import`、`precision_speed_rollback` 或 `precision_speed_catalog_batch` 任务。`config/scheduler.yaml` 登记四个作业，全部 `run_on_start: false`，只在独立调度进程运行，HTTP 副本不启动调度：
 
 | 作业 | 排程 | 作用 |
 | --- | --- | --- |
 | `precision_speed_web_job` | 每 30 分钟 | 从 `nodes-api.speedtest.cn` 取并集，完整批次才推进当前目录。 |
 | `precision_speed_catalog_bridge` | 错开一分钟 | 把完整批次推进为发布事实与端点技术事实，不写健康或计量。 |
 | `precision_speed_health_measure` | 每 30 分钟错开五分钟 | 对当前目录节点做真实延迟与双向吞吐测量，写健康与计量证据。 |
+| `precision_speed_domain_sync` | 每 30 分钟错开十分钟 | 读取微信 `getDomainInfo` 双栏，推进候选的 domains 发布事实（双栏唯一写入口）。 |
 
 采集参数集为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1`，两集并集去重；`https` 与 `domainType` 联合生效，缺 `domainType=2` 时接口只返回明文池，所以明文参数集不能与 HTTPS 池并集，否则同一节点 ID 的端点不一致会让整批判为冲突身份。作业参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000）和 `concurrency`（1–8）；健康测量参数为同产品块下的 `health.timeout_ms`（1000–15000）、`health.max_nodes`（1–16）和 `health.ttl_ms`（60000–1800000）。旧的 `precision_speed_health` 名称已退役，不再注册也不再出现在调度列表。
 
@@ -31,7 +32,7 @@
 
 `max_nodes` 仍是每轮上限，超出可测节点的部分计入 `skipped`；`limited_by_product` 等额度收窄逻辑不变。`precision_speed_health_attempts` 只是调度辅助状态，不进入候选投影，清空它只会让选择退回按节点 ID 的初始顺序。
 
-生产候选仍缺微信双栏读取和真实健康／计量写入口，因此保持 `503`；能拿到 `200` 的只有隔离 Rust 用例。操作与排障见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)，链路证据见[T2 验收](t2-candidate-chain-verification.md)。
+生产候选需要微信双栏读取与真实健康／计量写入产生有效证据，默认关闭的作业未启用或未产出证据时保持 `503`；能拿到 `200` 的只有隔离 Rust 用例。操作与排障见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)，链路证据见[T2 验收](t2-candidate-chain-verification.md)。
 
 ## H2b：固定源导入、同步和回退（已退役）
 

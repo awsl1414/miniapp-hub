@@ -11,7 +11,7 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 | `src/app.rs` | 注册 Loco 路由、中间件、任务和 worker。 |
 | `src/controllers/` | 按平台、小程序、管理端和回调组织接口。控制器解析请求、调用业务方法并返回 DTO。 |
 | `src/platform/` | 小程序识别及共享会话、本人资料和隐私、内容审核、程序客服收件与私有文件；目录占位不表示支付、反馈或订阅已接通。 |
-| `src/miniapps/` | 各小程序特有的业务。Precision Speed 提供离线 IP 归属、节点目录与健康、匿名候选和受控社区。客户端直连获准节点；Hub 不代理测速字节，不托管本机历史或榜单。 |
+| `src/miniapps/` | 各小程序特有的业务。Precision Speed 提供离线 IP 归属、节点目录与健康、匿名候选、文字社区与成绩榜单。客户端直连获准节点；Hub 不代理测速字节，也不托管客户端本机历史，但会持久化经用户开关上报的私有成绩并提供匿名榜单。 |
 | `src/models/` 与 `migration/` | Loco 模型和数据库迁移。数据库实体由 SeaORM 生成到 `src/models/_entities/`。 |
 | `src/integrations/` | 将微信等外部服务的协议和数据适配为项目内部类型。 |
 | `src/dtos/` 与 `src/openapi.rs` | 共享 API DTO 和 OpenAPI 注册入口。分页字段与 Loco 保持一致。 |
@@ -55,4 +55,4 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 
 普通 F1 回收任务独立解析同一设置，只装配配置根上的 Local；它不读微信秘密，不写登记或声明。K1 `read`/`clean` 需要受信单次作业绑定，普通 CLI 拒绝。P1 任务清理擦除栅栏，不是跨域或物理对象擦除。
 
-标准 HTTP 启动不加载 `config/scheduler.yaml`。该文件登记了精准测速的[网页采集与桥接作业](wiki/precision-speed.md#新版选站与采集桥接)，默认不随启动运行。原生启动不能证明 Linux 镜像、私有持久根重建、回收、网关体限/超时、备份恢复或断电一致性。R3 的封存引用与可靠释放已接入；Linux 私有媒体启用仍需 R8。真实微信、CloudBase 和真机接入由获准的负责人分别验收。
+标准 HTTP 启动不加载 `config/scheduler.yaml`。该文件登记了精准测速的[网页采集与桥接作业](wiki/precision-speed.md#新版选站与采集桥接)，以及健康测量与微信双栏同步作业，默认不随启动运行。原生启动不能证明 Linux 镜像、私有持久根重建、回收、网关体限/超时、备份恢复或断电一致性。R3 的封存引用与可靠释放已接入；Linux 私有媒体启用仍需 R8。真实微信、CloudBase 和真机接入由获准的负责人分别验收。

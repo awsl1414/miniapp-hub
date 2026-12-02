@@ -125,7 +125,8 @@ make docs
 | `/me/results/{resultId}/publication-preview` | GET | 1 |
 
 - 本人结果读、删、公开与撤回复用应用会话和 `CredentialFacts`；未认证、跨应用或撤权按既有错误语义拒绝，不回退成匿名或游客。列表按完成时间与结果 ID 倒序，`limit` 1–50，`cursor` 为服务端签名的不透明游标。
-- 上报已改为默认开启的用户开关：`PUT /me/results/{resultId}` 不再要求同意代次，带旧 `consentRevision` 字段按未知字段 `422` 拒绝；关闭开关后保存返回 `200 {outcome:"disabled"}` 且不落库，已存数据仍可读删。上榜与匿名比较各由 `settings.products.precision_speed.results` 的 `leaderboard_enabled`、`comparison_enabled` 控制；关闭时分别返回 `403 leaderboard_disabled`、`403 comparison_disabled`。旧的 `/me/results/reporting-consent` 已删除，无别名。
+- 部署前置：应用需在 `settings.products.precision_speed.results_deployment_env` 引用一个独立的部署秘密（「部署 UUID」或「部署 UUID:游标键 base64」）；缺失时不装配成绩路由，本人读写与榜单返回 `503 service_unavailable`。这不涉及任何数据库用途登记。
+- 上报已改为默认开启的用户开关：`PUT /me/results/{resultId}` 不再要求同意代次，带旧 `consentRevision` 字段按未知字段 `422` 拒绝；关闭开关后保存返回 `200 {outcome:"disabled"}` 且不落库，已存数据仍可读删。上榜与匿名比较各由 `settings.products.precision_speed.results` 的 `leaderboard_enabled`、`comparison_enabled` 控制；关闭时分别返回 `403 leaderboard_disabled`、`403 comparison_disabled`。旧的 `/me/results/reporting-consent` 与四张用途登记表已删除，无别名。
 - 匿名榜单无 `roundId`、主体、设备或网络字段，`source` 固定为 `userShare`；比较使用 POST 避免读数进入 URL，少于 20 条时两个百分位均为 `null`。
 - 游客认领（`claim-previews`、`claim`）的游客凭证服务端 verifier 解析尚未接线，标准路由显式返回 `503`；`claim` 的回执查询返回 `outcome: "unresolved"`，不伪造已应用。
 - 该接口的正式启用仍需真实配置开关与生产部署输入；当前 `cargo api-docs` 只声明契约，派生自控制器签名与上述配置。
@@ -136,7 +137,7 @@ make docs
 
 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 与 `candidates[]`，每项含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control`、`budget`。三类端点同属一个完整主机：延迟走 `wss://…/ws`，下载与上传分别走 `https://…/download`、`https://…/upload`；缺任一端点或跨主机即整节点不下发。查询参数只有 `has_system_proxy`、`use_ip_hint`；`network_type` 已移除，携带即 `422`。
 
-生产链路还缺微信双栏读取和真实健康／计量写入，全部证据齐备前候选仍返回 `503`；`200` 只由隔离 Rust 用例用合成证据验证。[`add-precision-speed-testing`](../../openspec/changes/add-precision-speed-testing/proposal.md) 的任务勾选状态反映的是**真实适配器、真实外呼与生产签收**，不反映契约形状——契约本身已实施。
+生产链路还缺已启用的微信双栏读取和真实健康／计量写入证据（两个作业已交付但默认关闭），全部证据齐备前候选仍返回 `503`；`200` 只由隔离 Rust 用例用合成证据验证。[`add-precision-speed-testing`](../../openspec/changes/add-precision-speed-testing/proposal.md) 的任务勾选状态反映的是**真实适配器、真实外呼与生产签收**，不反映契约形状——契约本身已实施。
 
 [交付与验证覆盖](../miniapp-platform-roadmap.md#交付与验证覆盖)区分冻结实测、静态对照和生产签收。
 
