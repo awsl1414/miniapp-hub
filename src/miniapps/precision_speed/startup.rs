@@ -39,8 +39,10 @@ pub(crate) struct ResultsSettings {
     pub(crate) max_future_skew_ms: u64,
     /// 允许的提交时限（毫秒）。
     pub(crate) max_submit_age_ms: u64,
-    /// 下载、上传、时延的读数上限。
-    pub(crate) max_readings: [u64; 3],
+    /// 下载、上传、时延的读数上限；拆成三个标量，配置里可按行写模板。
+    pub(crate) max_download_bps: u64,
+    pub(crate) max_upload_bps: u64,
+    pub(crate) max_latency_ms: u64,
     /// 游客身份凭证有效期（毫秒）。
     pub(crate) guest_ttl_ms: u64,
     /// 认领票据有效期（毫秒）。
@@ -57,7 +59,9 @@ impl Default for ResultsSettings {
             retention_ms: 30 * 24 * 60 * 60 * 1_000,
             max_future_skew_ms: 5 * 60 * 1_000,
             max_submit_age_ms: 60 * 60 * 1_000,
-            max_readings: [1_000_000_000, 1_000_000_000, 6_000],
+            max_download_bps: 1_000_000_000,
+            max_upload_bps: 1_000_000_000,
+            max_latency_ms: 6_000,
             guest_ttl_ms: 24 * 60 * 60 * 1_000,
             claim_ticket_ttl_ms: 24 * 60 * 60 * 1_000,
             receipt_ttl_ms: 7 * 24 * 60 * 60 * 1_000,
@@ -66,6 +70,15 @@ impl Default for ResultsSettings {
 }
 
 impl ResultsSettings {
+    /// 三个读数上限按下载、上传、时延排列；调用方只关心这个三元组。
+    pub(crate) fn max_readings(&self) -> [u64; 3] {
+        [
+            self.max_download_bps,
+            self.max_upload_bps,
+            self.max_latency_ms,
+        ]
+    }
+
     fn validate(self) -> Result<Self> {
         if self.retention_ms == 0
             || self.retention_ms > (1 << 53) - 1
@@ -78,7 +91,13 @@ impl ResultsSettings {
             || self.claim_ticket_ttl_ms > (1 << 53) - 1
             || self.receipt_ttl_ms == 0
             || self.receipt_ttl_ms > (1 << 53) - 1
-            || self.max_readings.iter().any(|value| *value > (1 << 53) - 1)
+            || [
+                self.max_download_bps,
+                self.max_upload_bps,
+                self.max_latency_ms,
+            ]
+            .into_iter()
+            .any(|value| value > (1 << 53) - 1)
         {
             return Err(Error::string("Precision Speed 成绩数值政策超出有效范围"));
         }

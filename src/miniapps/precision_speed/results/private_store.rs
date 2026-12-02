@@ -701,7 +701,7 @@ pub(crate) fn policy_from_config(
         retention_ms: settings.retention_ms,
         max_future_skew_ms: settings.max_future_skew_ms,
         max_submit_age_ms: settings.max_submit_age_ms,
-        max_readings: settings.max_readings,
+        max_readings: settings.max_readings(),
     }
 }
 

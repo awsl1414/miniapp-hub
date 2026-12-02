@@ -60,10 +60,9 @@ settings:
         guest_ttl_ms: <%= get_env(name="PS_RESULTS_GUEST_TTL_MS", default="86400000") %>
         claim_ticket_ttl_ms: <%= get_env(name="PS_RESULTS_CLAIM_TTL_MS", default="86400000") %>
         receipt_ttl_ms: <%= get_env(name="PS_RESULTS_RECEIPT_TTL_MS", default="604800000") %>
-        max_readings:
-          <%= get_env(name="PS_RESULTS_MAX_DOWNLOAD_BPS", default="1000000000") %>
-          <%= get_env(name="PS_RESULTS_MAX_UPLOAD_BPS", default="1000000000") %>
-          <%= get_env(name="PS_RESULTS_MAX_LATENCY_MS", default="6000") %>
+        max_download_bps: <%= get_env(name="PS_RESULTS_MAX_DOWNLOAD_BPS", default="1000000000") %>
+        max_upload_bps: <%= get_env(name="PS_RESULTS_MAX_UPLOAD_BPS", default="1000000000") %>
+        max_latency_ms: <%= get_env(name="PS_RESULTS_MAX_LATENCY_MS", default="6000") %>
   telemetry:
     otlp_traces_endpoint: >-
       <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>

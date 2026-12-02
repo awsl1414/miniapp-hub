@@ -1215,7 +1215,7 @@ impl Results {
             db.clone(),
             deployment,
             app,
-            Some(self.settings.max_readings),
+            Some(self.settings.max_readings()),
         );
         let round = match comparison_key {
             Some(key) => super::private_store::public_read::Round::Key(key),

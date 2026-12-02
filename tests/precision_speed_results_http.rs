@@ -93,7 +93,9 @@ fn settings_with(overrides: Value) -> Value {
         "guest_ttl_ms": 604_800_000,
         "claim_ticket_ttl_ms": 60_000,
         "receipt_ttl_ms": 300_000,
-        "max_readings": [1_000_000_000, 1_000_000_000, 6_000]
+        "max_download_bps": 1_000_000_000,
+        "max_upload_bps": 1_000_000_000,
+        "max_latency_ms": 6_000
     });
     if let (Some(target), Some(source)) = (results.as_object_mut(), overrides.as_object()) {
         for (key, value) in source {
