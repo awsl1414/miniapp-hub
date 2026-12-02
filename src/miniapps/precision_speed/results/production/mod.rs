@@ -148,12 +148,24 @@ impl Credential {
     }
 }
 
-/// 保存结果：部署侧关停上报时不写入，并显式返回 `Disabled` 而非伪造成功。
+/// 保存结果：部署侧关停自动上报时不写入，并显式返回 `Disabled` 而非伪造成功。
 pub enum SaveOutcome {
     /// 已按原动作保存或返回原效果。
     Applied(Receipt<SaveReceipt>),
-    /// 部署配置关闭上报：本轮未写入，也不产生原动作。
+    /// 部署配置关闭自动上报：本轮未写入，也不产生原动作。
     Disabled,
+}
+
+/// 上报意图。`auto` 是测速结束后的自动上报，`explicit` 是用户在客户端主动选择上传。
+///
+/// 只有 `auto` 受部署开关 `reporting_enabled` 约束：用户显式选择的记录必定上传，
+/// 部署方无权拦截，否则用户会以为已保存而实际丢失。两种意图都不放宽资格判定。
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveIntent {
+    #[default]
+    Auto,
+    Explicit,
 }
 
 /// 私存摘要投影。
@@ -542,9 +554,10 @@ async fn transaction_time(db: &impl ConnectionTrait) -> Result<u64> {
 impl Results {
     /// 保存一轮合格成绩；`round` 是幂等键。
     ///
-    /// 部署配置关闭上报时在开启事务前返回 `Disabled`：不写任何行，也不占原动作键。
-    /// 关停是部署侧动作，客户端无权逐人改写，因此已保存轮次的重放同样只得到
-    /// `Disabled`——响应形状不变，语义是「本站不接收上报」。
+    /// 部署配置关闭自动上报时在开启事务前返回 `Disabled`：不写任何行，也不占原动作键。
+    /// 只有 `intent = auto` 会被拦；`explicit` 是用户显式选择，必定写入。
+    /// 关停是部署侧动作，客户端无权逐人改写，因此已保存轮次的自动重放同样只得到
+    /// `Disabled`——响应形状不变，语义是「本站不接收自动上报」。
     pub async fn save(
         &self,
         db: &DatabaseConnection,
@@ -552,8 +565,9 @@ impl Results {
         app: AppId,
         round: Uuid,
         summary: &Summary,
+        intent: SaveIntent,
     ) -> Result<SaveOutcome> {
-        if !self.settings.reporting_enabled {
+        if intent == SaveIntent::Auto && !self.settings.reporting_enabled {
             return Ok(SaveOutcome::Disabled);
         }
         let policy = policy_from_config(&self.settings);

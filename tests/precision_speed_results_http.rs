@@ -553,6 +553,13 @@ fn save_body(completed_at_ms: i64) -> Value {
         .unwrap()
 }
 
+/// 同一份摘要加上显式声明的上报意图。
+fn save_body_with(completed_at_ms: i64, intent: &str) -> Value {
+    let mut body = save_body(completed_at_ms);
+    body["intent"] = json!(intent);
+    body
+}
+
 async fn save_request(
     router: &axum::Router,
     token: &str,
@@ -953,6 +960,160 @@ async fn deployment_switch_stops_new_reports_but_keeps_reads_deletes_and_publish
             .await
             .unwrap();
         assert_eq!(delete.status(), 200);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// `intent` 是字段不是开关：缺省 `auto`，受部署上报开关约束；`explicit` 是用户显式选择，绕过开关。
+#[tokio::test]
+async fn intent_splits_auto_from_explicit_under_the_deployment_switch() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let accepting = router(db.clone()).await?;
+        let stopped = router_with(db.clone(), json!({"reporting_enabled": false})).await?;
+        let (_, token) = login(&accepting).await;
+        let now = current_ms(&db).await;
+
+        // 缺省 `intent` 就是 `auto`：开关关闭时同样只得到 disabled，且不落库。
+        let default_round = Uuid::new_v4();
+        let defaulted = save_request(&stopped, &token, default_round, save_body(now - 1_000)).await;
+        assert_eq!(defaulted.status(), 200);
+        assert_eq!(body_json(defaulted).await, json!({"outcome": "disabled"}));
+        assert_eq!(count_rounds(&db).await, 0);
+
+        // 显式写 `auto` 与缺省同结论。
+        let auto_round = Uuid::new_v4();
+        let auto = save_request(
+            &stopped,
+            &token,
+            auto_round,
+            save_body_with(now - 2_000, "auto"),
+        )
+        .await;
+        assert_eq!(auto.status(), 200);
+        assert_eq!(body_json(auto).await, json!({"outcome": "disabled"}));
+        assert_eq!(count_rounds(&db).await, 0);
+
+        // 被 disabled 拦下的轮次改用 `explicit` 重放必须真正写入：用户已明确选择上传。
+        let replay = save_request(
+            &stopped,
+            &token,
+            default_round,
+            save_body_with(now - 1_000, "explicit"),
+        )
+        .await;
+        let replay_status = replay.status();
+        let replay = body_json(replay).await;
+        assert_eq!(replay_status, 200, "body: {replay}");
+        assert_eq!(replay["action"], json!("save"));
+        assert_eq!(replay["key"], json!(default_round.to_string()));
+        assert!(replay["result"]["resultId"].as_str().is_some());
+        assert_eq!(count_rounds(&db).await, 1);
+
+        // 开关关闭不影响新的 `explicit` 轮次。
+        let explicit_round = Uuid::new_v4();
+        let explicit = save_request(
+            &stopped,
+            &token,
+            explicit_round,
+            save_body_with(now - 3_000, "explicit"),
+        )
+        .await;
+        let explicit_status = explicit.status();
+        let explicit = body_json(explicit).await;
+        assert_eq!(explicit_status, 200, "body: {explicit}");
+        assert_eq!(explicit["key"], json!(explicit_round.to_string()));
+        assert_eq!(count_rounds(&db).await, 2);
+
+        // 开关开启时两种 `intent` 的行为一致。
+        for (index, intent) in ["auto", "explicit"].into_iter().enumerate() {
+            let round = Uuid::new_v4();
+            let response = save_request(
+                &accepting,
+                &token,
+                round,
+                save_body_with(now - 4_000 - index as i64, intent),
+            )
+            .await;
+            let status = response.status();
+            let body = body_json(response).await;
+            assert_eq!(status, 200, "{intent} body: {body}");
+            assert_eq!(body["action"], json!("save"), "{intent}");
+            assert_eq!(body["key"], json!(round.to_string()), "{intent}");
+            assert!(body["result"]["resultId"].as_str().is_some(), "{intent}");
+        }
+        assert_eq!(count_rounds(&db).await, 4);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 未知 `intent` 是字段问题：`422 invalid_input`，`issues[]` 指向 `intent`。
+#[tokio::test]
+async fn unknown_intent_is_a_field_issue() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (_, token) = login(&router).await;
+        let now = current_ms(&db).await;
+
+        let response = save_request(
+            &router,
+            &token,
+            Uuid::new_v4(),
+            save_body_with(now - 1_000, "bogus"),
+        )
+        .await;
+        let status = response.status();
+        let body = body_json(response).await;
+        assert_eq!(status, 422, "body: {body}");
+        assert_eq!(body["code"], json!("invalid_input"));
+        assert_eq!(body["details"]["issues"][0]["field"], json!("intent"));
+        assert_eq!(body["details"]["issues"][0]["reason"], json!("invalid"));
+        assert_eq!(count_rounds(&db).await, 0);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// `explicit` 只绕过部署开关，资格判定（提交窗、数值上限）一律保留。
+#[tokio::test]
+async fn explicit_records_still_must_be_eligible() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let stopped = router_with(db.clone(), json!({"reporting_enabled": false})).await?;
+        let (_, token) = login(&stopped).await;
+        let now = current_ms(&db).await;
+
+        // 超出提交窗：即使关停且显式选择，也不写入。
+        let late = save_request(
+            &stopped,
+            &token,
+            Uuid::new_v4(),
+            save_body_with(now - 120_000, "explicit"),
+        )
+        .await;
+        let late_status = late.status();
+        let late = body_json(late).await;
+        assert_eq!(late_status, 422, "body: {late}");
+        assert_eq!(late["code"], json!("invalid_input"));
+        assert_eq!(late["details"]["kind"], json!("result_ineligible"));
+
+        // 读数超过部署上限：同样不合格。
+        let mut over_cap = save_body_with(now - 1_000, "explicit");
+        over_cap["summary"]["downloadBps"] = json!(1_000_000_001);
+        let capped = save_request(&stopped, &token, Uuid::new_v4(), over_cap).await;
+        let capped_status = capped.status();
+        let capped = body_json(capped).await;
+        assert_eq!(capped_status, 422, "body: {capped}");
+        assert_eq!(capped["code"], json!("invalid_input"));
+        assert_eq!(capped["details"]["kind"], json!("result_ineligible"));
+
+        assert_eq!(count_rounds(&db).await, 0);
         Ok(())
     })
     .await

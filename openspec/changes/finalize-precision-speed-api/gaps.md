@@ -61,10 +61,10 @@
 
 ## 批次 B：`intent`（规则 2）
 
-- [ ] B.1 `SaveBody` 增加 `intent: "auto"|"explicit"`，缺省 `auto`，未知值 `422`。
-- [ ] B.2 `Results::save` 接收 `intent`；`auto` 受 `reporting_enabled` 约束，`explicit` 绕过开关。
-- [ ] B.3 两种 intent 都保留数值上限、未来偏差和 30 天提交窗判定。
-- [ ] B.4 用例：开关关闭 + `auto` → `disabled`；开关关闭 + `explicit` → 写入；`explicit` 超窗/超上限 → `422 result_ineligible`。
+- [x] B.1 `SaveBody` 增加 `intent: "auto"|"explicit"`，缺省 `auto`，未知值 `422`。
+- [x] B.2 `Results::save` 接收 `intent`；`auto` 受 `reporting_enabled` 约束，`explicit` 绕过开关。
+- [x] B.3 两种 intent 都保留数值上限、未来偏差和 30 天提交窗判定。
+- [x] B.4 用例：开关关闭 + `auto` → `disabled`；开关关闭 + `explicit` → 写入；`explicit` 超窗/超上限 → `422 result_ineligible`。
 
 ## 批次 C：游客凭证与认证（规则 1）
 
