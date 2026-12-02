@@ -27,7 +27,7 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-t
 
 替换为本机测试应用键和端口。微信双栏的读取写入口由 `precision_speed_domain_sync` 提供、健康与计量的真实测量写入口由 `precision_speed_health_measure` 提供，两者已交付但默认关闭（见[微信双栏同步作业](#微信双栏同步作业)与[健康测量作业](#健康测量作业)）。因此即使采集和桥接成功，未启用这两个作业或尚未产生有效双栏、健康证据时，生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
 
-如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区与成绩路由。恢复原绑定只恢复路由，不能恢复节点资格。
+如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区与成绩路由。恢复原绑定只恢复路由，不能恢复节点资格。只停社区、保留候选与成绩时用[关闭社区模块](#关闭社区模块)。
 
 小程序候选 `ba2a083` 仅用 `VITE_PRECISION_SPEED_HUB_ORIGIN` 和 `VITE_PRECISION_SPEED_HUB_APP` 配置匿名候选目标。默认微信装配即使填了这两项，点按后也只检查本机连接并提示服务不可用，不访问 Hub 或节点；不能靠打开调试或恢复旧路径启用测速。本仓用合成端口验证了同站双向测量。真实启用须另验生产发布源、目标 AppID 的 `request` 与 `wsrequest`、已获准的端口及协议、微信宿主与真机；不使用下方旧 `wx.request` 测速发布步骤。
 
@@ -375,6 +375,25 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/communi
 第一条预期 `200`、空库 `items: []`、`Cache-Control: no-store` 和 `x-request-id`；第二条预期 `404`，没有跳转。通用、停用或未知应用请求新路径也返回 `404`。本人 `GET /precision-speed/community/me/context` 需要有效同应用 Bearer；缺失、无效或错应用返回 `401` 与唯一 Bearer 挑战，不降级。响应的 `canModerate` 读当前应用的维护角色表，可直接决定是否展示举报处理入口。游标无效从首屏重新读取；审核或依赖失败不要换键补写。请求形状以候选的标准 OpenAPI 为准。
 
 在此候选中，暂停目标应用的标准文字社区可移除该项 `product` 并重启，复查新路径 `404`；其他有产品绑定的应用仍需共同游标引用。恢复时还原同一应用的原绑定和秘密引用，重新预检并复查公开读。不改应用 UUID、不执行 down、不接旧云。此步骤不证明跨实例写入已停止，也不代替真实迁移的停写验收。
+
+### 关闭社区模块
+
+社区是部署级模块：一个开关拿掉整组路由，不逐接口拦截。适用场景是这个部署不提供社区（例如合规或运营决定），不是「暂时隐藏发帖」之类社区内的功能调整——后者没有开关，也不应加。
+
+- **前置**：已按上文登记并启用 `product: precision-speed` 的应用；本机 `config/development.local.yaml`（生产为 `production.local.yaml`）。不需要读游标密钥。
+- **要改的文件和字段**：`settings.products.precision_speed.community.enabled`。`config/development.yaml` 与 `config/production.yaml` 已经由环境变量 `PS_COMMUNITY_ENABLED` 提供该键（默认 `true`），所以通常只需给服务进程设置 `PS_COMMUNITY_ENABLED=false`；也可以在 `.local.yaml` 里直接写 `community: { enabled: false }`。该块只有 `enabled` 一个键，写其他键会被预检拒绝。
+- **同步小程序**：小程序仓用构建期变量 `VITE_PRECISION_COMMUNITY_ENABLED` 决定是否打社区 tab、说明页的举报处理入口和所有 `pages/community/*` 跳转。它必须在构建时与 Hub 的 `PS_COMMUNITY_ENABLED` 同值；两边不做运行期同步，也不发探测请求。只关 Hub 不关小程序会让用户点进一个永远 `404` 的 tab。
+
+```sh
+cargo loco config-check --environment development --target start
+PS_COMMUNITY_ENABLED=false ./scripts/dev
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/posts?limit=1'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
+```
+
+- **预期结果**：预检打印「配置预检通过；未验证运行依赖。」；启动不再要求 `community_cursor_key_env`（也不读它）。第一条 `curl` 返回 `404`（不是 `503` 或 `403`），没有跳转；公开读、发帖、举报、`/me/context`、话题与配图五条媒体路径全部同样 `404`。第二条 `curl` 仍按候选规则返回 `200` 或 `503`，成绩路由不受影响。
+- **失败判断**：社区路径返回 `503`/`403`/`401` 说明开关没有生效（多半是环境变量没有进到服务进程，或 `.local.yaml` 写错层级），看预检输出；启动因「需要独立游标签名秘密引用」失败而配置里确实是 `false`，同样说明开关未被读到。`404` 但 `docs/api/openapi.json` 仍列出社区路径是正常的：OpenAPI 静态生成，不随部署配置变化。
+- **恢复**：去掉 `PS_COMMUNITY_ENABLED` 或设回 `true`，确认游标密钥仍在进程环境里，重新预检并重启，复查公开读 `200`。小程序侧同步恢复构建并重新发布。已写入的帖子、举报与配图不受开关影响，只是关闭期间不可达。
 
 ### 标准文字社区与举报维护
 

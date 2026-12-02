@@ -105,3 +105,74 @@ async fn invalid_cursor_value_prevents_registration_and_publication() {
         );
     }
 }
+
+/// 社区默认开启：不写 `community` 时路由照旧按标准装配登记。
+#[tokio::test]
+async fn community_routes_stay_registered_by_default() {
+    let ctx = context(
+        json!({"products":{"precision_speed":{"community_cursor_key_env":"SYNTHETIC_CURSOR"}}}),
+        Arc::new(Reader::default()),
+    )
+    .await;
+    let paths: Vec<String> = App::routes(&ctx)
+        .collect()
+        .into_iter()
+        .map(|route| route.uri)
+        .collect();
+    assert!(
+        paths
+            .iter()
+            .any(|uri| uri == &format!("{}/posts", precision_speed_community::PREFIX))
+    );
+}
+
+/// 关闭社区时整组路由不登记：`/community/**` 走真实路由是 404，而不是 503 或 403。
+#[tokio::test]
+async fn disabled_community_registers_no_path_and_answers_404() {
+    let ctx = context(
+        json!({"products":{"precision_speed":{"community":{"enabled":false}}}}),
+        Arc::new(Reader::default()),
+    )
+    .await;
+    assert!(
+        !precision_speed_settings(&ctx.config)
+            .unwrap()
+            .community_enabled()
+    );
+
+    let registered = App::routes(&ctx).collect();
+    assert!(
+        registered
+            .iter()
+            .all(|route| !route.uri.starts_with(precision_speed_community::PREFIX)),
+        "关闭社区后仍有 /community 路径登记"
+    );
+
+    // 只装业务路由，不经框架中间件：证明的是「路径不存在」，不是被某一层拦下。
+    let mut router = axum::Router::new();
+    for route in registered {
+        router = router.route(&route.uri, route.method);
+    }
+    for (method, path) in [
+        ("GET", "/posts"),
+        ("POST", "/posts"),
+        ("GET", "/me/context"),
+    ] {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(format!(
+                "{}{path}",
+                precision_speed_community::PREFIX.replace("{app}", "example")
+            ))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(router.clone().with_state(ctx.clone()), request)
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::NOT_FOUND,
+            "{method} {path}"
+        );
+    }
+}

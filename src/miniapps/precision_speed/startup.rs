@@ -22,6 +22,24 @@ use crate::{
     },
 };
 
+/// 社区模块的部署级开关。
+///
+/// 关闭时整组 `/community/**` 路由不注册，请求因此是 `404`（这里没有这个资源），不是
+/// 表示临时故障的 `503`。它回答的是「这个部署有没有社区模块」，不是社区内部的功能
+/// 开关：D-10 反对的是同一部署里把某项功能半开着，模块级的部署决定不属于那一类。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "snake_case")]
+pub(crate) struct CommunitySettings {
+    /// 缺省开启：社区与测速同属一个产品，默认可用。
+    pub(crate) enabled: bool,
+}
+
+impl Default for CommunitySettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 /// 成绩域配置；只有上报受理范围是部署开关，其余是数值政策。
 ///
 /// 上报属服务条款范围（履行服务所必需），默认接收，客户端无权逐人关闭；
@@ -109,6 +127,8 @@ impl ResultsSettings {
 pub(crate) struct Settings {
     #[serde(deserialize_with = "crate::platform::settings::present_secret_ref")]
     community_cursor_key_env: Option<SecretRef>,
+    /// 社区模块部署开关；省略即开启。
+    community: CommunitySettings,
     /// 成绩部署标识；同一部署共享不透明游标和公开版本签名域。缺失时成绩路由不装配。
     #[serde(deserialize_with = "crate::platform::settings::present_secret_ref")]
     results_deployment_env: Option<SecretRef>,
@@ -126,6 +146,8 @@ pub(crate) struct Settings {
 
 pub(crate) struct Startup {
     pub(crate) community: CommunityStartup,
+    /// 社区模块是否随本次启动装配（路由与运行时都看它）。
+    community_enabled: bool,
     pub(crate) candidates: CandidateSettings,
     pub(crate) ingress: Arc<Ingress>,
     pub(crate) public_egress: PublicEgressSettings,
@@ -171,6 +193,7 @@ impl Settings {
         }
         Ok(Startup {
             community: CommunityStartup(community),
+            community_enabled: self.community.enabled,
             candidates: self.candidates.0,
             ingress,
             public_egress: self.public_egress.0,
@@ -179,6 +202,13 @@ impl Settings {
                 settings: self.results.validate()?,
             },
         })
+    }
+}
+
+impl Startup {
+    /// 路由装配据此决定整组 `/community/**` 是否登记；关闭时这些路径不存在。
+    pub(crate) fn community_enabled(&self) -> bool {
+        self.community_enabled
     }
 }
 
