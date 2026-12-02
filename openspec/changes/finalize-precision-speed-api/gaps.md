@@ -16,12 +16,12 @@
 | G06 | `results` 配置映射仍传 `max_submit_age_ms` 给策略 | `src/miniapps/precision_speed/results/private_store.rs:619-624`、`src/miniapps/precision_speed/results/production/mod.rs` 的 `policy_from_config` | 规则 3 | A |
 | G07 | `SaveBody` 缺 `intent` 字段 | `src/controllers/miniapps/precision_speed_results.rs:535` | 规则 2：自动/显式区分 | B |
 | G08 | `save` 只看 `reporting_enabled`，无法按 `intent` 放行显式记录 | `src/miniapps/precision_speed/results/production/mod.rs:548-558`、`records.rs` 的 `ReportingPolicy` | 规则 2 | B |
-| G09 | 游客凭证签发路由不存在 | `src/controllers/miniapps/precision_speed_results.rs:73-95`（无该路由）、无 handler | 规则 1；契约 3.1 | C |
-| G10 | 成绩写/读只解析 `Authorization: Bearer`，没有 `PrecisionGuest` 方案 | `src/controllers/miniapps/precision_speed_results.rs:101-150`（`Access::resolve`） | 契约 1.3；规则 1 | C |
-| G11 | 凭证构造只接受账号主体 | `src/controllers/miniapps/precision_speed_results.rs` 的 `Access::credential`（`~150-185`） | 契约 1.3、3.2-3.5 | C |
-| G12 | 认领预览与认领返回 `501` | `src/miniapps/precision_speed/results/production/mod.rs:958-982` | 契约 3.10-3.11 | C |
-| G13 | OpenAPI 没有 `precisionGuest` 方案，成绩路由只声明 `sessionBearer` | `src/openapi.rs`、各 `#[utoipa::path(... security ...)]` | 契约 1.3 | C |
-| G14 | 401 挑战只发 `Bearer`，没有 `PrecisionGuest` 或双挑战 | `src/controllers/miniapps/precision_speed_results.rs:242-290`（`error_response`） | 契约 1.3 | C |
+| G09 | 游客凭证签发路由不存在（批次 C 已交付：`POST /results/guest-credentials`） | `src/controllers/miniapps/precision_speed_results.rs:73-95`（无该路由）、无 handler | 规则 1；契约 3.1 | C |
+| G10 | 成绩写/读只解析 `Authorization: Bearer`，没有 `PrecisionGuest` 方案（批次 C 已交付：按 scheme 分支解析） | `src/controllers/miniapps/precision_speed_results.rs:101-150`（`Access::resolve`） | 契约 1.3；规则 1 | C |
+| G11 | 凭证构造只接受账号主体（批次 C 已交付：支持游客主体） | `src/controllers/miniapps/precision_speed_results.rs` 的 `Access::credential`（`~150-185`） | 契约 1.3、3.2-3.5 | C |
+| G12 | 认领预览与认领返回 `501`（批次 C 已交付：已接线短票） | `src/miniapps/precision_speed/results/production/mod.rs:958-982` | 契约 3.10-3.11 | C |
+| G13 | OpenAPI 没有 `precisionGuest` 方案，成绩路由只声明 `sessionBearer`（批次 C 已交付：新增 `precisionGuest`/`precisionGuestClaim` 与 A/G、AG 组合） | `src/openapi.rs`、各 `#[utoipa::path(... security ...)]` | 契约 1.3 | C |
+| G14 | 401 挑战只发 `Bearer`，没有 `PrecisionGuest` 或双挑战（批次 C 已交付：按路由发对应挑战） | `src/controllers/miniapps/precision_speed_results.rs:242-290`（`error_response`） | 契约 1.3 | C |
 | G15 | `scoreReport` 只记录「是否提供」，携带即 `422 not_implemented` | `src/dtos/precision_speed_community/input.rs:265-267,308-310,333-335,500-508` | 契约第 6 节 | D |
 | G16 | 没有成绩域到社区域的附件事实狭接口 | `src/miniapps/precision_speed/community/workflow/`、`posts/submission.rs` | 契约第 6 节 | D |
 | G17 | 帖子公开投影没有 `attachment` 快照 | `src/dtos/precision_speed_community/output.rs`（`PostDetail`/`PublicPost`） | 契约第 6 节 | D |
@@ -70,14 +70,16 @@
 
 ## 批次 C：游客凭证与认证（规则 1）
 
-- [ ] C.1 新增 `POST /results/guest-credentials`，匿名，`201 {guestToken,expiresAtMs}`。
-- [ ] C.2 解析 `Authorization: PrecisionGuest <opaque>`；A/G 任选其一、不降级。
-- [ ] C.3 成绩列表/读取/保存/删除/回执接受 A/G；公开预览/发布/撤回只接受 A；认领为 AG。
-- [ ] C.4 `Access::credential` 支持游客主体；游客成绩按游客主体行保存。
-- [ ] C.5 实现认领预览与认领（当前 `501`），短票绑定应用/游客/原结果版/精确会话/账号。
-- [ ] C.6 401 挑战按 1.3 发 `Bearer`、`PrecisionGuest` 或双挑战。
-- [ ] C.7 OpenAPI 增加 `precisionGuest` 方案与 OR/AND 组合。
-- [ ] C.8 用例：游客签发→保存→登录→认领；双账号竞争；游客失效；跨应用凭据。
+已交付：本提交（游客凭证、双认证与成绩认领），同时关闭 G09–G14。
+
+- [x] C.1 新增 `POST /results/guest-credentials`，匿名，`201 {guestToken,expiresAtMs}`。
+- [x] C.2 解析 `Authorization: PrecisionGuest <opaque>`；A/G 任选其一、不降级。
+- [x] C.3 成绩列表/读取/保存/删除/回执接受 A/G；公开预览/发布/撤回只接受 A；认领为 AG。
+- [x] C.4 `Access::credential` 支持游客主体；游客成绩按游客主体行保存。
+- [x] C.5 实现认领预览与认领（当前 `501`），短票绑定应用/游客/原结果版/精确会话/账号。
+- [x] C.6 401 挑战按 1.3 发 `Bearer`、`PrecisionGuest` 或双挑战。
+- [x] C.7 OpenAPI 增加 `precisionGuest` 方案与 OR/AND 组合。
+- [x] C.8 用例：游客签发→保存→登录→认领；双账号竞争；游客失效；跨应用凭据。
 
 ## 批次 D：附件 `scoreReport`（契约第 6 节）
 

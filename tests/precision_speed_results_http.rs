@@ -36,6 +36,8 @@ const SECRET: &str = "RESULTS_TEST_SECRET";
 const RESULTS_SECRET: &str = "RESULTS_DEPLOYMENT_SECRET";
 const DEPLOY: &str = "5f0f4b0a-6f6b-4a8e-9f8c-2b9d0a6e7c10";
 const LOGIN_CODE: &str = "results-fixture-login";
+/// 认领竞争用例需要第二个账号：合成微信按登录码给出不同的 openid。
+const SECOND_LOGIN_CODE: &str = "results-fixture-second-login";
 
 /// 合成微信：登录码直接映射固定 openid，秘密读取返回固定值。
 #[derive(Default)]
@@ -59,10 +61,10 @@ impl CodeSessionExchange for Wechat {
         _: &WechatCredentials,
         code: &str,
     ) -> std::result::Result<CodeSession, ExchangeError> {
-        if code == LOGIN_CODE {
-            CodeSession::new("results-fixture-openid".into())
-        } else {
-            Err(ExchangeError::InvalidCode)
+        match code {
+            LOGIN_CODE => CodeSession::new("results-fixture-openid".into()),
+            SECOND_LOGIN_CODE => CodeSession::new("results-second-openid".into()),
+            _ => Err(ExchangeError::InvalidCode),
         }
     }
 }
@@ -126,6 +128,11 @@ async fn router_with(db: DatabaseConnection, overrides: Value) -> Result<axum::R
 }
 
 async fn login(router: &axum::Router) -> (Uuid, String) {
+    login_with(router, LOGIN_CODE).await
+}
+
+/// 用指定登录码登录；第二个账号用于验证认领竞争。
+async fn login_with(router: &axum::Router, code: &str) -> (Uuid, String) {
     let response = router
         .clone()
         .oneshot(
@@ -133,7 +140,7 @@ async fn login(router: &axum::Router) -> (Uuid, String) {
                 .method(Method::POST)
                 .uri(format!("/api/v1/apps/{APP}/sessions"))
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"code": LOGIN_CODE}).to_string()))
+                .body(Body::from(json!({"code": code}).to_string()))
                 .unwrap(),
         )
         .await
@@ -221,9 +228,10 @@ async fn results_routes_require_session_and_registration() {
             .await
             .unwrap();
         assert_eq!(unauthenticated.status(), 401);
+        // 契约 1.3：A/G 路由缺凭据时同时声明两个挑战。
         assert_eq!(
-            unauthenticated.headers()[header::WWW_AUTHENTICATE],
-            "Bearer"
+            challenges(&unauthenticated),
+            vec!["Bearer", "PrecisionGuest"]
         );
 
         let leaderboard = router
@@ -266,8 +274,7 @@ async fn results_routes_require_session_and_registration() {
         let body = body_json(comparison).await;
         assert_eq!(body["sampleCount"], 0);
 
-        // 认领是产品功能但客户端与服务端的游客凭证解析均尚未接线：
-        // 如实返回 501 not_implemented，不冒充临时故障，也不冒充部署策略。
+        // 认领要 AG：伪造的游客秘密解析不到任何游客，按未认证拒绝而不是伪造绑定。
         let claim_preview = router
             .clone()
             .oneshot(
@@ -284,10 +291,12 @@ async fn results_routes_require_session_and_registration() {
             )
             .await
             .unwrap();
-        assert_eq!(claim_preview.status(), 501);
-        let body = body_json(claim_preview).await;
-        assert_eq!(body["code"], json!("not_implemented"));
-        assert_eq!(body["message"], json!("该能力尚未实现"));
+        assert_eq!(claim_preview.status(), 401);
+        assert_eq!(challenges(&claim_preview), vec!["Bearer"]);
+        assert_eq!(
+            body_json(claim_preview).await["code"],
+            json!("unauthorized")
+        );
         Ok(())
     })
     .await
@@ -751,9 +760,10 @@ async fn receipt_requires_session_and_rejects_unknown_actions() {
         // 未认证优先于动作解析：回执查询是本人接口。
         let unauthenticated = get_receipt(&router, None, "save", &key.to_string()).await;
         assert_eq!(unauthenticated.status(), 401);
+        // 契约 1.3：A/G 路由缺凭据时同时声明两个挑战。
         assert_eq!(
-            unauthenticated.headers()[header::WWW_AUTHENTICATE],
-            "Bearer"
+            challenges(&unauthenticated),
+            vec!["Bearer", "PrecisionGuest"]
         );
 
         // 用户开关作废后 `reporting` 不再是已知动作，与未接入动作同为 422。
@@ -985,7 +995,10 @@ async fn intent_splits_auto_from_explicit_under_the_deployment_switch() {
         let default_round = Uuid::new_v4();
         let defaulted = save_request(&stopped, &token, default_round, save_body(now - 1_000)).await;
         assert_eq!(defaulted.status(), 200);
-        assert_eq!(body_json(defaulted).await, json!({"outcome": "disabled", "action": "save", "key": default_round.to_string()}));
+        assert_eq!(
+            body_json(defaulted).await,
+            json!({"outcome": "disabled", "action": "save", "key": default_round.to_string()})
+        );
         assert_eq!(count_rounds(&db).await, 0);
 
         // 显式写 `auto` 与缺省同结论。
@@ -998,7 +1011,10 @@ async fn intent_splits_auto_from_explicit_under_the_deployment_switch() {
         )
         .await;
         assert_eq!(auto.status(), 200);
-        assert_eq!(body_json(auto).await, json!({"outcome": "disabled", "action": "save", "key": auto_round.to_string()}));
+        assert_eq!(
+            body_json(auto).await,
+            json!({"outcome": "disabled", "action": "save", "key": auto_round.to_string()})
+        );
         assert_eq!(count_rounds(&db).await, 0);
 
         // 被 disabled 拦下的轮次改用 `explicit` 重放必须真正写入：用户已明确选择上传。
@@ -1340,4 +1356,708 @@ async fn delete_request(
         )
         .await
         .unwrap()
+}
+
+// ---- 游客凭证、双认证与认领 ----
+
+/// 401 的 `WWW-Authenticate` 值列表；契约 1.3 允许两个 header 值。
+fn challenges(response: &axum::response::Response) -> Vec<&str> {
+    response
+        .headers()
+        .get_all(header::WWW_AUTHENTICATE)
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .collect()
+}
+
+/// 匿名签发游客凭证；返回秘密原文与到期毫秒。
+async fn issue_guest_credential(router: &axum::Router, app: &str) -> (String, u64) {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/v1/apps/{app}/precision-speed/results/guest-credentials"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = body_json(response).await;
+    assert_eq!(status, 201, "body: {body}");
+    let token = body["guestToken"].as_str().unwrap().to_owned();
+    assert_eq!(token.len(), 43, "游客秘密是 32 字节 base64url");
+    (token, body["expiresAtMs"].as_u64().unwrap())
+}
+
+/// 用给定的 `Authorization` 头值发出一次请求。
+fn authorized(method: Method, path: String, authorization: &str) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::AUTHORIZATION, authorization)
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// 用给定凭据保存一轮成绩。
+async fn save_as(
+    router: &axum::Router,
+    authorization: &str,
+    round: Uuid,
+    body: Value,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{round}"
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, authorization)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn list_as(router: &axum::Router, authorization: &str) -> Value {
+    let response = router
+        .clone()
+        .oneshot(authorized(
+            Method::GET,
+            format!("/api/v1/apps/{APP}/precision-speed/me/results"),
+            authorization,
+        ))
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = body_json(response).await;
+    assert_eq!(status, 200, "body: {body}");
+    body
+}
+
+/// 认领预览；返回短票。
+async fn claim_preview_as(
+    router: &axum::Router,
+    account: &str,
+    guest: &str,
+    result_id: &str,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/claim-previews"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {account}"))
+                .header("x-precision-guest-token", guest)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+/// 确认认领。
+async fn claim_as(
+    router: &axum::Router,
+    account: &str,
+    guest: &str,
+    result_id: &str,
+    claim_token: &str,
+    key: &str,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/claim"
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {account}"))
+                .header("x-precision-guest-token", guest)
+                .header("idempotency-key", key)
+                .body(Body::from(json!({"claimToken": claim_token}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+/// 用例 1：游客签发 → 保存 → 读取 → 列表可见。
+#[tokio::test]
+async fn guest_credential_saves_reads_and_lists_own_result() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let now = current_ms(&db).await;
+        let (guest, expires_at_ms) = issue_guest_credential(&router, APP).await;
+        assert!(expires_at_ms > now as u64, "到期必须晚于当前时刻");
+        let authorization = format!("PrecisionGuest {guest}");
+
+        let round = Uuid::new_v4();
+        let saved = save_as(&router, &authorization, round, save_body(now - 1_000)).await;
+        let status = saved.status();
+        let body = body_json(saved).await;
+        assert_eq!(status, 200, "body: {body}");
+        assert_eq!(body["outcome"], json!("applied"));
+        let result_id = body["result"]["resultId"].as_str().unwrap().to_owned();
+
+        let read = router
+            .clone()
+            .oneshot(authorized(
+                Method::GET,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results/{result_id}"),
+                &authorization,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(read.status(), 200);
+
+        let page = list_as(&router, &authorization).await;
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "body: {page}");
+        assert_eq!(items[0]["resultId"], json!(result_id));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 2：登录后认领预览 → 认领 → 账号列表可见，游客侧不再可见。
+#[tokio::test]
+async fn claim_moves_guest_result_to_the_account() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let now = current_ms(&db).await;
+        let (guest, _) = issue_guest_credential(&router, APP).await;
+        let guest_authorization = format!("PrecisionGuest {guest}");
+        let saved = save_as(
+            &router,
+            &guest_authorization,
+            Uuid::new_v4(),
+            save_body(now - 1_000),
+        )
+        .await;
+        let body = body_json(saved).await;
+        let result_id = body["result"]["resultId"].as_str().unwrap().to_owned();
+
+        let (_, account) = login(&router).await;
+        let preview = claim_preview_as(&router, &account, &guest, &result_id).await;
+        let status = preview.status();
+        let preview = body_json(preview).await;
+        assert_eq!(status, 201, "body: {preview}");
+        assert_eq!(preview["resultId"], json!(result_id));
+        let claim_token = preview["claimToken"].as_str().unwrap().to_owned();
+
+        let action_key = Uuid::new_v4().to_string();
+        let claimed = claim_as(
+            &router,
+            &account,
+            &guest,
+            &result_id,
+            &claim_token,
+            &action_key,
+        )
+        .await;
+        let status = claimed.status();
+        let claimed = body_json(claimed).await;
+        assert_eq!(status, 200, "body: {claimed}");
+        assert_eq!(claimed["outcome"], json!("applied"));
+        assert_eq!(claimed["action"], json!("claim"));
+        assert_eq!(claimed["result"]["resultId"], json!(result_id));
+
+        let account_page = list_as(&router, &format!("Bearer {account}")).await;
+        assert_eq!(account_page["items"].as_array().unwrap().len(), 1);
+
+        let guest_page = list_as(&router, &guest_authorization).await;
+        assert!(
+            guest_page["items"].as_array().unwrap().is_empty(),
+            "认领后游客侧不再可见：{guest_page}"
+        );
+
+        // 原动作回执可查：同一短票、同一动作键。
+        let receipt = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/me/results/receipts/claim/{action_key}"
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {account}"))
+                    .header("x-precision-guest-token", &guest)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = receipt.status();
+        let receipt = body_json(receipt).await;
+        assert_eq!(status, 200, "body: {receipt}");
+        assert_eq!(receipt["outcome"], json!("applied"));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 3：双账号竞争同一结果，后到者 `409 conflict` + `details.kind = claim_conflict`。
+#[tokio::test]
+async fn second_claim_on_the_same_result_conflicts() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let now = current_ms(&db).await;
+        let (guest, _) = issue_guest_credential(&router, APP).await;
+        let saved = save_as(
+            &router,
+            &format!("PrecisionGuest {guest}"),
+            Uuid::new_v4(),
+            save_body(now - 1_000),
+        )
+        .await;
+        let result_id = body_json(saved).await["result"]["resultId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let (_, first) = login(&router).await;
+        let (_, second) = login_with(&router, SECOND_LOGIN_CODE).await;
+        assert_ne!(first, second, "两个登录码对应不同账号");
+
+        // 两个账号都先拿到短票：只有先确认的能认领，短票本身不构成归属。
+        let mut tickets = Vec::new();
+        for account in [&first, &second] {
+            let preview = claim_preview_as(&router, account, &guest, &result_id).await;
+            let status = preview.status();
+            let preview = body_json(preview).await;
+            assert_eq!(status, 201, "body: {preview}");
+            tickets.push(preview["claimToken"].as_str().unwrap().to_owned());
+        }
+
+        let claimed = claim_as(
+            &router,
+            &first,
+            &guest,
+            &result_id,
+            &tickets[0],
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
+        let status = claimed.status();
+        let claimed = body_json(claimed).await;
+        assert_eq!(status, 200, "body: {claimed}");
+
+        let late = claim_as(
+            &router,
+            &second,
+            &guest,
+            &result_id,
+            &tickets[1],
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
+        let status = late.status();
+        let late = body_json(late).await;
+        assert_eq!(status, 409, "body: {late}");
+        assert_eq!(late["code"], json!("conflict"));
+        assert_eq!(late["details"], json!({"kind": "claim_conflict"}));
+
+        // 首个有效账号绑定永久不可改绑：成绩仍在 first 名下。
+        let first_page = list_as(&router, &format!("Bearer {first}")).await;
+        assert_eq!(first_page["items"].as_array().unwrap().len(), 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 4：游客令牌过期 → `401`。
+#[tokio::test]
+async fn expired_guest_credential_is_unauthenticated() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let now = current_ms(&db).await;
+        let (guest, _) = issue_guest_credential(&router, APP).await;
+        let authorization = format!("PrecisionGuest {guest}");
+        // 到期即失效，不续期：把行改成过去时刻，读取必须回到未认证。
+        db.execute_unprepared(&format!(
+            "UPDATE precision_speed_guest_credentials SET expires_at_ms = {}",
+            now - 1_000
+        ))
+        .await
+        .unwrap();
+
+        let expired = router
+            .clone()
+            .oneshot(authorized(
+                Method::GET,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results"),
+                &authorization,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(expired.status(), 401);
+        assert_eq!(challenges(&expired), vec!["Bearer", "PrecisionGuest"]);
+        assert_eq!(body_json(expired).await["code"], json!("unauthorized"));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 5：游客令牌跨应用使用 → `401`。
+///
+/// 选 401 而不是 404：凭证解析按当前应用过滤，别的应用的令牌在本应用里根本没有
+/// 对应主体，属于认证失败；404 会把「凭证无效」说成「资源不存在」。
+#[tokio::test]
+async fn guest_credential_is_bound_to_its_application() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (guest, _) = issue_guest_credential(&router, APP).await;
+
+        let crossed = router
+            .clone()
+            .oneshot(authorized(
+                Method::GET,
+                format!("/api/v1/apps/{OTHER}/precision-speed/me/results"),
+                &format!("PrecisionGuest {guest}"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(crossed.status(), 401);
+        assert_eq!(body_json(crossed).await["code"], json!("unauthorized"));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 6：`Bearer` 与 `PrecisionGuest` 同时出现 → `401`，不降级、不猜。
+#[tokio::test]
+async fn both_authorization_schemes_are_rejected() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let (guest, _) = issue_guest_credential(&router, APP).await;
+        let (_, token) = login(&router).await;
+
+        // 两个 `Authorization` 头。
+        let two_headers = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/me/results"))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header(header::AUTHORIZATION, format!("PrecisionGuest {guest}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(two_headers.status(), 401);
+        assert_eq!(challenges(&two_headers), vec!["Bearer", "PrecisionGuest"]);
+
+        // 逗号折叠成单值同样不猜。
+        let folded = router
+            .clone()
+            .oneshot(authorized(
+                Method::GET,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results"),
+                &format!("Bearer {token}, PrecisionGuest {guest}"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(folded.status(), 401);
+
+        // 未知 scheme 不当作匿名，也不退化成 Bearer。
+        let unknown = router
+            .clone()
+            .oneshot(authorized(
+                Method::GET,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results"),
+                &format!("Whatever {token}"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(unknown.status(), 401);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 7：发布/撤回只接受账号会话，游客令牌一律 `401`。
+#[tokio::test]
+async fn guest_credential_cannot_publish_or_withdraw() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let now = current_ms(&db).await;
+        let (guest, _) = issue_guest_credential(&router, APP).await;
+        let authorization = format!("PrecisionGuest {guest}");
+        let saved = save_as(
+            &router,
+            &authorization,
+            Uuid::new_v4(),
+            save_body(now - 1_000),
+        )
+        .await;
+        let result_id = body_json(saved).await["result"]["resultId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let preview = router
+            .clone()
+            .oneshot(authorized(
+                Method::GET,
+                format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication-preview"
+                ),
+                &authorization,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(preview.status(), 401);
+        assert_eq!(challenges(&preview), vec!["Bearer"]);
+
+        for method in [Method::PUT, Method::DELETE] {
+            let label = method.as_str().to_owned();
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(format!(
+                            "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication"
+                        ))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .header(header::AUTHORIZATION, &authorization)
+                        .header("idempotency-key", Uuid::new_v4().to_string())
+                        .header("x-expected-publication-revision", "fixture-revision")
+                        .body(Body::from(
+                            json!({"expectedPublicationRevision": "fixture-revision"}).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 401, "method: {label}");
+            assert_eq!(challenges(&response), vec!["Bearer"], "method: {label}");
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 8：401 挑战头按契约 1.3 声明的实际值。
+#[tokio::test]
+async fn unauthenticated_challenges_name_the_accepted_schemes() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+
+        // A/G 路由：双挑战。
+        for path in [
+            format!("/api/v1/apps/{APP}/precision-speed/me/results"),
+            format!(
+                "/api/v1/apps/{APP}/precision-speed/me/results/{}",
+                Uuid::new_v4()
+            ),
+            format!(
+                "/api/v1/apps/{APP}/precision-speed/me/results/receipts/save/{}",
+                Uuid::new_v4()
+            ),
+        ] {
+            let response = router
+                .clone()
+                .oneshot(Request::builder().uri(&path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 401, "path: {path}");
+            assert_eq!(
+                challenges(&response),
+                vec!["Bearer", "PrecisionGuest"],
+                "path: {path}"
+            );
+        }
+
+        // 只 A 的公开写入与 AG 认领：只声明 `Bearer`。
+        let result_id = Uuid::new_v4();
+        for (method, path) in [
+            (
+                Method::GET,
+                format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication-preview"
+                ),
+            ),
+            (
+                Method::PUT,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication"),
+            ),
+            (
+                Method::DELETE,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication"),
+            ),
+            (
+                Method::POST,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/claim-previews"),
+            ),
+            (
+                Method::PUT,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/claim"),
+            ),
+        ] {
+            // 公开写入先解析版本前置与动作键：补齐后才走到认证。
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(&path)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .header("idempotency-key", Uuid::new_v4().to_string())
+                        .header("x-expected-publication-revision", "fixture-revision")
+                        .body(Body::from(
+                            json!({"expectedPublicationRevision": "fixture-revision"}).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 401, "path: {path}");
+            assert_eq!(challenges(&response), vec!["Bearer"], "path: {path}");
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 9：游客凭证签发是安全动作，携带动作头按 `422 invalid_input` 拒绝。
+#[tokio::test]
+async fn guest_credential_issuance_rejects_action_headers() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+
+        let rejected = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/results/guest-credentials"
+                    ))
+                    .header("idempotency-key", Uuid::new_v4().to_string())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = rejected.status();
+        let body = body_json(rejected).await;
+        assert_eq!(status, 422, "body: {body}");
+        assert_eq!(body["code"], json!("invalid_input"));
+        assert!(
+            body["details"]["issues"]
+                .as_array()
+                .is_some_and(|issues| !issues.is_empty()),
+            "422 必须带回可定位的问题，实际 {body}"
+        );
+
+        // 不带动作头才是正常签发：201，且不需要任何认证头。
+        let (_, expires_at_ms) = issue_guest_credential(&router, APP).await;
+        assert!(expires_at_ms > current_ms(&db).await as u64);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 用例 10：匿名入口不解析 `Authorization`，带什么都与匿名一致。
+#[tokio::test]
+async fn anonymous_entries_ignore_authorization() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let now = current_ms(&db).await;
+        let (guest, _) = issue_guest_credential(&router, APP).await;
+        let (_, token) = login(&router).await;
+        let headers = [
+            None,
+            Some(format!("Bearer {token}")),
+            Some(format!("PrecisionGuest {guest}")),
+            Some("Bearer not-a-real-token".to_owned()),
+        ];
+
+        let mut boards = Vec::new();
+        for authorization in &headers {
+            let mut request = Request::builder().uri(format!(
+                "/api/v1/apps/{APP}/precision-speed/leaderboard?limit=20"
+            ));
+            if let Some(authorization) = authorization {
+                request = request.header(header::AUTHORIZATION, authorization);
+            }
+            let response = router
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200, "auth: {authorization:?}");
+            let body = body_json(response).await;
+            boards.push((body["items"].clone(), body["nextCursor"].clone()));
+        }
+        assert!(boards.windows(2).all(|pair| pair[0] == pair[1]));
+
+        let mut comparisons = Vec::new();
+        for authorization in &headers {
+            let mut request = Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"
+                ))
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(authorization) = authorization {
+                request = request.header(header::AUTHORIZATION, authorization);
+            }
+            let response = router
+                .clone()
+                .oneshot(
+                    request
+                        .body(Body::from(
+                            json!({"summary": summary_at(now - 1_000)}).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200, "auth: {authorization:?}");
+            let body = body_json(response).await;
+            comparisons.push(body["sampleCount"].clone());
+        }
+        assert!(
+            comparisons.windows(2).all(|pair| pair[0] == pair[1]),
+            "comparisons: {comparisons:?}"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
 }

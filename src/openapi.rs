@@ -3,7 +3,7 @@ use utoipa::openapi::{
     header::HeaderBuilder,
     path::Operation,
     schema::{ArrayItems, ObjectBuilder, Schema, SchemaType, Type},
-    security::{Http, HttpAuthScheme, SecurityScheme},
+    security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme},
 };
 use utoipa::{Modify, OpenApi};
 
@@ -38,7 +38,7 @@ use crate::{
         community::topics::search, community::topics::posts,
         community::moderation::report, community::moderation::reports,
         community::moderation::report_detail, community::moderation::resolve_report,
-        results::list, results::show, results::remove, results::save,
+        results::guest_credential, results::list, results::show, results::remove, results::save,
         results::publication_preview, results::publish, results::withdraw,
         results::claim_preview, results::claim, results::receipt,
         results::leaderboard, results::comparison
@@ -272,11 +272,42 @@ impl Modify for SessionBearer {
         // 图票不是会话：单值 `Authorization: Bearer <图票>`，字节端点不接受会话凭据充当票。
         api.components.get_or_insert_default().add_security_scheme(
             "imageTicket",
-            SecurityScheme::ApiKey(utoipa::openapi::security::ApiKey::Header(
-                utoipa::openapi::security::ApiKeyValue::new("Authorization"),
-            )),
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::new("Authorization"))),
+        );
+        // 游客凭证是自定义 http 方案 `Authorization: PrecisionGuest <opaque>`；utoipa 的
+        // `HttpAuthScheme` 只有 RFC 7235 固定取值，表达不了自定义 scheme 名，因此按
+        // `Authorization` 头声明，实际写法由描述与 `x-http-scheme` 扩展给出。
+        api.components.get_or_insert_default().add_security_scheme(
+            "precisionGuest",
+            SecurityScheme::ApiKey(ApiKey::Header(precision_guest_value(
+                "Authorization",
+                "游客身份凭证：`Authorization: PrecisionGuest <opaque>`。绑定本部署与本应用，过期即失效。",
+            ))),
+        );
+        // 认领额外要求原游客专用头，与 `sessionBearer` 置于同一 requirement（A 加 G）。
+        api.components.get_or_insert_default().add_security_scheme(
+            "precisionGuestClaim",
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "X-Precision-Guest-Token",
+                "认领专用：原游客凭证秘密。缺头、重复头或不属于该游客一律 `401`。",
+            ))),
         );
     }
+}
+
+/// 给 `Authorization` 头补上自定义 http scheme 名；OAS 3.1 的 `http` 类型无法用
+/// utoipa 6 的固定枚举表达，扩展键保留了机器可读的 scheme。
+fn precision_guest_value(name: &str, description: &str) -> ApiKeyValue {
+    let mut value = ApiKeyValue::with_description(name, description);
+    value.extensions = Some(
+        [(
+            "x-http-scheme".to_owned(),
+            serde_json::Value::String("PrecisionGuest".to_owned()),
+        )]
+        .into_iter()
+        .collect(),
+    );
+    value
 }
 
 struct SessionContract;
@@ -367,6 +398,7 @@ impl Modify for ResultsContract {
         }
         use results::*;
         for path in [
+            GUEST_CREDENTIALS_PATH,
             RESULTS_PATH,
             RESULT_PATH,
             PUBLICATION_PREVIEW_PATH,
@@ -389,21 +421,47 @@ impl Modify for ResultsContract {
                 let Some(op) = operation else {
                     continue;
                 };
-                let mut errors = vec![
-                    ("400", "bad_request"),
-                    ("413", "payload_too_large"),
-                    ("415", "unsupported_media_type"),
-                    (
-                        "422",
-                        "invalid_input；游标无效时 details.kind 为 cursor_invalid",
-                    ),
-                    ("503", "service_unavailable；用途登记或依赖暂不可用"),
-                ];
-                let authenticated = !matches!(path, LEADERBOARD_PATH | COMPARISON_PATH);
-                if authenticated {
+                // 签发游客凭证是匿名安全动作：不需要动作键，也不接受动作头。
+                let issuance = path == GUEST_CREDENTIALS_PATH;
+                let anonymous = issuance || matches!(path, LEADERBOARD_PATH | COMPARISON_PATH);
+                // A/G 路由同时声明两种挑战；只 A 的路由与 AG 认领只声明 `Bearer`。
+                let challenge = if anonymous {
+                    None
+                } else if path == RECEIPT_PATH {
+                    Some((
+                        "认证失败；`claim` 动作只声明 `Bearer`，其余动作同时声明 `Bearer` 与 `PrecisionGuest`",
+                        None,
+                    ))
+                } else if matches!(path, RESULTS_PATH | RESULT_PATH) {
+                    Some((
+                        "认证失败；同时声明 `Bearer` 与 `PrecisionGuest` 两个挑战",
+                        None,
+                    ))
+                } else {
+                    Some(("认证失败；只声明 `Bearer` 挑战", Some("Bearer")))
+                };
+                let mut errors = if issuance {
+                    vec![
+                        ("422", "invalid_input；签发不要求也不接受动作头"),
+                        ("429", "too_many_requests"),
+                        ("503", "service_unavailable；依赖暂不可用"),
+                    ]
+                } else {
+                    vec![
+                        ("400", "bad_request"),
+                        ("413", "payload_too_large"),
+                        ("415", "unsupported_media_type"),
+                        (
+                            "422",
+                            "invalid_input；游标无效时 details.kind 为 cursor_invalid",
+                        ),
+                        ("503", "service_unavailable；用途登记或依赖暂不可用"),
+                    ]
+                };
+                if !anonymous {
                     errors.push(("401", "unauthorized"));
                 }
-                if matches!(method, "put" | "post" | "delete") && !matches!(path, COMPARISON_PATH) {
+                if matches!(method, "put" | "post" | "delete") && !anonymous {
                     errors.push((
                         "409",
                         "conflict；details.kind 区分 idempotency_conflict / revision_conflict / claim_conflict",
@@ -416,9 +474,10 @@ impl Modify for ResultsContract {
                         "application/json",
                         Content::new(Some(Ref::from_schema_name("ApiError"))),
                     );
-                    if status == "401" {
-                        builder =
-                            builder.header("WWW-Authenticate", header("Bearer", Some("Bearer")));
+                    if status == "401"
+                        && let Some((description, value)) = challenge
+                    {
+                        builder = builder.header("WWW-Authenticate", header(description, value));
                     }
                     if status == "429" {
                         builder = builder.header("Retry-After", retry_after("429"));
