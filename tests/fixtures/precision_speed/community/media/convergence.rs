@@ -160,17 +160,18 @@ fn verified(trace: &str, verdict: &str) -> VerifiedCallback<AppId> {
     .unwrap()
 }
 
-struct Harness<'a> {
-    db: &'a DatabaseConnection,
-    app: &'a EnabledApp,
-    actor: Authenticated,
-    community: &'a Community,
-    files: &'a PrivateFiles,
-    env: FileEnv<'a>,
+/// 共享装配：图票验收沿用同一条「受理 → M1 → 收敛 → 取图」路径，不另造第二套夹具。
+pub(crate) struct Harness<'a> {
+    pub(crate) db: &'a DatabaseConnection,
+    pub(crate) app: &'a EnabledApp,
+    pub(crate) actor: Authenticated,
+    pub(crate) community: &'a Community,
+    pub(crate) files: &'a PrivateFiles,
+    pub(crate) env: FileEnv<'a>,
 }
 
 impl<'a> Harness<'a> {
-    async fn boot(db: &'a DatabaseConnection, root: &std::path::Path) -> Self {
+    pub(crate) async fn boot(db: &'a DatabaseConnection, root: &std::path::Path) -> Self {
         let app = app_id();
         db.execute_raw(sql(
             "INSERT INTO miniapp_applications VALUES ($1,'alpha',$2)",
@@ -243,7 +244,7 @@ impl<'a> Harness<'a> {
         }
     }
 
-    fn writes(&self) -> Writes<'_> {
+    pub(crate) fn writes(&self) -> Writes<'_> {
         Writes {
             db: self.db,
             community: self.community,
@@ -306,7 +307,7 @@ async fn reserve(
 }
 
 /// 走真实受理与 B2 快照：1/2/9 图组都得到同版 `media_pending_v1`。
-async fn pending_post(harness: &Harness<'_>, draft: &str, n: usize) -> Uuid {
+pub(crate) async fn pending_post(harness: &Harness<'_>, draft: &str, n: usize) -> Uuid {
     let (_, ids) = reserve(harness, draft, n).await;
     let topics = [SelectionInput::Name("合成话题")];
     let input = TopicSubmission::First(
@@ -370,7 +371,7 @@ async fn work(db: &impl ConnectionTrait, post: Uuid) -> Uuid {
 }
 
 /// 领取整组并让 M1 持久收下规范结果；是否通过仍由真实签名回调决定。
-async fn claim_all(
+pub(crate) async fn claim_all(
     harness: &Harness<'_>,
     post: Uuid,
     case: &str,

@@ -34,6 +34,7 @@ use crate::{
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
         community::media::reserve, community::media::complete, community::media::cancel,
+        community::media::grant, community::media::bytes,
         community::topics::search, community::topics::posts,
         community::moderation::report, community::moderation::reports,
         community::moderation::report_detail, community::moderation::resolve_report,
@@ -43,7 +44,7 @@ use crate::{
         results::leaderboard, results::comparison
     ),
     components(schemas(ApiError, candidates::PublicEgressResponse)),
-    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ResultsContract),
+    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ImageBytesContract, &ResultsContract),
     tags(
         (name = "platform", description = "平台公共接口"),
         (name = "precision-speed", description = "Precision Speed 匿名候选；仅显式绑定且启用的应用"),
@@ -268,6 +269,13 @@ impl Modify for SessionBearer {
             "sessionBearer",
             SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
         );
+        // 图票不是会话：单值 `Authorization: Bearer <图票>`，字节端点不接受会话凭据充当票。
+        api.components.get_or_insert_default().add_security_scheme(
+            "imageTicket",
+            SecurityScheme::ApiKey(utoipa::openapi::security::ApiKey::Header(
+                utoipa::openapi::security::ApiKeyValue::new("Authorization"),
+            )),
+        );
     }
 }
 
@@ -447,6 +455,10 @@ impl Modify for CommunityContract {
                 }) else {
                     continue;
                 };
+                // 字节端点只有一个凭据（图票），错误一律空体且不发挑战头，另由 `ImageBytesContract` 收口。
+                if op.operation_id.as_deref() == Some("precisionSpeedCommunityReadImageBytes") {
+                    continue;
+                }
                 let mut errors = vec![
                     ("404", "not_found"),
                     ("408", "request_timeout"),
@@ -522,6 +534,56 @@ impl Modify for CommunityContract {
                 }
                 response_headers(op);
             }
+        }
+    }
+}
+
+/// 字节端点的公开契约：成功只回净化产物，失败一律空体。
+///
+/// 它与社区其余接口不同：凭据是图票而非会话，失败不发 `WWW-Authenticate`，也不用 JSON 信封。
+struct ImageBytesContract;
+
+impl Modify for ImageBytesContract {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        let path = format!("{}{}", community::PREFIX, community::media::BYTES);
+        let op = api
+            .paths
+            .paths
+            .get_mut(&path)
+            .and_then(|item| item.get.as_mut())
+            .expect("社区取图字节接口已登记");
+        let binary: Schema = ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(utoipa::openapi::schema::SchemaFormat::KnownFormat(
+                utoipa::openapi::schema::KnownFormat::Binary,
+            )))
+            .into();
+        let mut ok = ResponseBuilder::new().description("净化后的精确代次字节");
+        for media in ["image/jpeg", "image/png"] {
+            ok = ok.content(media, Content::new(Some(RefOr::T(binary.clone()))));
+        }
+        op.responses.responses.insert(
+            "200".into(),
+            ok.header(
+                "Cache-Control",
+                header("不缓存，允许中间缓存分区保存", Some("private, no-store")),
+            )
+            .header(
+                "X-Content-Type-Options",
+                header("按可信媒体类型解码", Some("nosniff")),
+            )
+            .header("x-request-id", header("用于关联请求日志的标识", None))
+            .build()
+            .into(),
+        );
+        for status in ["400", "401", "404", "416", "503"] {
+            op.responses.responses.insert(
+                status.into(),
+                ResponseBuilder::new()
+                    .description("空体；无 `WWW-Authenticate`")
+                    .build()
+                    .into(),
+            );
         }
     }
 }

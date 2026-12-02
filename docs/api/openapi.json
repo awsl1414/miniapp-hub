@@ -3459,6 +3459,120 @@
         ]
       }
     },
+    "/api/v1/apps/{app}/precision-speed/community/images/{imageId}/{variant}": {
+      "get": {
+        "tags": [
+          "precision-speed-community"
+        ],
+        "description": "只认单值 Bearer 图票。读字节前后各开一次只读一致快照复核票、当版、会话/角色、案件与精确 F1 出处；两次快照之间只读净化对象，不持库锁。失败一律空体、不返回挑战头。",
+        "operationId": "precisionSpeedCommunityReadImageBytes",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "description": "图票覆盖的槽标识",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "description": "`thumb`｜`full`，必须与图票一致",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "单值 `Bearer <图票>`；会话凭据不作数",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "净化后的精确代次字节",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                },
+                "description": "不缓存，允许中间缓存分区保存"
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                },
+                "description": "按可信媒体类型解码"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "空体；无 `WWW-Authenticate`"
+          },
+          "401": {
+            "description": "空体；无 `WWW-Authenticate`"
+          },
+          "404": {
+            "description": "空体；无 `WWW-Authenticate`"
+          },
+          "416": {
+            "description": "空体；无 `WWW-Authenticate`"
+          },
+          "503": {
+            "description": "空体；无 `WWW-Authenticate`"
+          }
+        },
+        "security": [
+          {
+            "imageTicket": []
+          }
+        ]
+      }
+    },
     "/api/v1/apps/{app}/precision-speed/community/me/context": {
       "get": {
         "tags": [
@@ -6804,6 +6918,367 @@
           }
         },
         "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/image-grants": {
+      "post": {
+        "tags": [
+          "precision-speed-community"
+        ],
+        "description": "按读者与用途签发 300 秒不透明图票：`public` 认当前公开版，`mine` 认本人当前未删除未下架的版（含待审精确候选），`report` 认当前维护角色与该帖有效证据版及保留期。任一 `imageId` 不满足依据即整单 404，不做部分签发；合法但非维护者申请案件图同为 404，不用 403 暴露存在性。",
+        "operationId": "precisionSpeedCommunityGrantImageReads",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "postId",
+            "in": "path",
+            "description": "不透明业务标识",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantImageReads"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "已提交签发；`images` 顺序与请求一致",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflict / request_expired",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input / content_rejected",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable；文字审核暂不可用时 details.kind 为 review_unavailable，并附脱敏字段问题",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
           {
             "sessionBearer": []
           }
@@ -16105,6 +16580,9 @@
           "query",
           "topics",
           "imageIds",
+          "view",
+          "variant",
+          "reportId",
           "scoreReport",
           "idempotencyKey",
           "mutationStartedAtMs"
@@ -16126,6 +16604,65 @@
           }
         },
         "additionalProperties": false
+      },
+      "GrantImageReads": {
+        "type": "object",
+        "description": "取授权请求。`view`/`variant` 先按宽松类型解析再逐项校验字段，\n坏取值不会退化成整单 `field:\"input\"`（与预留的 `mime` 同一处理）。",
+        "required": [
+          "imageIds",
+          "variant",
+          "view"
+        ],
+        "properties": {
+          "imageIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1–9 个互不相同、必须全部属于该帖当版有序媒体的槽标识。",
+            "maxItems": 9,
+            "minItems": 1
+          },
+          "reportId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "仅 `view:\"report\"` 必填；其它分支带此项 `422`。"
+          },
+          "variant": {
+            "type": "string",
+            "description": "`thumb`｜`full`"
+          },
+          "view": {
+            "type": "string",
+            "description": "`public`｜`mine`｜`report`"
+          }
+        },
+        "additionalProperties": false,
+        "example": {
+          "imageIds": [
+            "0b1c…"
+          ],
+          "variant": "thumb",
+          "view": "public"
+        }
+      },
+      "GrantedImage": {
+        "type": "object",
+        "required": [
+          "imageId",
+          "url"
+        ],
+        "properties": {
+          "imageId": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "同应用可信地址，不含主机名、不采信 `Host`；客户端取字节时自带 `Authorization: Bearer <图票>`。"
+          }
+        }
       },
       "ImageCancellation": {
         "type": "object",
@@ -16161,6 +16698,31 @@
           "state": {
             "type": "string",
             "description": "恒为 `\"ready\"`：只表示精确代次已封存且未绑定，不是待审、通过或已绑定。"
+          }
+        }
+      },
+      "ImageGrant": {
+        "type": "object",
+        "required": [
+          "token",
+          "expiresAtMs",
+          "images"
+        ],
+        "properties": {
+          "expiresAtMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantedImage"
+            },
+            "description": "只含本次真正可读的项，顺序与请求一致。"
+          },
+          "token": {
+            "type": "string",
+            "description": "一次性不透明能力位；服务端只存摘要与截止，过期后不再授权。"
           }
         }
       },
@@ -17871,6 +18433,11 @@
       }
     },
     "securitySchemes": {
+      "imageTicket": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization"
+      },
       "sessionBearer": {
         "type": "http",
         "scheme": "bearer"

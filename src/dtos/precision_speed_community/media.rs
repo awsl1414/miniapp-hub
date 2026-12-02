@@ -7,7 +7,10 @@ use utoipa::ToSchema;
 use crate::{
     miniapps::precision_speed::community::{
         policy::{Error, Field, Issue, MAX_SAFE_INTEGER, Result},
-        workflow::reservation::{ImageSpec, Original, Reservations as Reserved, SlotState},
+        workflow::{
+            grants::{self, GrantRequest, Issued, Variant, View},
+            reservation::{ImageSpec, Original, Reservations as Reserved, SlotState},
+        },
     },
     platform::storage::UploadForm,
 };
@@ -182,6 +185,85 @@ impl ImageCancellation {
     pub(crate) fn closed(ids: Vec<Uuid>) -> Self {
         Self {
             cancelled_image_ids: ids.into_iter().map(|id| id.to_string()).collect(),
+        }
+    }
+}
+
+/// 取授权请求。`view`/`variant` 先按宽松类型解析再逐项校验字段，
+/// 坏取值不会退化成整单 `field:"input"`（与预留的 `mime` 同一处理）。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[schema(example = json!({"imageIds":["0b1c…"],"variant":"thumb","view":"public"}))]
+pub(crate) struct GrantImageReads {
+    /// 1–9 个互不相同、必须全部属于该帖当版有序媒体的槽标识。
+    #[schema(value_type = Vec<String>, min_items = 1, max_items = 9)]
+    image_ids: Vec<Uuid>,
+    /// `thumb`｜`full`
+    variant: String,
+    /// `public`｜`mine`｜`report`
+    view: String,
+    /// 仅 `view:"report"` 必填；其它分支带此项 `422`。
+    #[schema(value_type = Option<String>)]
+    report_id: Option<Uuid>,
+}
+
+impl GrantImageReads {
+    pub(crate) fn validated(&self) -> Result<GrantRequest> {
+        let view = View::parse(&self.view).ok_or_else(|| Issue::invalid(Field::View))?;
+        let variant =
+            Variant::parse(&self.variant).ok_or_else(|| Issue::invalid(Field::Variant))?;
+        // 案件键只对案件票据有意义：缺键不能降级成公开读，多带也不能当公开票用。
+        let report = match (view, self.report_id) {
+            (View::Report, Some(id)) if !id.is_nil() => Some(id),
+            (View::Report, _) | (_, Some(_)) => return Err(Issue::invalid(Field::ReportId)),
+            (_, None) => None,
+        };
+        Ok(GrantRequest {
+            images: grants::images(&self.image_ids)?,
+            variant,
+            view,
+            report,
+        })
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GrantedImage {
+    pub(crate) image_id: String,
+    /// 同应用可信地址，不含主机名、不采信 `Host`；客户端取字节时自带 `Authorization: Bearer <图票>`。
+    pub(crate) url: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ImageGrant {
+    /// 一次性不透明能力位；服务端只存摘要与截止，过期后不再授权。
+    pub(crate) token: String,
+    pub(crate) expires_at_ms: i64,
+    /// 只含本次真正可读的项，顺序与请求一致。
+    pub(crate) images: Vec<GrantedImage>,
+}
+
+impl ImageGrant {
+    /// `base` 是已按应用键替换好的社区路由根：地址只能由服务端拼装。
+    pub(crate) fn issued(base: &str, issued: Issued) -> Self {
+        let Issued {
+            token,
+            expires_at_ms,
+            images,
+            variant,
+        } = issued;
+        Self {
+            token,
+            expires_at_ms,
+            images: images
+                .into_iter()
+                .map(|image| GrantedImage {
+                    image_id: image.to_string(),
+                    url: format!("{base}/images/{image}/{}", variant.as_str()),
+                })
+                .collect(),
         }
     }
 }

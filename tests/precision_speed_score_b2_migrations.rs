@@ -65,6 +65,8 @@ const REPORTING_PREFS: &[&str] = &["m20261202_030000_precision_speed_result_repo
 // 用户级上报开关作废：撤除 030000 建出的偏好表，回退时按原定义重建。
 const DROP_REPORTING_PREFS: &[&str] =
     &["m20261202_040000_drop_precision_speed_result_reporting_prefs"];
+// 社区图票只存摘要与截止，可回退：回退即让未过期票失效。
+const GRANTS: &[&str] = &["m20261202_050000_precision_speed_community_image_grants"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -104,6 +106,7 @@ fn full_tail() -> Vec<&'static str> {
         HEALTH_ATTEMPTS,
         REPORTING_PREFS,
         DROP_REPORTING_PREFS,
+        GRANTS,
     ]
     .concat()
 }
@@ -207,6 +210,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
                 HEALTH_ATTEMPTS,
                 REPORTING_PREFS,
                 DROP_REPORTING_PREFS,
+                GRANTS,
             ]
             .concat(),
         )
@@ -297,6 +301,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                 HEALTH_ATTEMPTS,
                 REPORTING_PREFS,
                 DROP_REPORTING_PREFS,
+                GRANTS,
             ]
             .concat(),
         )
@@ -345,6 +350,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                     HEALTH_ATTEMPTS,
                     REPORTING_PREFS,
                     DROP_REPORTING_PREFS,
+                    GRANTS,
                 ]
                 .concat(),
             )

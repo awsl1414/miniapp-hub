@@ -83,7 +83,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let standard = public_contract_routes(&ctx);
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
-    assert_eq!(client.len(), 54);
+    assert_eq!(client.len(), 56);
     assert!(
         client
             .iter()
@@ -373,7 +373,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
                 .map(move |method| (key.as_str(), method.as_str()))
         })
         .collect::<Vec<_>>();
-    assert_eq!(operations.len(), 21);
+    assert_eq!(operations.len(), 23);
     // 配图能力已交付为三个草稿/帖子锚定的写入口；仍然没有独立的附件上传或
     // `/community/media/*` 平行路由根，也没有对象键或签名地址出口。
     assert!(
@@ -385,6 +385,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
         "/me/drafts/{draftId}/image-reservations",
         "/me/drafts/{draftId}/image-reservations/{imageId}/completion",
         "/me/drafts/{draftId}/image-cancellations",
+        "/posts/{postId}/image-grants",
     ] {
         assert!(
             paths
@@ -392,6 +393,25 @@ fn documents_community_scope_mutations_and_private_confirmation() {
                 .is_some_and(|item| item["post"].is_object()),
             "缺少配图写入口 {suffix}"
         );
+    }
+    // 取字节只认图票：空体失败、不发挑战头，成功响应按净化产物给二进制与缓存约束。
+    let bytes = &paths[path("/images/{imageId}/{variant}")]["get"];
+    assert_eq!(bytes["security"], json!([{"imageTicket": []}]));
+    for status in ["400", "401", "404", "416", "503"] {
+        let response = &bytes["responses"][status];
+        assert!(response.get("content").is_none(), "{status} 必须是空体");
+        assert!(
+            response["headers"].get("WWW-Authenticate").is_none(),
+            "{status} 不得发挑战头"
+        );
+    }
+    let served = &bytes["responses"]["200"];
+    for (media, header, value) in [
+        ("image/jpeg", "Cache-Control", "private, no-store"),
+        ("image/png", "X-Content-Type-Options", "nosniff"),
+    ] {
+        assert_eq!(served["content"][media]["schema"]["format"], "binary");
+        assert_eq!(served["headers"][header]["schema"]["enum"], json!([value]));
     }
     // 举报与维护是标准操作：举报对所有登录用户开放，队列、详情与处置只给维护者。
     let report = &paths[path("/reports")]["post"];

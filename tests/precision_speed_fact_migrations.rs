@@ -43,9 +43,11 @@ const COMMUNITY_MEDIA_MIGRATIONS: [&str; 5] = [
     "m20261202_000400_precision_speed_community_image_publication_fact",
     "m20261202_010000_precision_speed_publication_evidence",
 ];
-const COMMUNITY_MEDIA_TABLES: [&str; 4] = [
+const COMMUNITY_MEDIA_TABLES: [&str; 6] = [
     "precision_speed_community_image_publication_facts",
     "precision_speed_community_media_admissions",
+    "precision_speed_community_media_grant_images",
+    "precision_speed_community_media_grants",
     "precision_speed_community_media_private_images",
     "precision_speed_community_media_reservations",
 ];
@@ -147,8 +149,8 @@ async fn clean_migrator_registers_fact_tables_and_reports_no_publication() {
 async fn clean_migrator_registers_community_media_tables() {
     common::db::Scope::run(async |scope| {
         let db = scope.db();
-        // 000100–000400 是社区媒体四笔；010000 是成绩用途登记，020000 是健康尝试账本，
-        // 030000／040000 是上报开关的建表与撤表，同样在 20261202 下。
+        // 000100–000400 是社区媒体四笔，050000 是社区图票；010000 是成绩用途登记，
+        // 020000 是健康尝试账本，030000／040000 是上报开关的建表与撤表，同样在 20261202 下。
         let registered = strings(
             db,
             "SELECT ARRAY(SELECT version FROM seaql_migrations
@@ -162,6 +164,7 @@ async fn clean_migrator_registers_community_media_tables() {
                 "m20261202_020000_precision_speed_health_attempts",
                 "m20261202_030000_precision_speed_result_reporting_prefs",
                 "m20261202_040000_drop_precision_speed_result_reporting_prefs",
+                "m20261202_050000_precision_speed_community_image_grants",
             ],
         ]
         .concat();
@@ -191,7 +194,9 @@ async fn clean_migrator_registers_community_media_tables() {
                 AND tablename IN ('precision_speed_community_media_reservations',
                     'precision_speed_community_media_admissions',
                     'precision_speed_community_media_private_images',
-                    'precision_speed_community_image_publication_facts')
+                    'precision_speed_community_image_publication_facts',
+                    'precision_speed_community_media_grants',
+                    'precision_speed_community_media_grant_images')
                 ORDER BY tablename)",
         )
         .await;
