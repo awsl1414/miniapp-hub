@@ -1,7 +1,9 @@
 //! 精准测速节点健康测量：延迟、下载与上传的受控真实测量。
 //!
 //! 只对当前目录中具备「当前代端点事实」的成员发起测量，每轮最多 `max_nodes` 个。
-//! 单方向时长和总字节取自端点事实的额度，并用产品上限收窄；测量端不会超发。
+//! 名额按「最久未尝试优先」轮换：尝试账本记下每次测量或失败的时间，下一轮让位给
+//! 更久没有尝试过的节点，因此同一批已知失败节点不会反复霸占全部名额。单方向时长
+//! 和总字节取自端点事实的额度，并用产品上限收窄；测量端不会超发。
 //! 只有延迟回显成功、下载读满本轮目标字节、上传回执与发送字节一致，且三项
 //! 都在额度内时才写健康与计量。任一失败都删除该端点代次的旧证据（失败关闭），
 //! 不构造 `Completion`，避免旧健康继续放行已失效节点。
@@ -135,7 +137,12 @@ pub(crate) struct Counts {
     pub skipped: usize,
 }
 
-/// 只读计划：在同一一致性视图里读目录、域名与端点事实，不在回调内发起外呼。
+/// 只读计划：在同一一致性视图里读目录、域名、端点事实与尝试账本，不在回调内发起外呼。
+///
+/// 名额按「最久未尝试优先」分配：从未尝试的节点排在最前，其后按上次尝试时间
+/// 升序，同一时刻按节点 ID 稳定排序。失败节点刚被尝试过，下一轮自动让位给
+/// 其它节点；但它仍保留在候选集里，轮完一圈后会再次获得名额，不会因一次失败
+/// 被永久排除。`max_nodes` 仍是每轮上限，超出部分计入 `skipped`。
 ///
 /// 返回空计划即没有可测节点；调用方据此决定是否还需要建立网络客户端。
 pub(crate) async fn plan(
@@ -167,8 +174,8 @@ pub(crate) async fn plan(
                 .expires_at_ms
                 .ok_or(StoreError::Inconsistent)?;
             let facts_by_node = endpoint_facts(txn, app.id().as_uuid(), &catalog_revision).await?;
+            let attempts = health_attempts(txn, app.id().as_uuid()).await?;
             let mut members = facts.members;
-            // 稳定排序让同一目录的每轮测量选择可复现，也避免无上限地扫完整个池。
             members.sort_by(|left, right| left.id.cmp(&right.id));
             let mut nodes = Vec::new();
             let mut skipped = 0;
@@ -190,6 +197,15 @@ pub(crate) async fn plan(
                     None => skipped += 1,
                 }
             }
+            // 没有端点事实的成员不可测，不参与名额分配；只在可测节点之间轮换。
+            nodes.sort_by(|left, right| {
+                let left_seen = attempts.get(&left.binding.node_id);
+                let right_seen = attempts.get(&right.binding.node_id);
+                left_seen
+                    .copied()
+                    .cmp(&right_seen.copied())
+                    .then_with(|| left.binding.node_id.cmp(&right.binding.node_id))
+            });
             let overflow = nodes.len().saturating_sub(settings.max_nodes);
             nodes.truncate(settings.max_nodes);
             Ok(Plan {
@@ -298,7 +314,69 @@ pub(crate) async fn endpoint_facts(
     .collect()
 }
 
+/// 读取尝试账本：节点键映射到最近一次尝试时间。
+///
+/// 缺失的记录表示从未尝试，在排序里等同于最早时间。账本只是调度辅助状态，
+/// 不参与候选投影，因此损坏或缺失不会影响健康证据的有效性。
+pub(crate) async fn health_attempts(
+    txn: &DatabaseTransaction,
+    app: sea_orm::prelude::Uuid,
+) -> std::result::Result<HashMap<String, u64>, StoreError> {
+    txn.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT member_key, attempted_at_ms FROM precision_speed_health_attempts
+         WHERE app_id = $1",
+        [app.into()],
+    ))
+    .await
+    .map_err(StoreError::Database)?
+    .into_iter()
+    .map(|row| {
+        let key: String = row
+            .try_get("", "member_key")
+            .map_err(StoreError::Database)?;
+        let attempted_at_ms: i64 = row
+            .try_get("", "attempted_at_ms")
+            .map_err(StoreError::Database)?;
+        let attempted_at_ms =
+            u64::try_from(attempted_at_ms).map_err(|_| StoreError::Inconsistent)?;
+        Ok((key, attempted_at_ms))
+    })
+    .collect()
+}
+
+/// 写入一次尝试。失败节点也照常记录，下一轮据此让位；不清除历史，
+/// 因此节点轮空一圈后会重新排到最前，不会被永久排除。
+async fn record_attempt(
+    db: &DatabaseConnection,
+    app: AppId,
+    node_id: &str,
+    attempted_at_ms: u64,
+    outcome: &str,
+) -> std::result::Result<(), StoreError> {
+    let attempted_at_ms = i64::try_from(attempted_at_ms).map_err(|_| StoreError::Inconsistent)?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO precision_speed_health_attempts
+         (app_id, member_key, attempted_at_ms, outcome) VALUES ($1,$2,$3,$4)
+         ON CONFLICT (app_id, member_key) DO UPDATE
+         SET attempted_at_ms = excluded.attempted_at_ms, outcome = excluded.outcome",
+        [
+            app.as_uuid().into(),
+            node_id.to_owned().into(),
+            attempted_at_ms.into(),
+            outcome.to_owned().into(),
+        ],
+    ))
+    .await
+    .map_err(StoreError::Database)?;
+    Ok(())
+}
+
 /// 执行计划：逐节点真实测量并写证据。任一测量失败都删除该端点代次的旧证据。
+///
+/// 每个节点无论成功或失败都写一次尝试时间，供下一轮的轮换排序使用；
+/// 重新测量成功时会覆盖同节点的旧尝试记录，因此恢复的节点会排回队尾。
 pub(crate) async fn execute(
     db: &DatabaseConnection,
     prober: &dyn Prober,
@@ -312,6 +390,7 @@ pub(crate) async fn execute(
     };
     for node in &plan.nodes {
         let round = round_id();
+        let attempted_at_ms = now();
         match prober.measure(&node.target, node.budget, &round).await {
             Attempt::Measured(evidence) => {
                 let completed_at_ms = now();
@@ -336,6 +415,14 @@ pub(crate) async fn execute(
                         plan.app,
                         &node.binding.node_id,
                         &node.binding.endpoint_revision,
+                    )
+                    .await?;
+                    record_attempt(
+                        db,
+                        plan.app,
+                        &node.binding.node_id,
+                        attempted_at_ms,
+                        "failed",
                     )
                     .await?;
                     counts.failed += 1;
@@ -364,6 +451,14 @@ pub(crate) async fn execute(
                     },
                 )
                 .await?;
+                record_attempt(
+                    db,
+                    plan.app,
+                    &node.binding.node_id,
+                    attempted_at_ms,
+                    "measured",
+                )
+                .await?;
                 tracing::info!(
                     node = %node.binding.node_id,
                     latency_ms,
@@ -377,6 +472,14 @@ pub(crate) async fn execute(
                     plan.app,
                     &node.binding.node_id,
                     &node.binding.endpoint_revision,
+                )
+                .await?;
+                record_attempt(
+                    db,
+                    plan.app,
+                    &node.binding.node_id,
+                    attempted_at_ms,
+                    "failed",
                 )
                 .await?;
                 tracing::info!(

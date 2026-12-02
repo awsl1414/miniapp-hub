@@ -80,10 +80,16 @@ fn binding() -> Binding {
 }
 
 fn member(port: u16) -> Member {
+    member_named("node-health", port)
+}
+
+/// 命名节点共用同一服务端口与主机，只有节点 ID 不同。
+/// 轮换用例靠 ID 区分成员，端口连接仍指向同一个回环替身。
+fn member_named(id: &str, port: u16) -> Member {
     let host = format!("{HOST}:{port}");
     Member {
-        id: "node-health".into(),
-        label: format!("合成 {host}"),
+        id: id.into(),
+        label: format!("合成 {id} {host}"),
         operator: None,
         province: None,
         city: None,
@@ -120,6 +126,20 @@ fn source() -> TrustedSource {
 
 /// 发布一份含单个节点与微信双栏的当前目录。
 async fn seed(scope: &db::Scope, app: &Binding, port: u16) -> Result<(), sea_orm::DbErr> {
+    seed_members(scope, app, &[member(port)], port).await
+}
+
+/// 发布一份目录：目录与双栏各一批，再为每个成员写一条当前代端点事实。
+///
+/// 所有成员共用 `port` 指向的回环服务；节点 ID 取自 `members`，因此轮换用例
+/// 可以用同一替身观察到底选中了哪个节点。端点事实的代次按成员 ID 区分，
+/// 失败关闭删除证据时不会互相影响。
+async fn seed_members(
+    scope: &db::Scope,
+    app: &Binding,
+    members: &[Member],
+    port: u16,
+) -> Result<(), sea_orm::DbErr> {
     crate::models::miniapp_applications::ensure_bindings(scope.db(), std::slice::from_ref(app))
         .await
         .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
@@ -136,7 +156,7 @@ async fn seed(scope: &db::Scope, app: &Binding, port: u16) -> Result<(), sea_orm
             &a,
             None,
             &catalog,
-            ConfirmedInput::Catalog(&[member(port)]),
+            ConfirmedInput::Catalog(members),
             || Ok(NOW),
         )
         .await
@@ -168,23 +188,25 @@ async fn seed(scope: &db::Scope, app: &Binding, port: u16) -> Result<(), sea_orm
     .await
     .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?
     .expect("目录应存在");
-    let fingerprint = member(port).endpoints().fingerprint();
-    write_endpoint_fact(
-        scope.db(),
-        app.id(),
-        &revision,
-        &EndpointFactRecord {
-            node_id: "node-health".into(),
-            endpoint_revision: "endpoint-1".into(),
-            adapter_id: WEB_JOB_ADAPTER.into(),
-            endpoint_fingerprint: fingerprint,
-            socket_port: port,
-            payload_limits: BUDGET,
-            expires_at_ms: NOW + 240_000,
-        },
-    )
-    .await
-    .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+    for member in members {
+        let fingerprint = member.endpoints().fingerprint();
+        write_endpoint_fact(
+            scope.db(),
+            app.id(),
+            &revision,
+            &EndpointFactRecord {
+                node_id: member.id.clone(),
+                endpoint_revision: format!("endpoint-{}", member.id),
+                adapter_id: WEB_JOB_ADAPTER.into(),
+                endpoint_fingerprint: fingerprint,
+                socket_port: port,
+                payload_limits: BUDGET,
+                expires_at_ms: NOW + 240_000,
+            },
+        )
+        .await
+        .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+    }
     Ok(())
 }
 
@@ -709,6 +731,121 @@ async fn plan_caps_nodes_at_the_configured_maximum() {
     .unwrap();
 }
 
+fn node_ids(plan: &Plan) -> Vec<&str> {
+    plan.nodes
+        .iter()
+        .map(|node| node.binding.node_id.as_str())
+        .collect()
+}
+
+/// 固定失败替身：只验证轮换与尝试账本，不连接任何地址。
+struct AlwaysFails;
+
+#[async_trait::async_trait]
+impl Prober for AlwaysFails {
+    async fn measure(&self, _: &super::Target, _: Budget, _: &str) -> Attempt {
+        Attempt::Failed("synthetic")
+    }
+}
+
+/// 五个可测节点、每轮两个名额。旧实现每轮都选 ID 最小的 `node-a`、`node-b`，
+/// 一旦它们失败就永远占满名额。轮换后第二轮必须让位给未尝试的节点。
+#[tokio::test]
+async fn failing_nodes_yield_their_slots_to_unattempted_nodes() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let members =
+            ["node-a", "node-b", "node-c", "node-d", "node-e"].map(|id| member_named(id, 1));
+        seed_members(scope, &app, &members, 1).await?;
+        let settings = Settings {
+            max_nodes: 2,
+            ..settings()
+        };
+
+        let first = plan(scope.db(), &app, &settings, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        assert_eq!(node_ids(&first), ["node-a", "node-b"]);
+        let counts = execute(scope.db(), &AlwaysFails, &first, &clock())
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        assert_eq!((counts.measured, counts.failed), (0, 2));
+
+        let second = plan(scope.db(), &app, &settings, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        assert_eq!(node_ids(&second), ["node-c", "node-d"]);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 三个节点、每轮一个名额：失败节点按最近尝试时间排在后面，轮完一圈后
+/// 最早失败的那个重新获得名额，证明一次失败不会永久排除节点。
+#[tokio::test]
+async fn failed_nodes_return_after_a_full_rotation() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let members = ["node-a", "node-b", "node-c"].map(|id| member_named(id, 1));
+        seed_members(scope, &app, &members, 1).await?;
+        let settings = Settings {
+            max_nodes: 1,
+            ..settings()
+        };
+
+        let mut planned = Vec::new();
+        for step in 0..=3 {
+            let now = NOW + step;
+            let plan = plan(scope.db(), &app, &settings, now)
+                .await
+                .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+            planned.push(node_ids(&plan).concat());
+            execute(scope.db(), &AlwaysFails, &plan, &|| now)
+                .await
+                .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        }
+        assert_eq!(planned, ["node-a", "node-b", "node-c", "node-a"]);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 测量成功的节点同样占用本轮名额，因此下一轮也要让位给其它节点。
+/// 否则少数好节点会一直被测，其余节点始终得不到健康证据。
+#[tokio::test]
+async fn measured_nodes_also_rotate_to_cover_more_nodes() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let service = Service::ok();
+        let port = spawn(service).await;
+        let members = ["node-a", "node-b"].map(|id| member_named(id, port));
+        seed_members(scope, &app, &members, port).await?;
+        let settings = Settings {
+            max_nodes: 1,
+            ..settings()
+        };
+
+        let first = plan(scope.db(), &app, &settings, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        assert_eq!(node_ids(&first), ["node-a"]);
+        let counts = execute(scope.db(), &fixture_prober(port), &first, &clock())
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        assert_eq!((counts.measured, counts.failed), (1, 0));
+
+        let second = plan(scope.db(), &app, &settings, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        assert_eq!(node_ids(&second), ["node-b"]);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
 /// 预置一份旧代健康与计量，验证失败会删除同代旧证据。
 async fn seed_stale_health(scope: &db::Scope, app: &Binding) -> Result<(), loco_rs::Error> {
     let a = authority(app);
@@ -723,7 +860,7 @@ async fn seed_stale_health(scope: &db::Scope, app: &Binding) -> Result<(), loco_
         node_id: "node-health".into(),
         snapshot_version: catalog.clone(),
         catalog_revision: catalog,
-        endpoint_revision: "endpoint-1".into(),
+        endpoint_revision: "endpoint-node-health".into(),
         domain_revision: domains,
         endpoint_fingerprint: member(1).endpoints().fingerprint(),
         adapter_id: WEB_JOB_ADAPTER.into(),

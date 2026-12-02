@@ -49,6 +49,8 @@
 
 截止时间取 `now + ttl_ms` 与目录、双栏、端点事实截止的最小值，读侧要求严格大于当前时刻。
 
+T14 追加了迁移 `m20261202_020000_precision_speed_health_attempts`，只新建调度辅助表 `precision_speed_health_attempts`（每节点最近一次尝试时间与结果），用于名额轮换；它不进入候选投影，健康与计量证据仍只来自上面两张表。详见 [T14 节点选择轮换验收](t14-health-selection-verification.md)。
+
 ## 五、失败即不写健康
 
 | 情形 | 行为 |

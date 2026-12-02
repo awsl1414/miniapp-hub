@@ -1,0 +1,1 @@
+DROP TABLE precision_speed_health_attempts;

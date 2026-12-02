@@ -21,6 +21,16 @@
 
 采集参数集为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1`，两集并集去重；`https` 与 `domainType` 联合生效，缺 `domainType=2` 时接口只返回明文池，所以明文参数集不能与 HTTPS 池并集，否则同一节点 ID 的端点不一致会让整批判为冲突身份。作业参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000）和 `concurrency`（1–8）；健康测量参数为同产品块下的 `health.timeout_ms`（1000–15000）、`health.max_nodes`（1–16）和 `health.ttl_ms`（60000–1800000）。旧的 `precision_speed_health` 名称已退役，不再注册也不再出现在调度列表。
 
+### 健康测量的名额轮换
+
+健康作业每轮只有 `max_nodes` 个名额（默认 3）。如果总是取目录里 ID 最小的节点，少数长期停摆的节点会一直占满名额，可用的节点永远轮不到；旧实现正是这样，15 个节点里反复测量同样的 3 个失败节点。
+
+现行策略是「最久未尝试优先」：作业把每次测量或失败的节点与时间写入 `precision_speed_health_attempts`（键为 `app_id`、`member_key`，只存最近一次尝试），下一轮按最近尝试时间升序取名额，从未尝试的节点排在最前。失败的节点刚被尝试过，下一轮自动让位；但记录不删除，轮完全部可测节点后它仍会重新获得名额，所以一次失败不会让节点被永久排除。
+
+尝试时间取本轮开始测量的时刻，绝不取测量结束时刻：失败可能恰好发生在健康截止之后，只要开始时间早于截止，下一轮就不会因为「最近尝试在未来」而把该节点错误地排到队尾。成功与失败都记账，因为成功的节点同样占用名额；若不轮换，少数好节点会反复被测，其余节点永远没有健康证据。
+
+`max_nodes` 仍是每轮上限，超出可测节点的部分计入 `skipped`；`limited_by_product` 等额度收窄逻辑不变。`precision_speed_health_attempts` 只是调度辅助状态，不进入候选投影，清空它只会让选择退回按节点 ID 的初始顺序。
+
 生产候选仍缺微信双栏读取和真实健康／计量写入口，因此保持 `503`；能拿到 `200` 的只有隔离 Rust 用例。操作与排障见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)，链路证据见[T2 验收](t2-candidate-chain-verification.md)。
 
 ## H2b：固定源导入、同步和回退（已退役）

@@ -147,7 +147,7 @@ async fn clean_migrator_registers_fact_tables_and_reports_no_publication() {
 async fn clean_migrator_registers_community_media_tables() {
     common::db::Scope::run(async |scope| {
         let db = scope.db();
-        // 000100–000400 是社区媒体四笔；010000 是成绩用途登记，同样在 20261202 下。
+        // 000100–000400 是社区媒体四笔；010000 是成绩用途登记，020000 是健康尝试账本，同样在 20261202 下。
         let registered = strings(
             db,
             "SELECT ARRAY(SELECT version FROM seaql_migrations
@@ -156,7 +156,10 @@ async fn clean_migrator_registers_community_media_tables() {
         .await;
         let expected = [
             COMMUNITY_MEDIA_MIGRATIONS.as_slice(),
-            &["m20261202_010000_precision_speed_result_registration"],
+            &[
+                "m20261202_010000_precision_speed_result_registration",
+                "m20261202_020000_precision_speed_health_attempts",
+            ],
         ]
         .concat();
         assert_eq!(registered, expected);
@@ -197,6 +200,15 @@ async fn clean_migrator_registers_community_media_tables() {
                 "precision_speed_community_media_admissions.forum_group_seal",
             ]
         );
+        // 健康尝试账本自身不进入候选投影，但表必须真实建立，轮换才能读到。
+        let attempt_table = strings(
+            db,
+            "SELECT ARRAY(SELECT tablename::text FROM pg_tables
+                WHERE schemaname = current_schema()
+                AND tablename = 'precision_speed_health_attempts')",
+        )
+        .await;
+        assert_eq!(attempt_table, ["precision_speed_health_attempts"]);
         Ok(())
     })
     .await

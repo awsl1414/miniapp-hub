@@ -214,9 +214,10 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 - **预算**：单方向时长与总字节取端点事实的 `payload_limits`，再用产品上限（单方向 ≤6000ms、总字节 ≤12,681,216）收窄；下载目标先留出一字节余量再给上传，绝不超发。只有三项都在额度内且轮次一致，才构造 `Completion` 并写 `precision_speed_node_health` 与 `precision_speed_node_metering`。
 - **失败关闭**：任一测量失败或写前自检不通过，删除该网点同一 `endpoint_revision` 的旧健康与计量；切版后到达的迟到失败不会清掉新代证据。
 - **配置**：`settings.products.precision_speed.health.timeout_ms`（1000–15000，默认 4000）、`max_nodes`（1–16，默认 3）、`ttl_ms`（60000–1800000，默认 1800000）。健康截止同时受目录、双栏与端点事实截止约束，取最早。
+- **名额轮换**：每轮按「最久未尝试优先」在可测节点中取 `max_nodes` 个，尝试时间记在 `precision_speed_health_attempts`。失败的节点下一轮让位给其它节点，但记录不删除，轮完全部节点后可重新获得名额，不会因一次失败被永久排除。成功与失败都记账，避免少数好节点长期霸占名额。该表只是调度辅助状态，不进入候选投影。
 - **运行**：`miniapp-hub --environment <env> task precision_speed_health_measure`；无参数，无节点时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
 
-**启用条件**：真实节点、境内出口与 DNS、应用与 PostgreSQL 时钟同步、单实例调度、节点协议未变更都须单独验收；回环替身结果不证明公网节点可用。启用前先确认候选能读到 `200`，再按需要开启排程；停止时先停定时触发并等待在途作业结束。验收证据见 [T8 健康与计量写入验收](../miniapps/precision-speed/t8-health-writer-verification.md)。
+**启用条件**：真实节点、境内出口与 DNS、应用与 PostgreSQL 时钟同步、单实例调度、节点协议未变更都须单独验收；回环替身结果不证明公网节点可用。启用前先确认候选能读到 `200`，再按需要开启排程；停止时先停定时触发并等待在途作业结束。验收证据见 [T8 健康与计量写入验收](../miniapps/precision-speed/t8-health-writer-verification.md) 与 [T14 节点选择轮换验收](../miniapps/precision-speed/t14-health-selection-verification.md)。
 
 ## 历史节点健康检查
 

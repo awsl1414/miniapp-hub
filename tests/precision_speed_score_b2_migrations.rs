@@ -58,6 +58,8 @@ const MEDIA: &[&str] = &[
 const EVIDENCE: &[&str] = &["m20261202_010000_precision_speed_publication_evidence"];
 // 成绩用途登记只建结构、可回退；排在社区媒体与发布证据之后。
 const RESULT_REGISTRATION: &[&str] = &["m20261202_010000_precision_speed_result_registration"];
+// 健康测量的尝试账本在成绩登记之后追加，可回退且不进入候选投影。
+const HEALTH_ATTEMPTS: &[&str] = &["m20261202_020000_precision_speed_health_attempts"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -88,7 +90,15 @@ fn reversible_tail() -> Vec<&'static str> {
 
 /// B2 之后的完整账本，含只向前的社区媒体四笔、发布证据三表与可回退的成绩登记。
 fn full_tail() -> Vec<&'static str> {
-    [SCORE, WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION].concat()
+    [
+        SCORE,
+        WEB,
+        MEDIA,
+        EVIDENCE,
+        RESULT_REGISTRATION,
+        HEALTH_ATTEMPTS,
+    ]
+    .concat()
 }
 
 struct Empty;
@@ -183,7 +193,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
         assert_ledger(
             db,
             &reversible_tail(),
-            &[MEDIA, EVIDENCE, RESULT_REGISTRATION].concat(),
+            &[MEDIA, EVIDENCE, RESULT_REGISTRATION, HEALTH_ATTEMPTS].concat(),
         )
         .await;
         assert_eq!(b2_rows(db).await, original);
@@ -263,7 +273,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
         assert_ledger(
             db,
             &SCORE[..3],
-            &[&SCORE[3..], WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION].concat(),
+            &[&SCORE[3..], WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION, HEALTH_ATTEMPTS].concat(),
         )
         .await;
         seed_old_score(db).await;
@@ -301,7 +311,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
             assert_ledger(
                 db,
                 &SCORE[..4],
-                &[&SCORE[4..], WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION].concat(),
+                &[&SCORE[4..], WEB, MEDIA, EVIDENCE, RESULT_REGISTRATION, HEALTH_ATTEMPTS].concat(),
             )
             .await;
             assert_eq!(score_state(db).await, before);
