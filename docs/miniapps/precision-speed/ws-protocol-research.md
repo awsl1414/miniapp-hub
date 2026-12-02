@@ -258,7 +258,7 @@ p.onmessage = (t) => {
 
 - 三类测量的**计时**：延迟用单调时钟差值；下载/上传用「首字节 / 首响应」到「结束」的单调时钟差，口径要与 `DownloadEnd.elapsed_ms` / `UploadReceipt.elapsed_ms` 的 1–`downloadMaxMs`／`uploadMaxMs`（默认 10000）对应。
 - 轮次关联：`round` 必须在客户端生成，并同时出现在 `DownloadEnd.round` 与 `UploadReceipt.ack_round`；服务端不返回轮次，客户端不能从响应推导。
-- 消耗计量：`ConsumedPayload.download_bytes` = 客户端实际读到的下载字节；`upload_bytes` = 客户端实际发送的正文字节。两者之和 ≤ `Budget.total_max_bytes`（默认 1 GiB + 100 MiB，由 `settings.products.precision_speed.budget` 配置）。
+- 消耗计量：`ConsumedPayload.download_bytes` = 客户端实际读到的下载字节；`upload_bytes` = 客户端实际发送的正文字节。两者之和 ≤ `Budget.total_max_bytes`（默认 10 GB + 1 GB，由 `settings.products.precision_speed.budget` 配置）。
 
 ### 哪些字段必须由节点侧提供，哪些可由 Hub 推导
 

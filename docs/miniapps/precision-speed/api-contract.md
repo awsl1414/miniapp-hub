@@ -94,7 +94,7 @@ AG=A+游客专用头、匿名、图票。
 
 | 批次 | 主题 | 代表差距 |
 | --- | --- | --- |
-| A | 数值与配置 | 预算仍 1 GiB/100 MiB；读数上限仍 1e9/1e9；仍有 `max_submit_age_ms` |
+| A | 数值与配置（已交付 `86c2bb6`） | 预算 10,000,000,000／1,000,000,000 B，总量 11,000,000,000 B；读数上限 8,000,000,000／800,000,000 bit/s；提交窗等于 `retention_ms` |
 | B | `intent` | `SaveBody` 缺 `intent`；save 无法按显式记录绕过开关 |
 | C | 游客凭证与认证 | 无 `guest-credentials` 路由；只解析 Bearer；认领返回 `501` |
 | D | 附件 `scoreReport` | 携带即 `422 not_implemented`；无成绩域→社区狭接口；无 `attachment` 投影 |
@@ -116,7 +116,7 @@ AG=A+游客专用头、匿名、图票。
 
 | # | 事项 | 契约采用的推荐值 |
 | --- | --- | --- |
-| U0 | T79 已按 1 GiB/100 MiB 合入，本契约按 10,000,000,000 B/1,000,000,000 B 定稿 | 以契约为准，批次 A 回滚 T79 默认值 |
+| U0 | T79 曾按 1 GiB/100 MiB 合入，本契约按 10,000,000,000 B/1,000,000,000 B 定稿 | 以契约为准，批次 A 已按契约替换 T79 默认值（`86c2bb6`） |
 | U1 | `intent:"explicit"` 是否也绕过 30 天提交窗 | 只绕过 `reporting_enabled`，资格判定仍适用 |
 | U2 | 删除 `X-Mutation-Started-At-Ms` | 删除，服务端时钟 + `receipt_ttl_ms` |
 | U3 | 结果版本改名 `revision`→`resultRevision`、删除头改 `X-Expected-Result-Revision` | 采用 |
