@@ -6,10 +6,10 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use sha2::{Digest, Sha256};
 
-use super::super::policy::{Issue, LocatedIssue, Reason};
+use super::super::policy::{Issue, LocatedIssue, MAX_IMAGES, Reason};
 use super::{
     reference,
-    reservation::{MAX_IMAGES, now, sql},
+    reservation::{now, sql},
     *,
 };
 use crate::{
