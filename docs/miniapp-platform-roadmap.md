@@ -44,7 +44,7 @@ E 运维与部署（R8/R11）           ── R8 属 PS 关键路径，R11 后�
 | 微信凭证、回调和程序客服收件 | 稳定凭证仅供内部消费；唯一安全回调按应用和事件分派。K1 支持文本收件，不授予回复权限。[微信主规格](../openspec/specs/wechat-openapi-foundation/spec.md) · [回调验收](../openspec/changes/archive/2026-11-30-prepare-wechat-callback-dispatch/verification.md) · [客服主规格](../openspec/specs/miniapp-customer-service/spec.md) |
 | 资料与隐私 | 本人昵称、隐私声明与同意、本域副本及擦除已交付。P3 本人手机号验证和解绑，合法绑定的完整号仅出现在本人副本；P2 本人头像上传、异步审核和可靠释放。手机号与头像默认关闭。[资料主规格](../openspec/specs/miniapp-profile-privacy/spec.md) · [手机号主规格](../openspec/specs/miniapp-phone-verification/spec.md) · [头像验收](profile-avatar-verification.md) |
 | 内容审核和私有文件 | T1 文本审核，F1/R3 私有暂存、净化、授权读取、精确引用和回收；M1 图片异步审核及内部按次取图，已有头像消费者，没有通用客户端送审、下载入口。[审核主规格](../openspec/specs/miniapp-content-safety/spec.md) · [文件主规格](../openspec/specs/miniapp-private-files/spec.md) · [文件生命周期验收](private-file-lifecycle-verification.md) |
-| 运维基础能力 | Redis 是可选连接，尚无业务消费者。会话清理 SQL 失败可独立触发 SMTP、Telegram、Bark 三路告警；默认关闭，不证明实际部署的调度和送达。[运维通知规格](../openspec/specs/server-notifications/spec.md) · [告警使用指南](wiki/notifications.md) |
+| 运维基础能力 | Redis 是可选连接，尚无业务消费者。会话清理只由调度作业执行，失败只体现为任务退出码；原先的 SMTP、Telegram、Bark 三路告警已随通知子系统退役，待发告警与配置检查任务不再注册。[调度配置](../config/scheduler.yaml) |
 
 受控证据不替代生产签收。最初的对账覆盖、问题编号和冻结基线保存在 [F1 后质量审查](archive/miniapp-platform-quality-review.md)；Precision Speed 的受控 B1 证据见[社区主规格](../openspec/specs/precision-speed-community/spec.md)及[受控社区归档](../openspec/changes/archive/2026-11-29-add-precision-speed-community-controlled/proposal.md)，不属于通用功能交付。
 

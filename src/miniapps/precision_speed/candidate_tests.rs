@@ -175,7 +175,7 @@ async fn shared_ingress_never_shares_availability_or_quota_with_egress() {
         serde_json::from_str(r#"{"ingress":"direct","requests_per_minute":1}"#).unwrap();
     let ingress = Arc::new(settings.validated_ingress().unwrap());
     let egress = PublicEgress::new(
-        serde_json::from_str(r#"{"enabled":true,"requests_per_minute":2}"#).unwrap(),
+        serde_json::from_str(r#"{"requests_per_minute":2}"#).unwrap(),
         Arc::clone(&ingress),
         &products,
         [app.id()],

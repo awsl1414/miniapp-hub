@@ -68,6 +68,6 @@ unset TOKEN
 )
 ```
 
-无参数，单批最多永久删除 1000 条已撤销或到期会话。成功日志「小程序会话清理完成」含 `removed`；空库为 `removed=0`，仍有效的会话保留。部署命令用已注入目标环境的 `miniapp-hub --environment production task purge_miniapp_sessions`；自动调度和告警参考[告警页](notifications.md)，缺省不调度。失败查退出码、目标库和任务日志；不手工删活跃身份。停止维护调度不影响过期或撤销判定。
+无参数，单批最多永久删除 1000 条已撤销或到期会话。成功日志「小程序会话清理完成」含 `removed`；空库为 `removed=0`，仍有效的会话保留。部署命令用已注入目标环境的 `miniapp-hub --environment production task purge_miniapp_sessions`；缺省不调度，失败只体现为任务退出码，不再触发任何告警。失败查退出码、目标库和任务日志；不手工删活跃身份。停止维护调度不影响过期或撤销判定。
 
 参考：[平台配置与旧配置切换](../platform-configuration.md) · [会话契约](../../openspec/specs/miniapp-sessions/spec.md)

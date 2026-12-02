@@ -308,7 +308,7 @@ async fn database_snapshot(scope: &crate::common::db::Scope) -> loco_rs::Result<
 }
 
 #[tokio::test]
-async fn standard_public_egress_closed_unknown_direct_and_wrong_peer() {
+async fn standard_public_egress_unknown_direct_and_wrong_peer_keep_quota() {
     crate::common::db::Scope::run(async |scope| {
         let client = Client::builder()
             .no_proxy()
@@ -316,19 +316,16 @@ async fn standard_public_egress_closed_unknown_direct_and_wrong_peer() {
             .build()
             .unwrap();
         let dir = tempfile::tempdir()?;
-        for (enabled, mode, proxies) in [
-            (false, "proxy", vec!["127.0.0.1"]),
-            (true, "unknown", vec![]),
-            (true, "direct", vec![]),
-            (true, "proxy", vec!["::1"]),
+        for (mode, proxies) in [
+            ("unknown", vec![]),
+            ("direct", vec![]),
+            ("proxy", vec!["::1"]),
         ] {
             let mut settings = candidates::settings(2);
             let product = &mut settings["products"]["precision_speed"];
             product["candidates"]["ingress"] = json!(mode);
             product["candidates"]["trusted_proxies"] = json!(proxies);
-            if enabled {
-                product["public_egress"] = json!({"enabled": true, "requests_per_minute": 2});
-            }
+            product["public_egress"] = json!({"requests_per_minute": 2});
             let (_hub, addr) = start(scope, &client, &settings, &dir.path().join("stdout")).await;
             let edge = Edge::new(addr, &[relay::V4]).await;
             let direct = Request {
@@ -343,15 +340,9 @@ async fn standard_public_egress_closed_unknown_direct_and_wrong_peer() {
                 .check(Method::GET, APP, "", 503, "service_unavailable")
                 .await;
             via_edge.check(Method::HEAD, APP, "", 503, "").await;
-            if enabled {
-                direct
-                    .check(Method::GET, APP, "", 429, "too_many_requests")
-                    .await;
-            } else {
-                via_edge
-                    .check(Method::GET, APP, "", 503, "service_unavailable")
-                    .await;
-            }
+            direct
+                .check(Method::GET, APP, "", 429, "too_many_requests")
+                .await;
         }
         Ok(())
     })
@@ -376,7 +367,7 @@ async fn standard_public_egress_wire_and_telemetry() {
         product["candidates"]["ingress"] = json!("proxy");
         product["candidates"]["trusted_proxies"] = json!(["127.0.0.1"]);
         product["candidates"]["xdb_directory"] = json!(dir.path().join("nonexistent-xdb"));
-        product["public_egress"] = json!({"enabled": true, "requests_per_minute": 6});
+        product["public_egress"] = json!({"requests_per_minute": 6});
         let (_hub, addr) = start(scope, &client, &settings, &log).await;
         let before = database_snapshot(scope).await?;
         let v4 = Edge::new(addr, &[relay::V4]).await;

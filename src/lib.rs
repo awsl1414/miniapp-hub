@@ -3,7 +3,6 @@ pub mod controllers;
 pub mod dtos;
 pub mod initializers;
 pub mod integrations;
-pub mod mailers;
 mod middleware;
 pub mod miniapps;
 pub mod models;

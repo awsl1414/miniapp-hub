@@ -298,8 +298,6 @@ impl Hooks for App {
         tasks.register(tasks::miniapp_privacy_purge::MiniappPrivacyPurge);
         tasks.register(tasks::miniapp_phone_purge::MiniappPhonePurge);
         tasks.register(tasks::miniapp_private_file_reap::MiniappPrivateFileReap);
-        tasks.register(tasks::notifications_check::NotificationsCheck);
-        tasks.register(tasks::notifications_smoke::NotificationsSmoke);
         tasks.register(tasks::sweep_media_reviews::SweepMediaReviews);
         tasks.register(tasks::reconcile_profile_avatars::ReconcileProfileAvatars);
         tasks.register(tasks::precision_speed_web_job::PrecisionSpeedWebJob);

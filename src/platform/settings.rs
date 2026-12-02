@@ -14,7 +14,6 @@ use serde::{
 
 use super::{
     applications::{AppId, Binding, Product, ProductBindings, validate_bindings},
-    notifications::settings::NotificationSettings,
     users::{phone::PhoneSettings, privacy::PrivacySettings},
 };
 use crate::integrations::{
@@ -61,8 +60,6 @@ pub(crate) struct PlatformSettings {
     #[serde(deserialize_with = "object")]
     private_files: FileSettings,
     #[serde(deserialize_with = "object")]
-    notifications: NotificationSettings,
-    #[serde(deserialize_with = "object")]
     redis: RedisSettings,
     code_exchange_timeout_ms: u64,
 }
@@ -72,7 +69,6 @@ impl Default for PlatformSettings {
         Self {
             apps: Vec::new(),
             private_files: FileSettings::default(),
-            notifications: NotificationSettings::default(),
             redis: RedisSettings::default(),
             code_exchange_timeout_ms: DEFAULT_EXCHANGE_TIMEOUT.as_millis() as u64,
         }
@@ -194,7 +190,6 @@ pub(crate) struct ValidatedPlatform {
     app_secret_refs: HashSet<SecretRef>,
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
-    pub notifications: NotificationSettings,
     pub redis: ValidatedRedis,
     code_exchange_timeout_ms: u64,
 }
@@ -315,7 +310,6 @@ impl PlatformSettings {
             }
         }
         let redis = platform.redis.validate()?;
-        platform.notifications.validate()?;
         let mut enabled = Vec::new();
         for (Object(app), binding) in platform.apps.into_iter().zip(&bindings) {
             let Object(WechatDeclaration {
@@ -406,7 +400,6 @@ impl PlatformSettings {
                 enabled,
                 private_files: platform.private_files.enabled,
                 redis,
-                notifications: platform.notifications,
                 code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
             },
             product_settings,

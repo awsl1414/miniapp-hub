@@ -1,6 +1,6 @@
 use loco_rs::prelude::*;
 
-use crate::{models::miniapp_sessions::Model as Session, platform::notifications};
+use crate::models::miniapp_sessions::Model as Session;
 
 pub struct PurgeMiniappSessions;
 
@@ -17,13 +17,7 @@ impl Task for PurgeMiniappSessions {
         if !vars.args().is_empty() {
             return Err(Error::string("此任务不接受参数"));
         }
-        let removed = match Session::purge_inactive(&ctx.db, 1000).await {
-            Ok(removed) => removed,
-            Err(error) => {
-                notifications::session_purge_unconfirmed(ctx).await;
-                return Err(error.into());
-            }
-        };
+        let removed = Session::purge_inactive(&ctx.db, 1000).await?;
         tracing::info!(removed, "小程序会话清理完成");
         Ok(())
     }

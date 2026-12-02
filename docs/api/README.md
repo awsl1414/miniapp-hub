@@ -80,7 +80,7 @@ make docs
 | `/precision-speed/speed-tests/candidates` | GET | 1 |
 
 - 匿名选站的应用门与社区相同：应用键必须显式声明并启用 `product: precision-speed`。旧的 `capabilities.speed_test_candidates` 已退役，配置里再写会被预检拒绝。只接受 `use_ip_hint`、`has_system_proxy` 两个可选布尔查询键，各键至多一次。没有合格发布源时 `503` 且不带 `Retry-After`；`429` 只按正秒 `Retry-After` 等待。旧 `/speed-test-candidates` 已退役并返回 `404`，无别名。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
-- 公网出口自查默认关闭（`settings.products.precision_speed.public_egress.enabled`），成功只返回 `ipAddress`；畸形查询 `400`、提供任何查询字段 `422`、限额 `429` 带正秒 `Retry-After`、功能关闭或来源无法确认 `503`，其他方法 `405` 带 `Allow`。它报告 Hub 本次观测到的连接地址，既不是设备网卡地址，也不代表节点可达。[自查用法及启用条件](../wiki/precision-speed.md#自查本次连接的公网出口)
+- 公网出口自查没有独立启用开关：可信来源可确认时按限额返回 `ipAddress`，否则 `503`；畸形查询 `400`、提供任何查询字段 `422`、限额 `429` 带正秒 `Retry-After`，其他方法 `405` 带 `Allow`。它报告 Hub 本次观测到的连接地址，既不是设备网卡地址，也不代表节点可达。[自查用法及入口前提](../wiki/precision-speed.md#自查本次连接的公网出口)
 
 ### 客户端册：标准装配的文字社区
 

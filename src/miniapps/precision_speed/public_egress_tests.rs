@@ -35,9 +35,8 @@ fn fixture(settings: PublicEgressSettings, ingress: Ingress) -> (PublicEgress, [
     )
 }
 
-fn settings(enabled: bool, limit: u32) -> PublicEgressSettings {
+fn settings(limit: u32) -> PublicEgressSettings {
     PublicEgressSettings {
-        enabled,
         requests_per_minute: NonZeroU32::new(limit).unwrap(),
     }
 }
@@ -50,8 +49,7 @@ fn issue(key: &str) -> KeyIssue {
 fn only_bound_apps_get_slots_and_query_syntax_precedes_semantics_and_quota() {
     use PublicEgressError::*;
 
-    let (runtime, [a, b, platform, disabled, unknown]) =
-        fixture(settings(true, 1), Ingress::default());
+    let (runtime, [a, b, platform, disabled, unknown]) = fixture(settings(1), Ingress::default());
     let now = Instant::now();
     let no_source = || panic!("拒绝请求不应读取来源");
     let no_clock = || panic!("应用或查询不合法时不应读取配额时钟");
@@ -110,14 +108,14 @@ fn only_bound_apps_get_slots_and_query_syntax_precedes_semantics_and_quota() {
 }
 
 #[test]
-fn defaults_close_and_unavailable_reads_count_without_sharing_app_windows() {
+fn defaults_use_positive_limit_and_unavailable_reads_count_without_sharing_app_windows() {
     use PublicEgressError::*;
 
     let defaults: PublicEgressSettings = serde_json::from_str("{}").unwrap();
-    assert!(!defaults.enabled);
     assert_eq!(defaults.requests_per_minute.get(), 60);
     for invalid in [
         r#"{"requests_per_minute":0}"#,
+        r#"{"enabled":true}"#,
         r#"{"enabled":null}"#,
         r#"{"ingress":"direct"}"#,
         r#"{"trusted_proxies":[]}"#,
@@ -126,39 +124,39 @@ fn defaults_close_and_unavailable_reads_count_without_sharing_app_windows() {
     }
 
     let now = Instant::now();
-    let no_source = || panic!("关闭或超限时不应读取来源");
+    let no_source = || panic!("超限时不应读取来源");
     let direct = || Ingress::validate(IngressMode::Direct, &[]).ok().unwrap();
-    let (disabled, [a, ..]) = fixture(defaults, direct());
+    let (unavailable, [a, ..]) = fixture(defaults, direct());
     for _ in 0..60 {
         assert_eq!(
-            disabled.read_at(a, None, no_source, || now),
+            unavailable.read_at(a, None, || None, || now),
             Err(Unavailable)
         );
     }
     assert_eq!(
-        disabled.read_at(a, None, no_source, || now),
+        unavailable.read_at(a, None, no_source, || now),
         Err(Limited(60))
     );
 
-    let (enabled, [a, b, ..]) = fixture(settings(true, 1), direct());
-    assert_eq!(enabled.read_at(a, None, || None, || now), Err(Unavailable));
+    let (limited, [a, b, ..]) = fixture(settings(1), direct());
+    assert_eq!(limited.read_at(a, None, || None, || now), Err(Unavailable));
     for (elapsed, remaining) in [(0, 60), (1001, 59), (59_001, 1), (59_999, 1)] {
         let time = now + Duration::from_millis(elapsed);
         assert_eq!(
-            enabled.read_at(a, None, no_source, || time),
+            limited.read_at(a, None, no_source, || time),
             Err(Limited(remaining))
         );
     }
     let ip = "2400:3200::1".parse().unwrap();
     let at = |millis| move || now + Duration::from_millis(millis);
-    assert_eq!(enabled.read_at(b, None, || Some(ip), at(59_999)), Ok(ip));
-    assert_eq!(enabled.read_at(a, None, || Some(ip), at(60_000)), Ok(ip));
+    assert_eq!(limited.read_at(b, None, || Some(ip), at(59_999)), Ok(ip));
+    assert_eq!(limited.read_at(a, None, || Some(ip), at(60_000)), Ok(ip));
     assert_eq!(
-        enabled.read_at(b, None, no_source, at(60_000)),
+        limited.read_at(b, None, no_source, at(60_000)),
         Err(Limited(60))
     );
     assert_eq!(
-        enabled.read_at(a, None, no_source, at(60_000)),
+        limited.read_at(a, None, no_source, at(60_000)),
         Err(Limited(60))
     );
 }
@@ -170,7 +168,7 @@ fn public_read_uses_only_the_validated_ingress_policy() {
     let proxy = Ingress::validate(IngressMode::Proxy, &["127.0.0.1".parse().unwrap()])
         .ok()
         .unwrap();
-    let (runtime, [a, ..]) = fixture(settings(true, 60), proxy);
+    let (runtime, [a, ..]) = fixture(settings(60), proxy);
     let mut headers = HeaderMap::new();
     headers.insert("x-forwarded-for", "8.8.8.8".parse().unwrap());
     let trusted = Some("127.0.0.1:123".parse().unwrap());
@@ -197,7 +195,7 @@ fn public_read_uses_only_the_validated_ingress_policy() {
 
 #[test]
 fn failed_quota_does_not_return_a_source() {
-    let (runtime, [a, ..]) = fixture(settings(true, 1), Ingress::default());
+    let (runtime, [a, ..]) = fixture(settings(1), Ingress::default());
     let quota = &runtime.apps[&a];
     assert!(
         std::panic::catch_unwind(|| {

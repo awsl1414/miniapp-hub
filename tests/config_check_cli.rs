@@ -249,11 +249,12 @@ fn candidate_config_accepts_only_the_product_namespace() {
 }
 
 #[test]
-fn public_egress_preflight_accepts_only_independent_switch_and_positive_limit() {
+fn public_egress_preflight_accepts_only_positive_limit() {
     let fixture = Fixture::new();
     for invalid in [
         "null",
         "[]",
+        "{enabled: true}",
         "{enabled: null}",
         "{requests_per_minute: 0}",
         "{requests_per_minute: 1.5}",
@@ -264,7 +265,7 @@ fn public_egress_preflight_accepts_only_independent_switch_and_positive_limit() 
         fixture.assert_failure(&["config-check"], "平台设置格式无效");
         fixture.assert_failure(&["start"], "平台设置格式无效");
     }
-    for valid in ["{}", "{enabled: true, requests_per_minute: 1}"] {
+    for valid in ["{}", "{requests_per_minute: 1}"] {
         fixture.configure(&format!("{VALID}      public_egress: {valid}\n"));
         assert!(
             fixture
