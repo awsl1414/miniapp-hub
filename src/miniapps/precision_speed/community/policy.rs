@@ -19,6 +19,14 @@ pub(crate) enum Error {
     SubmissionSuperseded,
     ActionUnattributed,
     Expired,
+    /// 槽位或上传窗已过；客户端须重新预留，不能用新键「刷新」原槽。
+    UploadExpired,
+    /// 同键重放时原槽已写入字节但未确认封存：客户端应改走「完成」，不能重发表单。
+    NotReplayable,
+    /// 图片自身不合格（格式/动画/坏文件/超限解码）；与字段填写错误的 422 分开。
+    MediaInvalid,
+    /// 字段级非法，逐条带零基序号；批量输入不能用单条 [`Error::Invalid`] 压成一个错。
+    Issues(Vec<LocatedIssue>),
     Review(ReviewFailure),
     RateLimited(u64),
     Storage,
@@ -81,12 +89,12 @@ pub struct Issue {
     pub reason: Reason,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct LocatedIssue {
     pub(crate) field: Field,
     pub(crate) reason: Reason,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false, minimum = 0, maximum = 4)]
+    #[schema(nullable = false, minimum = 0, maximum = 9)]
     pub(crate) index: Option<usize>,
 }
 
@@ -106,6 +114,17 @@ impl Issue {
             field,
             reason: Reason::Invalid,
         })
+    }
+}
+
+impl LocatedIssue {
+    /// 批量输入的可回显拒绝项：`index` 是该批的零基位置。
+    pub(crate) const fn at(field: Field, index: usize, reason: Reason) -> Self {
+        Self {
+            field,
+            reason,
+            index: Some(index),
+        }
     }
 }
 

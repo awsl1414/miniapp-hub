@@ -14,13 +14,13 @@ make docs
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 40 条路径、53 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 43 条路径、56 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
 | 册 | 文件 | 面向 | 规模 |
 | --- | --- | --- | --- |
-| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 39 条路径、51 个操作 |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 42 条路径、54 个操作 |
 | 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
@@ -84,11 +84,14 @@ make docs
 
 ### 客户端册：标准装配的文字社区
 
-路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 14 条路径、18 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
+路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 17 条路径、21 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
 | `/me/context` | GET | 1 |
+| `/me/drafts/{draftId}/image-cancellations` | POST | 1 |
+| `/me/drafts/{draftId}/image-reservations` | POST | 1 |
+| `/me/drafts/{draftId}/image-reservations/{imageId}/completion` | POST | 1 |
 | `/me/drafts/{draftId}/submission` | GET | 1 |
 | `/me/posts` | GET | 1 |
 | `/me/posts/{postId}` | GET | 1 |

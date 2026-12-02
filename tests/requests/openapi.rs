@@ -83,7 +83,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let standard = public_contract_routes(&ctx);
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
-    assert_eq!(client.len(), 51);
+    assert_eq!(client.len(), 54);
     assert!(
         client
             .iter()
@@ -373,12 +373,26 @@ fn documents_community_scope_mutations_and_private_confirmation() {
                 .map(move |method| (key.as_str(), method.as_str()))
         })
         .collect::<Vec<_>>();
-    assert_eq!(operations.len(), 18);
+    assert_eq!(operations.len(), 21);
+    // 配图能力已交付为三个草稿/帖子锚定的写入口；仍然没有独立的附件上传或
+    // `/community/media/*` 平行路由根，也没有对象键或签名地址出口。
     assert!(
         !operations
             .iter()
-            .any(|(key, _)| key.contains("images") || key.contains("attachment"))
+            .any(|(key, _)| key.contains("attachment") || key.contains("/community/media/"))
     );
+    for suffix in [
+        "/me/drafts/{draftId}/image-reservations",
+        "/me/drafts/{draftId}/image-reservations/{imageId}/completion",
+        "/me/drafts/{draftId}/image-cancellations",
+    ] {
+        assert!(
+            paths
+                .get(path(suffix))
+                .is_some_and(|item| item["post"].is_object()),
+            "缺少配图写入口 {suffix}"
+        );
+    }
     // 举报与维护是标准操作：举报对所有登录用户开放，队列、详情与处置只给维护者。
     let report = &paths[path("/reports")]["post"];
     let queue = &paths[path("/reports")]["get"];

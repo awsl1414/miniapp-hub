@@ -1,6 +1,5 @@
 pub(crate) mod topics;
 
-#[allow(dead_code, reason = "预留入口只随专属迁移在隔离装配验证")]
 #[path = "media/reservation.rs"]
 pub(crate) mod reservation;
 
