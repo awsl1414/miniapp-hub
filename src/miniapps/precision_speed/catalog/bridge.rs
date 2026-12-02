@@ -13,7 +13,7 @@ use super::{
         Budget,
         publication_facts::{
             Authority, Batch, ConfirmedInput, ControlFact, Member as FactMember, Publication,
-            StoreError, Stream, catalog_revision, observed_generation, publish,
+            StoreError, Stream, current_catalog_snapshot, observed_generation, publish,
         },
         publication_snapshot::{EndpointFactRecord, write_endpoint_fact},
     },
@@ -129,6 +129,10 @@ pub(crate) enum Bridged {
 ///
 /// 健康与计量不在这里写入：真实双向协议未逆向，任何 `Completion` 都只能是
 /// 伪造的吞吐证据。缺少健康时投影按设计返回 503，直到适配器与健康作业交付。
+///
+/// 端点事实按「当前目录代」独立补齐，不随 `advance` 的推进结果早退：目录
+/// 已经推进、端点上一次却没写成功（迁移晚于桥接、写口曾失败）时，重跑仍须
+/// 把缺失的当前代事实补上，否则该代永远读不到端点证据。
 pub(crate) async fn publish_catalog(
     db: &DatabaseConnection,
     binding: &Binding,
@@ -138,29 +142,23 @@ pub(crate) async fn publish_catalog(
     let Some(publication) = advance(db, binding, adapter_id, &now).await? else {
         return Ok(Bridged::NotReady);
     };
-    if publication != Publication::Applied {
-        return Ok(Bridged::Unchanged);
-    }
-    let Some(Current {
-        generation,
-        members,
-        ..
-    }) = current(db, SOURCE).await.map_err(StoreError::Database)?
-    else {
-        return Err(StoreError::Inconsistent);
-    };
     let authority = Authority {
         binding,
         catalog_source: CATALOG_SOURCE,
         domain_source: super::DOMAIN_SOURCE,
     };
+    // 以当前已提交的目录为唯一依据：`Applied` 刚推进成功，`Unchanged` 表示
+    // 该代更早已提交。两条路径读同一份修订号与成员，端点事实因此总是绑定
+    // 当前代，而不是本轮输入里的旧成员。
+    let Some((generation, revision, members)) = current_catalog_snapshot(db, &authority).await?
+    else {
+        // 目录已被撤销：没有当前代就没有可登记的成员，也没有端点事实可写。
+        return Ok(Bridged::Unchanged);
+    };
     // 端点事实绑定当前目录代；双栏未写入不影响登记，投影读取时再单独对账。
-    let revision = catalog_revision(db, &authority)
-        .await?
-        .ok_or(StoreError::Inconsistent)?;
     for member in &members {
         // 采集成员与发布事实成员字段一一对应，端点事实必须绑定同一原文端点。
-        let endpoints = fact_member(member, adapter_id).endpoints();
+        let endpoints = member.endpoints();
         let Some((socket, _)) = endpoints.validated() else {
             return Err(StoreError::InvalidInput);
         };
@@ -176,16 +174,21 @@ pub(crate) async fn publish_catalog(
                 endpoint_fingerprint: fingerprint,
                 socket_port: socket.effective_port(),
                 payload_limits: DEFAULT_BUDGET,
-                // 端点事实的截止跟随目录代，下一轮采集会以新代整体替换。
+                // 端点事实属于当前目录代：截止跟随本轮桥接时间而非采集时间。
+                // 补写陈旧代的缺失事实同样按「现在」续期，因为投影与该代目录
+                // 的有效期一起约束它；目录过期后修订号不再被读取。
                 expires_at_ms: now().saturating_add(CATALOG_TTL_MS),
             },
         )
         .await?;
     }
-    Ok(Bridged::Applied {
-        generation,
-        members: members.len(),
-    })
+    if publication == Publication::Applied {
+        return Ok(Bridged::Applied {
+            generation,
+            members: members.len(),
+        });
+    }
+    Ok(Bridged::Unchanged)
 }
 
 /// 端点代次只由端点指纹派生：同一地址换版得到新代次，旧健康证据随之失效。

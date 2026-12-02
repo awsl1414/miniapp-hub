@@ -14,8 +14,8 @@
 )]
 mod db;
 
-use sea_orm::DatabaseConnection;
 use sea_orm::prelude::Uuid;
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 
 use super::publication_gate::publication_facts::{
     Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication, StoreError,
@@ -741,7 +741,6 @@ async fn unregistered_adapter_is_never_projected_even_with_full_evidence() {
 #[tokio::test]
 async fn acquisition_batch_bridges_to_publication_facts_but_not_health() {
     db::Scope::run(async |scope| {
-        use sea_orm::ConnectionTrait;
         let app = binding();
         crate::models::miniapp_applications::ensure_bindings(
             scope.db(),
@@ -750,51 +749,16 @@ async fn acquisition_batch_bridges_to_publication_facts_but_not_health() {
         .await
         .map_err(|_| fixture_error())?;
         let observed = 1_796_083_200_000_i64;
-        let member = super::web_job::node::Member {
-            id: "node-a".into(),
-            host: "node-a.example.invalid:8443".into(),
-            province: None,
-            city: None,
-            operator: None,
-            ver: Some("2".into()),
-            ping_url: "https://node-a.example.invalid:8443/hello".into(),
-            download_url: "https://node-a.example.invalid:8443/download".into(),
-            upload_url: "https://node-a.example.invalid:8443/upload".into(),
-            socket_url: "wss://node-a.example.invalid:8443/ws".into(),
-            endpoint_fingerprint: "00".into(),
-            fingerprint: [0; 32],
-        };
-        let payload = serde_json::to_value([&member]).unwrap();
-        scope
-            .db()
-            .execute_unprepared(&format!(
-                "INSERT INTO precision_speed_web_job_batches
-                 (source, generation, batch_id, classification, failure, attempts, raw_digest,
-                  content_digest, reported_nodes, accepted_nodes, observed_at_ms, recorded_at_ms,
-                  payload)
-                 VALUES ('{source}', 1, 'bridge-1', 'complete', NULL, jsonb_build_array(jsonb_build_object('parameterSet','default','rawDigest',NULL,'outcome','ok')),
-                  sha256('a'), sha256('b'), 1, 1, {observed}, {observed}, '{payload}')",
-                source = super::web_job::source::SOURCE,
-            ))
-            .await
-            .map_err(|_| fixture_error())?;
-        scope
-            .db()
-            .execute_unprepared(&format!(
-                "INSERT INTO precision_speed_web_job_heads (source, generation, updated_at_ms)
-                 VALUES ('{}', 1, {observed})",
-                super::web_job::source::SOURCE,
-            ))
+        seed_web_job_catalog(scope.db(), 1, "bridge-1", observed, &[web_member()])
             .await
             .map_err(|_| fixture_error())?;
         let clock = std::sync::atomic::AtomicU64::new(NOW);
         let clock = &clock;
-        let bridged =
-            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, || {
-                clock.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            })
-            .await
-            .map_err(|_| fixture_error())?;
+        let bridged = super::bridge::publish_catalog(scope.db(), &app, ADAPTER, || {
+            clock.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        })
+        .await
+        .map_err(|_| fixture_error())?;
         assert_eq!(
             bridged,
             super::bridge::Bridged::Applied {
@@ -804,27 +768,15 @@ async fn acquisition_batch_bridges_to_publication_facts_but_not_health() {
         );
         // 目录与端点事实已可读，但没有健康/计量：候选仍不可用。
         // 双栏尚未写入，`with_current` 会返回空，因此这里直接读端点事实核对指纹。
-        let rows = scope
-            .db()
-            .query_all_raw(sea_orm::Statement::from_sql_and_values(
-                sea_orm::DbBackend::Postgres,
-                "SELECT evidence FROM precision_speed_endpoint_facts WHERE app_id = $1",
-                [app.id().as_uuid().into()],
-            ))
+        let rows = endpoint_fact_rows(scope.db(), &app)
             .await
             .map_err(|_| fixture_error())?;
         assert_eq!(rows.len(), 1);
-        let fact: EndpointFactRecord = serde_json::from_value(
-            rows[0]
-                .try_get_by_index(0)
-                .map_err(|_| fixture_error())?,
-        )
-        .map_err(|_| fixture_error())?;
         assert_eq!(
-            fact.endpoint_fingerprint,
-            member_endpoints(&member).fingerprint()
+            rows[0].fact.endpoint_fingerprint,
+            member_endpoints(&web_member()).fingerprint()
         );
-        assert_eq!(fact.adapter_id, ADAPTER);
+        assert_eq!(rows[0].fact.adapter_id, ADAPTER);
         assert!(
             publication(scope.db(), &app)
                 .await
@@ -835,6 +787,217 @@ async fn acquisition_batch_bridges_to_publication_facts_but_not_health() {
     })
     .await
     .unwrap();
+}
+
+/// 目录代已提交、端点事实却缺失时，重跑桥接必须补齐当前代事实。
+///
+/// 真实成因：端点证据表晚于桥接建立、或端点写入曾失败后，目录头已推进到
+/// 某一代，`advance` 之后只返回 `Replay`。修复前 `publish_catalog` 在
+/// `Unchanged` 处直接返回，该代的端点事实永远补不上，候选即使拿到真实
+/// 健康也读不到节点。这里先桥接一次再清空事实表，重跑必须恢复。
+#[tokio::test]
+async fn rerun_backfills_endpoint_facts_for_the_current_generation() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        crate::models::miniapp_applications::ensure_bindings(
+            scope.db(),
+            std::slice::from_ref(&app),
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        let observed = 1_796_083_200_000_i64;
+        seed_web_job_catalog(scope.db(), 1, "bridge-1", observed, &[web_member()])
+            .await
+            .map_err(|_| fixture_error())?;
+        let clock = std::sync::atomic::AtomicU64::new(NOW);
+        let clock = &clock;
+        let round = || {
+            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, || {
+                clock.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            })
+        };
+        assert_eq!(
+            round().await.map_err(|_| fixture_error())?,
+            super::bridge::Bridged::Applied {
+                generation: 1,
+                members: 1
+            }
+        );
+        // 模拟「目录已推进、端点事实没写成功」：留空当前代，不碰发布事实。
+        scope
+            .db()
+            .execute_unprepared("DELETE FROM precision_speed_endpoint_facts")
+            .await
+            .map_err(|_| fixture_error())?;
+        assert!(
+            endpoint_fact_rows(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?
+                .is_empty()
+        );
+
+        assert_eq!(
+            round().await.map_err(|_| fixture_error())?,
+            super::bridge::Bridged::Unchanged
+        );
+        let expected = super::publication_gate::publication_facts::catalog_revision(
+            scope.db(),
+            &authority(&app),
+        )
+        .await
+        .map_err(|_| fixture_error())?
+        .ok_or_else(fixture_error)?;
+        let rows = endpoint_fact_rows(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?;
+        assert_eq!(rows.len(), 1, "重跑必须补齐当前代端点事实");
+        assert_eq!(rows[0].node_id(), "node-a");
+        assert_eq!(rows[0].catalog_revision, expected);
+        assert_eq!(
+            rows[0].fact.endpoint_fingerprint,
+            member_endpoints(&web_member()).fingerprint()
+        );
+        // 补写必须产出仍可用的窗口，而不是沿用采集时刻后已过期的截止。
+        assert!(rows[0].fact.expires_at_ms >= NOW + super::bridge::CATALOG_TTL_MS);
+
+        // 再次重跑不产生重复行，仍返回 Unchanged。
+        assert_eq!(
+            round().await.map_err(|_| fixture_error())?,
+            super::bridge::Bridged::Unchanged
+        );
+        assert_eq!(
+            endpoint_fact_rows(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?
+                .len(),
+            1
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 没有完整采集批次时任何路径都不写端点事实，`NotReady` 早退语义必须保留。
+#[tokio::test]
+async fn not_ready_batch_never_writes_endpoint_facts() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        crate::models::miniapp_applications::ensure_bindings(
+            scope.db(),
+            std::slice::from_ref(&app),
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        assert_eq!(
+            super::bridge::publish_catalog(scope.db(), &app, ADAPTER, || NOW)
+                .await
+                .map_err(|_| fixture_error())?,
+            super::bridge::Bridged::NotReady
+        );
+        assert!(
+            endpoint_fact_rows(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?
+                .is_empty()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+fn web_member() -> super::web_job::node::Member {
+    super::web_job::node::Member {
+        id: "node-a".into(),
+        host: "node-a.example.invalid:8443".into(),
+        province: None,
+        city: None,
+        operator: None,
+        ver: Some("2".into()),
+        ping_url: "https://node-a.example.invalid:8443/hello".into(),
+        download_url: "https://node-a.example.invalid:8443/download".into(),
+        upload_url: "https://node-a.example.invalid:8443/upload".into(),
+        socket_url: "wss://node-a.example.invalid:8443/ws".into(),
+        endpoint_fingerprint: "00".into(),
+        fingerprint: [0; 32],
+    }
+}
+
+/// 写入一个完整采集批次并让它成为采集头，模拟采集作业刚跑完的状态。
+async fn seed_web_job_catalog(
+    db: &DatabaseConnection,
+    generation: i64,
+    batch_id: &str,
+    observed: i64,
+    members: &[super::web_job::node::Member],
+) -> Result<(), sea_orm::DbErr> {
+    let payload = serde_json::to_value(members).expect("采集成员可序列化");
+    let reported = i64::try_from(members.len()).expect("成员数在 i64 内");
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "INSERT INTO precision_speed_web_job_batches
+         (source, generation, batch_id, classification, failure, attempts, raw_digest,
+          content_digest, reported_nodes, accepted_nodes, observed_at_ms, recorded_at_ms,
+          payload)
+         VALUES ($1, $2, $3, 'complete', NULL,
+          jsonb_build_array(jsonb_build_object('parameterSet','default','rawDigest',NULL,'outcome','ok')),
+          sha256('a'), sha256('b'), $4, $4, $5, $5, $6)",
+        [
+            super::web_job::source::SOURCE.into(),
+            generation.into(),
+            batch_id.to_owned().into(),
+            reported.into(),
+            observed.into(),
+            payload.into(),
+        ],
+    ))
+    .await?;
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "INSERT INTO precision_speed_web_job_heads (source, generation, updated_at_ms)
+         VALUES ($1, $2, $3)",
+        [
+            super::web_job::source::SOURCE.into(),
+            generation.into(),
+            observed.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
+struct EndpointFactRow {
+    catalog_revision: String,
+    fact: EndpointFactRecord,
+}
+
+impl EndpointFactRow {
+    fn node_id(&self) -> &str {
+        &self.fact.node_id
+    }
+}
+
+async fn endpoint_fact_rows(
+    db: &DatabaseConnection,
+    app: &Binding,
+) -> Result<Vec<EndpointFactRow>, sea_orm::DbErr> {
+    db.query_all_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "SELECT catalog_revision, evidence FROM precision_speed_endpoint_facts
+         WHERE app_id = $1 ORDER BY member_key",
+        [app.id().as_uuid().into()],
+    ))
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(EndpointFactRow {
+            catalog_revision: row.try_get("", "catalog_revision")?,
+            fact: serde_json::from_value(row.try_get::<serde_json::Value>("", "evidence")?)
+                .map_err(|_| sea_orm::DbErr::RecordNotFound("端点事实不可读".into()))?,
+        })
+    })
+    .collect()
 }
 
 fn member_endpoints(member: &super::web_job::node::Member) -> super::publication_gate::Endpoints {

@@ -339,6 +339,43 @@ pub(crate) async fn catalog_revision(
     .transpose()
 }
 
+/// 只读当前目录代的代次、修订号与成员，供幂等桥接补齐端点事实。
+///
+/// 代次、修订号与成员必须取自同一行：两次读之间目录可能推进，分开读取会把
+/// 新成员绑定到旧代。目录被撤销（载荷为空）时返回 `None`，调用方没有可登记
+/// 的成员。
+pub(crate) async fn current_catalog_snapshot(
+    db: &DatabaseConnection,
+    authority: &Authority<'_>,
+) -> Result<Option<(i64, String, Vec<Member>)>, StoreError> {
+    let row = db
+        .query_one_raw(sql(
+            &format!("{HEAD} AND h.stream = $2"),
+            [authority.binding.id().as_uuid().into(), CATALOG.into()],
+        ))
+        .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let stored = Stored::decode(&row)?;
+    if !stored.matches(authority, CATALOG) {
+        return Err(StoreError::Inconsistent);
+    }
+    let payload: Option<serde_json::Value> = row.try_get("", "payload")?;
+    let Some(payload) = payload else {
+        return Ok(None);
+    };
+    let digest: [u8; 32] = Sha256::digest(serde_json::to_vec(&payload)?).into();
+    if digest != stored.meta.fingerprint {
+        return Err(StoreError::Inconsistent);
+    }
+    Ok(Some((
+        stored.meta.batch.generation,
+        stored.meta.revision(),
+        serde_json::from_value(payload)?,
+    )))
+}
+
 struct WriteClock<F> {
     source: F,
     last: u64,

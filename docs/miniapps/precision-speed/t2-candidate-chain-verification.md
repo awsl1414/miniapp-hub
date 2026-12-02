@@ -64,6 +64,18 @@
 - `src/tasks/precision_speed_catalog_bridge.rs`：新增 `precision_speed_catalog_bridge` 任务；`config/scheduler.yaml` 增加同名作业，排在采集之后错开一分钟，`run_on_start: false`。
 - 桥接不写健康与计量，因此单靠桥接不会让候选 200。
 
+#### 幂等重跑补齐端点事实（T12 修复）
+
+**缺陷。** 原实现先调 `advance()`，只要返回非 `Applied` 就立即 `Bridged::Unchanged`，端点事实写入整段被跳过。于是「目录头已推进到某代、端点事实没写成功」一旦发生（端点表迁移晚于桥接、写口曾失败），该代端点事实就永久缺失：重跑只得到 `Replay`，候选即使有真实健康也读不到节点。真实开发库复现为 `precision_speed_fact_heads.catalog=4`、`precision_speed_endpoint_facts` 0 行。
+
+**修复。** 端点事实与目录推进解耦：`advance()` 只决定是否推进目录；随后无论 `Applied` 还是 `Unchanged`，都从**同一条已提交目录行**读取代次、修订号与成员（`publication_facts::current_catalog_snapshot`），逐成员执行 `write_endpoint_fact`。`write_endpoint_fact` 用 `ON CONFLICT (app_id, member_key) DO UPDATE`，同一成员重写不冲突，重跑行数不变。
+
+- `NotReady` 早退保留：没有完整采集批次时既不推进目录，也不写端点事实。
+- `Applied` 语义不变：仍返回 `Applied { generation, members }`，代次与成员数取自刚提交的目录行。
+- 目录被撤销（当前载荷为空）时返回 `Unchanged`，不写事实：没有当前代就没有可登记的成员。
+
+**`expires_at_ms` 结论：刷新。** 端点事实的截止取本轮桥接时间 + `CATALOG_TTL_MS`，而不是采集时刻。理由：该截止与目录代的有效期共同约束投影（`publication_gate` 取各截止最小值），目录未过期时补写就应产出可用窗口；若沿用采集时刻，补写出的行会在目录仍有效时立刻过期，等于没补。若目录已过期，`current_catalog_snapshot` 之外的读侧本来就不读该修订号，续期不会延长任何对外可见的可用期。补写不更改目录代次、修订号或成员，因此不会让旧代证据被继承。
+
 ### 本地最小操作序列
 
 ```sh
@@ -106,12 +118,15 @@ TEST_DATABASE_URL='...' cargo test --locked --test precision_speed_candidate_cha
 | `n03_request_port_form_and_socket_port_are_independent` | 下载/上传/控制入口的 request 栏精确匹配与显式端口 |
 | `n03_socket_control_does_not_require_node_in_request_and_query_is_exactly_bound` | `Socket` 控制仍要求两个吞吐端点；缺上传端点即拒绝 |
 | `acquisition_batch_bridges_to_publication_facts_but_not_health` | 采集完整批次 → 发布事实 → 端点事实；双栏/健康缺失时仍 503 |
+| `rerun_backfills_endpoint_facts_for_the_current_generation` | 目录已推进、端点事实缺失时重跑补齐当前代事实；修订号绑定当前代、截止按重跑时间续期、重复重跑不增行（T12） |
+| `not_ready_batch_never_writes_endpoint_facts` | 无完整采集批次时 `NotReady` 早退，不写任何端点事实（T12） |
 
 ## 五、未完成项与依赖
 
 - **真实健康测量作业未实现。** 需要真实测量适配器（T3）与健康写入口；当前只有写口与读口，没有生产写方。解锁条件：T3 按 T5 协议实现延迟 + 下载 + 上传测量，并在 Hub 侧接入健康作业写入 `HealthRecord` 与 `MeteringRecord`。
 - **微信 `getDomainInfo` 读取器已由 T9 接入**（`precision_speed_domain_sync`，默认关闭）。它按目标 AppID 读取 `requestdomain`/`wsrequestdomain` 并写入发布事实的 domains 流；真实 AppID 读数与调度启用仍待用户验收，见 [T9 双栏同步验收](t9-domain-sync-verification.md)。
 - **真实节点公网联调未做。** 本工位未访问节点；公网候选仍应为 503，直到健康证据存在。
+- **端点事实补写后的候选仍为 503。** T12 只修复「当前代端点事实缺失」；`precision_speed_node_health` 与 `precision_speed_node_metering` 仍由真实测量作业写入，缺失时投影按设计关闭。
 - **生产开关语义：** `adapters` 默认登记 `speedtest-cn-v2`，但缺少健康与计量证据时生产仍闭锁。目录桥接作业默认 `run_on_start: false`，需部署方显式启用调度。
 
 ## 六、对下游
