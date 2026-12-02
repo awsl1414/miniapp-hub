@@ -4,6 +4,7 @@ pub(crate) mod bridge;
 pub(crate) mod domain_sync;
 pub(crate) mod health;
 pub(crate) mod publication_gate;
+pub(crate) mod tls_roots;
 pub(crate) mod web_job;
 
 #[cfg(test)]

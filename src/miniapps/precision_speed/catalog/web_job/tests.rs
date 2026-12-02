@@ -28,6 +28,9 @@ pub(crate) mod db;
 
 const CA_DER: &[u8] =
     include_bytes!("../../../../../tests/fixtures/precision_speed/web_job/ca.der");
+/// 同一张 CA 的 PEM 形式，用来模拟系统 CA 包；DER 只用于 `with_roots` 夹具路径。
+const CA_PEM: &[u8] =
+    include_bytes!("../../../../../tests/fixtures/precision_speed/web_job/ca.pem");
 const SERVER_DER: &[u8] =
     include_bytes!("../../../../../tests/fixtures/precision_speed/web_job/server.der");
 const SERVER_KEY_DER: &[u8] =
@@ -339,6 +342,28 @@ fn fixture_probe() -> TlsProbe {
         .add(rustls::pki_types::CertificateDer::from(CA_DER))
         .unwrap();
     TlsProbe::with_roots(PROBE_TIMEOUT, roots).unwrap()
+}
+
+/// 真实节点证书由 GDCA 等商业 CA 签发，不在 Mozilla 根集内。这条用例模拟
+/// 系统信任库：只把夹具 CA 放进平台 CA 包，未把它写进任何内置根集。
+#[tokio::test]
+async fn probe_accepts_platform_ca_outside_mozilla_roots() {
+    let port = spawn_tls_service(TlsService::default()).await;
+    let probe = TlsProbe::with_native_certs(PROBE_TIMEOUT, CA_PEM).unwrap();
+    let outcome = probe.probe(&probe_target(port)).await;
+    assert_eq!(outcome.state, ProbeState::HandshakeOk);
+    assert_eq!(outcome.tls_protocol, Some("tls1.3"));
+
+    // 内置根集不含夹具 CA，旧实现因此在这里失败；本用例同时钉住这条边界。
+    let bundled = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    assert_eq!(
+        TlsProbe::with_roots(PROBE_TIMEOUT, bundled)
+            .unwrap()
+            .probe(&probe_target(port))
+            .await
+            .state,
+        ProbeState::TlsFailed
+    );
 }
 
 fn probe_target(port: u16) -> ProbeTarget {

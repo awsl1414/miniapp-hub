@@ -208,8 +208,10 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 | 测量 | 客户端动作 | 成功判据 | 失败时不写证据的来源 |
 | --- | --- | --- | --- |
 | 延迟 | `wss://…/ws` 发文本帧 `PING <ts>` | 101 且 `Sec-WebSocket-Accept` 匹配、回显与原字节一致、不含 `ERROR` | 握手失败、超时、回显不符 |
-| 下载 | `GET /download?size=N&r=…` | 200 且实际读到 ≥ 目标字节数，`Content-Length` 不小于目标 | 八字节存活标记、非 200、截断、超预算时长 |
+| 下载 | `GET /download?size=N&r=…` | 200 且实际读到 ≥ 目标字节数，`Content-Length` 不小于目标；只计本轮请求的 `N` 字节 | 八字节存活标记、非 200、截断、超预算时长 |
 | 上传 | `POST /upload?r=…` | 200 且回执 `upload size:<N>` 的 N 等于发送字节 | 非 200、`-1`、回执不符、超预算时长 |
+
+- **信任根**：延迟与下载的 rustls 握手使用操作系统信任库（`rustls-native-certs`），与 curl、reqwest 解析到的根一致。speedtest.cn 节点证书由 GDCA 等中国商业 CA 签发，不在 Mozilla 根集内，用内置根会握手失败。仍执行完整证书链、有效期与主机名校验，没有关闭校验或降级明文的开关；系统库读不到任何根时作业直接报错，不回退内置根。容器或最小镜像必须安装 `ca-certificates`（仓库 `Dockerfile` 已安装），否则日志出现 `precision_speed_tls_system_roots_empty` 且作业失败。该模块同时服务目录作业的节点探测。
 
 - **预算**：单方向时长与总字节取端点事实的 `payload_limits`，再用产品上限（单方向 ≤6000ms、总字节 ≤12,681,216）收窄；下载目标先留出一字节余量再给上传，绝不超发。只有三项都在额度内且轮次一致，才构造 `Completion` 并写 `precision_speed_node_health` 与 `precision_speed_node_metering`。
 - **失败关闭**：任一测量失败或写前自检不通过，删除该网点同一 `endpoint_revision` 的旧健康与计量；切版后到达的迟到失败不会清掉新代证据。
@@ -217,7 +219,7 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 - **名额轮换**：每轮按「最久未尝试优先」在可测节点中取 `max_nodes` 个，尝试时间记在 `precision_speed_health_attempts`。失败的节点下一轮让位给其它节点，但记录不删除，轮完全部节点后可重新获得名额，不会因一次失败被永久排除。成功与失败都记账，避免少数好节点长期霸占名额。该表只是调度辅助状态，不进入候选投影。
 - **运行**：`miniapp-hub --environment <env> task precision_speed_health_measure`；无参数，无节点时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
 
-**启用条件**：真实节点、境内出口与 DNS、应用与 PostgreSQL 时钟同步、单实例调度、节点协议未变更都须单独验收；回环替身结果不证明公网节点可用。启用前先确认候选能读到 `200`，再按需要开启排程；停止时先停定时触发并等待在途作业结束。验收证据见 [T8 健康与计量写入验收](../miniapps/precision-speed/t8-health-writer-verification.md) 与 [T14 节点选择轮换验收](../miniapps/precision-speed/t14-health-selection-verification.md)。
+**启用条件**：真实节点、境内出口与 DNS、应用与 PostgreSQL 时钟同步、单实例调度、节点协议未变更都须单独验收；回环替身结果不证明公网节点可用。启用前先确认候选能读到 `200`，再按需要开启排程；停止时先停定时触发并等待在途作业结束。验收证据见 [T8 健康与计量写入验收](../miniapps/precision-speed/t8-health-writer-verification.md)、[T14 节点选择轮换验收](../miniapps/precision-speed/t14-health-selection-verification.md) 与 [T15 系统信任库验收](../miniapps/precision-speed/t15-system-roots-verification.md)。
 
 ## 历史节点健康检查
 

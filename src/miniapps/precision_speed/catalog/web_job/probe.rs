@@ -118,15 +118,23 @@ pub(crate) struct TlsProbe {
 
 impl TlsProbe {
     pub(crate) fn new(timeout: Duration) -> Result<Self, ClientError> {
-        Self::build(
-            timeout,
-            RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-        )
+        // 节点证书由系统信任库内的商业 CA 签发，内置 Mozilla 根集不含这些 CA。
+        let roots = super::super::tls_roots::system_roots().map_err(|_| ClientError)?;
+        Self::build(timeout, roots)
     }
 
     /// 受控验证用固定夹具 CA 替换系统根，其余握手与校验路径相同。
     #[cfg(test)]
     pub(crate) fn with_roots(timeout: Duration, roots: RootCertStore) -> Result<Self, ClientError> {
+        Self::build(timeout, roots)
+    }
+
+    /// 用一段平台信任库内容构造探测端：PEM 格式与系统 CA 包相同，
+    /// 用来证明「不在 Mozilla 根集内的 CA 只要进入信任库就能被接受」。
+    #[cfg(test)]
+    pub(crate) fn with_native_certs(timeout: Duration, ca_pem: &[u8]) -> Result<Self, ClientError> {
+        let roots =
+            super::super::tls_roots::root_store_from_pem(ca_pem).map_err(|_| ClientError)?;
         Self::build(timeout, roots)
     }
 

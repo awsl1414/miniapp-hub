@@ -541,7 +541,8 @@ pub(crate) struct TlsProber {
 
 impl TlsProber {
     pub(crate) fn new(timeout: Duration) -> std::result::Result<Self, ClientError> {
-        let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        // 节点证书由系统信任库内的商业 CA 签发，内置 Mozilla 根集不含这些 CA。
+        let roots = super::tls_roots::system_roots().map_err(|_| ClientError)?;
         Self::build(timeout, roots, None, None)
     }
 
@@ -558,6 +559,20 @@ impl TlsProber {
             .add(rustls::pki_types::CertificateDer::from(ca_der.to_vec()))
             .map_err(|_| ClientError)?;
         let ca = Certificate::from_der(ca_der).map_err(|_| ClientError)?;
+        Self::build(timeout, roots, Some(ca), Some((host.to_owned(), address)))
+    }
+
+    /// 用一段平台信任库内容构造测量客户端：PEM 格式与系统 CA 包相同，
+    /// 用来证明「不在 Mozilla 根集内的 CA 只要进入信任库就能被接受」。
+    #[cfg(test)]
+    pub(crate) fn with_native_certs(
+        timeout: Duration,
+        ca_pem: &[u8],
+        host: &str,
+        address: SocketAddr,
+    ) -> std::result::Result<Self, ClientError> {
+        let roots = super::tls_roots::root_store_from_pem(ca_pem).map_err(|_| ClientError)?;
+        let ca = reqwest::Certificate::from_pem(ca_pem).map_err(|_| ClientError)?;
         Self::build(timeout, roots, Some(ca), Some((host.to_owned(), address)))
     }
 
@@ -690,7 +705,10 @@ impl TlsProber {
                 if chunk.is_empty() {
                     return None;
                 }
-                read += chunk.len() as u64;
+                // 节点常按固定缓冲整块发送，末块会超过本轮目标。只计本轮请求的
+                // `size` 字节；把多收到的字节算进消耗会让预算自检判定超发。
+                let wanted = usize::try_from(size - read).ok()?;
+                read += chunk.len().min(wanted) as u64;
             }
             let elapsed_ms = clamp_ms(started);
             if elapsed_ms > budget.download_max_ms {

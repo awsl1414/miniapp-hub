@@ -60,8 +60,9 @@ sea-orm = { version = "2.0.4", features = [
 ] }
 ts-rs = { version = "12.0.1", features = ["chrono-impl", "serde-compat"] }
 tempfile = { version = "3.27.0" }
-# 节点探测直连 TLS：只信任内置根，不给代理或系统证书库留旁路。
-webpki-roots = "1.0.12"
+# 节点探测直连 TLS：信任根取系统信任库（GDCA 等商业 CA 不在 Mozilla 根集内）。
+# 从 reqwest → rustls-platform-verifier 已解析出的版本取用，避免引入重复实现。
+rustls-native-certs = "0.8.5"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 utoipa = { version = "6.0.0", features = ["axum_extras"] }
 
@@ -78,6 +79,8 @@ loco-rs = { workspace = true, features = ["testing-core"] }
 insta = { version = "1.49.0" }
 serial_test = { version = "4.0.1" }
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "trace"] }
+# 仅用于回归用例对照旧实现：证明夹具 CA 不在 Mozilla 根集内。
+webpki-roots = "1.0.12"
 prost = { version = "0.14.6", default-features = false }
 tokio = { version = "1.54.1", default-features = false, features = ["io-util", "net", "process"] }
 

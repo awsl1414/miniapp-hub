@@ -50,6 +50,8 @@ use crate::platform::applications::{AppId, Binding};
 mod db;
 
 const CA_DER: &[u8] = include_bytes!("../../../../tests/fixtures/precision_speed/health/ca.der");
+/// 同一张 CA 的 PEM 形式，用来模拟系统 CA 包；DER 只用于 `with_fixture_roots` 路径。
+const CA_PEM: &[u8] = include_bytes!("../../../../tests/fixtures/precision_speed/health/ca.pem");
 const SERVER_DER: &[u8] =
     include_bytes!("../../../../tests/fixtures/precision_speed/health/server.der");
 const SERVER_KEY_DER: &[u8] =
@@ -230,6 +232,8 @@ fn clock() -> impl Fn() -> u64 + Sync {
 enum Download {
     /// 正常节点：按 `size` 返回零字节流。
     Sized,
+    /// 真实节点常见的整块发送：响应长度大于 `size`，末块超出本轮目标。
+    Oversized,
     /// 缺省或非法 `size` 时的 8 字节存活标记。
     Marker,
 }
@@ -349,7 +353,12 @@ async fn serve(
                 stream.write_all(head.as_bytes()).await.ok()?;
                 stream.write_all(body).await.ok()?;
             }
-            (Download::Sized, Some(size)) => {
+            (Download::Sized | Download::Oversized, Some(size)) => {
+                // `Oversized` 把响应长度放大到目标之外，用来验证客户端只计本轮目标。
+                let size = match service.download {
+                    Download::Oversized => size.saturating_mul(2).saturating_add(1),
+                    _ => size,
+                };
                 let head = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
                      Content-Length: {size}\r\nConnection: close\r\n\r\n"
@@ -953,6 +962,53 @@ fn masked_frame_roundtrips_and_marker_is_rejected() {
     assert_eq!(decoded, payload);
     // 超长延迟帧会落到扩展长度，当前实现只接受短帧。
     assert!(super::masked_text_frame(&[0u8; 126]).is_none());
+}
+
+/// 节点按整块缓冲发送时，末块会超过本轮目标字节。客户端必须只计本轮请求的
+/// 字节数；旧实现把多收到的算进消耗，写前自检因此判定超发并丢掉真实测量。
+#[tokio::test]
+async fn oversized_download_chunk_still_counts_only_the_requested_bytes() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let service = Service {
+            download: Download::Oversized,
+            ..Service::ok()
+        };
+        let port = spawn(service).await;
+        seed(scope, &app, port).await?;
+        let plan = plan(scope.db(), &app, &settings(), NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        let counts = execute(scope.db(), &fixture_prober(port), &plan, &clock())
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        assert_eq!(counts.measured, 1);
+        assert_eq!(counts.failed, 0);
+
+        let (completion, capacity, _) = read_evidence(scope, &app).await;
+        assert_eq!(capacity, Capacity::Available);
+        let (download_target, _) = payload_targets(BUDGET).unwrap();
+        assert_eq!(
+            completion.download_end.as_ref().unwrap().effective_bytes,
+            download_target
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 真实节点证书由 GDCA 等商业 CA 签发，不在 Mozilla 根集内。这条用例模拟
+/// 系统信任库：只把夹具 CA 放进平台 CA 包，未把它写进任何内置根集。
+#[tokio::test]
+async fn prober_accepts_platform_ca_outside_mozilla_roots() {
+    let port = spawn(Service::ok()).await;
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let prober = TlsProber::with_native_certs(PROBE_TIMEOUT, CA_PEM, HOST, address).unwrap();
+    match prober.measure(&plan_for(port), BUDGET, "round-x").await {
+        Attempt::Measured(evidence) => assert!(evidence.latency_ms >= 1),
+        Attempt::Failed(reason) => panic!("平台信任库内的 CA 应通过校验，实际失败：{reason}"),
+    }
 }
 
 /// 直接调用生产 `TlsProber`，确认单方向预算和回执不符真的返回失败。
