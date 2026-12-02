@@ -112,7 +112,6 @@ async fn b2_read_composed_writes_cursor_with_unlink_and_shared_r7_projection() -
         };
         let community = Community::new(
             Arc::new(|| NOW as u64),
-            [7; 32],
             Some(Arc::new(Review)),
             Duration::from_secs(1),
         );
@@ -192,17 +191,14 @@ async fn b2_read_composed_writes_cursor_with_unlink_and_shared_r7_projection() -
             .unwrap()
             .exact_topic_id
             .unwrap();
-        let cursor_key = &community.cursors;
-        let page = feed_with_topics(db, viewer, cursor_key, None, NOW, 20, None)
+        let page = feed_with_topics(db, viewer, None, NOW, 20, None)
             .await
             .unwrap();
         let r7 = Post::feed(
             db,
             viewer,
             None,
-            cursor_key
-                .scan(PageScope::Feed(None), viewer, NOW, 20, None)
-                .unwrap(),
+            PageScope::Feed(None).scan(NOW, 20, None).unwrap(),
         )
         .await
         .unwrap();
@@ -221,17 +217,9 @@ async fn b2_read_composed_writes_cursor_with_unlink_and_shared_r7_projection() -
                 assert_eq!(item.remaining_topic_count, 1);
             }
         }
-        let filtered = feed_with_topics(
-            db,
-            guest,
-            cursor_key,
-            Some(Category::BroadbandPlan),
-            NOW,
-            20,
-            None,
-        )
-        .await
-        .unwrap();
+        let filtered = feed_with_topics(db, guest, Some(Category::BroadbandPlan), NOW, 20, None)
+            .await
+            .unwrap();
         assert_eq!(filtered.items.len(), 1);
         assert_eq!(filtered.items[0].post.category, Category::BroadbandPlan);
         assert_eq!(filtered.items[0].post.mine, None);
@@ -261,48 +249,58 @@ async fn b2_read_composed_writes_cursor_with_unlink_and_shared_r7_projection() -
                 Err(PublicReadError::Post(Error::NotFound))
             ));
         }
-        let first = topic_feed(db, viewer, cursor_key, topic, NOW, 1, None)
-            .await
-            .unwrap();
+        let first = topic_feed(db, viewer, topic, NOW, 1, None).await.unwrap();
         assert_eq!(first.topic.public_post_count, 3);
         assert_eq!(first.page.items[0].post.post_id, posted[0].to_string());
         assert_eq!(first.page.items[0].post.mine, Some(true));
         let token = first.page.next_cursor.as_deref().unwrap();
         let bad = format!("{token}a");
         for (reader, id, now, cursor) in [
-            (guest, topic, NOW, token),
-            (
-                Viewer {
-                    user: Some(Uuid::new_v4()),
-                    ..viewer
-                },
-                topic,
-                NOW,
-                token,
-            ),
-            (
+            (viewer, other_topic, NOW, token),
+            (viewer, topic, NOW + 30 * 60 * 1000, token),
+            (viewer, topic, NOW, bad.as_str()),
+        ] {
+            assert!(matches!(
+                topic_feed(db, reader, id, now, 1, Some(cursor)).await,
+                Err(PublicReadError::Post(Error::CursorInvalid))
+            ));
+        }
+        // 游标不绑定读者与应用：换读者只是按他自己的可见性续翻，换应用则按该应用的
+        // 数据判定话题是否存在，不会读到另一个应用的帖子。
+        for reader in [
+            guest,
+            Viewer {
+                user: Some(Uuid::new_v4()),
+                ..viewer
+            },
+        ] {
+            let resumed = topic_feed(db, reader, topic, NOW + 1, 1, Some(token))
+                .await
+                .unwrap();
+            assert_eq!(resumed.page.as_of_ms, NOW);
+            assert_eq!(resumed.page.items[0].post.post_id, posted[1].to_string());
+            assert_eq!(resumed.page.items[0].post.mine, None);
+        }
+        assert!(matches!(
+            topic_feed(
+                db,
                 Viewer {
                     app: foreign.id(),
                     ..viewer
                 },
                 topic,
                 NOW,
-                token,
-            ),
-            (viewer, other_topic, NOW, token),
-            (viewer, topic, NOW + 30 * 60 * 1000, token),
-            (viewer, topic, NOW, bad.as_str()),
-        ] {
-            assert!(matches!(
-                topic_feed(db, reader, cursor_key, id, now, 1, Some(cursor)).await,
-                Err(PublicReadError::Post(Error::CursorInvalid))
-            ));
-        }
+                1,
+                Some(token)
+            )
+            .await,
+            Err(PublicReadError::Topics(ReadError::UnknownTopic))
+        ));
         assert!(matches!(
-            feed_with_topics(db, viewer, cursor_key, None, NOW, 1, Some(token)).await,
+            feed_with_topics(db, viewer, None, NOW, 1, Some(token)).await,
             Err(PublicReadError::Post(Error::CursorInvalid))
         ));
-        let next = topic_feed(db, viewer, cursor_key, topic, NOW + 1, 1, Some(token))
+        let next = topic_feed(db, viewer, topic, NOW + 1, 1, Some(token))
             .await
             .unwrap();
         assert_eq!(next.page.items[0].post.post_id, posted[1].to_string());
@@ -313,7 +311,7 @@ async fn b2_read_composed_writes_cursor_with_unlink_and_shared_r7_projection() -
                 .unwrap()
                 .removed
         );
-        let next = topic_feed(db, viewer, cursor_key, topic, NOW + 1, 1, Some(token))
+        let next = topic_feed(db, viewer, topic, NOW + 1, 1, Some(token))
             .await
             .unwrap();
         assert_eq!(next.page.as_of_ms, NOW);
@@ -329,17 +327,17 @@ async fn b2_read_composed_writes_cursor_with_unlink_and_shared_r7_projection() -
                     .removed
             );
         }
-        let empty = topic_feed(db, guest, cursor_key, topic, NOW + 1, 20, None)
+        let empty = topic_feed(db, guest, topic, NOW + 1, 20, None)
             .await
             .unwrap();
         assert_eq!(empty.topic.public_post_count, 0);
         assert!(empty.page.items.is_empty() && empty.page.next_cursor.is_none());
         assert!(matches!(
-            topic_feed(db, guest, cursor_key, Uuid::new_v4(), NOW, 1, None).await,
+            topic_feed(db, guest, Uuid::new_v4(), NOW, 1, None).await,
             Err(PublicReadError::Topics(ReadError::UnknownTopic))
         ));
         assert!(matches!(
-            topic_feed(db, guest, cursor_key, topic, NOW, 51, None).await,
+            topic_feed(db, guest, topic, NOW, 51, None).await,
             Err(PublicReadError::Topics(ReadError::Limit))
         ));
         Ok(())
@@ -353,7 +351,7 @@ async fn b2_read_composed_snapshot_bounded_queries_and_stale_pages() -> TestResu
         let db = scope.db();
         let (app, actor) = fixture(db, "read-snapshot", [5;32]).await?;
         let viewer = Viewer::from(Author { app: app.id(), user: actor.user_id() });
-        let community = Community::new(Arc::new(|| NOW as u64), [7;32], Some(Arc::new(Review)), Duration::from_secs(1));
+        let community = Community::new(Arc::new(|| NOW as u64), Some(Arc::new(Review)), Duration::from_secs(1));
         let writes = Writes { db, community: &community, session: actor, app: &app };
         let labels = [Name("聚合话题")];
         let post = writes.submit_topics(action("snapshot"), TopicSubmission::First(draft("snapshot", Category::NetworkExperience), &labels)).await.unwrap().data;
@@ -372,9 +370,9 @@ async fn b2_read_composed_snapshot_bounded_queries_and_stale_pages() -> TestResu
             for aggregate in [true, false] {
                 statements.lock().unwrap().clear();
                 let items = if aggregate {
-                    topic_feed(&measured, viewer, &community.cursors, topic, NOW, size, None).await.unwrap().page.items
+                    topic_feed(&measured, viewer, topic, NOW, size, None).await.unwrap().page.items
                 } else {
-                    feed_with_topics(&measured, viewer, &community.cursors, None, NOW, size, None).await.unwrap().items
+                    feed_with_topics(&measured, viewer, None, NOW, size, None).await.unwrap().items
                 };
                 assert_eq!(items.len(), size);
                 let actual = statements.lock().unwrap();
@@ -398,7 +396,7 @@ async fn b2_read_composed_snapshot_bounded_queries_and_stale_pages() -> TestResu
         assert_eq!(seen.post.nickname, old.post.nickname);
         assert_eq!(ids(&seen.topics), ["聚合话题"]);
         snapshot.finish().await.unwrap();
-        let page = topic_feed(db, viewer, &community.cursors, topic, NOW, 20, None).await.unwrap();
+        let page = topic_feed(db, viewer, topic, NOW, 20, None).await.unwrap();
         assert_eq!(page.topic.public_post_count, 19);
         assert_eq!(page.page.items.len(), 19);
         assert!(page.page.items.iter().all(|item| item.post.nickname == "变更昵称" && item.post.post_id != post.post_id));
@@ -414,20 +412,20 @@ async fn b2_read_composed_snapshot_bounded_queries_and_stale_pages() -> TestResu
             WHERE app_id=$1 AND state='takenDown' AND published_at_ms=$3", vec![app.id().as_uuid().into(), topic.into(), (NOW + 1).into()]).await?;
         exec(&stale, "UPDATE precision_speed_community_topic_names SET public_post_count=0,last_published_at_ms=NULL WHERE app_id=$1 AND id=$2", vec![app.id().as_uuid().into(), topic.into()]).await?;
         stale.commit().await?;
-        let first = topic_feed(db, viewer, &community.cursors, topic, NOW + 1, 1, None).await.unwrap();
+        let first = topic_feed(db, viewer, topic, NOW + 1, 1, None).await.unwrap();
         assert_eq!(first.topic.public_post_count, 0);
         assert!(first.page.items.is_empty());
         let token = first.page.next_cursor.as_deref().unwrap();
-        let scan = community.cursors.scan(PageScope::Topic(topic), viewer, NOW + 1, 1, Some(token)).unwrap();
+        let scan = PageScope::Topic(topic).scan(NOW + 1, 1, Some(token)).unwrap();
         let Position(ms, id) = scan.after.unwrap();
         assert_eq!((ms, id), (NOW + 1, oldest_stale));
-        let next = topic_feed(db, viewer, &community.cursors, topic, NOW + 1, 1, Some(token)).await.unwrap();
+        let next = topic_feed(db, viewer, topic, NOW + 1, 1, Some(token)).await.unwrap();
         assert_eq!(next.page.items.len(), 1);
         assert_eq!(ids(&next.page.items[0].topics), ["聚合话题"]);
         db.execute_unprepared("ALTER TABLE precision_speed_community_text_profiles RENAME TO unavailable_profiles").await?;
-        assert!(matches!(topic_feed(db, viewer, &community.cursors, topic, NOW + 1, 1, Some(token)).await, Err(PublicReadError::Post(Error::Storage))));
+        assert!(matches!(topic_feed(db, viewer, topic, NOW + 1, 1, Some(token)).await, Err(PublicReadError::Post(Error::Storage))));
         db.execute_unprepared("DROP TABLE precision_speed_community_topic_links").await?;
-        assert!(matches!(topic_feed(db, viewer, &community.cursors, topic, NOW + 1, 1, None).await, Err(PublicReadError::Topics(ReadError::Db(_)))));
+        assert!(matches!(topic_feed(db, viewer, topic, NOW + 1, 1, None).await, Err(PublicReadError::Topics(ReadError::Db(_)))));
         assert!(matches!(search(db, app.id(), "&", 1).await, Err(ReadError::Query(_))));
         writer.close().await?;
         measured.close().await?;

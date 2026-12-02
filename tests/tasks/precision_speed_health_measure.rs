@@ -29,7 +29,6 @@ impl SecretReader for Secrets {
     fn read(&self, name: &str) -> std::result::Result<String, SecretReadError> {
         match name {
             "HEALTH_TEST_SECRET" => Ok("synthetic-secret".into()),
-            "HEALTH_CURSOR_KEY" => Ok("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into()),
             _ => Err(SecretReadError),
         }
     }
@@ -60,7 +59,6 @@ fn settings() -> serde_json::Value {
         },
         "products": {
             "precision_speed": {
-                "community_cursor_key_env": "HEALTH_CURSOR_KEY",
                 "health": {"timeout_ms": 2000, "max_nodes": 2, "ttl_ms": 900000}
             }
         }

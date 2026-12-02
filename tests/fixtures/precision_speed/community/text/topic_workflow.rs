@@ -111,7 +111,7 @@ async fn b2_workflow_versions_receipts_and_atomic_removal() {
         let moderator = with_session(actor, moderator.user_id, [6;32]);
         db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres, "INSERT INTO precision_speed_community_moderation_maintainers VALUES ($1,$2)", [app.id().as_uuid().into(), moderator.user_id().into()])).await?;
         let reviewer = Arc::new(Review::default());
-        let community = Community::new(Arc::new(|| NOW), [7;32], Some(reviewer.clone()), Duration::from_secs(1));
+        let community = Community::new(Arc::new(|| NOW), Some(reviewer.clone()), Duration::from_secs(1));
         let writes = Writes { db, community: &community, app: &app, session: actor };
         let legacy = Draft::new("legacy".into(), Category::NetworkExperience, "标题", "稍后审核").unwrap();
         assert!(matches!(writes.submit(action("legacy"), SubmissionInput::First(legacy.clone())).await, Err(Error::Review(ReviewFailure::Unavailable(_)))));
@@ -202,7 +202,7 @@ async fn b2_workflow_refuses_publication_after_directory_lock_crosses_action_win
         let (app, actor) = fixture(db, "lock", [8; 32]).await;
         let reviewer = Arc::new(Review::default());
         let clock = Arc::new(AtomicU64::new(NOW));
-        let community = Community::new({let clock = clock.clone(); Arc::new(move || clock.load(Ordering::Relaxed))}, [7;32], Some(reviewer.clone()), Duration::from_secs(1));
+        let community = Community::new({let clock = clock.clone(); Arc::new(move || clock.load(Ordering::Relaxed))}, Some(reviewer.clone()), Duration::from_secs(1));
         let writes = Writes { db, community: &community, app: &app, session: actor };
         let peer = scope.reconnect().await?;
         let observer = scope.reconnect().await?;

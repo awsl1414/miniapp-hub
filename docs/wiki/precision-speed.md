@@ -16,7 +16,7 @@
 - **采集**：`precision_speed_web_job` 每轮从 `https://nodes-api.speedtest.cn/` 取并集去重；只有全部参数集都拿到完整可解结果才推进当前目录，失败只追加批次、保留上一份有效目录。参数集为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1`：`https` 与 `domainType` 联合生效，缺 `domainType=2` 时接口只返回明文池，因此明文参数集不能与 HTTPS 池并集，否则同一节点 ID 的端点不一致会让整批判为冲突身份。作业参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000，默认 4000）和 `concurrency`（1–8，默认 3）。
 - **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记四个作业，采集、桥接、健康测量与微信双栏同步依次错开，全部 `run_on_start: false`；其中 `precision_speed_domain_sync` 是双栏事实的唯一写入口。
 
-按[标准文字社区候选](#标准文字社区候选)登记同一 `product: precision-speed` 应用、注入独立游标签名秘密、预检并启动；旧 `settings.precision_speed_catalog` 与 `capabilities.speed_test_candidates` 会被预检拒绝。本机可依次执行：
+按[标准文字社区候选](#标准文字社区候选)登记同一 `product: precision-speed` 应用、预检并启动（社区不需要任何秘密）；旧 `settings.precision_speed_catalog` 与 `capabilities.speed_test_candidates` 会被预检拒绝。本机可依次执行：
 
 ```sh
 cargo loco --environment development db migrate
@@ -147,7 +147,7 @@ pnpm build
 
 成绩与榜单已从仅测试编译单元接入标准 HTTP，路径在 `/api/v1/apps/{app}/precision-speed` 下，随 `product: precision-speed` 应用挂载。本人结果读取、删除、公开预览与撤回复用既有 `Authorization: Bearer` 会话；匿名榜单与比较不消费会话。契约以 [`docs/api/openapi.json`](../api/openapi.json) 为准，标签为 `precision-speed-results`。
 
-前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。成绩路由还要求部署在 `settings.products.precision_speed.results_deployment_env` 引用部署秘密，内容为「部署 UUID」或「部署 UUID:游标键 Base64」；缺失时本人读写与榜单都返回 `503`。上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭；不再需要逐次同意或数据库用途登记；上榜与匿名比较是产品直接功能，不设开关，始终可用。数值政策（保留期、时钟偏差、提交时限、读数上限）同样在该 `results` 块配置。
+前置：应用显式声明并启用 `product: precision-speed`；本人接口另需同应用有效会话。成绩路由还要求部署在 `settings.products.precision_speed.results_deployment_env` 引用部署秘密，内容为「部署 UUID」；缺失时本人读写与榜单都返回 `503`。上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭；不再需要逐次同意或数据库用途登记；上榜与匿名比较是产品直接功能，不设开关，始终可用。数值政策（保留期、时钟偏差、提交时限、读数上限）同样在该 `results` 块配置。
 
 ```sh
 HUB=http://127.0.0.1:5150
@@ -156,10 +156,10 @@ APP=precision-speed
 curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=20"
 ```
 
-- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、方法 ID、下载／上传原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`；不投影测速节点（没有节点 ID、标签、运营商或地区），也不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是服务端签名的不可解析字符串；换应用或改动内容会得到 `422`，本人列表游标仍按当前主体过滤，换账号只看到自己的行。
+- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、方法 ID、下载／上传原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`；不投影测速节点（没有节点 ID、标签、运营商或地区），也不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是不签名的不透明字符串（Base64url 编码的 JSON：作用域、首屏时间与上一页末位置）；拿榜单游标翻本人列表或改动到无法解码会得到 `422 invalid_input`。授权不由游标保证：本人列表按 `owner_id` 过滤，换账号重放同一游标只能看到自己的行。
 - 上报：`PUT /me/results/{resultId}` 的路径参数是轮次 UUID，即幂等键；不要求 `consentRevision`，带该字段按未知字段 `422` 拒绝。是否接收上报由**部署配置** `settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）决定，**用户无权关闭**：关闭后保存返回 `200 {"outcome":"disabled"}` 且不落库，不占原动作键；已存数据仍可读、可删、可公开与撤回。用户开关路由 `GET/PUT /me/results/reporting` 与旧 `/me/results/reporting-consent` 都已删除，均返回 `404`。
 - 动作结果未知时用 `GET /me/results/receipts/{action}/{key}` 按原动作键查证：命中原动作返回 `applied`，查不到返回 `unresolved`。`unresolved` 只表示查不到这一条原动作，不能据此判定未写入，也不应重试成新动作键。动作枚举为 `save|delete|claim|publish|unpublish`，其他值（含已作废的 `reporting`）返回 `422 invalid_input`。
-- 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
+- 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标与列表不匹配、过期或无法解码，以及查询键不合法，均为 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
 - 上榜与匿名比较是产品直接功能，不设部署开关：预览、发布、榜单读取与比较无条件可用，不存在「本部署不提供」的错误码；成绩路由不可用时只会是依赖或配置读取失败（`503`）。查询失败不是空结果，也不能据此推断「没有样本」或「已经写入」。
 - 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未实现，标准路由如实返回 `501 not_implemented`（「该能力尚未实现」）；`claim` 回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
 
@@ -345,16 +345,9 @@ settings:
 
 本节适用于包含 `6a1813d` 的 Hub 候选；下方话题用法还需 `a6fb957`。本候选编写时的 `dev` 不支持此启用方式；社区自 `38dd283` 起改为标准装配，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。先准备独立回环 PostgreSQL 和[已登记的测试应用](applications.md#应用登记)。使用干净库走启动闭环；对已有库升级，先由数据库负责人确认旧写者已停、没有未裁定的旧 `pending` 帖子且锁预算获准。迁移遇 `pending` 会阻断，不改写库存。真实库存、微信权限和生产迁移另行验收。
 
-编辑候选的 `config/development.local.yaml`，在 `settings.platform.apps[]` 的目标条目保留 `key`、`id`、`wechat.app_id` 和各秘密引用，确认 `enabled: true` 并增加 `product: precision-speed`。同一环境下另加以下配置；不要重复创建 `settings` 或用不完整列表覆盖原应用清单：
+编辑 `config/development.local.yaml`，在 `settings.platform.apps[]` 的目标条目保留 `key`、`id`、`wechat.app_id` 和各秘密引用，确认 `enabled: true` 并增加 `product: precision-speed`。社区不需要任何秘密或额外的 `products` 配置；不要重复创建 `settings` 或用不完整列表覆盖原应用清单。
 
-```yaml
-settings:
-  products:
-    precision_speed:
-      community_cursor_key_env: MINIAPP_COMMUNITY_CURSOR_KEY
-```
-
-通过服务进程环境注入 `MINIAPP_COMMUNITY_CURSOR_KEY`：用独立高熵随机值，标准 Base64 编码，解码至少 32 字节。不把值写入 YAML、模板或报告，不复用认证秘密。旧平台字段不是别名。仅演练读接口时不启用真实审核。获准启用文字审核后，使用同一应用的 `wechat.stable_token: true` 和 `capabilities.text_safety: true`；缺审核时仍可读，投稿和回复不会公开并返回 `503`。
+仅演练读接口时不启用真实审核。获准启用文字审核后，使用同一应用的 `wechat.stable_token: true` 和 `capabilities.text_safety: true`；缺审核时仍可读，投稿和回复不会公开并返回 `503`。
 
 在候选目录以与启动相同的环境、模板和进程变量运行预检，再启动独立开发实例：
 
@@ -363,7 +356,7 @@ cargo loco config-check --environment development --target start
 ./scripts/dev
 ```
 
-预检应打印「配置预检通过；未验证运行依赖。」它不读取游标密钥；密值缺失、编码无效或过短仍会使启动失败。生产候选须使用独立迁移角色先显式迁移，HTTP 进程不执行 DDL；不在生产库照走本地命令。
+预检应打印「配置预检通过；未验证运行依赖。」它只校验引用声明，不读取秘密值。生产候选须使用独立迁移角色先显式迁移，HTTP 进程不执行 DDL；不在生产库照走本地命令。
 
 将 `precision-speed` 和端口替换为测试应用键和本机实际端口：
 
@@ -372,9 +365,9 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/communi
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/posts?limit=1'
 ```
 
-第一条预期 `200`、空库 `items: []`、`Cache-Control: no-store` 和 `x-request-id`；第二条预期 `404`，没有跳转。通用、停用或未知应用请求新路径也返回 `404`。本人 `GET /precision-speed/community/me/context` 需要有效同应用 Bearer；缺失、无效或错应用返回 `401` 与唯一 Bearer 挑战，不降级。响应的 `canModerate` 读当前应用的维护角色表，可直接决定是否展示举报处理入口。游标无效从首屏重新读取；审核或依赖失败不要换键补写。请求形状以候选的标准 OpenAPI 为准。
+第一条预期 `200`、空库 `items: []`、`Cache-Control: no-store` 和 `x-request-id`；第二条预期 `404`，没有跳转。通用、停用或未知应用请求新路径也返回 `404`。本人 `GET /precision-speed/community/me/context` 需要有效同应用 Bearer；缺失、无效或错应用返回 `401` 与唯一 Bearer 挑战，不降级。响应的 `canModerate` 读当前应用的维护角色表，可直接决定是否展示举报处理入口。游标无效（与列表不匹配、超过 30 分钟或无法解码）从首屏重新读取；审核或依赖失败不要换键补写。请求形状以候选的标准 OpenAPI 为准。
 
-在此候选中，暂停目标应用的标准文字社区可移除该项 `product` 并重启，复查新路径 `404`；其他有产品绑定的应用仍需共同游标引用。恢复时还原同一应用的原绑定和秘密引用，重新预检并复查公开读。不改应用 UUID、不执行 down、不接旧云。此步骤不证明跨实例写入已停止，也不代替真实迁移的停写验收。
+在此候选中，暂停目标应用的标准文字社区可移除该项 `product` 并重启，复查新路径 `404`；其他有产品绑定的应用不受影响。恢复时还原同一应用的原绑定，重新预检并复查公开读。不改应用 UUID、不执行 down、不接旧云。此步骤不证明跨实例写入已停止，也不代替真实迁移的停写验收。
 
 ### 关闭社区模块
 
@@ -391,8 +384,8 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/communi
 curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
 ```
 
-- **预期结果**：预检打印「配置预检通过；未验证运行依赖。」；启动不再要求 `community_cursor_key_env`（也不读它）。第一条 `curl` 返回 `404`（不是 `503` 或 `403`），没有跳转；公开读、发帖、举报、`/me/context`、话题与配图五条媒体路径全部同样 `404`。第二条 `curl` 仍按候选规则返回 `200` 或 `503`，成绩路由不受影响。
-- **失败判断**：社区路径返回 `503`/`403`/`401` 说明开关没有生效（多半是环境变量没有进到服务进程，或 `.local.yaml` 写错层级），看预检输出；启动因「需要独立游标签名秘密引用」失败而配置里确实是 `false`，同样说明开关未被读到。`404` 但 `docs/api/openapi.json` 仍列出社区路径是正常的：OpenAPI 静态生成，不随部署配置变化。
+- **预期结果**：预检打印「配置预检通过；未验证运行依赖。」；第一条 `curl` 返回 `404`（不是 `503` 或 `403`），没有跳转；公开读、发帖、举报、`/me/context`、话题与配图五条媒体路径全部同样 `404`。第二条 `curl` 仍按候选规则返回 `200` 或 `503`，成绩路由不受影响。
+- **失败判断**：社区路径返回 `503`/`403`/`401` 说明开关没有生效（多半是环境变量没有进到服务进程，或 `.local.yaml` 写错层级），看预检输出。`404` 但 `docs/api/openapi.json` 仍列出社区路径是正常的：OpenAPI 静态生成，不随部署配置变化。
 - **恢复**：去掉 `PS_COMMUNITY_ENABLED` 或设回 `true`，确认游标密钥仍在进程环境里，重新预检并重启，复查公开读 `200`。小程序侧同步恢复构建并重新发布。已写入的帖子、举报与配图不受开关影响，只是关闭期间不可达。
 
 ### 标准文字社区与举报维护

@@ -14,7 +14,7 @@ use super::super::{
     policy::{Error, Field, Issue, Viewer},
     topics::reads::{self, PublicPostKey, PublicTopic, ReadError, ReadSnapshot, TopicPage},
 };
-use super::{CursorKey, PageScope, Position, Post, reads::PostNicknames, submission::Category};
+use super::{PageScope, Position, Post, reads::PostNicknames, submission::Category};
 
 #[derive(Debug)]
 pub(crate) enum PublicReadError {
@@ -44,13 +44,12 @@ pub(crate) struct TopicFeed {
 pub(crate) async fn topic_feed(
     db: &DatabaseConnection,
     viewer: Viewer,
-    cursors: &CursorKey,
     topic_id: Uuid,
     now: i64,
     limit: usize,
     cursor: Option<&str>,
 ) -> Result<TopicFeed> {
-    let scan = cursors.scan(PageScope::Topic(topic_id), viewer, now, limit, cursor)?;
+    let scan = PageScope::Topic(topic_id).scan(now, limit, cursor)?;
     let snapshot = ReadSnapshot::begin(db, viewer.app).await?;
     let page = snapshot
         .topic_page(
@@ -114,7 +113,6 @@ async fn project_topic_page(
 pub(crate) async fn feed_with_topics(
     db: &DatabaseConnection,
     viewer: Viewer,
-    cursors: &CursorKey,
     category: Option<Category>,
     now: i64,
     limit: usize,
@@ -123,7 +121,7 @@ pub(crate) async fn feed_with_topics(
     if !(1..=reads::MAX_PAGE).contains(&limit) {
         return Err(Issue::invalid(Field::Limit).into());
     }
-    let scan = cursors.scan(PageScope::Feed(category), viewer, now, limit, cursor)?;
+    let scan = PageScope::Feed(category).scan(now, limit, cursor)?;
     let snapshot = ReadSnapshot::begin(db, viewer.app).await?;
     let page = Post::feed_rows(snapshot.connection(), viewer, category, scan).await?;
     let keys = page

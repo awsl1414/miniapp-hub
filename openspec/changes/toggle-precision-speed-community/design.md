@@ -33,4 +33,4 @@ D-10 写「不得用 `v-if="!hub"` 隐藏整块功能」，反对的是同一部
 
 ### 与 T69 的边界
 
-T69 整体删除游标签名秘密及其启动必填校验。本变更不触碰 `startup.rs` 里 `community_cursor_key_env` 的校验段，只新增 `CommunitySettings` 与 `Startup::community_enabled`；在 T69 合入前，关闭社区但仍有启用的 precision-speed 应用的部署仍需在配置里保留该秘密引用（启动不读它）。T69 合入后这一约束自然消失。
+社区游标签名秘密及其启动必填校验由 `unsign-pagination-cursors` 变更整体删除，与本变更同批合入。本变更只新增 `CommunitySettings` 与 `Startup::community_enabled`，不涉及任何社区秘密。

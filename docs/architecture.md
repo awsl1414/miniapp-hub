@@ -68,7 +68,7 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前唯一�
 
 ### 部署级模块开关
 
-Precision Speed 的文字社区是唯一一个可以整组关掉的模块：`settings.products.precision_speed.community.enabled`（环境变量 `PS_COMMUNITY_ENABLED`，默认 `true`）。关闭时 `src/app.rs` 不注册 `/api/v1/apps/{app}/precision-speed/community/**` 整组路由，启动也不为社区装配运行时或读游标秘密；请求得到 `404`，因为这里没有这个资源，而不是表示临时故障的 `503`。候选与成绩路由不受影响。
+Precision Speed 的文字社区是唯一一个可以整组关掉的模块：`settings.products.precision_speed.community.enabled`（环境变量 `PS_COMMUNITY_ENABLED`，默认 `true`）。关闭时 `src/app.rs` 不注册 `/api/v1/apps/{app}/precision-speed/community/**` 整组路由，启动也不为社区装配运行时；请求得到 `404`，因为这里没有这个资源，而不是表示临时故障的 `503`。候选与成绩路由不受影响。
 
 这个开关回答的是「这个部署有没有社区模块」，与 D-10 不冲突。D-10 反对的是同一部署里把某项功能半开着（例如能发布却不能比较），那是产品内的残缺状态；模块级开关是把整个模块连同入口一起拿掉，小程序端也必须在构建时同步去掉社区 tab、举报入口和所有跳转（构建期变量 `VITE_PRECISION_COMMUNITY_ENABLED`，与 Hub 的 `PS_COMMUNITY_ENABLED` 必须同值，两边不做运行期同步）。**不要**把它延伸成社区内部的功能开关；社区内部不设开关。
 

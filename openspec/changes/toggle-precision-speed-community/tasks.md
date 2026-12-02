@@ -3,7 +3,7 @@
 ## 1. Hub 路由装配
 
 - [x] 1.1 `startup.rs` 新增 `CommunitySettings { enabled }`（默认 `true`）与 `Startup::community_enabled`；`config/development.yaml`、`config/production.yaml` 增加 `community.enabled: <%= get_env(name="PS_COMMUNITY_ENABLED", default="true") %>`。
-- [x] 1.2 `src/app.rs`：`routes` 按开关决定是否登记社区整组路由；`before_run` 关闭时跳过社区运行时装配，不读游标签名秘密。
+- [x] 1.2 `src/app.rs`：`routes` 按开关决定是否登记社区整组路由；`before_run` 关闭时跳过社区运行时装配。
 - [x] 1.3 `src/app/startup_tests.rs`：缺省登记社区路径；关闭时不登记任何社区前缀路径，`GET/POST /posts`、`GET /me/context` 走真实 axum 路由返回 `404`。
 - [x] 1.4 `src/openapi.rs` 标签说明写明部署可整组关闭；运行 `cargo api-docs` 同步 `docs/api/openapi.json`。
 

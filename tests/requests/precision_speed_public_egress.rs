@@ -101,7 +101,6 @@ async fn start(
             "CANDIDATE_TEST_SECRET",
             "synthetic-never-used-wechat-secret",
         )
-        .env("CANDIDATE_CURSOR_KEY", candidates::CURSOR)
         .args([
             "-e",
             "test",

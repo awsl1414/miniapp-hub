@@ -3,10 +3,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use loco_rs::{Error, Result};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use super::{
     candidates::CandidateSettings, community::Community, ingress::Ingress,
@@ -125,11 +123,9 @@ impl ResultsSettings {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
-    #[serde(deserialize_with = "crate::platform::settings::present_secret_ref")]
-    community_cursor_key_env: Option<SecretRef>,
     /// 社区模块部署开关；省略即开启。
     community: CommunitySettings,
-    /// 成绩部署标识；同一部署共享不透明游标和公开版本签名域。缺失时成绩路由不装配。
+    /// 成绩部署标识；同一部署共享公开版本签名域。缺失时成绩路由不装配。
     #[serde(deserialize_with = "crate::platform::settings::present_secret_ref")]
     results_deployment_env: Option<SecretRef>,
     candidates: crate::platform::settings::Object<CandidateSettings>,
@@ -154,41 +150,26 @@ pub(crate) struct Startup {
     pub(crate) results: ResultsStartup,
 }
 
-/// 成绩路由的部署游标键；缺失时保持闭锁，不生成合成部署。
+/// 成绩路由的部署标识；缺失时保持闭锁，不生成合成部署。
 pub(crate) struct ResultsStartup {
     deployment: Option<SecretRef>,
     settings: ResultsSettings,
 }
 
-pub(crate) struct CommunityStartup(Option<SecretRef>);
+/// 是否存在启用的 precision-speed 应用；决定装配不装配社区路由。
+pub(crate) struct CommunityStartup(bool);
 
 impl Settings {
     pub(crate) fn validate(self, platform: &ValidatedPlatform) -> Result<Startup> {
         let ingress = Arc::new(self.candidates.0.validate()?);
-        if self
-            .community_cursor_key_env
-            .as_ref()
-            .is_some_and(|reference| !platform.is_independent_app_secret(reference))
-        {
-            return Err(Error::string(
-                "Precision Speed 社区需要独立的大写游标签名秘密引用",
-            ));
-        }
-        let community = if platform.products.has_enabled(Product::PrecisionSpeed) {
-            Some(
-                self.community_cursor_key_env
-                    .ok_or_else(|| Error::string("Precision Speed 社区需要独立游标签名秘密引用"))?,
-            )
-        } else {
-            None
-        };
+        let community = platform.products.has_enabled(Product::PrecisionSpeed);
         if self
             .results_deployment_env
             .as_ref()
             .is_some_and(|reference| !platform.is_independent_app_secret(reference))
         {
             return Err(Error::string(
-                "Precision Speed 成绩需要独立的大写部署与游标秘密引用",
+                "Precision Speed 成绩需要独立的大写部署秘密引用",
             ));
         }
         Ok(Startup {
@@ -215,18 +196,11 @@ impl Startup {
 impl CommunityStartup {
     pub(crate) fn prepare(
         self,
-        secrets: &dyn SecretReader,
         clock: Option<Clock>,
         review: Option<Arc<dyn TextSafety>>,
     ) -> Result<Option<Arc<Community>>> {
-        let Some(reference) = self.0 else {
+        if !self.0 {
             return Ok(None);
-        };
-        let invalid = || Error::string("Precision Speed 社区游标签名秘密不可用或不足 32 字节");
-        let value = reference.read_value(secrets).ok_or_else(invalid)?;
-        let key = STANDARD.decode(value).map_err(|_| invalid())?;
-        if key.len() < 32 {
-            return Err(invalid());
         }
         let clock = clock.unwrap_or_else(|| {
             Arc::new(|| {
@@ -238,7 +212,6 @@ impl CommunityStartup {
         });
         Ok(Some(Arc::new(Community::new(
             clock,
-            Sha256::digest(key).into(),
             review,
             Duration::from_millis(700),
         ))))
@@ -246,7 +219,7 @@ impl CommunityStartup {
 }
 
 impl ResultsStartup {
-    /// 读取部署标识与游标键；任何缺失都返回 `None`，成绩路由因此保持不可用。
+    /// 读取部署标识；缺失时返回 `None`，成绩路由因此保持不可用。
     pub(crate) fn prepare(
         self,
         secrets: &dyn SecretReader,
@@ -254,23 +227,11 @@ impl ResultsStartup {
         let Some(reference) = self.deployment else {
             return Ok(None);
         };
-        let invalid = || Error::string("Precision Speed 成绩部署秘密不可用或不足 32 字节");
+        let invalid = || Error::string("Precision Speed 成绩部署秘密不可用或不是部署 UUID");
         let value = reference.read_value(secrets).ok_or_else(invalid)?;
-        // 秘密内容是「部署 UUID」或「部署 UUID:游标键 base64」；缺游标键时按应用与部署派生。
-        let (deployment, cursor_key) = match value.split_once(':') {
-            Some((deployment, cursor)) => {
-                let key = STANDARD.decode(cursor).map_err(|_| invalid())?;
-                if key.len() < 32 {
-                    return Err(invalid());
-                }
-                (deployment, Sha256::digest(key).into())
-            }
-            None => (value.as_str(), [0; 32]),
-        };
-        let deployment = deployment.parse().map_err(|_| invalid())?;
+        let deployment = value.parse().map_err(|_| invalid())?;
         Ok(Some(super::results::production::DeploymentKeys::new(
             deployment,
-            cursor_key,
             self.settings,
         )))
     }

@@ -35,12 +35,6 @@ impl SecretReader for Wechat {
     fn read(&self, name: &str) -> std::result::Result<String, SecretReadError> {
         match name {
             "TEXT_FIXTURE_SECRET" => Ok("synthetic-text".into()),
-            "TEXT_FIXTURE_CURSOR" => {
-                use base64::{Engine, engine::general_purpose::STANDARD};
-                let mut key = [0; 32];
-                getrandom::fill(&mut key).map_err(|_| SecretReadError)?;
-                Ok(STANDARD.encode(key))
-            }
             _ => Err(SecretReadError),
         }
     }
@@ -157,5 +151,5 @@ fn app_settings(product: bool, text_safety: bool) -> serde_json::Value {
         }
         app
     }).collect();
-    json!({"platform": {"apps": apps}, "products": {"precision_speed": {"community_cursor_key_env": "TEXT_FIXTURE_CURSOR"}}})
+    json!({"platform": {"apps": apps}, "products": {"precision_speed": {}}})
 }

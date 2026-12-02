@@ -223,7 +223,6 @@ impl<'a> Harness<'a> {
         let app: &'static EnabledApp = sessions.resolve("alpha").unwrap();
         let community: &'static Community = Box::leak(Box::new(Community::new(
             Arc::new(unix_ms),
-            [5; 32],
             Some(Arc::new(Review)),
             Duration::from_secs(1),
         )));
@@ -1153,7 +1152,6 @@ async fn pending_projection_and_driver_settle_whole_group() {
         let feed = topic_reads::feed_with_topics(
             &observer,
             guest,
-            &harness.community.cursors,
             None,
             i64::try_from(unix_ms()).unwrap(),
             20,

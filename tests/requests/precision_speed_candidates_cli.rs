@@ -42,7 +42,6 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                 .env_clear()
                 .env("CANDIDATE_TEST_DATABASE", uri.as_str())
                 .env("CANDIDATE_TEST_SECRET", "synthetic-candidate-secret")
-                .env("CANDIDATE_CURSOR_KEY", fixture::CURSOR)
                 .args(["-e", "test"])
                 .args(args);
             command

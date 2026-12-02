@@ -359,7 +359,7 @@
 # 键 settings.products.precision_speed.community.enabled
 #   层 PS   环境变量 PS_COMMUNITY_ENABLED   必填 否   默认 true
 #   社区是唯一可以整组关掉的模块：false 时 /precision-speed/community/** 整组路由
-#   不注册，请求得到 404（不是 503），启动也不为社区读游标秘密。候选与成绩不受影响。
+#   不注册，请求得到 404（不是 503）。候选与成绩不受影响。
 #   它回答「这个部署有没有社区模块」，不是社区内部的功能开关（D-10）；不要延伸使用。
 #   ⚠ 小程序仓必须在构建时用同值的 VITE_PRECISION_COMMUNITY_ENABLED 去掉社区 tab，
 #     两边不做运行期同步；只关 Hub 不关小程序会留下一个永远 404 的 tab。
@@ -369,20 +369,14 @@
 #         enabled: true
 #
 # ── 秘密引用（不是秘密本身） ────────────────────────────────────────────────
-# 键 settings.products.precision_speed.community_cursor_key_env
-#   层 PS   环境变量 由它引用的秘密名   必填 **当有启用的 precision-speed 应用且社区开启时必填**
-#   社区话题游标的签名键。缺失、编码非法或解码不足 32 字节 → 应用**拒启**。
-#   值格式：标准 Base64，解码后 ≥32 字节；必须是独立的高熵随机值。
-#   改名建议（T66）：现名 MINIAPP_COMMUNITY_CURSOR_KEY → PS_COMMUNITY_CURSOR_KEY，
-#   因为它是产品业务秘密，不该用平台前缀。
-# 判定 保留
+# 社区不需要秘密：存在启用的 precision-speed 应用就装配社区路由。分页游标是不签名的明文令牌，
+# 授权靠 SQL 的 app_id / owner_id 过滤与 Maintainer::require_in，游标只负责正确翻页。
 #
 # 键 settings.products.precision_speed.results_deployment_env
 #   层 PS   环境变量 由它引用的秘密名   必填 否（缺失不拒启，但成绩路由 503）
-#   成绩域的部署标识。值格式二选一：
+#   成绩域的部署标识。值格式：
 #     <部署 UUID>
-#     <部署 UUID>:<游标键 Base64，解码 ≥32 字节>
-#   同一部署的多个副本必须使用**同一个值**，否则不透明游标与公开版本签名域不一致。
+#   同一部署的多个副本必须使用**同一个值**，否则公开版本签名域不一致。
 #   改名建议（T66）：MINIAPP_RESULTS_DEPLOYMENT_SECRET → PS_RESULTS_DEPLOYMENT_SECRET。
 # 判定 保留
 # settings:
@@ -390,7 +384,6 @@
 #     precision_speed:
 #       community:
 #         enabled: true
-#       community_cursor_key_env: MINIAPP_COMMUNITY_CURSOR_KEY
 #       results_deployment_env: MINIAPP_RESULTS_DEPLOYMENT_SECRET
 
 # ── candidates：匿名选站的运行时与来源 ──────────────────────────────────────
@@ -617,14 +610,9 @@
 #   ⚠ 设了它不会打开 Redis，必须先在 yaml 启用（见上文 redis 一节）。
 #   不要提交其值；由本机密钥或部署秘密管理器注入。
 
-# 键 MINIAPP_COMMUNITY_CURSOR_KEY     层 PS
-#   谁读 仅当 yaml 写 community_cursor_key_env 时读
-#   值 标准 Base64，解码 ≥32 字节，独立高熵随机值。缺失即拒启（有启用的 PS 应用时）。
-#   T66 建议改名为 PS_COMMUNITY_CURSOR_KEY。
-
 # 键 MINIAPP_RESULTS_DEPLOYMENT_SECRET   层 PS
 #   谁读 仅当 yaml 写 results_deployment_env 时读
-#   值 <部署 UUID> 或 <部署 UUID>:<游标键 Base64>。缺失则成绩路由 503，不拒启。
+#   值 <部署 UUID>。缺失则成绩路由 503，不拒启。
 #   多副本必须用同一个值。T66 建议改名为 PS_RESULTS_DEPLOYMENT_SECRET。
 
 # 键 TEST_DATABASE_URL     层 测试   谁读 tests/common/db.rs:19,76
@@ -680,11 +668,10 @@
 # 只想本机跑起来          → DATABASE_URL、PORT、LOG_LEVEL（其余全有默认值）
 # 要部署生产              → DATABASE_URL、HOST（两者无默认值，缺失即失败）
 #                           + 在 production.local.yaml 写 settings.platform.apps
-# 要开启精准测速业务      → apps[].product: precision-speed
-#                           + community_cursor_key_env
-#                           + results_deployment_env
-# 要整个关掉社区          → PS_COMMUNITY_ENABLED=false（整组路由 404；小程序同步用
-#                           VITE_PRECISION_COMMUNITY_ENABLED=false 构建）
+# 要开启精准测速业务      → apps[].product: precision-speed（社区无需秘密）
+#                           + results_deployment_env（成绩与榜单）
+# 要整个关掉社区          → PS_COMMUNITY_ENABLED=false（整组路由 404；小程序侧同步关闭社区入口，
+#                           见上方 VITE_PRECISION_COMMUNITY_ENABLED 一节）
 # 要让候选真的返回节点    → 依次跑通采集 → 桥接 → 双栏 → 健康四个作业（默认全关）
 # 要关掉成绩上报          → PS_RESULTS_REPORTING=false（只挡新保存，不影响已有数据）
 # 要发布成绩与读榜单      → 无开关，路由可用即可（见成绩与榜单接口）

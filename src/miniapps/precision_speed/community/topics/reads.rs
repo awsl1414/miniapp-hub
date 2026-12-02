@@ -95,7 +95,7 @@ pub(crate) struct TopicPage {
 }
 
 /// 同一页的父帖、标签及 posts 投影依赖必须用同一个快照；每次翻页重新建立快照。
-/// 组合层传入可信应用与已验的翻页边界，并用既有受众规则和游标签名生成最终响应。
+/// 组合层传入可信应用与已验的翻页边界，并用既有受众规则生成最终响应。
 pub(crate) struct ReadSnapshot {
     tx: DatabaseTransaction,
     app: AppId,

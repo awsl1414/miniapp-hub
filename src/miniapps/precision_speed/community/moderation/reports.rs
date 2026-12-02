@@ -187,7 +187,7 @@ impl Report {
     pub(crate) async fn page(
         db: &impl ConnectionTrait,
         app: AppId,
-        scan: Scan<'_>,
+        scan: Scan,
         state: Option<ReportState>,
         now: i64,
     ) -> Result<Page<ReportItem>> {

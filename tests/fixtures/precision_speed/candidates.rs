@@ -26,13 +26,10 @@ impl SecretReader for Wechat {
     fn read(&self, name: &str) -> std::result::Result<String, SecretReadError> {
         match name {
             "CANDIDATE_TEST_SECRET" => Ok("synthetic-secret".into()),
-            "CANDIDATE_CURSOR_KEY" => Ok(CURSOR.into()),
             _ => Err(SecretReadError),
         }
     }
 }
-
-pub const CURSOR: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 #[async_trait::async_trait]
 impl CodeSessionExchange for Wechat {
@@ -63,7 +60,7 @@ pub fn settings(limit: u32) -> Value {
             if bound { item["product"] = json!("precision-speed"); }
             item
         }).collect::<Vec<_>>();
-    json!({"platform":{"apps":apps},"products":{"precision_speed":{"community_cursor_key_env":"CANDIDATE_CURSOR_KEY","candidates":{"requests_per_minute":limit}}}})
+    json!({"platform":{"apps":apps},"products":{"precision_speed":{"candidates":{"requests_per_minute":limit}}}})
 }
 
 pub async fn router(

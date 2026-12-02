@@ -54,7 +54,6 @@ const HUB: &str = "https://hub.example.invalid";
 const APP_KEY: &str = "chain-app";
 const WECHAT_APP: &str = "wx00000000000000aa";
 const ADAPTER: &str = "fixture-completion-v1";
-const CURSOR: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 const BUDGET: Budget = Budget {
     selection_max_ms: 1_200,
@@ -72,7 +71,6 @@ impl SecretReader for Secrets {
     fn read(&self, name: &str) -> std::result::Result<String, SecretReadError> {
         match name {
             "CHAIN_APP_SECRET" => Ok("synthetic-secret".into()),
-            "CHAIN_CURSOR_KEY" => Ok(CURSOR.into()),
             _ => Err(SecretReadError),
         }
     }
@@ -106,7 +104,6 @@ fn settings() -> Value {
             "wechat": {"app_id": WECHAT_APP, "secret_env": "CHAIN_APP_SECRET"}
         }]},
         "products": {"precision_speed": {
-            "community_cursor_key_env": "CHAIN_CURSOR_KEY",
             "candidates": {"adapters": [ADAPTER]}
         }}
     })
