@@ -42,12 +42,12 @@ Hub MUST 以原应用/原主体/轮次与规范摘要幂等保存，仅当前本
 
 ### Requirement: 配置开关控制上榜与匿名比较
 
-上榜与匿名比较由部署配置 `settings.products.precision_speed.results.leaderboard_enabled`、`comparison_enabled` 控制，默认关闭。已登录本人 MUST 仅在开关启用时用当前成绩版预览并确认一条合格成绩；发布后只有最少设备报告读数及用户分享标记。版本不符不得写。撤回、私有删除、资格到期立即退出公开投影及样本，固定公开期限从完成时间算 168 小时，不因重发续期。匿名列表与比较 MUST 分开读取；比较从同站同方法仍公开样本排本轮，20 条起按两方向严格较低数除以总数向下取整。
+上榜与匿名比较由部署配置 `settings.products.precision_speed.results.leaderboard_enabled`、`comparison_enabled` 控制，默认对外提供；开关只表达某个部署确实要隐藏，不表达产品功能是否存在（D-10）。已登录本人 MUST 仅在开关启用时用当前成绩版预览并确认一条合格成绩；发布后只有最少设备报告读数及用户分享标记。版本不符不得写。撤回 MUST 不受 `leaderboard_enabled` 影响：撤回、私有删除、资格到期立即退出公开投影及样本，固定公开期限从完成时间算 168 小时，不因重发续期。匿名列表与比较 MUST 分开读取；比较从同站同方法仍公开样本排本轮，20 条起按两方向严格较低数除以总数向下取整。
 
-#### Scenario: 关榜与关比较各自闭锁
+#### Scenario: 关榜与关比较各自的拒绝范围
 
-- **WHEN** `leaderboard_enabled=false` 时请求榜单、公开预览或发布，或 `comparison_enabled=false` 时请求比较
-- **THEN** 前者返回 403 `leaderboard_disabled`，后者返回 403 `comparison_disabled`；均不落库、不生成公开样本。本人读取、删除与撤回仍按本人权限可用；关比较不影响榜单读取，反之亦然。
+- **WHEN** `leaderboard_enabled=false` 时请求公开预览或发布，或 `comparison_enabled=false` 时请求比较
+- **THEN** 前者返回 403 `leaderboard_disabled`，后者返回 403 `comparison_disabled`；均不落库、不生成公开样本。榜单读取不因部署参数闭锁；本人读取、删除与撤回仍按本人权限可用，关榜时撤回已公开成绩 MUST 仍返回成功；关比较不影响榜单读取，反之亦然。
 
 #### Scenario: 确认、撤回和到期独立
 

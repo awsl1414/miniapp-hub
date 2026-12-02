@@ -582,6 +582,79 @@ async fn save_request(
         .unwrap()
 }
 
+/// 公开预览：作者视角的当前成绩版与可发布性。
+async fn preview_publication(
+    router: &axum::Router,
+    token: &str,
+    result_id: &str,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication-preview"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+/// 确认发布：必须带上预览读到的同一版。
+async fn publish_result(
+    router: &axum::Router,
+    token: &str,
+    result_id: &str,
+    revision: &str,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication"
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header("idempotency-key", Uuid::new_v4().to_string())
+                .body(Body::from(
+                    json!({"expectedPublicationRevision": revision}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+/// 撤回公开：必须带上当前成绩版。
+async fn withdraw_result(
+    router: &axum::Router,
+    token: &str,
+    result_id: &str,
+    revision: &str,
+) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!(
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/publication"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header("x-expected-publication-revision", revision)
+                .header("idempotency-key", Uuid::new_v4().to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
 async fn count_rounds(db: &DatabaseConnection) -> i64 {
     use sea_orm::{DbBackend, Statement};
     db.query_one_raw(Statement::from_string(
@@ -935,35 +1008,97 @@ async fn leaderboard_and_comparison_follow_config_switches() {
         // 文案只说本部署当前不可用，不用「功能未启用」这类产品策略表述。
         assert_eq!(body["message"], json!("匿名比较服务暂不可用，请稍后重试"));
 
-        // 上榜读取不受部署参数影响，发布预览则在未提供公开投影时拒绝。
-        let preview = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/me/results/{}/publication-preview",
-                        Uuid::new_v4()
-                    ))
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(preview.status(), 403);
-        let body = body_json(preview).await;
-        assert_eq!(body["code"], json!("leaderboard_disabled"));
-        assert_eq!(body["message"], json!("上榜公开服务暂不可用，请稍后重试"));
-
         // 上报仍默认开启，即使上榜与比较关闭。
-        let response = save_request(
+        let saved = save_request(
             &router,
             &token,
             Uuid::new_v4(),
             save_body(current_ms(&db).await - 1_000),
         )
         .await;
-        assert_eq!(response.status(), 200);
+        assert_eq!(saved.status(), 200);
+        let saved = body_json(saved).await;
+        let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
+        let revision = saved["result"]["revision"].as_str().unwrap().to_owned();
+
+        // 上榜读取不受部署参数影响；预览与发布在未提供公开投影时都拒绝。
+        // 关榜检查先于版本比对，因此这里用当前成绩版就能命中同一个错误分支。
+        let preview = preview_publication(&router, &token, &result_id).await;
+        assert_eq!(preview.status(), 403);
+        let body = body_json(preview).await;
+        assert_eq!(body["code"], json!("leaderboard_disabled"));
+        assert_eq!(body["message"], json!("上榜公开服务暂不可用，请稍后重试"));
+
+        let publish = publish_result(&router, &token, &result_id, &revision).await;
+        assert_eq!(publish.status(), 403);
+        let body = body_json(publish).await;
+        assert_eq!(body["code"], json!("leaderboard_disabled"));
+        assert_eq!(body["message"], json!("上榜公开服务暂不可用，请稍后重试"));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// D-10：关榜只停止接收新公开，不剥夺本人对已公开内容的处置权。
+#[tokio::test]
+async fn withdraw_keeps_working_after_leaderboard_closed() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        // 同一专库上两套部署：先在本部署公开，再在关榜部署撤回。
+        let open = router(db.clone()).await?;
+        let closed = router_with(db.clone(), json!({"leaderboard_enabled": false})).await?;
+        let (_, token) = login(&open).await;
+        let now = current_ms(&db).await;
+        seed_catalog_node_label(&db, "fixture-site-a", "夹具站点 A").await;
+
+        let saved = save_request(&open, &token, Uuid::new_v4(), save_body(now - 1_000)).await;
+        assert_eq!(saved.status(), 200);
+        let saved = body_json(saved).await;
+        let result_id = saved["result"]["resultId"].as_str().unwrap().to_owned();
+
+        let preview = body_json(preview_publication(&open, &token, &result_id).await).await;
+        assert_eq!(
+            preview["state"],
+            json!("notPublished"),
+            "preview: {preview}"
+        );
+        let preview_revision = preview["publicationRevision"].as_str().unwrap().to_owned();
+
+        let published = publish_result(&open, &token, &result_id, &preview_revision).await;
+        let published_status = published.status();
+        let published = body_json(published).await;
+        assert_eq!(published_status, 200, "body: {published}");
+        assert_eq!(published["result"]["state"], json!("published"));
+        let published_revision = published["result"]["publicationRevision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // 关榜部署仍按本人权限执行撤回，且撤回真实退出公开投影。
+        let withdrawn = withdraw_result(&closed, &token, &result_id, &published_revision).await;
+        let withdrawn_status = withdrawn.status();
+        let withdrawn = body_json(withdrawn).await;
+        assert_eq!(withdrawn_status, 200, "body: {withdrawn}");
+        assert_eq!(withdrawn["result"]["state"], json!("withdrawn"));
+
+        // 榜单读取本身不受部署参数影响，撤回后只剩空列表。
+        let leaderboard = closed
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/leaderboard"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(leaderboard.status(), 200);
+        let leaderboard = body_json(leaderboard).await;
+        assert!(
+            leaderboard["items"].as_array().unwrap().is_empty(),
+            "body: {leaderboard}"
+        );
         Ok(())
     })
     .await

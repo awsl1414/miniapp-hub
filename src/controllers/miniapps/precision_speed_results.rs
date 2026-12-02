@@ -802,7 +802,7 @@ pub(crate) async fn publish(
 
 #[utoipa::path(delete, path = PUBLICATION_PATH, tag = TAG, operation_id = "withdrawPrecisionResultPublication",
     summary = "撤回本人成绩的公开",
-    description = "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。",
+    description = "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。不受 `leaderboard_enabled` 影响：关榜后仍可撤回本人已公开的成绩。",
     params(
         ("app" = String, Path), ("resultId" = String, Path),
         ("X-Expected-Publication-Revision" = String, Header), ("Idempotency-Key" = String, Header)
