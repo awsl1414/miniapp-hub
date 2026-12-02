@@ -107,7 +107,7 @@ make docs
 | `/topics/{topicId}/posts` | GET | 1 |
 
 - 已交付的是文字帖、回复、作者状态、删除与修订，以及话题搜索与话题聚合读。话题只能随发帖提交（`topics` 最多 5 条，可给已有 `topicId` 或新名字），在帖子摘要里最多返回 2 条、详情里最多 5 条；没有独立的话题创建、改名或删除 HTTP。
-- OpenAPI 的空富字段不证明待审帖子、图片或附件已交付；首提与重提的提交 DTO 虽列出了 `imageIds`、`scoreReport`，但携带即 `422 not_implemented`，并在 `details.issues[]` 按字段回显 `reason: "unsupported"`（两个都给时顺序为 `imageIds`、`scoreReport`）。该码只说明平台能力未实现，不是用户填写错误，也不是部署开关；响应不带回显内容、不登记回执、不保存字段。
+- 首提与重提的提交 DTO 里，`imageIds` 是有序图片槽清单（0–9 个互不相同且属于同草稿、同会话且已 `ready` 的 `imageId`），形状与归属非法时按零基 `index` 回 `422 invalid_input`，不再返回 `not_implemented`。`scoreReport` 仍是未交付能力：携带即 `422 not_implemented`，在 `details.issues[]` 回显 `reason: "unsupported"`。该码只说明平台能力未实现，不是用户填写错误，也不是部署开关；响应不带回显内容、不登记回执、不保存字段。
 - 举报与维护已在标准册内：`POST /reports` 供已登录用户举报他人公开文字，`GET /reports`、`GET /reports/{reportId}` 与 `POST /reports/{reportId}/resolution` 只对当前应用的维护者开放，非维护者得 `403`。授权与 `/me/context` 的 `canModerate` 读同一张 `precision_speed_community_moderation_maintainers` 角色表：前者在事务内加共享锁判定，后者供前端发起请求前判断能否进入维护流程。详情返回举报时的公开版正文与 `targetRevision`；已公开文字不可修订，下架与作者墓碑保留原文字，因此取证内容不会随后续状态漂移。处置按 `expectedTargetRevision` 校验并在幂等键下重放，队列默认只列未处理案件。旧测试夹具前缀 `/api/v1/apps/{app}/test-community-cases/**` 已退役，标准装配返回 `404`。
 
 ### 客户端册：精准测速成绩与榜单

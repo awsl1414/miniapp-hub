@@ -1,7 +1,10 @@
 use sea_orm::ConnectionTrait;
 
+use std::collections::HashSet;
+
+use super::super::policy::{Field, LocatedIssue, MAX_IMAGES, Reason};
 use super::{
-    reservation::{DraftLock, FileEnv, MAX_IMAGES, now, sql},
+    reservation::{DraftLock, FileEnv, now, sql},
     *,
 };
 use crate::platform::content_safety::media::stage_forum_in;
@@ -12,17 +15,35 @@ pub(crate) struct Images<'a> {
     pub ids: &'a [Uuid],
 }
 
+/// 有序清单的批内形状：0–9 个互不相同且非 nil 的槽 ID，超量按首个越界位置报 `length`。
+///
+/// HTTP 解析与受理共用这一处判据：解析时无需私有文件端口就能回 `422`，受理时再对
+/// 非 HTTP 调用方兜底。归属与就绪状态另由 [`Images::freeze`] 按零基位置校验。
+pub(crate) fn validate_ids(ids: &[Uuid]) -> Result<()> {
+    // 超量只报首个越界位置：再逐个检查越界元素只会把同一个上限错误说很多遍。
+    if ids.len() > MAX_IMAGES {
+        return Err(Error::Issues(vec![LocatedIssue::at(
+            Field::ImageIds,
+            MAX_IMAGES,
+            Reason::Length,
+        )]));
+    }
+    let mut issues = Vec::new();
+    let mut seen = HashSet::new();
+    for (index, id) in ids.iter().enumerate() {
+        if id.is_nil() || !seen.insert(*id) {
+            issues.push(LocatedIssue::at(Field::ImageIds, index, Reason::Invalid));
+        }
+    }
+    if !issues.is_empty() {
+        return Err(Error::Issues(issues));
+    }
+    Ok(())
+}
+
 impl Images<'_> {
     pub(super) fn validate(self) -> Result<()> {
-        let mut order = self.ids.to_vec();
-        order.sort_unstable();
-        if order.len() > MAX_IMAGES
-            || order.first().is_some_and(Uuid::is_nil)
-            || order.windows(2).any(|p| p[0] == p[1])
-        {
-            return Err(Error::Conflict);
-        }
-        Ok(())
+        validate_ids(self.ids)
     }
 
     pub(super) async fn freeze(
@@ -49,7 +70,16 @@ impl Images<'_> {
         order.sort_unstable_by_key(|&(_, id)| id);
         let mut reservations = Vec::with_capacity(order.len());
         for (position, id) in order {
-            let r = draft.by_id(id).await?.ok_or(Error::NotFound)?;
+            // 未知、异主、跨草稿与尚未封存的槽对客户端一律是「这张图填得不对」：
+            // 不区分「不存在」与「不是你的」，也不泄漏该 imageId 是否曾存在。
+            let invalid = || {
+                Error::Issues(vec![LocatedIssue::at(
+                    Field::ImageIds,
+                    position,
+                    Reason::Invalid,
+                )])
+            };
+            let r = draft.by_id(id).await?.ok_or_else(invalid)?;
             let same_source = r.occupied && reused.contains(&id);
             let new_slot = !r.occupied
                 && r.source_revision
@@ -58,14 +88,20 @@ impl Images<'_> {
                         .checked_sub(1)
                         .filter(|revision| *revision > 0);
             if r.session_id != session || r.closed || !(same_source || new_slot) {
-                return Err(Error::NotFound);
+                return Err(invalid());
             }
             reservations.push((position, r));
         }
         let mut deadline = i64::MAX;
         let mut evidence = Vec::with_capacity(reservations.len());
         for (position, r) in reservations {
-            let generation = r.generation.ok_or(Error::Conflict)?;
+            let generation = r.generation.ok_or_else(|| {
+                Error::Issues(vec![LocatedIssue::at(
+                    Field::ImageIds,
+                    position,
+                    Reason::Invalid,
+                )])
+            })?;
             let (file, f1_until) = fence
                 .review_evidence(self.env.files, r.id, generation)
                 .await
@@ -133,9 +169,6 @@ pub(super) async fn retire_failed_in(tx: &DatabaseTransaction, post: &Post) -> R
 
 pub(crate) enum Accepted {
     Text(Mutation<Submission>),
-    Pending {
-        post: Uuid,
-        revision: i64,
-        replayed: bool,
-    },
+    /// 带图受理已提交、正待审：回包与文字版同一个 `Submission` 形状，只有状态不同。
+    Pending(Mutation<Submission>),
 }

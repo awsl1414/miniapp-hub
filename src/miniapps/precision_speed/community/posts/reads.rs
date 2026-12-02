@@ -56,7 +56,7 @@ impl Post {
     ) -> Result<AuthorDetail> {
         let post = Self::find(db, author.app, id).await?;
         post.require_owner(author)?;
-        post.author_detail()
+        post.author_detail(db).await
     }
 
     pub(crate) async fn draft_status(
@@ -81,10 +81,17 @@ impl Post {
     ) -> Result<Page<crate::dtos::precision_speed_community::PublicPost>> {
         let page = Self::feed_rows(db, viewer, category, scan).await?;
         let names = PostNicknames::load(db, viewer, page.items.iter()).await?;
+        let images = super::media::versions_images(db, viewer.app, page.items.iter()).await?;
         let items = page
             .items
             .iter()
-            .map(|post| post.public_summary(viewer, names.for_post(post)?))
+            .map(|post| {
+                post.public_summary(
+                    viewer,
+                    names.for_post(post)?,
+                    images.get(&post.id).map(Vec::as_slice).unwrap_or_default(),
+                )
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(Page {
             items,

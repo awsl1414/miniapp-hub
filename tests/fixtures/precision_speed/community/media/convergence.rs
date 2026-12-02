@@ -330,11 +330,16 @@ async fn pending_post(harness: &Harness<'_>, draft: &str, n: usize) -> Uuid {
         .await
         .unwrap()
     {
-        Accepted::Pending {
-            post,
-            revision: 1,
-            replayed: false,
-        } => post,
+        Accepted::Pending(accepted) => {
+            assert_eq!(accepted.data.revision, 1, "首提就是第 1 版");
+            assert!(!accepted.replayed);
+            assert_eq!(
+                accepted.data.state,
+                crate::dtos::precision_speed_community::PostState::Pending
+            );
+            assert!(accepted.data.published_at_ms.is_none());
+            Uuid::parse_str(&accepted.data.post_id).unwrap()
+        }
         _ => panic!("期待已提交待审"),
     }
 }

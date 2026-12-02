@@ -3,10 +3,13 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     miniapps::precision_speed::community::{
-        policy::{Field, Issue, MAX_SAFE_INTEGER, Reason, Result, decimal},
+        policy::{
+            Error, Field, Issue, LocatedIssue, MAX_IMAGES, MAX_SAFE_INTEGER, Reason, Result,
+            decimal,
+        },
         posts::submission::{Category, Draft, TextPatch, expected_revision, reply_text},
         topics::SelectionInput,
-        workflow::topics::TopicSubmission,
+        workflow::{admission::validate_ids, topics::TopicSubmission},
     },
     platform::query::{Field as ParsedField, Parser, QueryError, QueryParams, rejected_keys},
 };
@@ -253,10 +256,11 @@ pub(crate) struct CreatePost {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false, max_items = 5)]
     topics: Option<Vec<TopicChoice>>,
-    /// 有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**，不保存、不回显内容。
+    /// 有序图片槽位：0–9 个互不相同的预留 `imageId`，数组顺序即展示顺序、索引 0 为封面。
+    /// 首提省略与 `[]` 都表示无配图。
     #[serde(default, rename = "imageIds")]
     #[schema(value_type = Vec<String>, max_items = 9)]
-    image_ids: Provided,
+    image_ids: ImageList,
     /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**，不保存、不回显内容。
     #[serde(default, rename = "scoreReport")]
     #[schema(value_type = Object)]
@@ -271,8 +275,16 @@ impl CreatePost {
         ))
     }
 
+    /// 有序槽清单：`None` 表示本版没有配图（首提省略与 `[]` 等价）。
+    pub(crate) fn images(&self) -> Result<Option<Vec<Uuid>>> {
+        Ok(match self.image_ids.ids()? {
+            Some(ids) if ids.is_empty() => None,
+            other => other,
+        })
+    }
+
     pub(crate) fn unsupported(&self) -> Vec<Issue> {
-        unsupported(&self.image_ids, &self.score_report)
+        unsupported(&self.score_report)
     }
 }
 
@@ -288,10 +300,10 @@ pub(crate) enum RevisePost {
         #[serde(rename = "expectedRevision")]
         #[schema(minimum = 1, maximum = 9007199254740991i64)]
         expected_revision: i64,
-        /// 有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**。
+        /// 有序图片槽位；省略继承当前版媒体，`[]` 表示清空配图。
         #[serde(default, rename = "imageIds")]
         #[schema(value_type = Vec<String>, max_items = 9)]
-        image_ids: Provided,
+        image_ids: ImageList,
         /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。
         #[serde(default, rename = "scoreReport")]
         #[schema(value_type = Object)]
@@ -313,10 +325,10 @@ pub(crate) enum RevisePost {
         #[serde(default, deserialize_with = "present")]
         #[schema(nullable = false, max_items = 5)]
         topics: Option<Vec<TopicChoice>>,
-        /// 有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**。
+        /// 有序图片槽位；省略继承当前版媒体，`[]` 表示清空配图。
         #[serde(default, rename = "imageIds")]
         #[schema(value_type = Vec<String>, max_items = 9)]
-        image_ids: Provided,
+        image_ids: ImageList,
         /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。
         #[serde(default, rename = "scoreReport")]
         #[schema(value_type = Object)]
@@ -328,16 +340,18 @@ impl RevisePost {
     /// 重提与修订一律先拒绝未交付的富字段，避免它们被当成「没有提供」而静默丢弃。
     pub(crate) fn unsupported(&self) -> Vec<Issue> {
         match self {
-            Self::RetryUnchanged {
-                image_ids,
-                score_report,
-                ..
+            Self::RetryUnchanged { score_report, .. } | Self::Revise { score_report, .. } => {
+                unsupported(score_report)
             }
-            | Self::Revise {
-                image_ids,
-                score_report,
-                ..
-            } => unsupported(image_ids, score_report),
+        }
+    }
+
+    /// 有序槽清单：`None` 表示省略（继承当前版媒体），`Some([])` 表示清空配图。
+    pub(crate) fn images(&self) -> Result<Option<Vec<Uuid>>> {
+        match self {
+            Self::RetryUnchanged { image_ids, .. } | Self::Revise { image_ids, .. } => {
+                image_ids.ids()
+            }
         }
     }
 
@@ -366,6 +380,7 @@ impl RevisePost {
                 category,
                 title,
                 body,
+                image_ids,
                 ..
             } => {
                 let text = if category.is_some() || title.is_some() || body.is_some() {
@@ -374,7 +389,8 @@ impl RevisePost {
                         title.as_deref(),
                         body.as_deref(),
                     )?)
-                } else if topics.is_some() {
+                } else if topics.is_some() || !matches!(image_ids, ImageList::Omitted) {
+                    // 只改配图也是一次合法修订：清图或换图不需要同时改文字。
                     None
                 } else {
                     return Err(Issue::invalid(Field::Input));
@@ -410,6 +426,58 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     T::deserialize(input).map(Some)
 }
 
+/// `imageIds` 的原始形态：区分「省略」「形状非法」与「数组」。
+///
+/// 元素先按 JSON 值收下再逐个解析：若直接解成 `Vec<Uuid>`，坏元素会让整包解析失败并落到
+/// `field:"input"`，客户端就无法按位置定位是哪张图写错了。数量、重复与归属不在这里判，
+/// 统一由域的批校验回`field:"imageIds"` 与零基 `index`。
+#[derive(Debug, Default)]
+pub(crate) enum ImageList {
+    #[default]
+    Omitted,
+    /// 显式 `null` 与非数组：形状不对，但没有可指的位置。
+    Malformed,
+    Items(Vec<serde_json::Value>),
+}
+
+impl ImageList {
+    /// 解析成槽 ID 清单：`None` 表示没提供（首提 = 无配图，修订 = 继承）。
+    fn ids(&self) -> Result<Option<Vec<Uuid>>> {
+        let items = match self {
+            Self::Omitted => return Ok(None),
+            Self::Malformed => return Err(Issue::invalid(Field::ImageIds)),
+            Self::Items(items) => items,
+        };
+        let mut parsed = Vec::with_capacity(items.len());
+        let mut issues = Vec::new();
+        for (index, value) in items.iter().enumerate() {
+            match value.as_str().and_then(|raw| Uuid::parse_str(raw).ok()) {
+                Some(id) => parsed.push(id),
+                None => issues.push(LocatedIssue::at(
+                    Field::ImageIds,
+                    index.min(MAX_IMAGES),
+                    Reason::Invalid,
+                )),
+            }
+        }
+        if !issues.is_empty() {
+            return Err(Error::Issues(issues));
+        }
+        // 数量、重复与 nil 与受理共用同一处判据，解析阶段就能回 `422`。
+        validate_ids(&parsed)?;
+        Ok(Some(parsed))
+    }
+}
+
+impl<'de> Deserialize<'de> for ImageList {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        Ok(match serde_json::Value::deserialize(input)? {
+            serde_json::Value::Array(items) => Self::Items(items),
+            _ => Self::Malformed,
+        })
+    }
+}
+
 /// 图片与测速附件的能力尚未交付（B3 媒体、B4 附件，见
 /// `docs/miniapps/precision-speed/b3-publication-boundary-decision.md`）。
 ///
@@ -429,20 +497,15 @@ impl<'de> Deserialize<'de> for Provided {
     }
 }
 
-fn unsupported(image_ids: &Provided, score_report: &Provided) -> Vec<Issue> {
-    let mut issues = Vec::new();
-    for (present, field) in [
-        (image_ids.present, Field::ImageIds),
-        (score_report.present, Field::ScoreReport),
-    ] {
-        if present {
-            issues.push(Issue {
-                field,
-                reason: Reason::Unsupported,
-            });
-        }
-    }
-    issues
+fn unsupported(score_report: &Provided) -> Vec<Issue> {
+    score_report
+        .present
+        .then_some(Issue {
+            field: Field::ScoreReport,
+            reason: Reason::Unsupported,
+        })
+        .into_iter()
+        .collect()
 }
 
 #[cfg(test)]
@@ -572,38 +635,76 @@ mod tests {
         serde_json::from_str(body).expect("应当解成 CreatePost")
     }
 
-    /// 未交付字段只记录「提供过」：形状、长度、显式 `[]`/`null` 都不参与解析，
-    /// 否则坏形状会先退化成整单 `invalid_input`，把能力缺口说成用户填写错误。
+    const ID: &str = "0b3a4f1c-1111-4111-8111-111111111111";
+
+    /// `imageIds` 已按有序清单受理：省略与 `[]` 都表示没有清单，数组元素逐个解析成槽 ID。
     #[test]
-    fn undelivered_fields_are_detected_without_parsing_their_content() {
+    fn image_list_is_parsed_per_position() {
         let base = r#""draftId":"d","category":"networkExperience","title":"标题","body":"正文""#;
-        assert!(create(&format!("{{{base}}}")).unsupported().is_empty());
-        for value in ["[]", "null", "\"不是数组\"", "[1,2]", "[\"a\",\"a\"]"] {
-            let body = format!("{{{base},\"imageIds\":{value}}}");
-            assert_eq!(
-                create(&body).unsupported(),
-                vec![Issue {
-                    field: Field::ImageIds,
-                    reason: Reason::Unsupported,
-                }],
-                "{value}"
-            );
-        }
-        let both = create(&format!(
-            "{{{base},\"scoreReport\":{{\"v\":1}},\"imageIds\":[]}}"
-        ));
+        assert_eq!(create(&format!("{{{base}}}")).images().unwrap(), None);
+        let empty = create(&format!("{{{base},\"imageIds\":[]}}"));
         assert_eq!(
-            both.unsupported(),
-            vec![
-                Issue {
-                    field: Field::ImageIds,
-                    reason: Reason::Unsupported,
-                },
-                Issue {
-                    field: Field::ScoreReport,
-                    reason: Reason::Unsupported,
-                },
-            ]
+            empty.images().unwrap(),
+            None,
+            "首提的空数组等价于无配图，不建空版媒体"
+        );
+        let two = create(&format!(
+            "{{{base},\"imageIds\":[\"{ID}\",\"0b3a4f1c-2222-4222-8222-222222222222\"]}}"
+        ));
+        assert_eq!(two.images().unwrap().unwrap().len(), 2, "顺序即展示顺序");
+    }
+
+    /// 元素不是 UUID、显式 `null`、批内重复与超量都按 `field:"imageIds"` 与零基位置回显。
+    #[test]
+    fn image_list_reports_shape_errors_by_index() {
+        let base = r#""draftId":"d","category":"networkExperience","title":"标题","body":"正文""#;
+        let issues = |body: &str| match create(body).images() {
+            Err(Error::Issues(issues)) => issues,
+            // 非数组没有可指的位置，按单条 `field:"imageIds"` 拒绝。
+            Err(Error::Invalid(issue)) => vec![LocatedIssue {
+                field: issue.field,
+                reason: issue.reason,
+                index: None,
+            }],
+            other => panic!("{body} 应当按 imageIds 拒绝：{other:?}"),
+        };
+        assert_eq!(
+            issues(&format!("{{{base},\"imageIds\":[1,\"{ID}\"]}}")),
+            vec![LocatedIssue {
+                field: Field::ImageIds,
+                reason: Reason::Invalid,
+                index: Some(0),
+            }]
+        );
+        assert_eq!(
+            issues(&format!("{{{base},\"imageIds\":\"不是数组\"}}")),
+            vec![LocatedIssue {
+                field: Field::ImageIds,
+                reason: Reason::Invalid,
+                index: None,
+            }]
+        );
+        assert_eq!(
+            issues(&format!("{{{base},\"imageIds\":[\"{ID}\",\"{ID}\"]}}")),
+            vec![LocatedIssue {
+                field: Field::ImageIds,
+                reason: Reason::Invalid,
+                index: Some(1),
+            }],
+            "重复项指向后出现的位置"
+        );
+        let over = format!(
+            "{{{base},\"imageIds\":[{}]}}",
+            vec![format!("\"{ID}\""); 10].join(",")
+        );
+        assert_eq!(
+            issues(&over),
+            vec![LocatedIssue {
+                field: Field::ImageIds,
+                reason: Reason::Length,
+                index: Some(MAX_IMAGES),
+            }],
+            "超量只报首个越界位置"
         );
     }
 
@@ -621,17 +722,16 @@ mod tests {
                 reason: Reason::Unsupported,
             }]
         );
-        let revise: RevisePost = serde_json::from_str(
-            r#"{"mode":"revise","expectedRevision":2,"title":"新标题","imageIds":["a"]}"#,
-        )
-        .expect("修订应当接受并识别该字段");
         assert_eq!(
-            revise.unsupported(),
-            vec![Issue {
-                field: Field::ImageIds,
-                reason: Reason::Unsupported,
-            }]
+            retry.images().unwrap(),
+            None,
+            "省略 imageIds 在修订里表示继承"
         );
+        let clear: RevisePost =
+            serde_json::from_str(r#"{"mode":"retryUnchanged","expectedRevision":1,"imageIds":[]}"#)
+                .expect("清空配图是一次合法修订");
+        assert_eq!(clear.images().unwrap(), Some(vec![]));
+        assert!(clear.unsupported().is_empty());
         let plain: RevisePost =
             serde_json::from_str(r#"{"mode":"retryUnchanged","expectedRevision":1}"#)
                 .expect("纯文字重提保持原契约");

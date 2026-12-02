@@ -19,6 +19,8 @@ pub(crate) enum PostLocation {
     Title,
     Body,
     Topic(usize),
+    /// 配图审核在有序清单里的零基位置；只有带图待审版会用到。
+    Image(usize),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -40,6 +42,7 @@ impl PostReviewFailure {
                     PostLocation::Title => (Field::Title, None),
                     PostLocation::Body => (Field::Body, None),
                     PostLocation::Topic(index) => (Field::Topics, Some(*index)),
+                    PostLocation::Image(index) => (Field::ImageIds, Some(*index)),
                 };
                 LocatedIssue {
                     field,
