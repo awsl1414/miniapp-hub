@@ -13,9 +13,11 @@ pub(crate) struct Page<T> {
     pub(crate) as_of_ms: i64,
 }
 
-#[derive(Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum PostState {
+    /// 配图待审：零计数、无发布时间，对其他人等同不存在。纯文字帖永不出现。
+    Pending,
     Published,
     Rejected,
     ReviewUnavailable,
@@ -32,6 +34,12 @@ pub(crate) struct PublicPost {
     pub(crate) nickname: String,
     pub(crate) published_at_ms: i64,
     pub(crate) reply_count: i64,
+    /// 当前公开版配图数；纯文字帖为 0。
+    #[schema(minimum = 0, maximum = 9)]
+    pub(crate) image_count: usize,
+    /// 有序清单的第一张；只在 `imageCount > 0` 时出现。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cover_image_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) mine: Option<bool>,
 }
@@ -43,6 +51,9 @@ pub(crate) struct PostDetail {
     pub(crate) post: PublicPost,
     pub(crate) body: String,
     pub(crate) revision: i64,
+    /// 当前公开版的有序图片槽，最多 9 个；纯文字帖为空数组。
+    #[schema(max_items = 9)]
+    pub(crate) image_ids: Vec<String>,
     #[schema(max_items = 5)]
     pub(crate) topics: Vec<super::TopicTag>,
     #[schema(minimum = 0, maximum = 0)]
@@ -97,6 +108,10 @@ pub(crate) struct AuthorContent {
     pub(crate) body: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) published_at_ms: Option<i64>,
+    /// 待审或失败版自己的有序配图；下架与已公开版不给（公开版由公开详情给）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_items = 9)]
+    pub(crate) image_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) issues: Option<Vec<LocatedIssue>>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -11,7 +11,7 @@ use crate::models::{
 };
 use crate::platform::applications::AppId;
 
-use super::super::policy::{Author, Error, Result};
+use super::super::policy::{Author, Error, MAX_IMAGES, Result};
 #[cfg(test)]
 use super::super::policy::{Field, ReviewFailure};
 #[cfg(test)]
@@ -123,9 +123,11 @@ impl Post {
             serde_json::from_value(self.review_fields.clone()).map_err(|_| Error::Storage)?;
         if fields.is_empty()
             || fields.windows(2).any(|pair| pair[0] >= pair[1])
-            || fields
-                .iter()
-                .any(|field| matches!(field, PostLocation::Topic(index) if *index >= 5))
+            || fields.iter().any(|field| match field {
+                PostLocation::Topic(index) => *index >= 5,
+                PostLocation::Image(index) => *index >= MAX_IMAGES,
+                PostLocation::Title | PostLocation::Body => false,
+            })
         {
             return Err(Error::Storage);
         }

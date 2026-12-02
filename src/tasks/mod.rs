@@ -6,6 +6,8 @@ pub mod miniapp_phone_purge;
 pub mod miniapp_privacy_purge;
 pub mod miniapp_private_file_reap;
 
+pub mod advance_community_media;
+
 pub mod sweep_media_reviews;
 
 pub mod reconcile_profile_avatars;

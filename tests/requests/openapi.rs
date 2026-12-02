@@ -494,18 +494,13 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     let schemas = &spec["components"]["schemas"];
     assert_eq!(schemas["CreatePost"]["additionalProperties"], false);
     assert!(submit["responses"].get("202").is_none());
-    // 两个未交付字段只用于按字段拒绝：文档要列出它们，但读侧依旧没有图片或附件字段。
-    for (field, kind) in [("imageIds", "array"), ("scoreReport", "object")] {
-        let property = &schemas["CreatePost"]["properties"][field];
-        assert_eq!(property["type"], kind, "{field}");
-        assert!(
-            property["description"].as_str().unwrap().contains("422"),
-            "{field} 必须说明携带即拒绝"
-        );
-    }
+    // `imageIds` 已按有序清单交付：文档列为数组，只有 `scoreReport` 还是能力缺口。
+    let images = &schemas["CreatePost"]["properties"]["imageIds"];
+    assert_eq!(images["type"], "array");
+    assert_eq!(images["maxItems"], 9);
     assert_eq!(
-        schemas["CreatePost"]["properties"]["imageIds"]["maxItems"],
-        9
+        schemas["CreatePost"]["properties"]["scoreReport"]["type"],
+        "object"
     );
     for (path, method) in [
         ("/api/v1/apps/{app}/precision-speed/community/posts", "post"),
@@ -519,7 +514,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
                 .as_str()
                 .unwrap()
                 .contains("not_implemented"),
-            "{path} 的 422 必须列出 not_implemented"
+            "{path} 的 422 只需为 scoreReport 保留 not_implemented"
         );
     }
     // 只拒绝发帖与重提：回复本身不识别这两个字段。
@@ -530,14 +525,37 @@ fn documents_community_scope_mutations_and_private_confirmation() {
             .unwrap()
             .contains("not_implemented")
     );
-    for field in ["imageIds", "imageCount", "attachment"] {
-        assert!(
-            schemas["PostSummary"]["allOf"][1]["properties"]
-                .get(field)
-                .is_none(),
-            "读侧不得提前投影 {field}"
-        );
-    }
+    // 读侧新增配图字段，且只在增量位置出现，不改既有层级。
+    assert_eq!(
+        schemas["PublicPost"]["properties"]["imageCount"]["minimum"],
+        0
+    );
+    assert!(
+        schemas["PostDetail"]["allOf"][1]["properties"]
+            .get("imageIds")
+            .is_some(),
+        "详情必须投影有序 imageIds"
+    );
+    assert_eq!(
+        schemas["PostDetail"]["allOf"][1]["properties"]["imageIds"]["maxItems"],
+        9
+    );
+    assert!(
+        schemas["PostSummary"]["allOf"][1]["properties"]
+            .get("imageIds")
+            .is_none(),
+        "列表不投影有序清单，只给计数与封面"
+    );
+    assert_eq!(
+        schemas["PostState"]["enum"],
+        json!([
+            "pending",
+            "published",
+            "rejected",
+            "reviewUnavailable",
+            "takenDown"
+        ])
+    );
     assert_eq!(
         schemas["Context"]["properties"]["nickname"]["type"],
         json!(["string", "null"])

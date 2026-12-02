@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::{
+    dtos::precision_speed_community::PostState,
     integrations::{
         storage::local::PrivateLocalObjects,
         wechat::{
@@ -27,13 +28,19 @@ use crate::{
     },
     miniapps::precision_speed::community::{
         Community,
-        posts::submission::{Category, Draft},
+        policy::Viewer,
+        posts::{
+            Post,
+            submission::{Category, Draft},
+            topic_reads,
+        },
         topics::SelectionInput,
         workflow::publication_fact::CommittedImagePublication,
         workflow::{
             Writes,
             admission::{Accepted, Images},
             claim::{self, ClaimKey},
+            driver::{self, Outcome},
             reservation::{DraftSource, FileEnv, ImageInput, Intent, Reservations},
             topics::TopicSubmission,
         },
@@ -331,11 +338,16 @@ pub(crate) async fn pending_post(harness: &Harness<'_>, draft: &str, n: usize) -
         .await
         .unwrap()
     {
-        Accepted::Pending {
-            post,
-            revision: 1,
-            replayed: false,
-        } => post,
+        Accepted::Pending(accepted) => {
+            assert_eq!(accepted.data.revision, 1, "首提就是第 1 版");
+            assert!(!accepted.replayed);
+            assert_eq!(
+                accepted.data.state,
+                crate::dtos::precision_speed_community::PostState::Pending
+            );
+            assert!(accepted.data.published_at_ms.is_none());
+            Uuid::parse_str(&accepted.data.post_id).unwrap()
+        }
         _ => panic!("期待已提交待审"),
     }
 }
@@ -378,6 +390,15 @@ pub(crate) async fn claim_all(
     verdict: &str,
 ) -> Vec<(Uuid, Uuid, Uuid)> {
     let items = attempts(harness.db, post).await;
+    claim_each(harness, post, case, &items).await;
+    for index in 0..items.len() {
+        verdict_at(harness, case, index, verdict).await;
+    }
+    items
+}
+
+/// 逐图领取并登记发送意图（拿到 trace），顺序与有序清单一一致。
+async fn claim_each(harness: &Harness<'_>, post: Uuid, case: &str, items: &[(Uuid, Uuid, Uuid)]) {
     for (index, (attempt, _, _)) in items.iter().enumerate() {
         let claimed = claim::claim(
             harness.db,
@@ -401,14 +422,15 @@ pub(crate) async fn claim_all(
             RecordedSubmission::Accepted
         );
     }
-    for index in 0..items.len() {
-        let trace = format!("synthetic-{case}-{index}");
-        assert!(matches!(
-            receive_verified(harness.db, verified(&trace, verdict)).await,
-            CallbackStore::Durable(_)
-        ));
-    }
-    items
+}
+
+/// 让 M1 收下第 `index` 张图的规范判定。
+async fn verdict_at(harness: &Harness<'_>, case: &str, index: usize, verdict: &str) {
+    let trace = format!("synthetic-{case}-{index}");
+    assert!(matches!(
+        receive_verified(harness.db, verified(&trace, verdict)).await,
+        CallbackStore::Durable(_)
+    ));
 }
 
 async fn nothing_public(db: &impl ConnectionTrait, post: Uuid, author: Author) {
@@ -444,6 +466,44 @@ async fn nothing_public(db: &impl ConnectionTrait, post: Uuid, author: Author) {
         "no_marks",
         "no_refs",
         "no_fact",
+    ] {
+        assert!(row.try_get::<bool>("", field).unwrap(), "{field}");
+    }
+}
+
+/// 失败版同样不得留下任何公开痕迹：无事实、无话题链接、无发布标记、无 F1 引用、零计数。
+async fn never_public(db: &impl ConnectionTrait, post: Uuid, author: Author) {
+    assert!(
+        CommittedImagePublication::read(db, author, post, 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let work = work(db, post).await;
+    let row = db
+        .query_one_raw(sql(
+            "SELECT p.published_at_ms IS NULL AS unpublished, p.reply_count = 0 AS zero,
+                NOT EXISTS (SELECT 1 FROM precision_speed_community_topic_links WHERE post_id=$1) AS no_topics,
+                NOT EXISTS (SELECT 1 FROM miniapp_media_review_attempts a
+                    WHERE a.business_version=$2 AND a.published_at IS NOT NULL) AS no_marks,
+                NOT EXISTS (SELECT 1 FROM miniapp_media_review_attempts a
+                    WHERE a.business_version=$2 AND a.revoked_at IS NULL) AS revoked,
+                NOT EXISTS (SELECT 1 FROM miniapp_private_file_generations g
+                    JOIN precision_speed_community_media_private_images i ON i.generation=g.id
+                    WHERE i.work_id=$2 AND g.reference_id IS NOT NULL) AS no_refs
+             FROM precision_speed_community_text_posts p WHERE p.id=$1",
+            [post.into(), work.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    for field in [
+        "unpublished",
+        "zero",
+        "no_topics",
+        "no_marks",
+        "revoked",
+        "no_refs",
     ] {
         assert!(row.try_get::<bool>("", field).unwrap(), "{field}");
     }
@@ -1039,6 +1099,274 @@ async fn claimed_variant_bytes_stop_with_that_claim() {
         assert!(matches!(
             claimed.read_variant(&observer, harness.files, false).await,
             ReviewVariant::Missing
+        ));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 待审版对他人等同不存在、作者能看到该版自己的清单；驱动者按持久结果收敛公开或整版失败。
+#[tokio::test]
+async fn pending_projection_and_driver_settle_whole_group() {
+    Scope::run(async |scope| {
+        let db = scope.db();
+        let observer = scope.reconnect().await?;
+        let root = tempfile::tempdir().unwrap();
+        let harness = Harness::boot(db, root.path()).await;
+        let author = Author {
+            app: app_id(),
+            user: harness.actor.user_id(),
+        };
+        let guest = Viewer {
+            app: app_id(),
+            user: None,
+        };
+        let advance = || async { driver::advance(db, harness.files, harness.app, 8).await };
+
+        // 两张图按提交顺序持久化：受理后本人看到待审版自己的清单，他人与游客看不到这个版本。
+        let post = pending_post(&harness, "driver-two", 2).await;
+        let submitted: Vec<Uuid> = attempts(&observer, post)
+            .await
+            .iter()
+            .map(|(_, slot, _)| *slot)
+            .collect();
+        let owner = Post::owner_post(&observer, author, post).await.unwrap();
+        assert_eq!(owner.summary.state, PostState::Pending);
+        assert_eq!(
+            owner.content.as_ref().unwrap().image_ids.clone().unwrap(),
+            submitted.iter().map(Uuid::to_string).collect::<Vec<_>>(),
+            "作者的清单就是提交顺序，不重排"
+        );
+        assert_eq!(owner.summary.post_id, post.to_string());
+        assert_eq!(
+            Post::find(&observer, app_id(), post)
+                .await
+                .unwrap()
+                .require_public(),
+            Err(Error::NotFound)
+        );
+        assert!(matches!(
+            topic_reads::detail_with_topics(&observer, guest, post).await,
+            Err(topic_reads::PublicReadError::Post(Error::NotFound))
+        ));
+        let feed = topic_reads::feed_with_topics(
+            &observer,
+            guest,
+            &harness.community.cursors,
+            None,
+            i64::try_from(unix_ms()).unwrap(),
+            20,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(feed.items.iter().all(|item| item.post.post_id != post.to_string()));
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM precision_speed_community_topic_names
+                     WHERE public_post_count <> 0 AND id IN (
+                        SELECT topic_id FROM precision_speed_community_topic_links WHERE post_id='{post}')
+                "
+                )
+            )
+            .await,
+            0
+        );
+        nothing_public(&observer, post, author).await;
+        assert_eq!(
+            advance().await.unwrap(),
+            Outcome {
+                waiting: 1,
+                ..Outcome::default()
+            },
+            "还没领取的图没有结论，驱动者不得收敛也不得失败"
+        );
+
+        // 一过一拒：整版 rejected，issues 指向被拒图的位置，已通过的图不公开。
+        let items = attempts(&observer, post).await;
+        claim_each(&harness, post, "driver", &items).await;
+        verdict_at(&harness, "driver", 0, "pass").await;
+        verdict_at(&harness, "driver", 1, "risky").await;
+        assert_eq!(
+            advance().await.unwrap(),
+            Outcome {
+                failed: 1,
+                ..Outcome::default()
+            }
+        );
+        let rejected = Post::owner_post(&observer, author, post).await.unwrap();
+        assert_eq!(rejected.summary.state, PostState::Rejected);
+        let content = rejected.content.unwrap();
+        assert_eq!(
+            content.issues.unwrap(),
+            vec![crate::miniapps::precision_speed::community::policy::LocatedIssue {
+                field: crate::miniapps::precision_speed::community::policy::Field::ImageIds,
+                reason: crate::miniapps::precision_speed::community::policy::Reason::Rejected,
+                index: Some(1),
+            }]
+        );
+        assert_eq!(
+            content.image_ids.unwrap(),
+            submitted.iter().map(Uuid::to_string).collect::<Vec<_>>(),
+            "失败版仍给作者该版自己的清单"
+        );
+        never_public(&observer, post, author).await;
+        // 已撤权的尝试不再被晚到的通过结果推进，也不能被单独收敛。
+        assert_eq!(
+            converge(db, harness.files, harness.app, post, 1).await,
+            Err(ClaimError::Rejected)
+        );
+
+        // 全组通过：驱动者一次收敛公开，三种读者读到同一份计数、封面与有序清单。
+        let published = pending_post(&harness, "driver-pass", 2).await;
+        let two: Vec<Uuid> = attempts(&observer, published)
+            .await
+            .iter()
+            .map(|(_, slot, _)| *slot)
+            .collect();
+        claim_all(&harness, published, "driver-pass", "pass").await;
+        assert_eq!(
+            advance().await.unwrap(),
+            Outcome {
+                converged: 1,
+                ..Outcome::default()
+            }
+        );
+        let detail = topic_reads::detail_with_topics(&observer, guest, published)
+            .await
+            .unwrap();
+        assert_eq!(detail.post.image_count, 2);
+        assert_eq!(detail.post.cover_image_id, Some(two[0].to_string()));
+        assert_eq!(
+            detail.image_ids,
+            two.iter().map(Uuid::to_string).collect::<Vec<_>>()
+        );
+        let peer = Viewer {
+            app: app_id(),
+            user: Some(Uuid::from_u128(7)),
+        };
+        let same = topic_reads::detail_with_topics(&observer, peer, published)
+            .await
+            .unwrap();
+        assert_eq!(same.image_ids, detail.image_ids);
+        assert_eq!(same.post.image_count, detail.post.image_count);
+        assert!(same.post.mine.is_none(), "他人看到的不是 mine 视图");
+        let mine = topic_reads::detail_with_topics(&observer, author.into(), published)
+            .await
+            .unwrap();
+        assert_eq!(mine.post.mine, Some(true));
+        assert_eq!(
+            Post::owner_post(&observer, author, published)
+                .await
+                .unwrap()
+                .summary
+                .state,
+            PostState::Published
+        );
+        assert_eq!(
+            advance().await.unwrap(),
+            Outcome::default(),
+            "已公开版不再进入扫描"
+        );
+
+        // 整版业务截止已过而仍无结论：整版 reviewUnavailable，不部分公开。
+        let expired = pending_post(&harness, "driver-expiry", 1).await;
+        let expired_ids: Vec<Uuid> = attempts(&observer, expired)
+            .await
+            .iter()
+            .map(|(_, slot, _)| *slot)
+            .collect();
+        observer
+            .execute_unprepared(&format!(
+                "UPDATE precision_speed_community_media_admissions SET deadline_ms=1 WHERE post_id='{expired}'"
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            advance().await.unwrap(),
+            Outcome {
+                failed: 1,
+                ..Outcome::default()
+            }
+        );
+        let unavailable = Post::owner_post(&observer, author, expired).await.unwrap();
+        assert_eq!(unavailable.summary.state, PostState::ReviewUnavailable);
+        let content = unavailable.content.unwrap();
+        assert_eq!(
+            content.issues.unwrap()[0].reason,
+            crate::miniapps::precision_speed::community::policy::Reason::Unavailable
+        );
+        assert_eq!(
+            content.image_ids.unwrap(),
+            expired_ids.iter().map(Uuid::to_string).collect::<Vec<_>>()
+        );
+        never_public(&observer, expired, author).await;
+
+        // 待审版可被作者删除：同事务撤精确尝试、按引用释放 F1、解链接并清快照，不留假公开。
+        let deleted = pending_post(&harness, "driver-delete", 1).await;
+        let work = work(&observer, deleted).await;
+        assert!(
+            harness
+                .writes()
+                .remove_topic_post(
+                    Action::new("delete-pending", &unix_ms().to_string()).unwrap(),
+                    deleted,
+                    1,
+                    false,
+                )
+                .await
+                .unwrap()
+                .removed
+        );
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM miniapp_media_review_attempts
+                     WHERE business_version='{work}' AND revoked_at IS NULL"
+                )
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM precision_speed_community_media_admissions WHERE post_id='{deleted}'"
+                )
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM precision_speed_community_topic_snapshots WHERE post_id='{deleted}'"
+                )
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM miniapp_private_file_generations g
+                     JOIN precision_speed_community_media_private_images i ON i.generation=g.id
+                     WHERE i.work_id='{work}' AND g.reference_id IS NOT NULL"
+                )
+            )
+            .await,
+            0
+        );
+        assert!(matches!(
+            Post::owner_post(&observer, author, deleted).await,
+            Err(Error::NotFound)
         ));
         Ok(())
     })

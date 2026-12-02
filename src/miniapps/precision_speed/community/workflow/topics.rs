@@ -54,12 +54,21 @@ fn cleanup_topics<'a>(
     post: &'a Post,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
     Box::pin(async move {
-        // 待审整组须由媒体生命周期撤权；普通文字删除不得越过该边界。
-        if post.state == "media_pending_v1" {
-            return Err(Error::Conflict);
-        }
         let app =
             crate::platform::applications::AppId::new(post.app_id).map_err(|_| Error::Storage)?;
+        // 待审整组由媒体生命周期撤权：撤精确 M1 尝试、按稳定引用释放 F1、解链接并清快照。
+        // 普通文字的清理只在没有配图候选的版本上执行，不越过这条边界。
+        if post.state == "media_pending_v1" {
+            return super::convergence::retire_in(
+                tx,
+                Author {
+                    app,
+                    user: post.user_id,
+                },
+                post,
+            )
+            .await;
+        }
         let version = PostVersion {
             app,
             post_id: post.id,
@@ -82,11 +91,10 @@ fn review_result(post: Post, replayed: bool) -> TopicResult<Mutation<Submission>
 
 fn topic_outcome(post: Post, replayed: bool, media: bool) -> TopicResult<Accepted> {
     if media && post.state == "media_pending_v1" {
-        return Ok(Accepted::Pending {
-            post: post.id,
-            revision: post.revision,
+        return Ok(Accepted::Pending(Mutation {
+            data: post.confirmation()?,
             replayed,
-        });
+        }));
     }
     review_result(post, replayed).map(Accepted::Text)
 }
@@ -267,7 +275,17 @@ fn prepare_draft(
         (TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft), None) => {
             draft.clone()
         }
-        (TopicSubmission::Retry { .. }, Some(source)) if !source.rejected => source.before.clone(),
+        // 配图驳回不能用文字修补：重提或修订只要带上新的有序清单就重新送审，
+        // 「是否改对」由图片审核重新判定，不在文字层代替。
+        (TopicSubmission::Retry { .. }, Some(source))
+            if !source.rejected
+                || source
+                    .fields
+                    .iter()
+                    .all(|field| matches!(field, PostLocation::Image(_))) =>
+        {
+            source.before.clone()
+        }
         (TopicSubmission::Revise { text, .. }, Some(source)) => {
             let mut draft = source.before.clone();
             if let Some(text) = text {
@@ -293,6 +311,7 @@ fn prepare_draft(
                             .ok_or(Error::Storage)?
                             .fixes_rejected_name(*index, prepared)
                             .map_err(domain)?,
+                        PostLocation::Image(_) => true,
                     };
                     if !fixed {
                         return Err(Error::Conflict.into());
@@ -302,7 +321,7 @@ fn prepare_draft(
                 && !source.fields.iter().any(|field| match field {
                     PostLocation::Title => draft.text.title != source.before.text.title,
                     PostLocation::Body => draft.text.body != source.before.text.body,
-                    PostLocation::Topic(_) => false,
+                    PostLocation::Topic(_) | PostLocation::Image(_) => false,
                 })
             {
                 return Err(Error::Conflict.into());
@@ -315,6 +334,8 @@ fn prepare_draft(
 }
 
 impl Writes<'_> {
+    /// 纯文字提交的测试入口：与带图受理走同一条 `submit_with_images`，只是不带媒体。
+    #[cfg(test)]
     pub(crate) async fn submit_topics(
         &self,
         action: Action,
@@ -322,11 +343,10 @@ impl Writes<'_> {
     ) -> TopicResult<Mutation<Submission>> {
         match self.submit_with_images(action, input, None).await? {
             Accepted::Text(result) => Ok(result),
-            Accepted::Pending { .. } => Err(Error::Storage.into()),
+            Accepted::Pending(_) => Err(Error::Storage.into()),
         }
     }
 
-    #[allow(dead_code, reason = "配图受理不注册 HTTP")]
     pub(crate) async fn submit_with_images(
         &self,
         action: Action,

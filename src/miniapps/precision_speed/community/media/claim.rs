@@ -1,10 +1,8 @@
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use sha2::{Digest, Sha256};
 
-use super::{
-    reservation::{MAX_IMAGES, sql},
-    *,
-};
+use super::super::policy::MAX_IMAGES;
+use super::{reservation::sql, *};
 use crate::{
     miniapps::precision_speed::community::topics::storage::{self, PostVersion},
     platform::{

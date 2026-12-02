@@ -6,6 +6,9 @@ use crate::platform::applications::AppId;
 
 pub(crate) const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
+/// 一版配图的槽位上限：有序清单与预留签发共用同一个数，避免两处各写工 9。
+pub(crate) const MAX_IMAGES: usize = 9;
+
 pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, PartialEq, Eq)]

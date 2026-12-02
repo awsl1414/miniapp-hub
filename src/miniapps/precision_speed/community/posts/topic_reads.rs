@@ -94,12 +94,13 @@ async fn project_topic_page(
             .collect::<Result<HashMap<_, _>>>()?
     };
     let names = PostNicknames::load(db, viewer, rows.values()).await?;
+    let images = super::media::versions_images(db, app, rows.values()).await?;
     let items = page
         .posts
         .into_iter()
         .map(|(key, labels)| {
             let post = rows.get(&key).ok_or(Error::Storage)?;
-            summary(post, viewer, &names, labels)
+            summary(post, viewer, &names, labels, &images)
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((
@@ -132,6 +133,8 @@ pub(crate) async fn feed_with_topics(
         .collect::<Result<Vec<_>>>()?;
     let mut labels = snapshot.public_topics(&keys).await?;
     let names = PostNicknames::load(snapshot.connection(), viewer, page.items.iter()).await?;
+    let images =
+        super::media::versions_images(snapshot.connection(), viewer.app, page.items.iter()).await?;
     let items = page
         .items
         .iter()
@@ -142,6 +145,7 @@ pub(crate) async fn feed_with_topics(
                 viewer,
                 &names,
                 labels.remove(&key).ok_or(Error::Storage)?,
+                &images,
             )
         })
         .collect::<Result<Vec<_>>>()?;
@@ -167,7 +171,13 @@ pub(crate) async fn detail_with_topics(
         .remove(&key)
         .ok_or(Error::Storage)?
         .into_detail();
-    let post = post.public_detail(viewer, name, topics.into_iter().map(Into::into).collect())?;
+    let images = super::media::version_images(snapshot.connection(), &post).await?;
+    let post = post.public_detail(
+        viewer,
+        name,
+        topics.into_iter().map(Into::into).collect(),
+        &images,
+    )?;
     snapshot.finish().await?;
     Ok(post)
 }
@@ -185,10 +195,15 @@ fn summary(
     viewer: Viewer,
     names: &PostNicknames,
     labels: reads::PostTopics,
+    images: &HashMap<Uuid, Vec<Uuid>>,
 ) -> Result<PostSummary> {
     let (topics, remaining_topic_count) = labels.into_summary();
     Ok(PostSummary {
-        post: post.public_summary(viewer, names.for_post(post)?)?,
+        post: post.public_summary(
+            viewer,
+            names.for_post(post)?,
+            images.get(&post.id).map(Vec::as_slice).unwrap_or_default(),
+        )?,
         topics: topics.into_iter().map(Into::into).collect(),
         remaining_topic_count,
     })

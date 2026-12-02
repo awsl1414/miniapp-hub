@@ -1,4 +1,5 @@
 mod access;
+mod media;
 mod pagination;
 mod persistence;
 mod projection;

@@ -310,10 +310,13 @@ async fn actor_scope_privacy_capability_and_lazy_context() {
         let id = post["postId"].as_str().unwrap();
         let public = format!("{ROOT}/posts/{id}");
         let guest = t.read(&public, None, 200).await;
-        assert_eq!(guest.as_object().unwrap().len(), 11);
+        assert_eq!(guest.as_object().unwrap().len(), 13);
         assert_eq!(guest["topics"], json!([]));
         assert_eq!(guest["remainingTopicCount"], 0);
-        for field in ["imageIds", "imageCount", "moreTopics", "attachment"] {
+        // 纯文字帖的配图字段保持零值形状：计数为 0、清单为空且不带封面。
+        assert_eq!(guest["imageCount"], 0);
+        assert_eq!(guest["imageIds"], json!([]));
+        for field in ["coverImageId", "moreTopics", "attachment"] {
             assert!(guest.get(field).is_none());
         }
         assert!(guest.get("ownerId").is_none());
@@ -708,11 +711,9 @@ async fn review_failures_revision_and_strict_input() {
         assert_eq!(t.write(&rev, &a, "strict-revision", &invalid, 422).await["code"], "invalid_input");
     }
     // 未交付的富字段在重提上同样是能力缺口，不回显成用户输入错误。
-    for (field, reason) in [("imageIds", "imageIds"), ("scoreReport", "scoreReport")] {
-        let mut rich = retry.clone();
-        rich[field] = json!([]);
-        assert_unsupported(t.write(&rev, &a, "strict-revision", &rich, 422).await, reason);
-    }
+    let mut rich = retry.clone();
+    rich["scoreReport"] = json!({});
+    assert_unsupported(t.write(&rev, &a, "strict-revision", &rich, 422).await, "scoreReport");
     let legacy = json!({"retryUnchanged":true,"expectedRevision":1});
     assert_eq!(t.write(&rev, &a, "strict-revision", &legacy, 422).await["code"], "invalid_input");
     assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
@@ -746,11 +747,9 @@ async fn review_failures_revision_and_strict_input() {
         let response = t.write(&posts, &a, field, &rich, 422).await;
         assert_eq!(response["code"], "invalid_input");
     }
-    for (field, value) in [("imageIds", json!([])), ("scoreReport", Value::Null)] {
-        let mut rich = draft("rich", "标题", "正文");
-        rich[field] = value;
-        assert_unsupported(t.write(&posts, &a, field, &rich, 422).await, field);
-    }
+    let mut rich = draft("rich", "标题", "正文");
+    rich["scoreReport"] = Value::Null;
+    assert_unsupported(t.write(&posts, &a, "scoreReport", &rich, 422).await, "scoreReport");
     let duplicated = t.server.post(&posts).authorization_bearer(token(&a)).add_header("Idempotency-Key", "duplicate")
         .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
         .text(r#"{"draftId":"duplicated","category":"networkExperience","title":"甲","title":"乙","body":"正文"}"#).content_type("application/json").await;
@@ -760,51 +759,75 @@ async fn review_failures_revision_and_strict_input() {
 }
 
 #[tokio::test]
-async fn undelivered_rich_fields_are_rejected_by_field_name() {
+async fn image_ids_are_accepted_but_shape_errors_point_at_the_index() {
     common::db::Scope::run(async |scope| {
         let t = Test::start(scope).await;
         let a = t.login("precision-speed", "text-login-a").await;
         let posts = format!("{ROOT}/posts");
 
-        // 两个未交付字段可以同时出现：逐字段回显，顺序固定，不合并成一个。
+        // `imageIds` 已按有序清单受理：它不再回 `not_implemented`，只有 `scoreReport` 还是能力缺口。
         let mut both = draft("both", "标题", "正文");
-        both["imageIds"] = json!(["0b3a4f1c-1111-4111-8111-111111111111"]);
+        both["imageIds"] = json!([]);
         both["scoreReport"] = json!({"v":1,"roundId":"r","nodeId":"n","methodId":"m"});
         assert_eq!(
             t.write(&posts, &a, "both", &both, 422).await["details"],
-            json!({"issues":[
-                {"field":"imageIds","reason":"unsupported"},
-                {"field":"scoreReport","reason":"unsupported"},
-            ]})
+            json!({"issues":[{"field":"scoreReport","reason":"unsupported"}]})
         );
 
-        // 字段只识别「提供了」，不按类型解析：错类型、超长集、显式 `[]` 与 `null` 同样是能力缺口。
-        for image_ids in [
-            json!("不是数组"),
-            json!(null),
-            json!([1, 2]),
-            json!(vec!["a"; 10]),
+        // 形状错误按 `imageIds` 的零基位置逐条回显，且不区分「不存在」与「不是你的」。
+        let valid = "0b3a4f1c-1111-4111-8111-111111111111";
+        for (body_value, issues) in [
+            (
+                json!([1, 2]),
+                json!([{"field":"imageIds","index":0,"reason":"invalid"},
+                       {"field":"imageIds","index":1,"reason":"invalid"}]),
+            ),
+            (
+                json!("不是数组"),
+                json!([{"field":"imageIds","reason":"invalid"}]),
+            ),
+            (
+                json!(null),
+                json!([{"field":"imageIds","reason":"invalid"}]),
+            ),
+            (
+                json!([valid, valid]),
+                json!([{"field":"imageIds","index":1,"reason":"invalid"}]),
+            ),
+            (
+                json!(vec![valid; 10]),
+                json!([{"field":"imageIds","index":9,"reason":"length"}]),
+            ),
         ] {
             let mut body = draft("shapes", "标题", "正文");
-            body["imageIds"] = image_ids.clone();
+            body["imageIds"] = body_value.clone();
             let response = t.write(&posts, &a, "shapes", &body, 422).await;
-            assert_unsupported(response, "imageIds");
+            assert_eq!(response["code"], "invalid_input", "{body_value}");
+            assert_eq!(
+                response["details"],
+                json!({"issues":issues}),
+                "{body_value}"
+            );
         }
 
-        // 拒绝发生在任何回执、审核和写入之前：同一草稿、同一动作键随后仍能正常发帖。
-        t.write(&posts, &a, "reused", &both, 422).await;
+        // 拒绝发生在回执、审核与写入之前：同一草稿、同一动作键随后仍能正常发帖。
+        let mut shaped = draft("reused", "标题", "正文");
+        shaped["imageIds"] = json!([valid, valid]);
+        t.write(&posts, &a, "reused", &shaped, 422).await;
         let created = t
-            .write(&posts, &a, "reused", &draft("both", "标题", "正文"), 201)
+            .write(&posts, &a, "reused", &draft("reused", "标题", "正文"), 201)
             .await;
         assert_eq!(created["state"], "published");
-        assert_eq!(created["revision"], 1);
-        assert!(created.get("imageIds").is_none());
 
-        // 纯文字发帖不受影响：没有这两个字段时仍按原路径公开。
+        // 纯文字发帖不受影响：省略与 `[]` 都表示本版没有配图。
         let plain = t
             .write(&posts, &a, "plain", &draft("plain", "标题", "正文"), 201)
             .await;
         assert_eq!(plain["state"], "published");
+        let mut empty = draft("empty", "标题", "正文");
+        empty["imageIds"] = json!([]);
+        let empty = t.write(&posts, &a, "empty", &empty, 201).await;
+        assert_eq!(empty["state"], "published");
         let detail = t
             .read(
                 &format!("{ROOT}/posts/{}", plain["postId"].as_str().unwrap()),
@@ -812,7 +835,8 @@ async fn undelivered_rich_fields_are_rejected_by_field_name() {
                 200,
             )
             .await;
-        assert!(detail.get("imageIds").is_none());
+        assert_eq!(detail["imageIds"], json!([]));
+        assert_eq!(detail["imageCount"], 0);
         Ok(())
     })
     .await

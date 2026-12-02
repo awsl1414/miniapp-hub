@@ -10,13 +10,12 @@ use loco_rs::app::AppContext;
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement, Value};
 use std::collections::HashSet;
 
-use super::super::policy::{Issue, LocatedIssue, Reason};
+use super::super::policy::{Issue, LocatedIssue, MAX_IMAGES, Reason};
 
 #[cfg(test)]
 #[path = "../../../../../tests/fixtures/precision_speed/community/media/reservations_b2.rs"]
 mod tests;
 
-pub(super) const MAX_IMAGES: usize = 9;
 const TABLE: &str = "precision_speed_community_media_reservations";
 
 #[derive(Clone, Copy)]

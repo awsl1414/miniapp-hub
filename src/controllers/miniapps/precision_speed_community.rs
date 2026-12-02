@@ -21,9 +21,14 @@ use crate::{
         posts::{
             PageScope, Post, Reply as StoredReply, nickname, submission::draft_id, topic_reads,
         },
-        workflow::{Mutation, topics::TopicSubmission},
+        workflow::{
+            Mutation,
+            admission::{Accepted, Images},
+            reservation::FileEnv,
+            topics::TopicSubmission,
+        },
     },
-    platform::applications::AppId,
+    platform::{applications::AppId, storage::PrivateFiles},
 };
 use http::{Access, HttpError, action, empty_body, json_body, ok, query, reject_action};
 
@@ -66,6 +71,28 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add("/topics/{topicId}/posts", get(topics::posts))
         .layer(Extension(resolve_binding))
         .layer(from_fn(no_store))
+}
+
+/// 把「提供了清单」与已装好的私有文件端口拼成受理输入。
+///
+/// 纯文字帖不碰媒体端口，所以媒体未装配时只有带图提交会保守失败（`503`）。
+fn image_input<'a>(
+    ids: Option<&'a [Uuid]>,
+    env: Option<&'a FileEnv<'a>>,
+) -> Result<Option<Images<'a>>, HttpError> {
+    match (ids, env) {
+        (None, _) => Ok(None),
+        (Some(ids), Some(env)) => Ok(Some(Images { env, ids })),
+        (Some(_), None) => Err(Error::Storage.into()),
+    }
+}
+
+/// 待审受理用 `202`，其余提交仍按新建/重放区分 `201`/`200`。
+fn submitted(result: Accepted) -> Response {
+    match result {
+        Accepted::Text(result) => created(result),
+        Accepted::Pending(result) => accepted(result),
+    }
 }
 
 async fn no_store(request: Request, next: Next) -> Response {
@@ -131,6 +158,12 @@ fn created<T: serde::Serialize>(result: Mutation<T>) -> Response {
         StatusCode::CREATED
     };
     (status, loco_rs::prelude::Json(result.data)).into_response()
+}
+
+/// 带图受理只在提交事务确认提交后才算发生，所以新内容与重放都用 `202`：
+/// `202` 只说明受理已提交，不等于图片审核有结论。
+fn accepted<T: serde::Serialize>(result: Mutation<T>) -> Response {
+    (StatusCode::ACCEPTED, loco_rs::prelude::Json(result.data)).into_response()
 }
 
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityListPosts", path = "/api/v1/apps/{app}/precision-speed/community/posts", tag = "precision-speed-community",
@@ -238,16 +271,20 @@ pub(crate) async fn submit(
     if !unsupported.is_empty() {
         return Err(HttpError::Unsupported(unsupported));
     }
+    let ids = input.images()?;
+    let files = ids.as_ref().and_then(|_| PrivateFiles::get(&ctx));
+    let env = files.as_ref().map(|files| access.file_env(&ctx, files));
+    let images = image_input(ids.as_deref(), env.as_ref())?;
     let (draft, topics) = input.validated()?;
     let choices = topics.as_deref().map(topic_choices);
     let submission = match choices.as_deref() {
         Some(items) => TopicSubmission::First(draft, items),
         None => TopicSubmission::FirstOmitted(draft),
     };
-    Ok(created(
+    Ok(submitted(
         access
             .writes(&ctx)?
-            .submit_topics(action, submission)
+            .submit_with_images(action, submission, images)
             .await?,
     ))
 }
@@ -270,12 +307,16 @@ pub(crate) async fn revise(
     if !unsupported.is_empty() {
         return Err(HttpError::Unsupported(unsupported));
     }
+    let ids = input.images()?;
+    let files = ids.as_ref().and_then(|_| PrivateFiles::get(&ctx));
+    let env = files.as_ref().map(|files| access.file_env(&ctx, files));
+    let images = image_input(ids.as_deref(), env.as_ref())?;
     let choices = input.choices();
     let submission = input.validated(post_id, choices.as_deref())?;
-    Ok(created(
+    Ok(submitted(
         access
             .writes(&ctx)?
-            .submit_topics(action, submission)
+            .submit_with_images(action, submission, images)
             .await?,
     ))
 }

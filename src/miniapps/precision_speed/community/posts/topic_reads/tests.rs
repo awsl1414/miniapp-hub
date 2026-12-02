@@ -379,7 +379,8 @@ async fn b2_read_composed_snapshot_bounded_queries_and_stale_pages() -> TestResu
                 assert_eq!(items.len(), size);
                 let actual = statements.lock().unwrap();
                 let queries = actual.iter().filter(|sql| sql.starts_with("SELECT")).collect::<Vec<_>>();
-                assert_eq!(queries.len(), if aggregate { 6 } else { 4 }, "{actual:?}");
+                // 列表一次取齐当版配图，额外一条批量查询；不随页大小增长。
+                assert_eq!(queries.len(), if aggregate { 7 } else { 5 }, "{actual:?}");
                 assert!(!actual.iter().any(|sql| sql.contains("topic_snapshots")));
                 println!("{size} 项、聚合={aggregate}：{} 条 SELECT", queries.len());
             }

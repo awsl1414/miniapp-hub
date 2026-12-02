@@ -173,7 +173,10 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
             ids.reverse();
             assert!(matches!(writes.reserve_images(&env,source,&original,Intent::Verify,&inputs).await,Ok(Reservations::Ready(slots)) if slots.iter().all(|s| matches!(s.state,SlotState::Ready(_)))));
             let images = Some(Images {env:&env,ids:&ids});
-            assert!(matches!(wrong.submit_with_images(action("wrong-writer"),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::NotFound))));
+            // 异主槽不泄漏存在性：按位置回 `422 invalid_input`，不是隐藏式 404。
+            let Err(TopicError::Domain(Error::Issues(issues))) = wrong.submit_with_images(action("wrong-writer"),submit(draft_key,body),images).await else { panic!("异主槽应当按 imageIds 拒绝") };
+            assert!(!issues.is_empty());
+            assert!(issues.iter().all(|issue| matches!(issue.field, crate::miniapps::precision_speed::community::policy::Field::ImageIds) && matches!(issue.reason, crate::miniapps::precision_speed::community::policy::Reason::Invalid) && issue.index.is_some_and(|index| index < ids.len())));
             if draft_key == "nine" {
                 db.execute_unprepared("CREATE FUNCTION refuse_ninth() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF (SELECT count(*) FROM miniapp_media_review_attempts WHERE business_version=NEW.business_version)>=8 THEN RAISE EXCEPTION 'synthetic stage failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_ninth BEFORE INSERT ON miniapp_media_review_attempts FOR EACH ROW EXECUTE FUNCTION refuse_ninth();").await?;
                 assert!(matches!(writes.submit_with_images(action("fail-ninth"),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::Storage))));
@@ -195,17 +198,24 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
             let replay = Action::new(draft_key,&timestamp).unwrap();
             let result = writes.submit_with_images(confirm,submit(draft_key,body),images).await;
             if matches!(draft_key,"pass"|"nine"|"two") {
-                let Ok(Accepted::Pending { post, revision:1, replayed:false }) = result else { panic!("期待已提交待审：{draft_key}") };
+                let Ok(Accepted::Pending(accepted)) = result else { panic!("期待已提交待审：{draft_key}") };
+                assert_eq!(accepted.data.revision,1);
+                assert!(!accepted.replayed);
+                let post = Uuid::parse_str(&accepted.data.post_id).unwrap();
                 assert!(!post.is_nil());
                 claims.push((post, ids.clone(), draft_key));
-                assert!(matches!(writes.submit_with_images(replay,submit(draft_key,body),images).await,Ok(Accepted::Pending { replayed:true,.. })));
+                assert!(matches!(writes.submit_with_images(replay,submit(draft_key,body),images).await,Ok(Accepted::Pending(again)) if again.replayed && again.data.post_id==accepted.data.post_id));
             } else { assert!(matches!(result,Err(TopicError::Review(_)))); }
             if draft_key == "unavailable" {
                 let post = Post::for_draft(&observer,writes.author(),draft_key).await.unwrap().unwrap();
                 let edit = || TopicSubmission::Revise { post_id:post.id, expected:1,
                     text:Some(crate::miniapps::precision_speed::community::posts::submission::TextPatch::new(None,None,Some("重新确认正文")).unwrap()),topics:None };
-                assert!(matches!(wrong.submit_with_images(action("wrong-reuse"),edit(),images).await,Err(TopicError::Domain(Error::NotFound))));
-                assert!(matches!(writes.submit_with_images(action("revise-image"),edit(),images).await,Ok(Accepted::Pending {revision:2,..})));
+                // 同人另一会话提交原槽：会话不符同样是按位置回 `422`，不静默复用。
+                let Err(TopicError::Domain(Error::Issues(issues))) =
+                    wrong.submit_with_images(action("wrong-reuse"),edit(),images).await
+                else { panic!("异会话槽应当按 imageIds 拒绝") };
+                assert!(issues.iter().all(|issue| matches!(issue.field, crate::miniapps::precision_speed::community::policy::Field::ImageIds) && issue.index.is_some()));
+                assert!(matches!(writes.submit_with_images(action("revise-image"),edit(),images).await,Ok(Accepted::Pending(there)) if there.data.revision==2));
                 assert!(matches!(writes.submit_with_images(Action::new(draft_key,&timestamp).unwrap(),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::SubmissionSuperseded))));
             }
         }
