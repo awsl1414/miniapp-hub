@@ -181,11 +181,11 @@
   是「本部署暂不接收成绩」，UI 应说明原因而非暗示功能被禁用
 - **D-06**（榜单不暴露节点）不变，那是隐私设计不是功能禁用
 
-### 待评估
+### 结论：两个开关已删除
 
-`leaderboard_enabled` / `comparison_enabled` 当前的默认值是 `false`（配置里）。
-按本裁决，这些不应作为「功能是否存在」的开关。需确认：
-- 它们是否应改为恒真、仅保留数值判断？
-- 还是有正当的部署理由（如灰度）？
-
-**这是需要后续任务确认的技术债，不擅自改。**
+`leaderboard_enabled` / `comparison_enabled` 已从代码与配置中删除，而不是改成恒真：
+保留一个恒真的开关仍要维护一层判断和一条拒绝分支，而它回答不了「关掉会出什么具体坏事」。
+按本裁决，上榜与匿名比较是产品直接功能，配置不表达它们是否存在：
+`publication_preview`、`publish`、`leaderboard` 与 `comparison` 无条件可用，
+不再有 `403 leaderboard_disabled` / `comparison_disabled`。
+唯一保留的部署开关是 `reporting_enabled`（是否接收用户成绩上报），依据见 D-01。

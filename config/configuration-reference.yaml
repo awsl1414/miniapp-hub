@@ -480,26 +480,17 @@
 # 全部数值都要满足 0 < 值 ≤ 2^53-1（部分项允许 0），否则拒启
 # （src/miniapps/precision_speed/startup.rs:88-111）。
 #
-# 三个开关的含义（T66 报告 R-3 / U-1，属待裁定项）：
+# 唯一的部署开关：
 #   reporting_enabled  挡「保存」写入。关闭后保存返回 {"outcome":"disabled"} 且不落库；
 #                      已存数据的读取、删除、公开与撤回不受影响。
-#   leaderboard_enabled 现只挡「公开预览」与「确认发布」；**榜单读取不受它限制**。
-#   comparison_enabled  挡「匿名比较」读取。
-#   两个公开开关语义不对称，请按部署真实意图使用，不要假设 false 会隐藏既有榜单。
+#   上榜与匿名比较是产品直接功能，不设开关，也没有拒绝分支；对外只说临时不可用，
+#   不说「功能未启用」。
 #
 # 判定 保留（两个死键除外，见下）
 #       results:
 #         # 键 reporting_enabled   层 PS   环境变量 PS_RESULTS_REPORTING   默认 true
 #         #   部署侧成绩上报总开关。属履行服务所必需，不设逐用户开关。
 #         reporting_enabled: true
-#
-#         # 键 leaderboard_enabled 层 PS   环境变量 PS_RESULTS_LEADERBOARD   默认 true
-#         #   上榜（发布）受理范围。关闭不删除既有公开事实，但拒绝新预览与发布。
-#         leaderboard_enabled: true
-#
-#         # 键 comparison_enabled  层 PS   环境变量 PS_RESULTS_COMPARISON   默认 true
-#         #   匿名比较受理范围（读取端）。
-#         comparison_enabled: true
 #
 #         # 键 retention_ms        层 PS   默认 2592000000（30 天）
 #         # 环境变量 PS_RESULTS_RETENTION_MS
@@ -675,7 +666,7 @@
 #                           + results_deployment_env
 # 要让候选真的返回节点    → 依次跑通采集 → 桥接 → 双栏 → 健康四个作业（默认全关）
 # 要关掉成绩上报          → PS_RESULTS_REPORTING=false（只挡新保存，不影响已有数据）
-# 要隐藏榜单              → 注意 leaderboard_enabled 只挡发布，不挡读取（见 R-3/U-1）
+# 要发布成绩与读榜单      → 无开关，路由可用即可（见成绩与榜单接口）
 # 要接 Redis              → yaml 里 enabled: true + uri_env，仅设环境变量无效
 # 要开私有媒体            → private_files.enabled: true + storage.kind Local + 绝对独占根
 #

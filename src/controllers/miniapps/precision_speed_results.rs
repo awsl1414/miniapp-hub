@@ -232,8 +232,6 @@ fn status_of(failure: Failure) -> StatusCode {
         Failure::RevisionConflict | Failure::ClaimConflict => StatusCode::CONFLICT,
         Failure::NotFound => StatusCode::NOT_FOUND,
         Failure::Ineligible | Failure::InvalidInput => StatusCode::UNPROCESSABLE_ENTITY,
-        // 本部署未提供公开投影或匿名比较：与「未授权」和依赖不可用分别区分。
-        Failure::LeaderboardDisabled | Failure::ComparisonDisabled => StatusCode::FORBIDDEN,
         // 能力未接线用 501：不把「未实现」伪装成可重试的临时故障。
         Failure::NotImplemented => StatusCode::NOT_IMPLEMENTED,
         Failure::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -244,18 +242,6 @@ fn error_response(failure: Failure, status: StatusCode) -> Response {
     let (code, message, details) = match failure {
         Failure::Unauthenticated => ("unauthorized", "请先登录", None),
         Failure::NotFound => ("not_found", "接口或资源不存在", None),
-        // 上榜、比较是产品直接功能（D-10）：只说本部署当前不可用，
-        // 不使用「功能未启用」「暂未开放」这类把部署参数说成产品策略的表述。
-        Failure::LeaderboardDisabled => (
-            "leaderboard_disabled",
-            "上榜公开服务暂不可用，请稍后重试",
-            None,
-        ),
-        Failure::ComparisonDisabled => (
-            "comparison_disabled",
-            "匿名比较服务暂不可用，请稍后重试",
-            None,
-        ),
         Failure::Ineligible => (
             "invalid_input",
             "本轮成绩不具备当前操作资格",
@@ -731,8 +717,7 @@ pub(crate) async fn remove(
     params(("app" = String, Path), ("resultId" = String, Path)),
     security(("sessionBearer" = [])),
     responses(
-        (status = 200, description = "公开预览", body = PublicationPreviewView),
-        (status = 403, description = "leaderboard_disabled：本部署未提供上榜公开，服务暂不可用", body = ApiError)))]
+        (status = 200, description = "公开预览", body = PublicationPreviewView)))]
 #[axum::debug_handler]
 pub(crate) async fn publication_preview(
     State(ctx): State<AppContext>,
@@ -761,8 +746,7 @@ pub(crate) async fn publication_preview(
     request_body = PublishBody,
     security(("sessionBearer" = [])),
     responses(
-        (status = 200, description = "公开回执", body = Receipt<PublicationChange>),
-        (status = 403, description = "leaderboard_disabled：本部署未提供上榜公开，服务暂不可用", body = ApiError)))]
+        (status = 200, description = "公开回执", body = Receipt<PublicationChange>)))]
 #[axum::debug_handler]
 pub(crate) async fn publish(
     State(ctx): State<AppContext>,
@@ -802,7 +786,7 @@ pub(crate) async fn publish(
 
 #[utoipa::path(delete, path = PUBLICATION_PATH, tag = TAG, operation_id = "withdrawPrecisionResultPublication",
     summary = "撤回本人成绩的公开",
-    description = "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。不受 `leaderboard_enabled` 影响：关榜后仍可撤回本人已公开的成绩。",
+    description = "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。本人始终能撤回自己的公开，不受任何部署配置影响。",
     params(
         ("app" = String, Path), ("resultId" = String, Path),
         ("X-Expected-Publication-Revision" = String, Header), ("Idempotency-Key" = String, Header)
@@ -1018,8 +1002,7 @@ pub(crate) async fn leaderboard(
     request_body = ComparisonBody,
     security(()),
     responses(
-        (status = 200, description = "匿名比较结果", body = ComparisonView),
-        (status = 403, description = "comparison_disabled：本部署未提供匿名比较，服务暂不可用", body = ApiError)))]
+        (status = 200, description = "匿名比较结果", body = ComparisonView)))]
 #[axum::debug_handler]
 pub(crate) async fn comparison(
     State(ctx): State<AppContext>,
