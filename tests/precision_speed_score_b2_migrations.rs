@@ -67,6 +67,8 @@ const DROP_REPORTING_PREFS: &[&str] =
     &["m20261202_040000_drop_precision_speed_result_reporting_prefs"];
 // 社区图票只存摘要与截止，可回退：回退即让未过期票失效。
 const GRANTS: &[&str] = &["m20261202_050000_precision_speed_community_image_grants"];
+// 帖子附件列可回退：回退即丢弃已公开帖子的附件快照（读数事实变更）。
+const POST_ATTACHMENT: &[&str] = &["m20261202_060000_precision_speed_community_post_attachment"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -107,6 +109,7 @@ fn full_tail() -> Vec<&'static str> {
         REPORTING_PREFS,
         DROP_REPORTING_PREFS,
         GRANTS,
+        POST_ATTACHMENT,
     ]
     .concat()
 }
@@ -164,8 +167,10 @@ INSERT INTO precision_speed_community_text_receipts (app_id,user_id,operation,ac
 async fn b2_rows(db: &DatabaseConnection) -> Value {
     scalar(
         db,
-        // 000200 给帖子表补两个媒体生成列（已发布行为 NULL）；快照只比 B2 字段，减列后各阶段可比。
-        "SELECT jsonb_build_array(to_jsonb(p) - 'media_pending_revision' - 'media_pending_approved',
+        // 000200 给帖子表补两个媒体生成列、060000 补三列附件（都默认 NULL）；
+        // 快照只比 B2 字段，减列后各阶段可比。
+        "SELECT jsonb_build_array(to_jsonb(p) - 'media_pending_revision' - 'media_pending_approved'
+                - 'attachment_download_bps' - 'attachment_upload_bps' - 'attachment_latency_ms',
             to_jsonb(t),to_jsonb(l),to_jsonb(s),to_jsonb(r))
          FROM precision_speed_community_text_posts p
          JOIN precision_speed_community_topic_links l ON l.app_id=p.app_id AND l.post_id=p.id
@@ -211,6 +216,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
                 REPORTING_PREFS,
                 DROP_REPORTING_PREFS,
                 GRANTS,
+                POST_ATTACHMENT,
             ]
             .concat(),
         )
@@ -302,6 +308,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                 REPORTING_PREFS,
                 DROP_REPORTING_PREFS,
                 GRANTS,
+                POST_ATTACHMENT,
             ]
             .concat(),
         )
@@ -351,6 +358,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                     REPORTING_PREFS,
                     DROP_REPORTING_PREFS,
                     GRANTS,
+                    POST_ATTACHMENT,
                 ]
                 .concat(),
             )

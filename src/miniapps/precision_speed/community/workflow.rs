@@ -35,24 +35,26 @@ use sea_orm::{
 };
 use serde::Serialize;
 
-use crate::{
-    dtos::precision_speed_community::moderation::{
-        Outcome, ReportConfirmation, ReportReason, ReportResult, Resolution,
-    },
-    dtos::precision_speed_community::{CreatedReply, Removal, Submission},
-    platform::auth::{Authenticated, EnabledApp},
-};
-
 use super::{
     Community,
     moderation::{Maintainer, Report},
     policy::{Author, Error, Field, MAX_SAFE_INTEGER, Result, ReviewFailure},
     posts::{
-        Post, Reply, nickname,
+        Post, Reply,
+        attachment::{self, Change, Write},
+        nickname,
         removal::{PostCleanup, RemovalMode, Target},
         submission::{Draft, RevisionMode},
     },
     receipts::{Action, Operation, Receipt, Recorded, lock_key},
+};
+use crate::{
+    dtos::precision_speed_community::moderation::{
+        Outcome, ReportConfirmation, ReportReason, ReportResult, Resolution,
+    },
+    dtos::precision_speed_community::{CreatedReply, Removal, Submission},
+    miniapps::precision_speed::results::production::Results,
+    platform::auth::{Authenticated, EnabledApp},
 };
 
 pub(crate) struct Mutation<T> {
@@ -86,6 +88,23 @@ pub(crate) struct Writes<'a> {
     pub(crate) community: &'a Community,
     pub(crate) app: &'a EnabledApp,
     pub(crate) session: Authenticated,
+    /// 附件事实只经成绩域的狭接口取，社区不读成绩表。
+    ///
+    /// `None` 表示本部署没有装配成绩域（没有 `results_deployment_env`）：纯文字与配图
+    /// 提交照旧可用，带附件的提交如实报服务不可用，而不是静默丢掉字段。
+    pub(crate) results: Option<Arc<Results>>,
+}
+
+impl Writes<'_> {
+    /// 本版要写进版本行的附件动作；省略与清空不读会话，也不碰成绩域。
+    async fn attachment(
+        &self,
+        tx: &DatabaseTransaction,
+        author: Author,
+        change: &Change,
+    ) -> Result<Write> {
+        attachment::resolve(tx, self.results.as_deref(), author, &self.session, change).await
+    }
 }
 
 impl Writes<'_> {

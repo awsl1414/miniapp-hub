@@ -27,7 +27,23 @@ use crate::{
     platform::{applications::AppId, auth::Dependencies, settings::PlatformSettings},
 };
 
+/// 附件用例才需要成绩域；其余用例只把它当 `Writes` 的必需依赖占位。
+fn results()
+-> Option<std::sync::Arc<crate::miniapps::precision_speed::results::production::Results>> {
+    use crate::miniapps::precision_speed::results::production::{Deployment, Results};
+    use crate::miniapps::precision_speed::startup::ResultsSettings;
+    Some(std::sync::Arc::new(Results::new(
+        Deployment::new(Uuid::from_u128(7)),
+        ResultsSettings::default(),
+    )))
+}
+
 const JPEG: &[u8] = include_bytes!("../../../miniapp_private_files_f1/images/progressive.jpg");
+
+/// 这些用例不携带附件：附件意图固定为「本版没有附件」。
+fn no_attachment() -> crate::miniapps::precision_speed::community::posts::attachment::Change {
+    crate::miniapps::precision_speed::community::posts::attachment::Change::Clear
+}
 
 struct Review;
 
@@ -117,8 +133,8 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
         let files = PrivateFiles::new(db.clone(),PrivateLocalObjects::from_context(&ctx).unwrap());
         let env = FileEnv { ctx: &ctx, files: &files, sessions: &sessions, key: "alpha" };
         let community = Community::new(Arc::new(unix_ms),Some(Arc::new(Review)),Duration::from_secs(1));
-        let writes = Writes { db, community:&community, app, session:original };
-        let wrong = Writes { session:second, ..writes };
+        let writes = Writes { db, community:&community, app, session:original, results: results() };
+        let wrong = Writes { session:second, results: results(), ..writes };
         let source = DraftSource { draft:"fixture",expected_revision:None };
         let batch = action("original-batch");
         assert!(matches!(writes.reserve_images(&env,source,&batch,Intent::Confirm,&[]).await,Ok(Reservations::Ready(r)) if r.is_empty()));
@@ -188,21 +204,21 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
             assert!(matches!(writes.reserve_images(&env,source,&original,Intent::Verify,&inputs).await,Ok(Reservations::Ready(slots)) if slots.iter().all(|s| matches!(s.state,SlotState::Ready(_)))));
             let images = Some(Images {env:&env,ids:&ids});
             // 异主槽不泄漏存在性：按位置回 `422 invalid_input`，不是隐藏式 404。
-            let Err(TopicError::Domain(Error::Issues(issues))) = wrong.submit_with_images(action("wrong-writer"),submit(draft_key,body),images).await else { panic!("异主槽应当按 imageIds 拒绝") };
+            let Err(TopicError::Domain(Error::Issues(issues))) = wrong.submit_with_images(action("wrong-writer"),submit(draft_key,body),images,&no_attachment()).await else { panic!("异主槽应当按 imageIds 拒绝") };
             assert!(!issues.is_empty());
             assert!(issues.iter().all(|issue| matches!(issue.field, crate::miniapps::precision_speed::community::policy::Field::ImageIds) && matches!(issue.reason, crate::miniapps::precision_speed::community::policy::Reason::Invalid) && issue.index.is_some_and(|index| index < ids.len())));
             if draft_key == "nine" {
                 db.execute_unprepared("CREATE FUNCTION refuse_ninth() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF (SELECT count(*) FROM miniapp_media_review_attempts WHERE business_version=NEW.business_version)>=8 THEN RAISE EXCEPTION 'synthetic stage failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_ninth BEFORE INSERT ON miniapp_media_review_attempts FOR EACH ROW EXECUTE FUNCTION refuse_ninth();").await?;
-                assert!(matches!(writes.submit_with_images(action("fail-ninth"),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::Storage))));
+                assert!(matches!(writes.submit_with_images(action("fail-ninth"),submit(draft_key,body),images,&no_attachment()).await,Err(TopicError::Domain(Error::Storage))));
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_posts WHERE draft_id='nine'").await,0);
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_media_reservations WHERE draft_id='nine' AND occupied").await,0);
                 assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts").await,1);
                 db.execute_unprepared("DROP TRIGGER refuse_ninth ON miniapp_media_review_attempts; DROP FUNCTION refuse_ninth(); ALTER TABLE precision_speed_community_text_receipts ADD CHECK (action_key <> 'fail-receipt');").await?;
-                assert!(matches!(writes.submit_with_images(action("fail-receipt"),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::Storage))));
+                assert!(matches!(writes.submit_with_images(action("fail-receipt"),submit(draft_key,body),images,&no_attachment()).await,Err(TopicError::Domain(Error::Storage))));
                 assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts").await,1);
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_posts WHERE draft_id='nine'").await,0);
                 db.execute_unprepared("CREATE FUNCTION fail_media_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action_key='fail-commit' THEN RAISE EXCEPTION 'synthetic deferred receipt failure'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER fail_media_commit AFTER INSERT ON precision_speed_community_text_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_media_commit();").await?;
-                assert!(matches!(writes.submit_with_images(action("fail-commit"),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::Storage))));
+                assert!(matches!(writes.submit_with_images(action("fail-commit"),submit(draft_key,body),images,&no_attachment()).await,Err(TopicError::Domain(Error::Storage))));
                 assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts").await,1);
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_receipts WHERE action_key='fail-commit'").await,0);
                 assert_eq!(count(&observer,"SELECT count(*) FROM precision_speed_community_text_posts WHERE draft_id='nine'").await,0);
@@ -210,7 +226,7 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
             let timestamp = unix_ms().to_string();
             let confirm = Action::new(draft_key,&timestamp).unwrap();
             let replay = Action::new(draft_key,&timestamp).unwrap();
-            let result = writes.submit_with_images(confirm,submit(draft_key,body),images).await;
+            let result = writes.submit_with_images(confirm,submit(draft_key,body),images,&no_attachment()).await;
             if matches!(draft_key,"pass"|"nine"|"two") {
                 let Ok(Accepted::Pending(accepted)) = result else { panic!("期待已提交待审：{draft_key}") };
                 assert_eq!(accepted.data.revision,1);
@@ -218,7 +234,7 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
                 let post = Uuid::parse_str(&accepted.data.post_id).unwrap();
                 assert!(!post.is_nil());
                 claims.push((post, ids.clone(), draft_key));
-                assert!(matches!(writes.submit_with_images(replay,submit(draft_key,body),images).await,Ok(Accepted::Pending(again)) if again.replayed && again.data.post_id==accepted.data.post_id));
+                assert!(matches!(writes.submit_with_images(replay,submit(draft_key,body),images,&no_attachment()).await,Ok(Accepted::Pending(again)) if again.replayed && again.data.post_id==accepted.data.post_id));
             } else { assert!(matches!(result,Err(TopicError::Review(_)))); }
             if draft_key == "unavailable" {
                 let post = Post::for_draft(&observer,writes.author(),draft_key).await.unwrap().unwrap();
@@ -226,11 +242,11 @@ async fn original_order_empty_replacement_and_concurrent_ninth() {
                     text:Some(crate::miniapps::precision_speed::community::posts::submission::TextPatch::new(None,None,Some("重新确认正文")).unwrap()),topics:None };
                 // 同人另一会话提交原槽：会话不符同样是按位置回 `422`，不静默复用。
                 let Err(TopicError::Domain(Error::Issues(issues))) =
-                    wrong.submit_with_images(action("wrong-reuse"),edit(),images).await
+                    wrong.submit_with_images(action("wrong-reuse"),edit(),images,&no_attachment()).await
                 else { panic!("异会话槽应当按 imageIds 拒绝") };
                 assert!(issues.iter().all(|issue| matches!(issue.field, crate::miniapps::precision_speed::community::policy::Field::ImageIds) && issue.index.is_some()));
-                assert!(matches!(writes.submit_with_images(action("revise-image"),edit(),images).await,Ok(Accepted::Pending(there)) if there.data.revision==2));
-                assert!(matches!(writes.submit_with_images(Action::new(draft_key,&timestamp).unwrap(),submit(draft_key,body),images).await,Err(TopicError::Domain(Error::SubmissionSuperseded))));
+                assert!(matches!(writes.submit_with_images(action("revise-image"),edit(),images,&no_attachment()).await,Ok(Accepted::Pending(there)) if there.data.revision==2));
+                assert!(matches!(writes.submit_with_images(Action::new(draft_key,&timestamp).unwrap(),submit(draft_key,body),images,&no_attachment()).await,Err(TopicError::Domain(Error::SubmissionSuperseded))));
             }
         }
         assert_eq!(count(&observer,"SELECT count(*) FROM miniapp_media_review_attempts WHERE purpose=1 AND scene=3 AND phase='staged' AND ticket_digest IS NULL").await,13);

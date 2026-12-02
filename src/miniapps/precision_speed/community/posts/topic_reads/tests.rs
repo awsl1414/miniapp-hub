@@ -33,6 +33,16 @@ use super::*;
 
 const NOW: i64 = 1_850_000_000_000;
 
+/// 这些用例不携带附件，成绩域只作为 `Writes` 的必需依赖占位。
+fn results() -> Option<Arc<crate::miniapps::precision_speed::results::production::Results>> {
+    use crate::miniapps::precision_speed::results::production::{Deployment, Results};
+    use crate::miniapps::precision_speed::startup::ResultsSettings;
+    Some(Arc::new(Results::new(
+        Deployment::new(Uuid::from_u128(7)),
+        ResultsSettings::default(),
+    )))
+}
+
 struct Review;
 
 #[async_trait]
@@ -120,10 +130,12 @@ async fn b2_read_composed_writes_cursor_with_unlink_and_shared_r7_projection() -
             community: &community,
             session: actor,
             app: &app,
+            results: results(),
         };
         let other = Writes {
             session: foreign_actor,
             app: &foreign,
+            results: results(),
             ..writes
         };
         let labels = [Name("首位话题"), Name("聚合话题"), Name("末位话题")];
@@ -352,7 +364,8 @@ async fn b2_read_composed_snapshot_bounded_queries_and_stale_pages() -> TestResu
         let (app, actor) = fixture(db, "read-snapshot", [5;32]).await?;
         let viewer = Viewer::from(Author { app: app.id(), user: actor.user_id() });
         let community = Community::new(Arc::new(|| NOW as u64), Some(Arc::new(Review)), Duration::from_secs(1));
-        let writes = Writes { db, community: &community, session: actor, app: &app };
+        let results = results();
+        let writes = Writes { db, community: &community, session: actor, app: &app, results };
         let labels = [Name("聚合话题")];
         let post = writes.submit_topics(action("snapshot"), TopicSubmission::First(draft("snapshot", Category::NetworkExperience), &labels)).await.unwrap().data;
         let post_id = Uuid::parse_str(&post.post_id).unwrap();

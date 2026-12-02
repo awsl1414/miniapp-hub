@@ -59,6 +59,17 @@ use crate::{
     },
 };
 
+/// 附件用例才需要成绩域；其余用例只把它当 `Writes` 的必需依赖占位。
+fn results()
+-> Option<std::sync::Arc<crate::miniapps::precision_speed::results::production::Results>> {
+    use crate::miniapps::precision_speed::results::production::{Deployment, Results};
+    use crate::miniapps::precision_speed::startup::ResultsSettings;
+    Some(std::sync::Arc::new(Results::new(
+        Deployment::new(Uuid::from_u128(7)),
+        ResultsSettings::default(),
+    )))
+}
+
 const JPEG: &[u8] = include_bytes!("../../../miniapp_private_files_f1/images/progressive.jpg");
 const WECHAT_APP: &str = "wxFixtureM1App1";
 const CALLBACK_TOKEN: &str = "SyntheticM1SigningToken1";
@@ -256,6 +267,7 @@ impl<'a> Harness<'a> {
             community: self.community,
             app: self.app,
             session: self.actor,
+            results: results(),
         }
     }
 }
@@ -333,7 +345,12 @@ pub(crate) async fn pending_post(harness: &Harness<'_>, draft: &str, n: usize) -
     let action = Action::new(draft, &unix_ms().to_string()).unwrap();
     match harness
         .writes()
-        .submit_with_images(action, input, images)
+        .submit_with_images(
+            action,
+            input,
+            images,
+            &crate::miniapps::precision_speed::community::posts::attachment::Change::Clear,
+        )
         .await
         .unwrap()
     {

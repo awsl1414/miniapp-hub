@@ -985,7 +985,10 @@ async fn intent_splits_auto_from_explicit_under_the_deployment_switch() {
         let default_round = Uuid::new_v4();
         let defaulted = save_request(&stopped, &token, default_round, save_body(now - 1_000)).await;
         assert_eq!(defaulted.status(), 200);
-        assert_eq!(body_json(defaulted).await, json!({"outcome": "disabled", "action": "save", "key": default_round.to_string()}));
+        assert_eq!(
+            body_json(defaulted).await,
+            json!({"outcome": "disabled", "action": "save", "key": default_round.to_string()})
+        );
         assert_eq!(count_rounds(&db).await, 0);
 
         // 显式写 `auto` 与缺省同结论。
@@ -998,7 +1001,10 @@ async fn intent_splits_auto_from_explicit_under_the_deployment_switch() {
         )
         .await;
         assert_eq!(auto.status(), 200);
-        assert_eq!(body_json(auto).await, json!({"outcome": "disabled", "action": "save", "key": auto_round.to_string()}));
+        assert_eq!(
+            body_json(auto).await,
+            json!({"outcome": "disabled", "action": "save", "key": auto_round.to_string()})
+        );
         assert_eq!(count_rounds(&db).await, 0);
 
         // 被 disabled 拦下的轮次改用 `explicit` 重放必须真正写入：用户已明确选择上传。
