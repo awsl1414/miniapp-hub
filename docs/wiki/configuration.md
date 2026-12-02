@@ -78,7 +78,7 @@ cargo loco config-check --environment development --target start
 
 ## 目录作业配置
 
-现行模板只保留 `settings.products.precision_speed.catalog` 的采集参数（`timeout_ms`、`concurrency`），旧的 `precision_speed_catalog.sync_enabled`、`sync_slot`、`health_enabled` 与 `health_endpoints` 已随固定 CSV 目录和健康任务退役，不再被接受。合流候选的同步槽与目录通知另用 `settings.platform.notifications.catalog_discovery_enabled` 和 `routes.ops-catalog-discovery`，不在环境模板中填真实值。参见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[目录候选用法](precision-speed.md#目录调度与发现通知候选)和[通知候选用法](notifications.md#目录发现通知候选)。
+现行模板只保留 `settings.products.precision_speed.catalog` 的采集参数（`timeout_ms`、`concurrency`），旧的 `precision_speed_catalog.sync_enabled`、`sync_slot`、`health_enabled` 与 `health_endpoints` 已随固定 CSV 目录和健康任务退役，不再被接受。`settings.platform.notifications` 整段已随通知子系统退役，写入即被预检拒绝。参见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)与[目录候选用法](precision-speed.md#目录调度与发现通知候选)。
 
 ## 精准测速必填秘密
 
@@ -111,7 +111,7 @@ MINIAPP_RESULTS_DEPLOYMENT_SECRET='<部署 UUID>:<游标键 Base64，解码至�
 | 监听与 URL | 主机和镜像进程用 `PORT`（默认 5150）和 `BINDING`（开发 127.0.0.1，生产 0.0.0.0）；CLI `start --port/--binding` 可覆盖本次监听。`HOST` 是服务 URL，不控制监听，生产必填。`APP_PORT` / `POSTGRES_PORT` 只控制 Compose 的宿主机映射。 |
 | 日志与超时 | `LOG_LEVEL=info`；`REQUEST_TIMEOUT_MS=5000`、`WECHAT_TIMEOUT_MS=2000`（启用会话时应大于零且严格小于请求总超时）、`REQUEST_BODY_LIMIT=2mb`。`MINIAPP_OTLP_TRACES_ENDPOINT` 缺失或留空均不导出。 |
 | 微信 AppSecret / 回调密钥 | 每个应用分别引用，在启用对应能力的服务进程注入。`secret_env` 是变量名；回调另用 `token_env` 与 `encoding_aes_key_env`。标识和引用放 YAML，密钥值不进 YAML 或模板。 |
-| Redis / 通知 | 仅在启用后需要。`uri_env` 指向服务进程秘密；告警渠道变量只注入[告警作业](notifications.md)，不要把它们传给所有 HTTP 副本。 |
+| Redis | 仅在启用后需要。`uri_env` 指向服务进程秘密；不要把它传给所有 HTTP 副本。 |
 | 精准测速秘密 | 启用 `product: precision-speed` 时，社区需 `community_cursor_key_env`（启动硬依赖）与成绩需 `results_deployment_env`（缺失则成绩路由 `503`）。二者必须是独立的大写引用，详见[精准测速必填秘密](#精准测速必填秘密)。 |
 | 验证专库 | `TEST_DATABASE_URL` 只传给 [Rust/Bruno 的隔离验证](local.md#postgresql-与隔离验证)；它不是 `DATABASE_URL`，也不是 Compose 初始化的测试库。普通 `-e test` 不会自动套用护栏。 |
 | 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的网页采集、桥接、健康测量与微信双栏同步四个作业，全部默认不随启动运行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[健康测量作业](precision-speed.md#健康测量作业)与[微信双栏同步作业](precision-speed.md#微信双栏同步作业)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |

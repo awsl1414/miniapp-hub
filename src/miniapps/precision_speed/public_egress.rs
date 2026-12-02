@@ -17,14 +17,12 @@ use crate::platform::{
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct PublicEgressSettings {
-    enabled: bool,
     requests_per_minute: NonZeroU32,
 }
 
 impl Default for PublicEgressSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
             requests_per_minute: NonZeroU32::new(60).unwrap_or(NonZeroU32::MIN),
         }
     }
@@ -96,9 +94,6 @@ impl PublicEgress {
             .map_err(|_| PublicEgressError::Unavailable)?
             .take(now(), self.settings.requests_per_minute)
             .map_err(PublicEgressError::Limited)?;
-        if !self.settings.enabled {
-            return Err(PublicEgressError::Unavailable);
-        }
         source().ok_or(PublicEgressError::Unavailable)
     }
 }

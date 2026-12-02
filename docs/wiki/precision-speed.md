@@ -96,7 +96,7 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 
 ## 自查本次连接的公网出口
 
-仅适用于包含 `4c40f51` 的 Hub 候选；当前 `dev` 已随 `f96e8a2` 合入此接口，路由在标准启动注册，默认关闭。按[标准文字社区候选](#标准文字社区候选)登记已启用的测试应用并启动独立回环实例。无需登录、配置 XDB 或准备测速节点。用测试端口及应用键复查两个探针和默认闭锁：
+仅适用于包含 `4c40f51` 的 Hub 候选；当前 `dev` 已随 `f96e8a2` 合入此接口，路由在标准启动注册。按[标准文字社区候选](#标准文字社区候选)登记已启用的测试应用并启动独立回环实例。无需登录、配置 XDB 或准备测速节点。用测试端口及应用键复查两个探针：
 
 ```sh
 HUB=http://127.0.0.1:5150
@@ -106,9 +106,9 @@ curl --noproxy '*' -fsS "$HUB/_readiness"
 curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public-egress"
 ```
 
-两个探针均应为 `200`；已绑定应用的自查默认返回 `503 service_unavailable` 并带 `Cache-Control: no-store`，非本产品、停用或未知应用返回 `404`。可在[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py public-egress`，用合成反代验证 `200 {"ipAddress":"…"}`、HEAD 无正文、参数拒绝与配额。报告不保留响应地址。
+两个探针均应为 `200`。自查只接受可信来源：直连对端或受信代理能给出公网地址时返回 `200 {"ipAddress":"…"}` 并带 `Cache-Control: no-store`，来源无法确认时返回 `503 service_unavailable`；非本产品、停用或未知应用返回 `404`。可在[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py public-egress`，用合成反代验证 `200`、HEAD 无正文、参数拒绝与配额。报告不保留响应地址。
 
-只有实际入口完成[防旁路与脱敏验收](deployment.md#公网自查的额外启用条件)后，才在部署配置的 `settings.products.precision_speed.public_egress` 设置 `enabled: true`。可选正整数 `requests_per_minute` 默认 60，按应用、进程计数，多副本不共用。现有 `settings.products.precision_speed.candidates.ingress` 和同层 `trusted_proxies` 是唯一的[来源配置](../miniapps/precision-speed/ingress.md#配置与转发边界)，不与候选共用额度。`429` 只按 `Retry-After` 等待；`503` 先查开关和来源信任，不接受自报地址或改走旧供应商。停用时改回 `enabled: false`，重启并复查 `503`；来源不再可信时同时改用 `ingress: unknown`、清空代理列表，这也会停止候选归属提示。小程序仍需自己的合法域名和匿名传输验证。
+自查没有独立启用开关：只要部署能确认可信来源就按限额提供。可选正整数 `requests_per_minute` 默认 60，按应用、进程计数，多副本不共用。现有 `settings.products.precision_speed.candidates.ingress` 和同层 `trusted_proxies` 是唯一的[来源配置](../miniapps/precision-speed/ingress.md#配置与转发边界)，不与候选共用额度。`429` 只按 `Retry-After` 等待；`503` 查来源信任，不接受自报地址或改走旧供应商。要停用自查，改用 `ingress: unknown`、清空代理列表并重启，这同时停止候选归属提示；入口无法落实[防旁路与脱敏验收](deployment.md#公网自查的入口前提)时同样保持该闭锁。小程序仍需自己的合法域名和匿名传输验证。
 
 ## 匿名选站
 
@@ -242,17 +242,17 @@ settings:
 
 所有目录触发进程共用此稳定文件，不轮转、不替换、不跨主机使用。无有效槽报错，已有作业则跳过。只有审批通过才把 `sync_enabled` 改为 `true`，并由单实例受管调度执行；不随 HTTP 副本启动。配置或取数失败时查任务退出与目录版本，不用旧 head 代替本轮成功。
 
-发现告警另按[专用通知路由](notifications.md#目录发现通知候选)配置。停目录先停触发并关 `sync_enabled`，等待在途结束再迁主机、改锁文件或回退目录。恢复时保留已见和认领历史；不补跑旧时点、不重发已认领批次。无通知路由时目录仍可同步，待发项在其后符合条件的成功轮合并。[隔离验收与缺口](../miniapps/precision-speed/d5-integration-verification.md)
+发现告警不属于现行代码：通知子系统已删除，本节的候选同步与派发也不再保留。[停目录](#目录切换与停止)时先停触发并关 `sync_enabled`，等待在途结束再迁主机、改锁文件或回退目录。恢复时保留已见和认领历史。
 
 ### 按批次核对发现清单
 
-此命令仅在追加了值守入口的冻结候选中验证。候选已迁移且有已知批次 ID 时，使用隔离环境、独立配置和最小只读数据库凭据；不要加载同步作业的配置、通知秘密或写库账号。前置配置与读权限见[目录技术参考](../miniapps/precision-speed/catalog.md#目录发现与审计候选)。管理员预先把 `LOCO_CONFIG_FOLDER` 指向专用配置目录，并通过受管环境注入该环境的只读 `DATABASE_URL`，不把连接串粘到命令或工单中。将 `42` 换成告警中的批次 ID：
+此命令仅在追加了值守入口的冻结候选中验证。候选已迁移且有已知批次 ID 时，使用隔离环境、独立配置和最小只读数据库凭据；不要加载同步作业的配置或写库账号。前置配置与读权限见[目录技术参考](../miniapps/precision-speed/catalog.md#目录发现与审计候选)。管理员预先把 `LOCO_CONFIG_FOLDER` 指向专用配置目录，并通过受管环境注入该环境的只读 `DATABASE_URL`，不把连接串粘到命令或工单中。将 `42` 换成已知批次 ID：
 
 ```sh
 miniapp-hub --environment development task precision_speed_catalog_batch batch_id:42
 ```
 
-命令一次只接受一个正 `i64`；成功时输出来源、批次、UTC 日、总数、完整的 `主机:端口` 和脱敏渠道证据。参数无效、批次不存在或只读配置错误时非零退出，不改数据；先核对批次所属部署及只读配置，不切换到写库账号。停用查询时收回受管执行权限和独立只读角色的访问（并等在途查询退出）；恢复时只恢复专用读权限，再查已知批次。操作不认领、不派发，不改变通知开关或日限额。
+命令一次只接受一个正 `i64`；成功时输出来源、批次、UTC 日、总数、完整的 `主机:端口` 和脱敏证据。参数无效、批次不存在或只读配置错误时非零退出，不改数据；先核对批次所属部署及只读配置，不切换到写库账号。停用查询时收回受管执行权限和独立只读角色的访问（并等在途查询退出）；恢复时只恢复专用读权限，再查已知批次。操作不认领、不派发。
 
 ## 目录切换与停止
 
