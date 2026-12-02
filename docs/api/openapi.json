@@ -3479,7 +3479,7 @@
         ],
         "responses": {
           "200": {
-            "description": "查询当前会话的社区昵称与维护能力",
+            "description": "查询当前会话的社区昵称与维护能力；`canModerate` 读当前应用的维护角色表",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -14746,7 +14746,8 @@
         ],
         "properties": {
           "canModerate": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "当前应用维护角色表中有该用户时为真，与举报队列和处置的授权判定同源。"
           },
           "nickname": {
             "type": [

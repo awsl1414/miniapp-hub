@@ -15,6 +15,7 @@ use sea_orm::prelude::Uuid;
 use crate::{
     dtos::precision_speed_community::*,
     miniapps::precision_speed::community::{
+        moderation::Maintainer,
         policy::Error,
         posts::{
             PageScope, Post, Reply as StoredReply, nickname, submission::draft_id, topic_reads,
@@ -396,7 +397,7 @@ pub(crate) async fn draft_status(
 
 #[utoipa::path(get, operation_id = "precisionSpeedCommunityGetContext", path = "/api/v1/apps/{app}/precision-speed/community/me/context", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)), security(("sessionBearer" = [])),
-    responses((status = 200, description = "查询当前会话的社区昵称与维护能力", body = Context)))]
+    responses((status = 200, description = "查询当前会话的社区昵称与维护能力；`canModerate` 读当前应用的维护角色表", body = Context)))]
 #[debug_handler]
 pub(crate) async fn context(
     State(ctx): State<AppContext>,
@@ -407,8 +408,9 @@ pub(crate) async fn context(
     reject_action(&parts.headers)?;
     query::<NoQuery>(&parts)?;
     empty_body(&ctx, Request::from_parts(parts, body)).await?;
+    let author = access.author()?;
     Ok(ok(Context {
-        nickname: nickname(&ctx.db, access.author()?).await?,
-        can_moderate: false,
+        nickname: nickname(&ctx.db, author).await?,
+        can_moderate: Maintainer::holds(&ctx.db, author).await?,
     }))
 }

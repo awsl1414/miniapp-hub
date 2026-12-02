@@ -27,6 +27,6 @@ tests {
 
   test("举报与维护契约", function () {
     const body = res.getBody();
-    expect(body.canModerate).to.equal(false);
+    expect(body.canModerate).to.equal(true);
   });
 }

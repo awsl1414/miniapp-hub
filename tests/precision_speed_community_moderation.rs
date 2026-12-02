@@ -248,10 +248,14 @@ async fn report_replay_role_revocation_and_scoped_cursors() {
     .await;
     t.read(REPORTS, None, 401).await;
     t.read(REPORTS, Some(&b), 403).await;
+    t.read(&context, None, 401).await;
     assert_eq!(t.read(&context, Some(&a), 200).await["canModerate"], false);
+    assert_eq!(t.read(&context, Some(&b), 200).await["canModerate"], false);
     role(&t, 1, &a).await;
     role(&t, 2, &other).await;
-    assert_eq!(t.read(&context, Some(&a), 200).await["canModerate"], false);
+    assert_eq!(t.read(&context, Some(&a), 200).await["canModerate"], true);
+    assert_eq!(t.read(&context, Some(&b), 200).await["canModerate"], false);
+    t.read(&context, Some(&other), 401).await;
     let list = t
         .read(&format!("{REPORTS}?state=pending&limit=1"), Some(&a), 200)
         .await;
