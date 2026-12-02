@@ -224,6 +224,10 @@ pub(crate) async fn submit(
     let action = action(&parts.headers)?;
     query::<NoQuery>(&parts)?;
     let input: CreatePost = json_body(&ctx, Request::from_parts(parts, body)).await?;
+    let unsupported = input.unsupported();
+    if !unsupported.is_empty() {
+        return Err(HttpError::Unsupported(unsupported));
+    }
     let (draft, topics) = input.validated()?;
     let choices = topics.as_deref().map(topic_choices);
     let submission = match choices.as_deref() {
@@ -252,6 +256,10 @@ pub(crate) async fn revise(
     let post_id = resource_id(id)?;
     query::<NoQuery>(&parts)?;
     let input: RevisePost = json_body(&ctx, Request::from_parts(parts, body)).await?;
+    let unsupported = input.unsupported();
+    if !unsupported.is_empty() {
+        return Err(HttpError::Unsupported(unsupported));
+    }
     let choices = input.choices();
     let submission = input.validated(post_id, choices.as_deref())?;
     Ok(created(

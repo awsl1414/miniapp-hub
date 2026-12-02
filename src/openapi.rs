@@ -458,12 +458,26 @@ impl Modify for CommunityContract {
                     errors.push(("401", "unauthorized"));
                 }
                 match method {
+                    // 只有发帖与重提会识别未交付的 `imageIds`/`scoreReport`，其余写入口不宣传该码。
                     "post" => errors.extend([
                         ("400", "bad_request"),
                         ("409", "conflict / request_expired"),
                         ("413", "payload_too_large"),
                         ("415", "unsupported_media_type"),
-                        ("422", "invalid_input / content_rejected"),
+                        (
+                            "422",
+                            if matches!(
+                                op.operation_id.as_deref(),
+                                Some(
+                                    "precisionSpeedCommunityCreatePost"
+                                        | "precisionSpeedCommunityRevisePost"
+                                )
+                            ) {
+                                "invalid_input / content_rejected / not_implemented"
+                            } else {
+                                "invalid_input / content_rejected"
+                            },
+                        ),
                     ]),
                     "delete" => errors.extend([
                         ("409", "conflict / request_expired"),

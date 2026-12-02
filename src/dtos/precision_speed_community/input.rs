@@ -3,7 +3,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     miniapps::precision_speed::community::{
-        policy::{Field, Issue, MAX_SAFE_INTEGER, Result, decimal},
+        policy::{Field, Issue, MAX_SAFE_INTEGER, Reason, Result, decimal},
         posts::submission::{Category, Draft, TextPatch, expected_revision, reply_text},
         topics::SelectionInput,
         workflow::topics::TopicSubmission,
@@ -253,6 +253,14 @@ pub(crate) struct CreatePost {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false, max_items = 5)]
     topics: Option<Vec<TopicChoice>>,
+    /// 有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**，不保存、不回显内容。
+    #[serde(default, rename = "imageIds")]
+    #[schema(value_type = Vec<String>, max_items = 9)]
+    image_ids: Provided,
+    /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**，不保存、不回显内容。
+    #[serde(default, rename = "scoreReport")]
+    #[schema(value_type = Object)]
+    score_report: Provided,
 }
 
 impl CreatePost {
@@ -261,6 +269,10 @@ impl CreatePost {
             Draft::new(self.draft_id, self.category, &self.title, &self.body)?,
             self.topics,
         ))
+    }
+
+    pub(crate) fn unsupported(&self) -> Vec<Issue> {
+        unsupported(&self.image_ids, &self.score_report)
     }
 }
 
@@ -276,6 +288,14 @@ pub(crate) enum RevisePost {
         #[serde(rename = "expectedRevision")]
         #[schema(minimum = 1, maximum = 9007199254740991i64)]
         expected_revision: i64,
+        /// 有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**。
+        #[serde(default, rename = "imageIds")]
+        #[schema(value_type = Vec<String>, max_items = 9)]
+        image_ids: Provided,
+        /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。
+        #[serde(default, rename = "scoreReport")]
+        #[schema(value_type = Object)]
+        score_report: Provided,
     },
     Revise {
         #[serde(rename = "expectedRevision")]
@@ -293,10 +313,34 @@ pub(crate) enum RevisePost {
         #[serde(default, deserialize_with = "present")]
         #[schema(nullable = false, max_items = 5)]
         topics: Option<Vec<TopicChoice>>,
+        /// 有序图片槽位。图片能力尚未交付：**提供即 `422 not_implemented`**。
+        #[serde(default, rename = "imageIds")]
+        #[schema(value_type = Vec<String>, max_items = 9)]
+        image_ids: Provided,
+        /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。
+        #[serde(default, rename = "scoreReport")]
+        #[schema(value_type = Object)]
+        score_report: Provided,
     },
 }
 
 impl RevisePost {
+    /// 重提与修订一律先拒绝未交付的富字段，避免它们被当成「没有提供」而静默丢弃。
+    pub(crate) fn unsupported(&self) -> Vec<Issue> {
+        match self {
+            Self::RetryUnchanged {
+                image_ids,
+                score_report,
+                ..
+            }
+            | Self::Revise {
+                image_ids,
+                score_report,
+                ..
+            } => unsupported(image_ids, score_report),
+        }
+    }
+
     pub(crate) fn choices(&self) -> Option<Vec<SelectionInput<'_>>> {
         match self {
             Self::Revise { topics, .. } => topics.as_deref().map(topic_choices),
@@ -312,6 +356,7 @@ impl RevisePost {
         match self {
             Self::RetryUnchanged {
                 expected_revision: revision,
+                ..
             } => Ok(TopicSubmission::Retry {
                 post_id,
                 expected: expected_revision(*revision)?,
@@ -363,6 +408,41 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<Option<T>, D::Error> {
     T::deserialize(input).map(Some)
+}
+
+/// 图片与测速附件的能力尚未交付（B3 媒体、B4 附件，见
+/// `docs/miniapps/precision-speed/b3-publication-boundary-decision.md`）。
+///
+/// 这里只记录「客户端是否提供了该字段」，内容一律不解析也不保存：字段形状、长度、
+/// 显式 `[]` 或 `null` 都算提供过。原因是不接受的内容若按字段类型解析，坏形状会先
+/// 退化成整单 `422 invalid_input`（`field:"input"`），又把平台缺口说成用户填写错误。
+/// 拒绝与回显统一在 [`unsupported`] 里生成，客户端据此显示「该能力尚未实现」。
+#[derive(Debug, Default)]
+pub(crate) struct Provided {
+    present: bool,
+}
+
+impl<'de> Deserialize<'de> for Provided {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(input)?;
+        Ok(Self { present: true })
+    }
+}
+
+fn unsupported(image_ids: &Provided, score_report: &Provided) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    for (present, field) in [
+        (image_ids.present, Field::ImageIds),
+        (score_report.present, Field::ScoreReport),
+    ] {
+        if present {
+            issues.push(Issue {
+                field,
+                reason: Reason::Unsupported,
+            });
+        }
+    }
+    issues
 }
 
 #[cfg(test)]
@@ -486,5 +566,75 @@ mod tests {
                 "{raw}"
             );
         }
+    }
+
+    fn create(body: &str) -> CreatePost {
+        serde_json::from_str(body).expect("应当解成 CreatePost")
+    }
+
+    /// 未交付字段只记录「提供过」：形状、长度、显式 `[]`/`null` 都不参与解析，
+    /// 否则坏形状会先退化成整单 `invalid_input`，把能力缺口说成用户填写错误。
+    #[test]
+    fn undelivered_fields_are_detected_without_parsing_their_content() {
+        let base = r#""draftId":"d","category":"networkExperience","title":"标题","body":"正文""#;
+        assert!(create(&format!("{{{base}}}")).unsupported().is_empty());
+        for value in ["[]", "null", "\"不是数组\"", "[1,2]", "[\"a\",\"a\"]"] {
+            let body = format!("{{{base},\"imageIds\":{value}}}");
+            assert_eq!(
+                create(&body).unsupported(),
+                vec![Issue {
+                    field: Field::ImageIds,
+                    reason: Reason::Unsupported,
+                }],
+                "{value}"
+            );
+        }
+        let both = create(&format!(
+            "{{{base},\"scoreReport\":{{\"v\":1}},\"imageIds\":[]}}"
+        ));
+        assert_eq!(
+            both.unsupported(),
+            vec![
+                Issue {
+                    field: Field::ImageIds,
+                    reason: Reason::Unsupported,
+                },
+                Issue {
+                    field: Field::ScoreReport,
+                    reason: Reason::Unsupported,
+                },
+            ]
+        );
+    }
+
+    /// 重提的两个分支都要先拦未交付字段，不能因为 `retryUnchanged` 不读正文而漏判。
+    #[test]
+    fn revise_modes_reject_undelivered_fields() {
+        let retry: RevisePost = serde_json::from_str(
+            r#"{"mode":"retryUnchanged","expectedRevision":1,"scoreReport":null}"#,
+        )
+        .expect("重提应当接受并识别该字段");
+        assert_eq!(
+            retry.unsupported(),
+            vec![Issue {
+                field: Field::ScoreReport,
+                reason: Reason::Unsupported,
+            }]
+        );
+        let revise: RevisePost = serde_json::from_str(
+            r#"{"mode":"revise","expectedRevision":2,"title":"新标题","imageIds":["a"]}"#,
+        )
+        .expect("修订应当接受并识别该字段");
+        assert_eq!(
+            revise.unsupported(),
+            vec![Issue {
+                field: Field::ImageIds,
+                reason: Reason::Unsupported,
+            }]
+        );
+        let plain: RevisePost =
+            serde_json::from_str(r#"{"mode":"retryUnchanged","expectedRevision":1}"#)
+                .expect("纯文字重提保持原契约");
+        assert!(plain.unsupported().is_empty());
     }
 }

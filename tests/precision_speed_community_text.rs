@@ -259,6 +259,19 @@ fn draft(id: &str, title: &str, body: &str) -> Value {
     json!({ "draftId": id, "category": "networkExperience", "title": title, "body": body })
 }
 
+/// 未交付的富字段只允许这一种信封：`422 not_implemented` + 逐字段 `unsupported`。
+///
+/// 不能退回 `invalid_input` 或其他字段名：那会让页面把平台能力缺口说成用户填写错误。
+fn assert_unsupported(response: Value, field: &str) {
+    assert_eq!(response["code"], "not_implemented", "{response}");
+    assert_eq!(response["message"], "该能力尚未实现", "{response}");
+    assert_eq!(
+        response["details"],
+        json!({"issues":[{"field":field,"reason":"unsupported"}]}),
+        "{response}"
+    );
+}
+
 #[tokio::test]
 async fn actor_scope_privacy_capability_and_lazy_context() {
     common::db::Scope::run(async |scope| {
@@ -688,12 +701,17 @@ async fn review_failures_revision_and_strict_input() {
     let calls = t.reviewer.calls.load(Ordering::Relaxed);
     for (field, value) in [
         ("title", json!("混合")), ("draftId", json!("unavailable")),
-        ("retryUnchanged", json!(true)), ("imageIds", json!([])),
-        ("topics", json!([])), ("scoreReport", Value::Null),
+        ("retryUnchanged", json!(true)), ("topics", json!([])),
     ] {
         let mut invalid = retry.clone();
         invalid[field] = value;
         assert_eq!(t.write(&rev, &a, "strict-revision", &invalid, 422).await["code"], "invalid_input");
+    }
+    // 未交付的富字段在重提上同样是能力缺口，不回显成用户输入错误。
+    for (field, reason) in [("imageIds", "imageIds"), ("scoreReport", "scoreReport")] {
+        let mut rich = retry.clone();
+        rich[field] = json!([]);
+        assert_unsupported(t.write(&rev, &a, "strict-revision", &rich, 422).await, reason);
     }
     let legacy = json!({"retryUnchanged":true,"expectedRevision":1});
     assert_eq!(t.write(&rev, &a, "strict-revision", &legacy, 422).await["code"], "invalid_input");
@@ -722,15 +740,16 @@ async fn review_failures_revision_and_strict_input() {
         )
         .await;
     assert_eq!(timed["details"]["kind"], "review_unavailable");
-    for (field, value) in [
-        ("imageIds", json!([])),
-        ("topics", Value::Null),
-        ("scoreReport", Value::Null),
-    ] {
+    for (field, value) in [("topics", Value::Null)] {
         let mut rich = draft("rich", "标题", "正文");
         rich[field] = value;
         let response = t.write(&posts, &a, field, &rich, 422).await;
         assert_eq!(response["code"], "invalid_input");
+    }
+    for (field, value) in [("imageIds", json!([])), ("scoreReport", Value::Null)] {
+        let mut rich = draft("rich", "标题", "正文");
+        rich[field] = value;
+        assert_unsupported(t.write(&posts, &a, field, &rich, 422).await, field);
     }
     let duplicated = t.server.post(&posts).authorization_bearer(token(&a)).add_header("Idempotency-Key", "duplicate")
         .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
@@ -738,6 +757,66 @@ async fn review_failures_revision_and_strict_input() {
     assert_eq!(check!(&duplicated, 422)["code"], "invalid_input");
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn undelivered_rich_fields_are_rejected_by_field_name() {
+    common::db::Scope::run(async |scope| {
+        let t = Test::start(scope).await;
+        let a = t.login("precision-speed", "text-login-a").await;
+        let posts = format!("{ROOT}/posts");
+
+        // 两个未交付字段可以同时出现：逐字段回显，顺序固定，不合并成一个。
+        let mut both = draft("both", "标题", "正文");
+        both["imageIds"] = json!(["0b3a4f1c-1111-4111-8111-111111111111"]);
+        both["scoreReport"] = json!({"v":1,"roundId":"r","nodeId":"n","methodId":"m"});
+        assert_eq!(
+            t.write(&posts, &a, "both", &both, 422).await["details"],
+            json!({"issues":[
+                {"field":"imageIds","reason":"unsupported"},
+                {"field":"scoreReport","reason":"unsupported"},
+            ]})
+        );
+
+        // 字段只识别「提供了」，不按类型解析：错类型、超长集、显式 `[]` 与 `null` 同样是能力缺口。
+        for image_ids in [
+            json!("不是数组"),
+            json!(null),
+            json!([1, 2]),
+            json!(vec!["a"; 10]),
+        ] {
+            let mut body = draft("shapes", "标题", "正文");
+            body["imageIds"] = image_ids.clone();
+            let response = t.write(&posts, &a, "shapes", &body, 422).await;
+            assert_unsupported(response, "imageIds");
+        }
+
+        // 拒绝发生在任何回执、审核和写入之前：同一草稿、同一动作键随后仍能正常发帖。
+        t.write(&posts, &a, "reused", &both, 422).await;
+        let created = t
+            .write(&posts, &a, "reused", &draft("both", "标题", "正文"), 201)
+            .await;
+        assert_eq!(created["state"], "published");
+        assert_eq!(created["revision"], 1);
+        assert!(created.get("imageIds").is_none());
+
+        // 纯文字发帖不受影响：没有这两个字段时仍按原路径公开。
+        let plain = t
+            .write(&posts, &a, "plain", &draft("plain", "标题", "正文"), 201)
+            .await;
+        assert_eq!(plain["state"], "published");
+        let detail = t
+            .read(
+                &format!("{ROOT}/posts/{}", plain["postId"].as_str().unwrap()),
+                None,
+                200,
+            )
+            .await;
+        assert!(detail.get("imageIds").is_none());
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

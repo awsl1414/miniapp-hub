@@ -32,9 +32,10 @@ tests {
     expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
   });
 
-  test("校验文字社区契约", function () {
+  test("图片能力未交付按字段回显，不报成输入错误", function () {
     const body = res.getBody();
-    expect(body.code).to.equal("invalid_input");
-    expect(body.details.issues).to.deep.equal([{field:"input",reason:"invalid"}]);
+    expect(body.code).to.equal("not_implemented");
+    expect(body.message).to.equal("该能力尚未实现");
+    expect(body.details.issues).to.deep.equal([{ field: "imageIds", reason: "unsupported" }]);
   });
 }
