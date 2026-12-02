@@ -95,7 +95,7 @@ pub(crate) struct PublicEgressResponse {
 #[utoipa::path(
     get, path = PUBLIC_EGRESS_PATH, tag = TAG, operation_id = "getPrecisionPublicEgress",
     summary = "自查当次连接的公网出口（无需登录）",
-    description = "默认关闭，不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
+    description = "不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
     security(()),
     params(("app" = String, Path, description = "显式绑定 Precision Speed 的启用应用键")),
     responses(
@@ -106,7 +106,7 @@ pub(crate) struct PublicEgressResponse {
             headers(("Allow" = String, description = "GET, HEAD"))),
         (status = 422, description = "invalid_input：提供了不支持的查询字段；`details.issues[].key` 逐条指明键名", body = ApiError),
         (status = 429, description = "too_many_requests：请求超出自查的独立应用级配额", body = ApiError),
-        (status = 503, description = "service_unavailable：功能未启用、无可信公网连接来源或暂不可用", body = ApiError)
+        (status = 503, description = "service_unavailable：服务暂不可用，可稍后重试；本部署未观测到可信公网出口来源时同样返回该状态", body = ApiError)
     )
 )]
 #[debug_handler]

@@ -26,6 +26,8 @@ pub(super) fn normalize(response: Response) -> Response {
         StatusCode::UNSUPPORTED_MEDIA_TYPE => ("unsupported_media_type", "不支持此请求格式"),
         StatusCode::UNPROCESSABLE_ENTITY => ("invalid_input", "请求数据无效"),
         StatusCode::TOO_MANY_REQUESTS => ("too_many_requests", "请求过于频繁"),
+        // 未接线的能力必须如实说未实现，不能落到「服务处理失败」这种笼统表述。
+        StatusCode::NOT_IMPLEMENTED => ("not_implemented", "该能力尚未实现"),
         StatusCode::BAD_GATEWAY => ("bad_gateway", "依赖服务响应异常"),
         StatusCode::SERVICE_UNAVAILABLE => ("service_unavailable", "服务暂不可用"),
         StatusCode::GATEWAY_TIMEOUT => ("gateway_timeout", "依赖服务响应超时"),

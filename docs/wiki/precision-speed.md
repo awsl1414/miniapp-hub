@@ -6,7 +6,7 @@
 
 - **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[微信双栏同步作业](#微信双栏同步作业)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
 - **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[历史节点健康检查](#历史节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
-- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由；成绩路由缺部署秘密时返回 `503`，上报默认开启并受用户开关约束，旧的四张用途登记表与 `consentRevision` 已删除。游客认领仍闭锁。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器已实现；成绩上报与游客认领的页面接线仍未交付。
+- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由；成绩路由缺部署秘密时返回 `503`，上报默认开启并受用户开关约束，旧的四张用途登记表与 `consentRevision` 已删除。游客认领尚未实现，返回 `501`。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器已实现；成绩上报与游客认领的页面接线仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
 
 ## 新版选站与采集桥接
@@ -97,8 +97,8 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 - 上报：`PUT /me/results/{resultId}` 的路径参数是轮次 UUID，即幂等键；不要求 `consentRevision`，带该字段按未知字段 `422` 拒绝。是否接收上报由**部署配置** `settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）决定，**用户无权关闭**：关闭后保存返回 `200 {"outcome":"disabled"}` 且不落库，不占原动作键；已存数据仍可读、可删、可公开与撤回。用户开关路由 `GET/PUT /me/results/reporting` 与旧 `/me/results/reporting-consent` 都已删除，均返回 `404`。
 - 动作结果未知时用 `GET /me/results/receipts/{action}/{key}` 按原动作键查证：命中原动作返回 `applied`，查不到返回 `unresolved`。`unresolved` 只表示查不到这一条原动作，不能据此判定未写入，也不应重试成新动作键。动作枚举为 `save|delete|claim|publish|unpublish`，其他值（含已作废的 `reporting`）返回 `422 invalid_input`。
 - 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标或查询键不合法 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
-- 上榜开关 `leaderboard_enabled` 关闭时，预览、公开与撤回返回 `403 leaderboard_disabled`；比较开关 `comparison_enabled` 关闭时匿名比较返回 `403 comparison_disabled`。这是显式功能状态，不是空结果，也不能据此推断「没有样本」或「已经写入」。
-- 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未接线，标准路由返回 `503`；`claim` 回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
+- 上榜与匿名比较是产品直接功能，不对外说「功能未启用」：本部署未提供公开投影时，预览、公开与撤回返回 `403 leaderboard_disabled`，未提供匿名比较时返回 `403 comparison_disabled`，正文均为「服务暂不可用，请稍后重试」；榜单读取本身不受该参数影响。不是空结果，也不能据此推断「没有样本」或「已经写入」。
+- 游客认领（`claim-previews`、`claim`）的游客凭证服务端解析尚未实现，标准路由如实返回 `501 not_implemented`（「该能力尚未实现」）；`claim` 回执查询返回 `outcome: "unresolved"`。放弃认领不影响账号会话。
 
 > **上报开关合同（2026-12-02 定稿）。** 私有上报属于履行服务所必需，默认接收、不逐次同意；只有公开上榜需逐条确认。**上报开关是部署配置，不是用户设置**：由运维在 `settings.products.precision_speed.results.reporting_enabled` 决定是否接收新轮次，客户端无权改写。旧的逐次同意合同（`consent-grant`／`consent-withdraw`、`consentRevision`、四张用途登记表与 `503` 闭锁）与用户级开关（`GET/PUT /me/results/reporting`、`precision_speed_result_reporting_prefs` 表、`receipts/reporting`）均已删除；`PUT /me/results/{resultId}` 的 `SaveBody` 只含 `summary`。设计依据见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)。
 

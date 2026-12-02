@@ -9372,6 +9372,33 @@
               }
             }
           },
+          "403": {
+            "description": "comparison_disabled：本部署未提供匿名比较，服务暂不可用",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "not_found",
             "headers": {
@@ -10443,7 +10470,7 @@
           "precision-speed-results"
         ],
         "summary": "上报一轮成绩为私有记录",
-        "description": "路径参数是轮次 UUID，即幂等键；不再要求同意代次。上报开关关闭时返回 `200 {outcome:\"disabled\"}` 且不写入。",
+        "description": "路径参数是轮次 UUID，即幂等键；不再要求同意代次。本部署不接收新上报时返回 `200 {outcome:\"disabled\"}` 且不写入。",
         "operationId": "savePrecisionResult",
         "parameters": [
           {
@@ -11102,7 +11129,7 @@
           "precision-speed-results"
         ],
         "summary": "确认认领游客成绩",
-        "description": "需要当前账号 Bearer、原游客专用头、短票与 `Idempotency-Key`；当前生产装配未开放游客凭证。",
+        "description": "需要当前账号 Bearer、原游客专用头、短票与 `Idempotency-Key`。游客凭证的服务端解析与签发尚未实现，因此本接口如实返回 `501 not_implemented`。",
         "operationId": "claimPrecisionResult",
         "parameters": [
           {
@@ -11408,6 +11435,33 @@
               }
             }
           },
+          "501": {
+            "description": "not_implemented：该能力尚未实现",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "503": {
             "description": "service_unavailable；用途登记或依赖暂不可用",
             "headers": {
@@ -11449,7 +11503,7 @@
           "precision-speed-results"
         ],
         "summary": "预览游客成绩认领",
-        "description": "需要当前账号 Bearer 与原游客专用头；当前生产装配未开放游客凭证，因此返回不可用。",
+        "description": "需要当前账号 Bearer 与原游客专用头。游客凭证的服务端解析与签发尚未实现，因此本接口如实返回 `501 not_implemented`，不伪造认领。",
         "operationId": "previewPrecisionResultClaim",
         "parameters": [
           {
@@ -11729,6 +11783,33 @@
               }
             }
           },
+          "501": {
+            "description": "not_implemented：该能力尚未实现",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "503": {
             "description": "service_unavailable；用途登记或依赖暂不可用",
             "headers": {
@@ -11883,6 +11964,33 @@
                   ]
                 },
                 "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "leaderboard_disabled：本部署未提供上榜公开，服务暂不可用",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
               },
               "x-request-id": {
                 "schema": {
@@ -12555,6 +12663,33 @@
               }
             }
           },
+          "403": {
+            "description": "leaderboard_disabled：本部署未提供上榜公开，服务暂不可用",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "not_found",
             "headers": {
@@ -12738,7 +12873,7 @@
           "precision-speed"
         ],
         "summary": "自查当次连接的公网出口（无需登录）",
-        "description": "默认关闭，不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
+        "description": "不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
         "operationId": "getPrecisionPublicEgress",
         "parameters": [
           {
@@ -12928,7 +13063,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable：功能未启用、无可信公网连接来源或暂不可用",
+            "description": "service_unavailable：服务暂不可用，可稍后重试；本部署未观测到可信公网出口来源时同样返回该状态",
             "headers": {
               "Cache-Control": {
                 "schema": {

@@ -1,7 +1,9 @@
 //! 成绩/榜单的生产适配：把领域事务接到会话、部署配置与 HTTP 调用方。
 //!
-//! 上报、上榜与匿名比较各由一条部署配置开关控制，数值政策同样来自配置。
-//! 开关关闭时对应动作显式拒绝，已存数据与读取、删除、撤回不受影响。
+//! 上榜与匿名比较是产品直接功能，不是可开关的能力；`leaderboard_enabled`、
+//! `comparison_enabled` 只应表达本部署当前的公开投影范围（D-10），
+//! 不表达「功能是否存在」，对外文案也不得使用「功能未启用」这类表述。
+//! 上报受理范围同样来自部署配置 `reporting_enabled`，属履行服务所必需。
 
 pub(crate) mod registry;
 
@@ -54,9 +56,16 @@ pub enum Failure {
     ClaimConflict,
     InvalidInput,
     Unavailable,
-    /// 部署配置关闭了上榜；与「未授权」区分，便于客户端提示。
+    /// 该能力尚未实现：如游客认领的服务端 verifier 解析。
+    ///
+    /// 与 `Unavailable` 区分，避免把「未实现」伪装成可重试的临时故障。
+    NotImplemented,
+    /// 部署参数 `leaderboard_enabled` 为假，本部署不提供上榜公开。
+    ///
+    /// 按 D-10 产品功能一体的裁定，该分支不应表达「产品功能被禁用」，
+    /// 只描述本部署当前未提供公开投影；文案不得使用「功能未启用」。
     LeaderboardDisabled,
-    /// 部署配置关闭了匿名比较。
+    /// 部署参数 `comparison_enabled` 为假，本部署不提供匿名比较；语义同上。
     ComparisonDisabled,
 }
 
@@ -813,7 +822,7 @@ impl Results {
         }
     }
 
-    /// 公共预览；不发布。上榜开关关闭时显式拒绝。
+    /// 公共预览；不发布。本部署未提供公开投影时显式拒绝。
     pub async fn publication_preview(
         &self,
         db: &DatabaseConnection,
@@ -973,7 +982,8 @@ impl Results {
 
     /// 认领预览：需要原游客秘密与当前账号双证。
     ///
-    /// 游客秘密的服务端 verifier 解析尚未接入，因此保持不可用，不伪造绑定。
+    /// 游客秘密的服务端 verifier 解析尚未实现，也无签发入口，因此如实返回
+    /// `NotImplemented`，不伪造绑定，也不把它说成临时故障或部署策略。
     pub async fn claim_preview(
         &self,
         _db: &DatabaseConnection,
@@ -982,7 +992,7 @@ impl Results {
         _guest_token: &str,
         _result_id: Uuid,
     ) -> Result<ClaimPreviewView> {
-        Err(Failure::Unavailable)
+        Err(Failure::NotImplemented)
     }
 
     /// 认领确认：短票绑定应用、游客、原版本、精确会话与账号。
@@ -997,7 +1007,7 @@ impl Results {
         _claim_token: &str,
         _action_key: Uuid,
     ) -> Result<Receipt<ClaimAppliedView>> {
-        Err(Failure::Unavailable)
+        Err(Failure::NotImplemented)
     }
 
     /// 登记行由调用方在同一作用域持有；authority 只借用其中的登记字段。
