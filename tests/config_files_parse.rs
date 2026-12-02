@@ -87,7 +87,7 @@ fn multiline_plain_scalar_template_is_rejected() {
     // 是「平台设置格式无效」；两种都必须拒绝启动。
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("平台设置格式无效") || stderr.contains("无法加载应用配置"),
-        "{stderr}"
+        stderr.contains("配置预检失败"),
+        "负例没有被配置预检拒绝：{stderr}"
     );
 }
