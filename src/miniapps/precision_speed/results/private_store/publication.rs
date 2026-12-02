@@ -688,10 +688,6 @@ impl CurrentFact {
         &self.material.summary
     }
 
-    pub(crate) fn node_label(&self) -> &str {
-        &self.material.node_label
-    }
-
     pub(crate) fn published_at_ms(&self) -> u64 {
         self.published_at_ms
     }

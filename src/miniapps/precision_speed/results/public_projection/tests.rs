@@ -113,7 +113,7 @@ fn s04_public_item_is_minimal_and_order_is_deterministic() {
     assert_eq!(
         serde_json::to_value(&items[1]).unwrap(),
         json!({
-            "publicationId": id(3), "nodeId": NODE, "nodeLabel": "合成节点", "methodId": METHOD,
+            "publicationId": id(3), "methodId": METHOD,
             "completedAtMs": COMPLETED, "downloadBps": 10_000_000, "uploadBps": 4_000_000,
             "latencyMs": 28, "publishedAtMs": NOW, "expiresAtMs": COMPLETED + 604_800_000,
             "source": "userShare",
