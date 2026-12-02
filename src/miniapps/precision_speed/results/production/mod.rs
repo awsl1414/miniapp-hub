@@ -870,6 +870,9 @@ impl Results {
         expected_publication_revision: &str,
         action_key: Uuid,
     ) -> Result<Receipt<PublicationChange>> {
+        if !self.settings.leaderboard_enabled {
+            return Err(Failure::LeaderboardDisabled);
+        }
         self.publication_change(
             db,
             credential,
@@ -883,6 +886,9 @@ impl Results {
     }
 
     /// 撤回公开；已撤回/未公开按当前版幂等无副作用。
+    ///
+    /// 撤回不读 `leaderboard_enabled`：那是部署是否接收新公开的受理范围，
+    /// 不是对本人已公开内容的处置权。关榜后仍须能撤回，否则记录会一直挂在公开投影上。
     pub async fn withdraw(
         &self,
         db: &DatabaseConnection,
@@ -915,9 +921,6 @@ impl Results {
         action_key: Uuid,
         action: PublicationAction,
     ) -> Result<Receipt<PublicationChange>> {
-        if !self.settings.leaderboard_enabled {
-            return Err(Failure::LeaderboardDisabled);
-        }
         let now = now_ms(db).await?;
         let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
         let registration = self

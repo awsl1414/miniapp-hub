@@ -13,7 +13,7 @@
 ## Decisions
 
 - **上报零登记**：合格轮次默认私有上报，不查用途表、不查告知版本；没有用户级上报状态，接收与否只看部署配置 `reporting_enabled`。
-- **上榜与比较用配置开关**：`leaderboard_enabled`、`comparison_enabled` 默认关闭，由运维在 `settings.products.precision_speed.results` 下打开；不是数据库行，也不是用户开关。
+- **上榜与比较用配置开关**：`leaderboard_enabled`、`comparison_enabled` 默认对外提供（D-10：不拿开关表达功能是否存在）；仅在某个部署确实要隐藏时由运维在 `settings.products.precision_speed.results` 下显式置 `false`。不是数据库行，也不是用户开关。
 - **数值政策用配置项 + 代码默认值**：保留期、提交时限、时钟偏差、凭证/票据/回执期限都是配置；节点/方法登记与读数上限删除，读数上限沿用现有采集 `Budget`。
 - **隐私告知不单独持久化**：上报依据服务条款与产品隐私政策，上榜依据运维配置开关；不再有 `/results/reporting-notice`。
 - **不新增用户级持久状态**：上报偏好不落库；部署开关只在启动配置里。
@@ -34,8 +34,8 @@
 | 键 | 默认 | 含义 |
 | --- | --- | --- |
 | `reporting_enabled` | `true` | 上报接收总开关；关闭时保存一律返回 `{outcome:"disabled"}` 且不落库，已存数据仍可读删与公开撤回。`PS_RESULTS_REPORTING` |
-| `leaderboard_enabled` | `false` | 上榜读、预览与发布总开关；关闭时不做新发布、不提供公开投影 |
-| `comparison_enabled` | `false` | 匿名比较总开关 |
+| `leaderboard_enabled` | `true` | 公开预览与发布总开关；关闭时不做新发布、不提供公开投影。榜单读取与本人撤回不受它影响 |
+| `comparison_enabled` | `true` | 匿名比较总开关 |
 | `retention_ms` | `2592000000`（30 天） | 私有成绩保留期，`retainedUntilMs = savedAtMs + retention_ms` |
 | `max_submit_age_ms` | `3600000`（1 小时） | 完成时间到保存的最大时延，`now < completedAtMs + max_submit_age_ms` |
 | `max_future_skew_ms` | `300000`（5 分钟） | 允许的完成时间未来偏差 |
@@ -49,7 +49,7 @@
 
 根为 /api/v1/apps/{app}/precision-speed。资源 ID、roundId 和动作键采用规范小写 UUID v4，客户端仅用经验证的宿主安全随机源生成轮次和动作键。纯匿名入口不消费会话，客户端不带身份。一律 HTTPS、no-store、可信 x-request-id；沿用 {code,message,details}，无安全细节为 null，消费端严格核必要字段并接受相容新增字段。
 
-**统一错误**：语法无效 JSON、畸形查询编码或损坏 HTTP 报文给 400 bad_request；语法有效但重复成员（含嵌套）、未知字段（含旧 `consentRevision`）、类型/值域/前置头或语义输入不符，给 422 invalid_input；禁止解析成会静默覆盖的 map 后再校验。重复查询键也为 422。认证失败 401 unauthorized（见下）；上榜未启用 403 `leaderboard_disabled`，匿名比较未启用 403 `comparison_disabled`，均为运维配置状态而非重试提示；应用未启用/不符、资源不存在或不属于当前主体 404 not_found，旧 `reporting-consent`、`reporting-notice` 等已删路由同样 404；409 idempotency_conflict / revision_conflict / claim_conflict 仅返回有权归因的冲突；资格无效按 422 invalid_input，必要时安全 details.kind=result_ineligible；429 too_many_requests 带正秒 Retry-After；503 service_unavailable 仅表示依赖或配置读取失败，不提示盲重试。保持 413/415 原边界，不输出坏字段原值、令牌或版本归属。
+**统一错误**：语法无效 JSON、畸形查询编码或损坏 HTTP 报文给 400 bad_request；语法有效但重复成员（含嵌套）、未知字段（含旧 `consentRevision`）、类型/值域/前置头或语义输入不符，给 422 invalid_input；禁止解析成会静默覆盖的 map 后再校验。重复查询键也为 422。认证失败 401 unauthorized（见下）；上榜公开未受理 403 `leaderboard_disabled`，匿名比较未受理 403 `comparison_disabled`，均为部署受理范围的运维状态，不得说成产品功能未启用；应用未启用/不符、资源不存在或不属于当前主体 404 not_found，旧 `reporting-consent`、`reporting-notice` 等已删路由同样 404；409 idempotency_conflict / revision_conflict / claim_conflict 仅返回有权归因的冲突；资格无效按 422 invalid_input，必要时安全 details.kind=result_ineligible；429 too_many_requests 带正秒 Retry-After；503 service_unavailable 仅表示依赖或配置读取失败，不提示盲重试。保持 413/415 原边界，不输出坏字段原值、令牌或版本归属。
 
 **仅产品结果路由的认证**：A 是既有 Authorization: Bearer <session>，原路径与解析、挑战、登录/撤销/失效行为不变；G 是单值 Authorization: PrecisionGuest <opaque>（按认证方案规则不区分 scheme 大小写，秘密区分大小写）。令牌由本站 results/guest-credentials 签发，高熵不透明、持久但有界、绑定 Hub 环境/应用 UUID/游客主体，仅证明身份；只作身份，不承载上报权限。G/A 路由任选其一且不得降级；AG 仅在认领预览/确认及 claim 回执用一个有效 Bearer 加单值 X-Precision-Guest-Token，不能用两个 Authorization。其它成绩路由若带单个不适用的专用头则 422；重复 Authorization、折叠列表/逗号、AG 重复或缺失专用头、错误方案、无效或跨应用凭据均 401，绝不选首值或退成游客。
 
@@ -68,7 +68,7 @@
 | PUT `/me/results/{resultId}/publication` | `publishPrecisionResult` | A | `{expectedPublicationRevision}` + 动作键 → 200 `Receipt`，含 `{resultId,publicationRevision,state,expiresAtMs}`；仅确认预览中的同一版及固定公开范围；`leaderboard_enabled=false` 时 403 `leaderboard_disabled` |
 | DELETE `/me/results/{resultId}/publication` | `withdrawPrecisionResultPublication` | A | `X-Expected-Publication-Revision` + 动作键 → 200 `Receipt`，含相同状态字段；已撤回/未公开按当前版幂等无副作用，不能撤掉未知新版；**关榜后仍可用**，用于撤下已公开的本人成绩 |
 | GET `/me/results/receipts/{action}/{key}` | `getPrecisionResultReceipt` | 原 G/A；claim 用原 AG | `action=save|delete|claim|publish|unpublish`，save 的 key 为 roundId，其他为原 `Idempotency-Key` → 200 `Receipt` 或 200 `{action,key,outcome:"unresolved"}`，后者不证明未提交；已作废的 `reporting` 与其他未列动作同为 422；普通 404 不解释为确定失败 |
-| GET `/leaderboard` | `listPrecisionLeaderboard` | 匿名 | `leaderboard_enabled=false` 时 403 `leaderboard_disabled`；启用时 `limit`/`cursor` → 200 `{items:[PublicItem],nextCursor,asOfMs}`，`completedAtMs DESC,publishedAtMs DESC,publicationId DESC` |
+| GET `/leaderboard` | `listPrecisionLeaderboard` | 匿名 | 榜单读取不因部署参数闭锁；`limit`/`cursor` → 200 `{items:[PublicItem],nextCursor,asOfMs}`，`completedAtMs DESC,publishedAtMs DESC,publicationId DESC` |
 | POST `/leaderboard/comparisons` | `comparePrecisionLeaderboardSamples` | 匿名 | `comparison_enabled=false` 时 403 `comparison_disabled`；启用时 `{summary,comparisonKey?}` → 200 `{asOfMs,sampleCount,downloadPercentile,uploadPercentile}`；无写入、不缓存，使用 POST 避免读数或私有排除键进入 URL |
 
 ## DTO 与资格

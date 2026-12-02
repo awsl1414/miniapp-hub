@@ -12215,7 +12215,7 @@
           "precision-speed-results"
         ],
         "summary": "撤回本人成绩的公开",
-        "description": "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。",
+        "description": "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。不受 `leaderboard_enabled` 影响：关榜后仍可撤回本人已公开的成绩。",
         "operationId": "withdrawPrecisionResultPublication",
         "parameters": [
           {
