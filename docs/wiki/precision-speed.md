@@ -114,6 +114,8 @@ cargo test --locked --test precision_speed_results_http
 
 Hub 一律拒绝接口未声明的查询键，不给任何前缀开特例。这类键常常不是调用方自己写的：微信开发者工具在 `wx.request` 使用 `redirect: "manual"` 时会自动追加 `_wx_redirect=manual`，真机请求不会带。本地调试报 `422` 而真机正常时，先检查这个选项并移除它。
 
+小程序客户端已在宿主侧处理：`src/platform/wechat/request.ts` 探测 `wx.getDeviceInfo().platform`，在 `devtools` 下不再传 `redirect: 'manual'`，真机保留（3xx 拦截行为不变）。因此本机联调不应再出现该键；若仍出现，说明走了未接 `redirectOptionForHost` 的旧请求路径。
+
 `422 invalid_input` 的 `details.issues[]` 逐条给出被拒绝的键，不用再靠猜：
 
 ```json
