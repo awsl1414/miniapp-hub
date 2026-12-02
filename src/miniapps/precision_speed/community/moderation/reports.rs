@@ -118,6 +118,11 @@ impl Report {
         self.case.target()
     }
 
+    /// 被举报的那一版：此后修订推进帖子行，证据版仍按这个版次取证。
+    pub(crate) fn target_revision(&self) -> i64 {
+        self.case.target_revision
+    }
+
     pub(crate) fn closed(&self) -> bool {
         self.case.closed()
     }

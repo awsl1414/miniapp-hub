@@ -89,6 +89,11 @@ impl Access {
         })
     }
 
+    /// 图票要按票记下原会话行；`view:"public"` 不把读者会话写进依据。
+    pub(super) fn session(&self) -> Option<&Authenticated> {
+        self.session.as_ref()
+    }
+
     pub(super) fn writes<'a>(&'a self, ctx: &'a AppContext) -> Result<Writes<'a>> {
         Ok(Writes {
             db: &ctx.db,

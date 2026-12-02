@@ -66,6 +66,12 @@ pub enum Field {
     Topics,
     /// 有序图片槽位；能力未交付前只用于回显拒绝。
     ImageIds,
+    /// 取授权的读者依据：`public`｜`mine`｜`report`。
+    View,
+    /// 取授权与取字节的变体：`thumb`｜`full`。
+    Variant,
+    /// 案件依据：其分支只能与 `view:"report"` 成套出现。
+    ReportId,
     /// 测速记录附件；能力未交付前只用于回显拒绝。
     ScoreReport,
     IdempotencyKey,

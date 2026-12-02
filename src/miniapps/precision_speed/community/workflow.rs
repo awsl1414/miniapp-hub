@@ -3,6 +3,13 @@ pub(crate) mod topics;
 #[path = "media/reservation.rs"]
 pub(crate) mod reservation;
 
+#[path = "media/grants.rs"]
+pub(crate) mod grants;
+
+/// 稳定引用标识的推导只在绑定与读图两侧共用一处，不各自拼装。
+#[path = "media/reference.rs"]
+pub(super) mod reference;
+
 #[allow(dead_code, reason = "待审受理只随专属迁移在隔离装配验证")]
 #[path = "media/admission.rs"]
 pub(crate) mod admission;

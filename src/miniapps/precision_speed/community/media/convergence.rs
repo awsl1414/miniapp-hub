@@ -1,5 +1,4 @@
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait};
-use sha2::{Digest, Sha256};
 
 use super::{
     admission,
@@ -171,7 +170,7 @@ async fn converge_in(
     for image in &ordered {
         let b = image.binding;
         files
-            .bind_in(tx, reference(origin.work_id, b))
+            .bind_in(tx, file_reference(origin.work_id, b))
             .await
             .map_err(|_| ClaimError::Storage)?;
     }
@@ -237,7 +236,7 @@ pub(in crate::miniapps::precision_speed::community) async fn retire_in(
         // 未绑定代次没有引用可释放；已绑定的按原稳定引用释放后交给回收。
         let _ = PrivateFiles::release_reference_in(
             tx,
-            reference(
+            file_reference(
                 origin.work_id,
                 ImageBinding {
                     app: author.app,
@@ -282,15 +281,7 @@ async fn slots(tx: &DatabaseTransaction, app: AppId, origin: &Origin) -> Result<
 }
 
 /// 原槽稳定引用：同一工作版/槽/代次总是同一引用，重放不会另造绑定。
-fn reference(work: Uuid, binding: ImageBinding) -> FileReference {
-    let mut hash = Sha256::new();
-    hash.update(b"precision-speed.community.forum-reference.v1\0");
-    for id in [work, binding.slot, binding.generation] {
-        hash.update(id.as_bytes());
-    }
-    let digest = hash.finalize();
-    let mut id = [0_u8; 16];
-    id.copy_from_slice(&digest[..16]);
+fn file_reference(work: Uuid, binding: ImageBinding) -> FileReference {
     FileReference {
         file: SealedFile {
             slot: Slot {
@@ -301,7 +292,7 @@ fn reference(work: Uuid, binding: ImageBinding) -> FileReference {
             },
             generation: binding.generation,
         },
-        id: Uuid::from_bytes(id),
+        id: super::reference::stable(work, binding.slot, binding.generation),
     }
 }
 

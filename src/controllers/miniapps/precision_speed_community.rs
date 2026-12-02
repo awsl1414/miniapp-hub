@@ -59,6 +59,8 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add(media::RESERVE, post(media::reserve))
         .add(media::COMPLETE, post(media::complete))
         .add(media::CANCEL, post(media::cancel))
+        .add(media::GRANTS, post(media::grant))
+        .add(media::BYTES, get(media::bytes))
         .add("/me/context", get(context))
         .add("/topics", get(topics::search))
         .add("/topics/{topicId}/posts", get(topics::posts))
@@ -68,10 +70,13 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
 
 async fn no_store(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        axum::http::HeaderValue::from_static("no-store"),
-    );
+    // 字节端点须回 `private, no-store`（允许中间缓存分区保存），显式声明优先。
+    if !response.headers().contains_key(header::CACHE_CONTROL) {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+    }
     response
 }
 

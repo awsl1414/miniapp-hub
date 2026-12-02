@@ -14,13 +14,13 @@ make docs
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 43 条路径、56 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 45 条路径、58 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
 | 册 | 文件 | 面向 | 规模 |
 | --- | --- | --- | --- |
-| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 42 条路径、54 个操作 |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 44 条路径、56 个操作 |
 | 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
@@ -84,7 +84,7 @@ make docs
 
 ### 客户端册：标准装配的文字社区
 
-路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 17 条路径、21 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
+路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 19 条路径、23 个操作，随标准启动无条件挂载。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；存在启用的 precision-speed 应用时，启动要求 `community_cursor_key_env` 指向独立秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -105,6 +105,8 @@ make docs
 | `/reports/{reportId}/resolution` | POST | 1 |
 | `/topics` | GET | 1 |
 | `/topics/{topicId}/posts` | GET | 1 |
+| `/posts/{postId}/image-grants` | POST | 1 |
+| `/images/{imageId}/{variant}` | GET | 1 |
 
 - 已交付的是文字帖、回复、作者状态、删除与修订，以及话题搜索与话题聚合读。话题只能随发帖提交（`topics` 最多 5 条，可给已有 `topicId` 或新名字），在帖子摘要里最多返回 2 条、详情里最多 5 条；没有独立的话题创建、改名或删除 HTTP。
 - OpenAPI 的空富字段不证明待审帖子、图片或附件已交付；首提与重提的提交 DTO 虽列出了 `imageIds`、`scoreReport`，但携带即 `422 not_implemented`，并在 `details.issues[]` 按字段回显 `reason: "unsupported"`（两个都给时顺序为 `imageIds`、`scoreReport`）。该码只说明平台能力未实现，不是用户填写错误，也不是部署开关；响应不带回显内容、不登记回执、不保存字段。

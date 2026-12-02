@@ -90,6 +90,26 @@ impl Model {
             .map_err(storage_error)
     }
 
+    /// 读路径只确认这一行仍是同一应用/主体的有效会话：不取锁，也不延长有效期。
+    pub(crate) async fn has_active_reference(
+        db: &impl ConnectionTrait,
+        app: AppId,
+        user: UserId,
+        id: i64,
+    ) -> ModelResult<bool> {
+        let statement = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM miniapp_sessions WHERE app_id=$1 AND user_id=$2 AND id=$3
+             AND revoked_at IS NULL AND expires_at>clock_timestamp()",
+            [app.as_uuid().into(), user.into(), id.into()],
+        );
+        Ok(db
+            .query_one_raw(statement)
+            .await
+            .map_err(storage_error)?
+            .is_some())
+    }
+
     pub(crate) async fn lock_active_reference(
         txn: &DatabaseTransaction,
         app: AppId,

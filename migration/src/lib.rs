@@ -49,6 +49,7 @@ mod m20261202_010000_precision_speed_result_registration;
 mod m20261202_020000_precision_speed_health_attempts;
 mod m20261202_030000_precision_speed_result_reporting_prefs;
 mod m20261202_040000_drop_precision_speed_result_reporting_prefs;
+mod m20261202_050000_precision_speed_community_image_grants;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -104,6 +105,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_030000_precision_speed_result_reporting_prefs::Migration),
             // 用户级上报开关作废：上报改由部署配置控制，撤销 030000 建出的偏好表。
             Box::new(m20261202_040000_drop_precision_speed_result_reporting_prefs::Migration),
+            // 社区图票只存摘要与截止，可回退：回退即让未过期票失效。
+            Box::new(m20261202_050000_precision_speed_community_image_grants::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }
