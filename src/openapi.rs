@@ -532,7 +532,6 @@ impl Modify for CommunityContract {
                 // 话题搜索可选会话：带了就必须校验，因此也回 401 与挑战头。
                 errors.push(("401", "unauthorized"));
                 match method {
-                    // 只有发帖与重提会识别未交付的 `imageIds`/`scoreReport`，其余写入口不宣传该码。
                     "post" => {
                         errors.extend([
                             ("400", "bad_request"),
@@ -541,16 +540,6 @@ impl Modify for CommunityContract {
                             ("415", "unsupported_media_type"),
                             ("422", "invalid_input / content_rejected"),
                         ]);
-                        // 能力未交付单独用 501，`details.issues[]` 回显未交付字段。
-                        if matches!(
-                            op.operation_id.as_deref(),
-                            Some(
-                                "precisionSpeedCommunityCreatePost"
-                                    | "precisionSpeedCommunityRevisePost"
-                            )
-                        ) {
-                            errors.push(("501", "not_implemented"));
-                        }
                     }
                     "delete" => errors.extend([
                         ("409", "conflict"),

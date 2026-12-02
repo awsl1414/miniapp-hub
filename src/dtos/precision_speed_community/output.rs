@@ -2,7 +2,8 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::miniapps::precision_speed::community::{
-    policy::LocatedIssue, posts::submission::Category,
+    policy::LocatedIssue,
+    posts::{attachment::Snapshot, submission::Category},
 };
 
 #[derive(Serialize, ToSchema)]
@@ -34,6 +35,9 @@ pub(crate) struct PublicPost {
     pub(crate) nickname: String,
     pub(crate) published_at_ms: i64,
     pub(crate) reply_count: i64,
+    /// 附件读数快照；没有附件时整个字段不出现。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) attachment: Option<PostAttachment>,
     /// 当前公开版配图数；纯文字帖为 0。
     #[schema(minimum = 0, maximum = 9)]
     pub(crate) image_count: usize,
@@ -42,6 +46,39 @@ pub(crate) struct PublicPost {
     pub(crate) cover_image_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) mine: Option<bool>,
+}
+
+/// 帖子公开的附件快照：只给读数，不含成绩标识、节点、网络制式、IP 或原报告。
+///
+/// 快照在提交时固化，之后成绩撤榜、私存到期或删除都不回写。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PostAttachment {
+    /// 与榜单统一为 `userShare`。
+    pub(crate) source: AttachmentSource,
+    #[schema(minimum = 1)]
+    pub(crate) download_bps: u64,
+    #[schema(minimum = 1)]
+    pub(crate) upload_bps: u64,
+    pub(crate) latency_ms: u64,
+}
+
+/// 附件来源只有一种：用户主动分享的本人成绩。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AttachmentSource {
+    UserShare,
+}
+
+impl From<Snapshot> for PostAttachment {
+    fn from(snapshot: Snapshot) -> Self {
+        Self {
+            source: AttachmentSource::UserShare,
+            download_bps: snapshot.download_bps,
+            upload_bps: snapshot.upload_bps,
+            latency_ms: snapshot.latency_ms,
+        }
+    }
 }
 
 #[derive(Serialize, ToSchema)]

@@ -341,7 +341,10 @@ impl Writes<'_> {
         action: Action,
         input: TopicSubmission<'_>,
     ) -> TopicResult<Mutation<Submission>> {
-        match self.submit_with_images(action, input, None).await? {
+        match self
+            .submit_with_images(action, input, None, &Change::Clear)
+            .await?
+        {
             Accepted::Text(result) => Ok(result),
             Accepted::Pending(_) => Err(Error::Storage.into()),
         }
@@ -352,6 +355,7 @@ impl Writes<'_> {
         action: Action,
         input: TopicSubmission<'_>,
         images: Option<Images<'_>>,
+        attachment: &Change,
     ) -> TopicResult<Accepted> {
         if let Some(images) = images {
             images.validate()?;
@@ -380,6 +384,8 @@ impl Writes<'_> {
                 .as_ref()
                 .map(|items| items.iter().map(RequestedChoice::from).collect::<Vec<_>>()),
         };
+        // 附件引用也进动作指纹：换一条成绩重发同一个幂等键不是同一次动作。
+        let attachment_key = attachment.fingerprint();
         let receipt = if let (
             Some(images),
             TopicSubmission::First(draft, _) | TopicSubmission::FirstOmitted(draft),
@@ -388,14 +394,28 @@ impl Writes<'_> {
             action.receipt(
                 author,
                 Operation::Submit,
-                &("mediaV1", "first", draft, &intent, images.ids),
+                &(
+                    "mediaV1",
+                    "first",
+                    draft,
+                    &intent,
+                    images.ids,
+                    &attachment_key,
+                ),
             )
         } else if let Some(images) = images {
             match &input {
                 TopicSubmission::Retry { post_id, expected } => action.receipt(
                     author,
                     Operation::Submit,
-                    &("mediaV1", "retryUnchanged", post_id, expected, images.ids),
+                    &(
+                        "mediaV1",
+                        "retryUnchanged",
+                        post_id,
+                        expected,
+                        images.ids,
+                        &attachment_key,
+                    ),
                 ),
                 TopicSubmission::Revise {
                     post_id,
@@ -406,7 +426,14 @@ impl Writes<'_> {
                     author,
                     Operation::Submit,
                     &(
-                        "mediaV1", "revise", post_id, expected, text, &intent, images.ids,
+                        "mediaV1",
+                        "revise",
+                        post_id,
+                        expected,
+                        text,
+                        &intent,
+                        images.ids,
+                        &attachment_key,
                     ),
                 ),
                 _ => return Err(Error::Conflict.into()),
@@ -417,12 +444,18 @@ impl Writes<'_> {
                     .receipt(
                         author,
                         Operation::Submit,
-                        &("topicsV1", "first", draft, &intent),
+                        &("topicsV1", "first", draft, &intent, &attachment_key),
                     ),
                 TopicSubmission::Retry { post_id, expected } => action.receipt(
                     author,
                     Operation::Submit,
-                    &("topicsV1", "retryUnchanged", post_id, expected),
+                    &(
+                        "topicsV1",
+                        "retryUnchanged",
+                        post_id,
+                        expected,
+                        &attachment_key,
+                    ),
                 ),
                 TopicSubmission::Revise {
                     post_id,
@@ -432,7 +465,15 @@ impl Writes<'_> {
                 } => action.receipt(
                     author,
                     Operation::Submit,
-                    &("topicsV1", "revise", post_id, expected, text, &intent),
+                    &(
+                        "topicsV1",
+                        "revise",
+                        post_id,
+                        expected,
+                        text,
+                        &intent,
+                        &attachment_key,
+                    ),
                 ),
             }
         }?;
@@ -473,7 +514,14 @@ impl Writes<'_> {
             .transaction(Authorization::Write, |tx| {
                 let (receipt, input, legacy) = (&receipt, &input, legacy.as_ref());
                 Box::pin(async move {
-                    target(&tx, author, receipt, legacy, input, self.community, images).await
+                    let found =
+                        target(&tx, author, receipt, legacy, input, self.community, images).await?;
+                    // 附件在审核前就校验一次：附件不合格不应该先花掉一次审核。
+                    // 与写入那次各自复核，因此两处之间成绩变了仍会被拦下。
+                    if let Target::Fresh | Target::Revise(..) = &found {
+                        self.attachment(&tx, author, attachment).await?;
+                    }
+                    Ok(found)
                 })
             })
             .await?;
@@ -513,7 +561,7 @@ impl Writes<'_> {
         let draft = prepare_draft(
             &input,
             before.as_ref(),
-            explicit.is_some() || images.is_some(),
+            explicit.is_some() || images.is_some() || attachment.requested(),
             &prepared,
         )?;
         let review = {
@@ -563,6 +611,7 @@ impl Writes<'_> {
                     let row = match current {
                         Target::Replay(row) => return Ok((row, true)),
                         Target::Fresh if before.is_none() => {
+                            let attachment = self.attachment(&tx, author, attachment).await?;
                             Post::insert_version_in(
                                 &tx,
                                 author,
@@ -570,6 +619,7 @@ impl Writes<'_> {
                                 version.post_id,
                                 (submitted, decided),
                                 version_review,
+                                attachment,
                             )
                             .await?
                         }
@@ -590,8 +640,16 @@ impl Writes<'_> {
                                 admission::retire_failed_in(&tx, &row).await?;
                             }
                             cleanup_topics(&tx, &row).await?;
-                            row.revise_version_in(&tx, draft, (submitted, decided), version_review)
-                                .await?
+                            // 省略 `scoreReport` 的修订不动这三列，因此旧快照原样留在版本行上。
+                            let attachment = self.attachment(&tx, author, attachment).await?;
+                            row.revise_version_in(
+                                &tx,
+                                draft,
+                                (submitted, decided),
+                                version_review,
+                                attachment,
+                            )
+                            .await?
                         }
                         _ => return Err(Error::Conflict),
                     };

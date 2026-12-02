@@ -1,4 +1,5 @@
 mod access;
+pub(crate) mod attachment;
 mod media;
 mod pagination;
 mod persistence;

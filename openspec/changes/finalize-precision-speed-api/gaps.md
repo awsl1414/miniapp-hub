@@ -83,11 +83,13 @@
 
 ## 批次 D：附件 `scoreReport`（契约第 6 节）
 
-- [ ] D.1 `CreatePost`/`RevisePost` 接受 `scoreReport:{resultId,expectedRevision}`；省略继承、`null` 清空、对象替换。
-- [ ] D.2 成绩域提供同事务狭接口：当前同应用已登录本人、未删未过期的 `{resultId,resultRevision,Summary,摘要}`。
-- [ ] D.3 社区提交校验附件并保存不可变快照；公开投影输出 `attachment`（`source:"userShare"`，无节点/ID）。
-- [ ] D.4 未交付期间保持 `501 not_implemented` + `issues[{field:"scoreReport",reason:"unsupported"}]`，不静默丢字段。
-- [ ] D.5 用例：本人可附、跨应用/非本人拒绝、版本冲突、撤榜不回写帖子快照。
+已交付：提交 `feat: 发帖附件 scoreReport 落库与公开投影`（同时勾掉 G15–G17、G34）。
+
+- [x] D.1 `CreatePost`/`RevisePost` 接受 `scoreReport:{resultId,expectedRevision}`；省略继承、`null` 清空、对象替换。
+- [x] D.2 成绩域提供只读狭接口：同应用、当前已登录本人、未删除未过期的私存记录才给三个读数。
+- [x] D.3 社区提交校验附件并保存不可变快照；公开投影输出 `attachment`（`source:"userShare"`，无节点/ID）。
+- [x] D.4 不再保留「未交付」分支：附件已交付，`501 not_implemented` + `issues[...]` 的占位与 `HttpError::Unsupported` 一并删除，字段要么生效要么按 `scoreReport` 字段拒绝。
+- [x] D.5 用例：本人可附、跨应用/非本人/已删除/已过期拒绝、版本冲突、继承/清空/替换、删除与到期不回写快照、附件不进榜单与比较池。
 
 ## 批次 E：错误与响应一致性
 

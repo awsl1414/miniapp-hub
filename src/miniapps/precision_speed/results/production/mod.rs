@@ -426,6 +426,34 @@ pub enum Receipt<T> {
     },
 }
 
+/// 社区附件狭接口的请求：调用方只给出自己的应用、当前登录主体、原会话行与请求里的引用。
+pub struct AttachmentRequest<'a> {
+    pub app: AppId,
+    pub user: Uuid,
+    /// 当前请求精确命中的会话行；不是调用方可自报的值。
+    pub session_row: i64,
+    pub result_id: Uuid,
+    /// 成绩的 `resultRevision`，不透明，不解析为数字。
+    pub expected_revision: &'a str,
+}
+
+/// 附件读数：只有公开快照需要的三个数，不含节点、方法、成绩 ID 或原报告。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttachmentReadings {
+    pub download_bps: u64,
+    pub upload_bps: u64,
+    pub latency_ms: u64,
+}
+
+/// 狭接口的回答。跨应用、非本人、已删除与已过期同为 [`Attachment::NotAllowed`]：
+/// 调用方无法据此区分「不存在」与「不是你的」，因此对外一律不暴露存在性。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attachment {
+    Readings(AttachmentReadings),
+    NotAllowed,
+    RevisionMismatch,
+}
+
 /// 装配期确定的部署标识与成绩配置；秘密或配置缺失时整体不装配。
 pub struct DeploymentKeys {
     deployment: Deployment,
@@ -794,6 +822,70 @@ impl Results {
             .await?
             .ok_or(Failure::NotFound)?;
         self.project(db, &actor, row, app).await
+    }
+
+    /// 附件事实：同应用、当前登录本人、未删除未过期的私存记录才给读数。
+    ///
+    /// 只读，不写成绩域任何行。会话行与当前时钟都在本域复核，调用方不能自报：
+    /// 迁到别的应用、换成别人的记录、已删除或已过保留期的行都不会给出事实。
+    pub async fn attachment(
+        &self,
+        db: &impl ConnectionTrait,
+        request: AttachmentRequest<'_>,
+    ) -> Result<Attachment> {
+        let deployment = self.deployment.id();
+        let expected = Revision::parse(request.expected_revision).ok_or(Failure::InvalidInput)?;
+        let now = now_ms(db).await?;
+        let at = TransactionTime::new(now, 0).map_err(Failure::from)?;
+        let Some(session) =
+            publication_session(db, request.app, request.user, request.session_row).await?
+        else {
+            return Err(Failure::Unauthenticated);
+        };
+        let expires_at_ms = u64::try_from(session.expires_us)
+            .map(|micros| micros / 1_000)
+            .map_err(|_| Failure::Unavailable)?;
+        let credential = Credential::new(
+            Scope {
+                deployment,
+                app: request.app,
+                subject: Subject::Account(request.user),
+            },
+            expires_at_ms,
+            false,
+        );
+        let actor = CurrentActor::verify(credential.facts(), deployment, request.app, at)
+            .map_err(Failure::from)?;
+        let scope = actor.scope();
+        let Some(owner) = subject_id(db, deployment, request.app, scope.subject).await? else {
+            return Ok(Attachment::NotAllowed);
+        };
+        let Some(row) =
+            registry::own_result(db, deployment, request.app, owner, request.result_id).await?
+        else {
+            return Ok(Attachment::NotAllowed);
+        };
+        let confirmed = row.scoped_record(owner, scope, at).map_err(Failure::from)?;
+        match super::records::attachment(
+            &actor,
+            at,
+            request.result_id,
+            &expected,
+            confirmed.as_ref(),
+        ) {
+            Ok(fact) => {
+                let [download_bps, upload_bps, latency_ms] = fact.summary.readings();
+                Ok(Attachment::Readings(AttachmentReadings {
+                    download_bps,
+                    upload_bps,
+                    latency_ms,
+                }))
+            }
+            // 版本不符只可能出现在有权本人的行上：其余情形已在上面折成 NotAllowed。
+            Err(Denial::RevisionConflict) => Ok(Attachment::RevisionMismatch),
+            Err(Denial::NotFound) => Ok(Attachment::NotAllowed),
+            Err(error) => Err(Failure::from(error)),
+        }
     }
 
     /// 删除本人私存；需要版本前置和动作键。上报开关不影响删除。

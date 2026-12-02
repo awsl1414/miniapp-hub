@@ -278,19 +278,6 @@ fn draft(id: &str, title: &str, body: &str) -> Value {
     json!({ "draftId": id, "category": "networkExperience", "title": title, "body": body })
 }
 
-/// 未交付的富字段只允许这一种信封：`501 not_implemented` + 逐字段 `unsupported`。
-///
-/// 不能退回 `invalid_input` 或其他字段名：那会让页面把平台能力缺口说成用户填写错误。
-fn assert_unsupported(response: Value, field: &str) {
-    assert_eq!(response["code"], "not_implemented", "{response}");
-    assert_eq!(response["message"], "该能力尚未实现", "{response}");
-    assert_eq!(
-        response["details"],
-        json!({"issues":[{"field":field,"reason":"unsupported"}]}),
-        "{response}"
-    );
-}
-
 #[tokio::test]
 async fn actor_scope_privacy_capability_and_lazy_context() {
     common::db::Scope::run(async |scope| {
@@ -724,10 +711,17 @@ async fn review_failures_revision_and_strict_input() {
         invalid[field] = value;
         assert_eq!(t.write(&rev, &a, "strict-revision", &invalid, 422).await["code"], "invalid_input");
     }
-    // 未交付的富字段在重提上同样是能力缺口，不回显成用户输入错误。
+    // 附件不再是能力缺口：形状不对时按 `scoreReport` 字段拒绝，仍不回显成整包输入错误。
     let mut rich = retry.clone();
     rich["scoreReport"] = json!({});
-    assert_unsupported(t.write(&rev, &a, "strict-revision", &rich, 501).await, "scoreReport");
+    let malformed = t
+        .write(&rev, &a, "strict-revision", &rich, 422)
+        .await;
+    assert_eq!(malformed["code"], "invalid_input");
+    assert_eq!(
+        malformed["details"],
+        json!({"issues":[{"field":"scoreReport","reason":"invalid"}]})
+    );
     let legacy = json!({"retryUnchanged":true,"expectedRevision":1});
     assert_eq!(t.write(&rev, &a, "strict-revision", &legacy, 422).await["code"], "invalid_input");
     assert_eq!(t.reviewer.calls.load(Ordering::Relaxed), calls);
@@ -761,9 +755,14 @@ async fn review_failures_revision_and_strict_input() {
         let response = t.write(&posts, &a, field, &rich, 422).await;
         assert_eq!(response["code"], "invalid_input");
     }
+    // 首提的 `scoreReport: null` 就是没有附件，不再算未交付字段。
     let mut rich = draft("rich", "标题", "正文");
     rich["scoreReport"] = Value::Null;
-    assert_unsupported(t.write(&posts, &a, "scoreReport", &rich, 501).await, "scoreReport");
+    let posted = t.write(&posts, &a, "scoreReport", &rich, 201).await;
+    assert!(
+        posted["postId"].as_str().is_some_and(|id| !id.is_empty()),
+        "{posted}"
+    );
     let duplicated = t.server.post(&posts).authorization_bearer(token(&a)).add_header("Idempotency-Key", common::action::action_key("duplicate"))
         .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
         .text(r#"{"draftId":"duplicated","category":"networkExperience","title":"甲","title":"乙","body":"正文"}"#).content_type("application/json").await;
@@ -779,11 +778,16 @@ async fn image_ids_are_accepted_but_shape_errors_point_at_the_index() {
         let a = t.login("precision-speed", "text-login-a").await;
         let posts = format!("{ROOT}/posts");
 
-        // `imageIds` 已按有序清单受理：它不再回 `not_implemented`，只有 `scoreReport` 还是能力缺口。
+        // 两个富字段都已受理：`imageIds` 按有序清单解析，`scoreReport` 只认引用形状。
         let mut both = draft("both", "标题", "正文");
         both["imageIds"] = json!([]);
         both["scoreReport"] = json!({"v":1,"roundId":"r","nodeId":"n","methodId":"m"});
-        assert_unsupported(t.write(&posts, &a, "both", &both, 501).await, "scoreReport");
+        let rejected = t.write(&posts, &a, "both", &both, 422).await;
+        assert_eq!(rejected["code"], "invalid_input");
+        assert_eq!(
+            rejected["details"],
+            json!({"issues":[{"field":"scoreReport","reason":"invalid"}]})
+        );
 
         // 形状错误按 `imageIds` 的零基位置逐条回显，且不区分「不存在」与「不是你的」。
         let valid = "0b3a4f1c-1111-4111-8111-111111111111";
@@ -918,7 +922,10 @@ async fn legacy_pending_is_not_a_text_confirmation_or_silently_migrated() {
         };
         let before = snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap();
         let failure = migrations::BeforeTopics::up(db, Some(1)).await.unwrap_err();
-        assert!(failure.to_string().contains("ps_community_text_posts_no_pending"));
+        assert!(
+            failure.to_string().contains("ps_community_text_posts_no_pending"),
+            "{failure}"
+        );
         assert_eq!(ledger().await, before_ledger);
         let after = snapshot(db).await.unwrap().unwrap().try_get::<Value>("", "post").unwrap();
         assert_eq!(after, before);

@@ -14,6 +14,7 @@ use crate::platform::applications::AppId;
 use super::super::policy::{Author, Error, MAX_IMAGES, Result};
 #[cfg(test)]
 use super::super::policy::{Field, ReviewFailure};
+use super::attachment::{Snapshot, Write};
 #[cfg(test)]
 use super::submission::{PostText, RevisionMode};
 use super::{
@@ -57,6 +58,15 @@ async fn ensure_nickname(tx: &DatabaseTransaction, author: Author) -> Result<Str
 }
 
 impl Post {
+    /// 当前版附件的读数快照；没有附件时为 `None`。
+    pub(crate) fn attachment(&self) -> Result<Option<Snapshot>> {
+        Snapshot::of(
+            self.attachment_download_bps,
+            self.attachment_upload_bps,
+            self.attachment_latency_ms,
+        )
+    }
+
     pub(super) fn scoped(app: AppId) -> sea_orm::Select<posts::Entity> {
         posts::Entity::find().filter(posts::Column::AppId.eq(app.as_uuid()))
     }
@@ -197,6 +207,7 @@ impl Post {
             Uuid::new_v4(),
             (submitted, decided),
             VersionReview::text(failure)?,
+            Write::Keep,
         )
         .await
     }
@@ -208,6 +219,7 @@ impl Post {
         id: Uuid,
         (submitted, decided): (i64, i64),
         review: VersionReview,
+        attachment: Write,
     ) -> Result<Self> {
         ensure_nickname(tx, author).await?;
         let mut row = posts::ActiveModel {
@@ -219,7 +231,7 @@ impl Post {
             removed_at_ms: Set(None),
             ..Default::default()
         };
-        row.apply_version(draft, 1, submitted, decided, review);
+        row.apply_version(draft, 1, submitted, decided, review, attachment)?;
         Ok(row.insert(tx).await?)
     }
 
@@ -237,6 +249,7 @@ impl Post {
             draft,
             (submitted, decided),
             VersionReview::text(failure)?,
+            Write::Keep,
         )
         .await
     }
@@ -247,10 +260,11 @@ impl Post {
         draft: &Draft,
         (submitted, decided): (i64, i64),
         review: VersionReview,
+        attachment: Write,
     ) -> Result<Self> {
         let revision = next_revision(self.revision)?;
         let mut row: posts::ActiveModel = self.into();
-        row.apply_version(draft, revision, submitted, decided, review);
+        row.apply_version(draft, revision, submitted, decided, review, attachment)?;
         Ok(row.update(tx).await?)
     }
 }
@@ -263,7 +277,8 @@ impl posts::ActiveModel {
         submitted: i64,
         decided: i64,
         review: VersionReview,
-    ) {
+        attachment: Write,
+    ) -> Result<()> {
         self.category = Set(draft.text.category.as_str().into());
         self.title = Set(draft.text.title.clone());
         self.body = Set(draft.text.body.clone());
@@ -273,6 +288,27 @@ impl posts::ActiveModel {
         self.state = Set(review.state.into());
         self.published_at_ms = Set((review.state == "published").then_some(decided));
         self.review_fields = Set(review.fields);
+        // 附件随版本走：三列同生同灭，清空必须整组写成 NULL，不能落成 0 这类「有值」读数。
+        match attachment {
+            Write::Keep => (),
+            Write::Clear => {
+                self.attachment_download_bps = Set(None);
+                self.attachment_upload_bps = Set(None);
+                self.attachment_latency_ms = Set(None);
+            }
+            Write::Set(snapshot) => {
+                self.attachment_download_bps = Set(Some(
+                    i64::try_from(snapshot.download_bps).map_err(|_| Error::Storage)?,
+                ));
+                self.attachment_upload_bps = Set(Some(
+                    i64::try_from(snapshot.upload_bps).map_err(|_| Error::Storage)?,
+                ));
+                self.attachment_latency_ms = Set(Some(
+                    i64::try_from(snapshot.latency_ms).map_err(|_| Error::Storage)?,
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(super) async fn change_reply_count(

@@ -25,6 +25,7 @@ use crate::{
         workflow::reservation::FileEnv,
         workflow::{Writes, topics::TopicError},
     },
+    miniapps::precision_speed::results::production::Results,
     platform::{
         applications::AppId,
         auth::{AuthError, Authenticated, EnabledApp, Sessions, bearer},
@@ -101,6 +102,8 @@ impl Access {
             community: &self.community,
             app: session_app(&self.sessions, &self.key, self.viewer.app)?,
             session: self.session.ok_or(Error::Unauthorized)?,
+            // 附件事实只经成绩域的狭接口取；未装配成绩域时不影响纯文字与配图提交。
+            results: Results::in_context(ctx),
         })
     }
 
@@ -227,8 +230,6 @@ pub(crate) enum HttpError {
     Status(StatusCode),
     /// 查询键被拒绝：未知键或已声明键的非法取值，逐条带回显项。
     InvalidQuery(Vec<KeyIssue>),
-    /// 请求携带了尚未交付的能力字段（图片、测速附件），逐字段回显 `unsupported`。
-    Unsupported(Vec<Issue>),
     Domain(Error),
     Topic(TopicError),
 }
@@ -271,14 +272,6 @@ impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         match self {
             Self::Status(status) => status_response(status, None),
-            // 能力尚未交付必须如实说未实现；`issues` 经 `SafeDetails` 穿过中间件，否则客户端无法定位未交付字段。
-            Self::Unsupported(issues) => {
-                let details = SafeDetails(json!({"issues": issues}));
-                let mut response =
-                    status_response(StatusCode::NOT_IMPLEMENTED, Some(details.0.clone()));
-                response.extensions_mut().insert(details);
-                response
-            }
             Self::InvalidQuery(issues) => ApiError {
                 code: "invalid_input".into(),
                 message: "请求数据无效".into(),
@@ -429,7 +422,6 @@ fn status_response(status: StatusCode, details: Option<serde_json::Value>) -> Re
         StatusCode::PAYLOAD_TOO_LARGE => ("payload_too_large", "请求体过大"),
         StatusCode::UNSUPPORTED_MEDIA_TYPE => ("unsupported_media_type", "不支持此请求格式"),
         StatusCode::TOO_MANY_REQUESTS => ("too_many_requests", "请求过于频繁"),
-        StatusCode::NOT_IMPLEMENTED => ("not_implemented", "该能力尚未实现"),
         StatusCode::SERVICE_UNAVAILABLE => ("service_unavailable", "服务暂不可用"),
         _ => ("request_failed", "请求未完成"),
     };
@@ -574,23 +566,6 @@ mod tests {
                 other => panic!("未登记的状态码: {other}"),
             }
         }
-    }
-
-    /// 能力未交付是 501 而不是 422：`issues[]` 必须穿过中间件回给客户端。
-    #[tokio::test]
-    async fn unsupported_capability_is_not_implemented_with_issues() {
-        let response = HttpError::Unsupported(vec![Issue {
-            field: Field::ScoreReport,
-            reason: Reason::Unsupported,
-        }])
-        .into_response();
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-        let body = body(response).await;
-        assert_eq!(body["code"], "not_implemented");
-        assert_eq!(
-            body["details"],
-            serde_json::json!({"issues": [{"field": "scoreReport", "reason": "unsupported"}]})
-        );
     }
 
     #[tokio::test]

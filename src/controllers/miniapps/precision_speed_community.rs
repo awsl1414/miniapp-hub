@@ -266,10 +266,7 @@ pub(crate) async fn submit(
     let action = action(&parts.headers)?;
     query::<NoQuery>(&parts)?;
     let input: CreatePost = json_body(&ctx, Request::from_parts(parts, body)).await?;
-    let unsupported = input.unsupported();
-    if !unsupported.is_empty() {
-        return Err(HttpError::Unsupported(unsupported));
-    }
+    let attachment = input.attachment()?;
     let ids = input.images()?;
     let files = ids.as_ref().and_then(|_| PrivateFiles::get(&ctx));
     let env = files.as_ref().map(|files| access.file_env(&ctx, files));
@@ -283,7 +280,7 @@ pub(crate) async fn submit(
     Ok(submitted(
         access
             .writes(&ctx)?
-            .submit_with_images(action, submission, images)
+            .submit_with_images(action, submission, images, &attachment)
             .await?,
     ))
 }
@@ -302,10 +299,7 @@ pub(crate) async fn revise(
     let post_id = resource_id(id)?;
     query::<NoQuery>(&parts)?;
     let input: RevisePost = json_body(&ctx, Request::from_parts(parts, body)).await?;
-    let unsupported = input.unsupported();
-    if !unsupported.is_empty() {
-        return Err(HttpError::Unsupported(unsupported));
-    }
+    let attachment = input.attachment()?;
     let ids = input.images()?;
     let files = ids.as_ref().and_then(|_| PrivateFiles::get(&ctx));
     let env = files.as_ref().map(|files| access.file_env(&ctx, files));
@@ -315,7 +309,7 @@ pub(crate) async fn revise(
     Ok(submitted(
         access
             .writes(&ctx)?
-            .submit_with_images(action, submission, images)
+            .submit_with_images(action, submission, images, &attachment)
             .await?,
     ))
 }

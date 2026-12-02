@@ -50,6 +50,7 @@ mod m20261202_020000_precision_speed_health_attempts;
 mod m20261202_030000_precision_speed_result_reporting_prefs;
 mod m20261202_040000_drop_precision_speed_result_reporting_prefs;
 mod m20261202_050000_precision_speed_community_image_grants;
+mod m20261202_060000_precision_speed_community_post_attachment;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -107,6 +108,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_040000_drop_precision_speed_result_reporting_prefs::Migration),
             // 社区图票只存摘要与截止，可回退：回退即让未过期票失效。
             Box::new(m20261202_050000_precision_speed_community_image_grants::Migration),
+            // 帖子附件快照只存三个读数：不存 resultId、节点或原报告。
+            Box::new(m20261202_060000_precision_speed_community_post_attachment::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

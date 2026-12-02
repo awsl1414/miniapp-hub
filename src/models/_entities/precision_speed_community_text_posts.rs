@@ -38,6 +38,10 @@ pub struct Model {
     pub reply_count: i64,
     #[sea_orm(column_type = "JsonBinary")]
     pub review_fields: Json,
+    /// 附件读数快照：提交时固化，三列同生同灭（库上有 CHECK 约束）。
+    pub attachment_download_bps: Option<i64>,
+    pub attachment_upload_bps: Option<i64>,
+    pub attachment_latency_ms: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -34,6 +34,7 @@ impl Post {
             published_at_ms: self.public_time().ok_or(Error::NotFound)?,
             nickname,
             reply_count: self.reply_count,
+            attachment: self.attachment()?.map(Into::into),
             image_count: images.len(),
             cover_image_id: images.first().map(Uuid::to_string),
             mine: access::owned(viewer, self.app_id, self.user_id).then_some(true),

@@ -19,6 +19,17 @@ use crate::{
     },
 };
 
+/// 附件用例才需要成绩域；其余用例只把它当 `Writes` 的必需依赖占位。
+fn results()
+-> Option<std::sync::Arc<crate::miniapps::precision_speed::results::production::Results>> {
+    use crate::miniapps::precision_speed::results::production::{Deployment, Results};
+    use crate::miniapps::precision_speed::startup::ResultsSettings;
+    Some(std::sync::Arc::new(Results::new(
+        Deployment::new(Uuid::from_u128(7)),
+        ResultsSettings::default(),
+    )))
+}
+
 const NOW: u64 = 1_850_000_000_000;
 
 #[derive(Default)]
@@ -113,7 +124,7 @@ async fn b2_workflow_versions_receipts_and_atomic_removal() {
         db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres, "INSERT INTO precision_speed_community_moderation_maintainers VALUES ($1,$2)", [app.id().as_uuid().into(), moderator.user_id().into()])).await?;
         let reviewer = Arc::new(Review::default());
         let community = Community::new(Arc::new(|| NOW), Some(reviewer.clone()), Duration::from_secs(1));
-        let writes = Writes { db, community: &community, app: &app, session: actor };
+        let writes = Writes { db, community: &community, app: &app, session: actor, results: results() };
         let legacy = Draft::new("legacy".into(), Category::NetworkExperience, "标题", "稍后审核").unwrap();
         assert!(matches!(writes.submit(action("legacy"), SubmissionInput::First(legacy.clone())).await, Err(Error::Review(ReviewFailure::Unavailable(_)))));
         let calls_before_replay = reviewer.calls.load(Ordering::Relaxed);
@@ -181,7 +192,7 @@ async fn b2_workflow_versions_receipts_and_atomic_removal() {
         assert!(writes.remove_topic_post(action("remove"), public_id, 1, false).await.unwrap().removed);
         assert!(writes.remove_topic_post(action("remove"), public_id, 1, false).await.unwrap().removed);
         assert_eq!(count(db, "SELECT public_post_count FROM precision_speed_community_topic_names WHERE normalized_name='测速分享'").await, 1);
-        let operator = Writes { session: moderator, ..writes };
+        let operator = Writes { session: moderator, results: results(), ..writes };
         let report = operator.report(action("report"), super::super::Target::Post(rejected), ReportReason::Spam).await.unwrap();
         let report_id = Uuid::parse_str(&report.data.report_id).unwrap();
         assert!(matches!(operator.resolve_topic_report(action("break"), report_id, 2).await, Err(Error::Storage)));

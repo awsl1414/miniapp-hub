@@ -514,13 +514,30 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     let schemas = &spec["components"]["schemas"];
     assert_eq!(schemas["CreatePost"]["additionalProperties"], false);
     assert!(submit["responses"].get("202").is_none());
-    // `imageIds` 已按有序清单交付：文档列为数组，只有 `scoreReport` 还是能力缺口。
+    // 两个富字段都已交付：`imageIds` 是有序数组，`scoreReport` 是可选引用。
     let images = &schemas["CreatePost"]["properties"]["imageIds"];
     assert_eq!(images["type"], "array");
     assert_eq!(images["maxItems"], 9);
+    let attachment = &schemas["CreatePost"]["properties"]["scoreReport"];
     assert_eq!(
-        schemas["CreatePost"]["properties"]["scoreReport"]["type"],
-        "object"
+        attachment["oneOf"][0]["$ref"],
+        json!("#/components/schemas/ScoreReport")
+    );
+    assert_eq!(
+        schemas["ScoreReport"]["required"],
+        json!(["resultId", "expectedRevision"])
+    );
+    // 公开投影带读数快照，来源与榜单统一为 `userShare`。
+    assert_eq!(
+        schemas["PostAttachment"]["properties"]["source"]["$ref"],
+        json!("#/components/schemas/AttachmentSource")
+    );
+    assert_eq!(schemas["AttachmentSource"]["enum"], json!(["userShare"]));
+    assert!(
+        schemas["PostAttachment"]["properties"]
+            .get("resultId")
+            .is_none(),
+        "附件快照不得暴露成绩标识"
     );
     for (path, method) in [
         ("/api/v1/apps/{app}/precision-speed/community/posts", "post"),
@@ -529,20 +546,19 @@ fn documents_community_scope_mutations_and_private_confirmation() {
             "post",
         ),
     ] {
-        // 能力未交付走 501，不再混在 422 里；`details.issues[]` 回显未交付字段。
+        // 附件已交付：提交路径不再宣传 `501 not_implemented`，形状问题一律是 422。
         assert!(
-            spec["paths"][path][method]["responses"]["501"]["description"]
-                .as_str()
-                .unwrap()
-                .contains("not_implemented"),
-            "{path} 的 501 只为 scoreReport 保留 not_implemented"
+            spec["paths"][path][method]["responses"]
+                .get("501")
+                .is_none(),
+            "{path} 不再有未交付能力的 501"
         );
         assert!(
-            !spec["paths"][path][method]["responses"]["422"]["description"]
+            spec["paths"][path][method]["responses"]["422"]["description"]
                 .as_str()
                 .unwrap()
-                .contains("not_implemented"),
-            "{path} 的 422 不再宣传能力未交付"
+                .contains("invalid_input"),
+            "{path} 的 422 只表达字段级拒绝"
         );
     }
     // 只拒绝发帖与重提：回复本身不识别这两个字段。

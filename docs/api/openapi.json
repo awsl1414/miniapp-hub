@@ -6299,33 +6299,6 @@
               }
             }
           },
-          "501": {
-            "description": "not_implemented",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "503": {
             "description": "service_unavailable；文字审核暂不可用时 details.kind 为 review_unavailable，并附脱敏字段问题",
             "headers": {
@@ -8288,33 +8261,6 @@
                   "minimum": 1
                 },
                 "description": "重试前等待秒数，至少 1 秒"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "not_implemented",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
               },
               "x-request-id": {
                 "schema": {
@@ -15896,6 +15842,13 @@
           }
         }
       },
+      "AttachmentSource": {
+        "type": "string",
+        "description": "附件来源只有一种：用户主动分享的本人成绩。",
+        "enum": [
+          "userShare"
+        ]
+      },
       "AuthorContent": {
         "type": "object",
         "required": [
@@ -16537,8 +16490,15 @@
             "maxItems": 9
           },
           "scoreReport": {
-            "type": "object",
-            "description": "测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**，不保存、不回显内容。"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScoreReport",
+                "description": "测速记录附件：引用本人一条私存成绩，提交时就固化成读数快照。省略表示无附件。"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title": {
             "type": "string",
@@ -17211,6 +17171,37 @@
           }
         }
       },
+      "PostAttachment": {
+        "type": "object",
+        "description": "帖子公开的附件快照：只给读数，不含成绩标识、节点、网络制式、IP 或原报告。\n\n快照在提交时固化，之后成绩撤榜、私存到期或删除都不回写。",
+        "required": [
+          "source",
+          "downloadBps",
+          "uploadBps",
+          "latencyMs"
+        ],
+        "properties": {
+          "downloadBps": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "latencyMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "source": {
+            "$ref": "#/components/schemas/AttachmentSource",
+            "description": "与榜单统一为 `userShare`。"
+          },
+          "uploadBps": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
       "PostDetail": {
         "allOf": [
           {
@@ -17463,6 +17454,17 @@
           "imageCount"
         ],
         "properties": {
+          "attachment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PostAttachment",
+                "description": "附件读数快照；没有附件时整个字段不出现。"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "category": {
             "$ref": "#/components/schemas/Category"
           },
@@ -18261,8 +18263,15 @@
                 ]
               },
               "scoreReport": {
-                "type": "object",
-                "description": "测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScoreReport",
+                    "description": "测速记录附件：省略继承当前版，`null` 清空，对象替换。"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -18301,8 +18310,15 @@
                 ]
               },
               "scoreReport": {
-                "type": "object",
-                "description": "测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScoreReport",
+                    "description": "测速记录附件：省略继承当前版，`null` 清空，对象替换。"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "title": {
                 "type": "string",
@@ -18352,6 +18368,25 @@
           "auto",
           "explicit"
         ]
+      },
+      "ScoreReport": {
+        "type": "object",
+        "description": "帖子附件引用的本人成绩：`resultId` 是成绩标识，`expectedRevision` 是其\n`resultRevision`（不透明，不解析为数字）。\n\n这张结构只用于声明契约形状；实际解析走 [`ScoreReportInput`]，因为形状问题必须\n收成域内的字段级拒绝，而不是整包反序列化失败。",
+        "required": [
+          "resultId",
+          "expectedRevision"
+        ],
+        "properties": {
+          "expectedRevision": {
+            "type": "string",
+            "description": "不透明版本令牌，不解析为数字。"
+          },
+          "resultId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "SessionUser": {
         "type": "object",

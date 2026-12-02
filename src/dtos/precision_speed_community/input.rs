@@ -4,7 +4,10 @@ use utoipa::{IntoParams, ToSchema};
 use crate::{
     miniapps::precision_speed::community::{
         policy::{Error, Field, Issue, LocatedIssue, MAX_IMAGES, Reason, Result, decimal},
-        posts::submission::{Category, Draft, TextPatch, expected_revision, reply_text},
+        posts::{
+            attachment::{self, Change},
+            submission::{Category, Draft, TextPatch, expected_revision, reply_text},
+        },
         topics::SelectionInput,
         workflow::{admission::validate_ids, topics::TopicSubmission},
     },
@@ -241,10 +244,10 @@ pub(crate) struct CreatePost {
     #[serde(default, rename = "imageIds")]
     #[schema(value_type = Vec<String>, max_items = 9)]
     image_ids: ImageList,
-    /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**，不保存、不回显内容。
+    /// 测速记录附件：引用本人一条私存成绩，提交时就固化成读数快照。省略表示无附件。
     #[serde(default, rename = "scoreReport")]
-    #[schema(value_type = Object)]
-    score_report: Provided,
+    #[schema(value_type = Option<ScoreReport>)]
+    score_report: ScoreReportInput,
 }
 
 impl CreatePost {
@@ -263,8 +266,9 @@ impl CreatePost {
         })
     }
 
-    pub(crate) fn unsupported(&self) -> Vec<Issue> {
-        unsupported(&self.score_report)
+    /// 本版附件：首提省略与 `null` 都是「没有附件」。
+    pub(crate) fn attachment(&self) -> Result<Change> {
+        self.score_report.first()
     }
 }
 
@@ -284,10 +288,10 @@ pub(crate) enum RevisePost {
         #[serde(default, rename = "imageIds")]
         #[schema(value_type = Vec<String>, max_items = 9)]
         image_ids: ImageList,
-        /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。
+        /// 测速记录附件：省略继承当前版，`null` 清空，对象替换。
         #[serde(default, rename = "scoreReport")]
-        #[schema(value_type = Object)]
-        score_report: Provided,
+        #[schema(value_type = Option<ScoreReport>)]
+        score_report: ScoreReportInput,
     },
     Revise {
         #[serde(rename = "expectedRevision")]
@@ -309,19 +313,19 @@ pub(crate) enum RevisePost {
         #[serde(default, rename = "imageIds")]
         #[schema(value_type = Vec<String>, max_items = 9)]
         image_ids: ImageList,
-        /// 测速记录附件。附件能力尚未交付：**提供即 `422 not_implemented`**。
+        /// 测速记录附件：省略继承当前版，`null` 清空，对象替换。
         #[serde(default, rename = "scoreReport")]
-        #[schema(value_type = Object)]
-        score_report: Provided,
+        #[schema(value_type = Option<ScoreReport>)]
+        score_report: ScoreReportInput,
     },
 }
 
 impl RevisePost {
-    /// 重提与修订一律先拒绝未交付的富字段，避免它们被当成「没有提供」而静默丢弃。
-    pub(crate) fn unsupported(&self) -> Vec<Issue> {
+    /// 本版附件：省略继承当前版，`null` 清空，对象替换。
+    pub(crate) fn attachment(&self) -> Result<Change> {
         match self {
             Self::RetryUnchanged { score_report, .. } | Self::Revise { score_report, .. } => {
-                unsupported(score_report)
+                score_report.revision()
             }
         }
     }
@@ -361,6 +365,7 @@ impl RevisePost {
                 title,
                 body,
                 image_ids,
+                score_report,
                 ..
             } => {
                 let text = if category.is_some() || title.is_some() || body.is_some() {
@@ -369,8 +374,11 @@ impl RevisePost {
                         title.as_deref(),
                         body.as_deref(),
                     )?)
-                } else if topics.is_some() || !matches!(image_ids, ImageList::Omitted) {
-                    // 只改配图也是一次合法修订：清图或换图不需要同时改文字。
+                } else if topics.is_some()
+                    || !matches!(image_ids, ImageList::Omitted)
+                    || score_report.requested()
+                {
+                    // 只改配图或附件也是一次合法修订：换图、换附件不需要同时改文字。
                     None
                 } else {
                     return Err(Issue::invalid(Field::Input));
@@ -458,34 +466,114 @@ impl<'de> Deserialize<'de> for ImageList {
     }
 }
 
-/// 图片与测速附件的能力尚未交付（B3 媒体、B4 附件，见
-/// `docs/miniapps/precision-speed/b3-publication-boundary-decision.md`）。
+/// 帖子附件引用的本人成绩：`resultId` 是成绩标识，`expectedRevision` 是其
+/// `resultRevision`（不透明，不解析为数字）。
 ///
-/// 这里只记录「客户端是否提供了该字段」，内容一律不解析也不保存：字段形状、长度、
-/// 显式 `[]` 或 `null` 都算提供过。原因是不接受的内容若按字段类型解析，坏形状会先
-/// 退化成整单 `422 invalid_input`（`field:"input"`），又把平台缺口说成用户填写错误。
-/// 拒绝与回显统一在 [`unsupported`] 里生成，客户端据此显示「该能力尚未实现」。
-#[derive(Debug, Default)]
-pub(crate) struct Provided {
-    present: bool,
+/// 这张结构只用于声明契约形状；实际解析走 [`ScoreReportInput`]，因为形状问题必须
+/// 收成域内的字段级拒绝，而不是整包反序列化失败。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[allow(
+    dead_code,
+    reason = "字段只供 ToSchema 声明形状，取值走 ScoreReportInput"
+)]
+pub(crate) struct ScoreReport {
+    #[schema(format = "uuid")]
+    result_id: String,
+    /// 不透明版本令牌，不解析为数字。
+    expected_revision: String,
 }
 
-impl<'de> Deserialize<'de> for Provided {
-    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
-        serde::de::IgnoredAny::deserialize(input)?;
-        Ok(Self { present: true })
+/// `scoreReport` 的原始形态：区分「省略」「显式 `null`」与「对象」。
+///
+/// 修订时省略表示继承当前版附件，显式 `null` 表示清空；两者不能混为一谈，
+/// 因此不能用 `Option<Option<T>>`——serde 把两者都解成 `None`。
+///
+/// 形状不对时先收下再在 [`ScoreReportInput::change`] 里按 `field:"scoreReport"` 拒绝：
+/// 若直接按字段类型解析，坏形状会退化成整单 `422 invalid_input`（`field:"input"`），
+/// 客户端就无法定位是附件写错了。
+#[derive(Debug, Default)]
+pub(crate) enum ScoreReportInput {
+    #[default]
+    Omitted,
+    Cleared,
+    /// 非对象、缺字段、多余字段或字段类型不对。
+    Malformed,
+    Reference {
+        result_id: String,
+        expected_revision: String,
+    },
+}
+
+impl ScoreReportInput {
+    /// 首提：省略与 `null` 都是「本版没有附件」。
+    pub(crate) fn first(&self) -> Result<Change> {
+        self.change(Change::Clear)
+    }
+
+    /// 修订：省略继承当前版，`null` 清空，对象替换。
+    pub(crate) fn revision(&self) -> Result<Change> {
+        self.change(Change::Inherit)
+    }
+
+    /// 客户端是否动了附件；省略以外都算一次显式修改，因此可以单独成一次修订。
+    pub(crate) const fn requested(&self) -> bool {
+        !matches!(self, Self::Omitted)
+    }
+
+    fn change(&self, omitted: Change) -> Result<Change> {
+        match self {
+            Self::Omitted => Ok(omitted),
+            Self::Cleared => Ok(Change::Clear),
+            Self::Reference {
+                result_id,
+                expected_revision,
+            } => Ok(Change::Set(attachment::Reference {
+                result_id: result_uuid(result_id)?,
+                expected_revision: revision_token(expected_revision)?,
+            })),
+            Self::Malformed => Err(Issue::invalid(Field::ScoreReport)),
+        }
     }
 }
 
-fn unsupported(score_report: &Provided) -> Vec<Issue> {
-    score_report
-        .present
-        .then_some(Issue {
-            field: Field::ScoreReport,
-            reason: Reason::Unsupported,
+/// `resultId` 必须是规范小写连字符形式：同一条成绩只接受一种写法。
+fn result_uuid(raw: &str) -> Result<Uuid> {
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|uuid| uuid.to_string() == raw)
+        .ok_or_else(|| Issue::invalid(Field::ScoreReport))
+}
+
+/// 成绩版本令牌是不透明字符串，只约束可用字符与长度，不在这里解析语义。
+fn revision_token(raw: &str) -> Result<String> {
+    let valid = (1..=128).contains(&raw.len())
+        && raw
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    valid
+        .then(|| raw.to_owned())
+        .ok_or_else(|| Issue::invalid(Field::ScoreReport))
+}
+
+impl<'de> Deserialize<'de> for ScoreReportInput {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(input)?;
+        if value.is_null() {
+            return Ok(Self::Cleared);
+        }
+        // 形状问题一律收成 `Malformed`，由调用方按 `field:"scoreReport"` 回 `422`。
+        Ok(match serde_json::from_value::<ScoreReport>(value) {
+            Ok(ScoreReport {
+                result_id,
+                expected_revision,
+            }) => Self::Reference {
+                result_id,
+                expected_revision,
+            },
+            Err(_) => Self::Malformed,
         })
-        .into_iter()
-        .collect()
+    }
 }
 
 #[cfg(test)]
@@ -688,33 +776,76 @@ mod tests {
         );
     }
 
-    /// 重提的两个分支都要先拦未交付字段，不能因为 `retryUnchanged` 不读正文而漏判。
+    /// 附件的三种意图必须分清：省略继承、`null` 清空、对象替换。
     #[test]
-    fn revise_modes_reject_undelivered_fields() {
-        let retry: RevisePost = serde_json::from_str(
-            r#"{"mode":"retryUnchanged","expectedRevision":1,"scoreReport":null}"#,
-        )
-        .expect("重提应当接受并识别该字段");
+    fn revise_attachment_distinguishes_omitted_null_and_reference() {
+        let omitted: RevisePost =
+            serde_json::from_str(r#"{"mode":"retryUnchanged","expectedRevision":1}"#)
+                .expect("纯文字重提保持原契约");
+        assert_eq!(omitted.attachment().unwrap(), Change::Inherit);
         assert_eq!(
-            retry.unsupported(),
-            vec![Issue {
-                field: Field::ScoreReport,
-                reason: Reason::Unsupported,
-            }]
-        );
-        assert_eq!(
-            retry.images().unwrap(),
+            omitted.images().unwrap(),
             None,
             "省略 imageIds 在修订里表示继承"
+        );
+        let cleared: RevisePost = serde_json::from_str(
+            r#"{"mode":"retryUnchanged","expectedRevision":1,"scoreReport":null}"#,
+        )
+        .expect("显式 null 是清空");
+        assert_eq!(cleared.attachment().unwrap(), Change::Clear);
+        let replaced: RevisePost = serde_json::from_str(&format!(
+            r#"{{"mode":"retryUnchanged","expectedRevision":1,"scoreReport":{{"resultId":"{ID}","expectedRevision":"rev-1"}}}}"#
+        ))
+        .expect("引用本人一条成绩");
+        assert_eq!(
+            replaced.attachment().unwrap(),
+            Change::Set(attachment::Reference {
+                result_id: Uuid::parse_str(ID).unwrap(),
+                expected_revision: "rev-1".into(),
+            })
         );
         let clear: RevisePost =
             serde_json::from_str(r#"{"mode":"retryUnchanged","expectedRevision":1,"imageIds":[]}"#)
                 .expect("清空配图是一次合法修订");
         assert_eq!(clear.images().unwrap(), Some(vec![]));
-        assert!(clear.unsupported().is_empty());
-        let plain: RevisePost =
-            serde_json::from_str(r#"{"mode":"retryUnchanged","expectedRevision":1}"#)
-                .expect("纯文字重提保持原契约");
-        assert!(plain.unsupported().is_empty());
+    }
+
+    /// 坏形状一律指向 `scoreReport`，不能退化成整包的 `field:"input"`。
+    #[test]
+    fn malformed_attachment_points_at_the_score_report_field() {
+        for malformed in [
+            format!(r#"{{"resultId":"{ID}"}}"#),
+            format!(r#"{{"resultId":"{ID}","expectedRevision":"rev","extra":1}}"#),
+            r#"{"resultId":"not-a-uuid","expectedRevision":"rev"}"#.to_owned(),
+            format!(r#"{{"resultId":"{ID}","expectedRevision":""}}"#),
+            r#""文本""#.to_owned(),
+        ] {
+            let raw = format!(
+                r#"{{"mode":"retryUnchanged","expectedRevision":1,"scoreReport":{malformed}}}"#
+            );
+            let parsed: RevisePost = serde_json::from_str(&raw).expect("形状由域内判定");
+            assert!(
+                matches!(
+                    parsed.attachment(),
+                    Err(Error::Invalid(Issue {
+                        field: Field::ScoreReport,
+                        reason: Reason::Invalid,
+                    }))
+                ),
+                "{malformed} 应当按 scoreReport 拒绝"
+            );
+        }
+    }
+
+    /// 首提里省略与 `null` 都是「本版没有附件」。
+    #[test]
+    fn first_submission_treats_omitted_and_null_as_no_attachment() {
+        for body in [
+            r#"{"draftId":"d","category":"networkExperience","title":"标题","body":"正文"}"#,
+            r#"{"draftId":"d","category":"networkExperience","title":"标题","body":"正文","scoreReport":null}"#,
+        ] {
+            let parsed: CreatePost = serde_json::from_str(body).expect("首提接受该字段");
+            assert_eq!(parsed.attachment().unwrap(), Change::Clear);
+        }
     }
 }

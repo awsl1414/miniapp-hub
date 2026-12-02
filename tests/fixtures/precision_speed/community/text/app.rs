@@ -21,6 +21,10 @@ use sea_orm::{DatabaseConnection, prelude::Uuid};
 use serde_json::json;
 
 pub const NOW: u64 = 1_800_000_000_000;
+/// 社区写入口都要经成绩域取附件事实，因此测试装配必须装上成绩域。
+pub const DEPLOYMENT_SECRET: &str = "TEXT_RESULTS_DEPLOYMENT";
+/// 合成部署标识：附件用例的私存行按它写入。
+pub const DEPLOYMENT: &str = "6a1c2f0b-3d7e-4b8a-9c51-2f0e8d7c6b41";
 const APPS: [(&str, &str, bool); 4] = [
     ("precision-speed", "text-fixture-a", true),
     ("text-other", "text-fixture-b", true),
@@ -35,6 +39,7 @@ impl SecretReader for Wechat {
     fn read(&self, name: &str) -> std::result::Result<String, SecretReadError> {
         match name {
             "TEXT_FIXTURE_SECRET" => Ok("synthetic-text".into()),
+            DEPLOYMENT_SECRET => Ok(DEPLOYMENT.into()),
             _ => Err(SecretReadError),
         }
     }
@@ -96,7 +101,20 @@ impl Isolation {
             .await
             .map_err(|_| Error::string("无法加载测试配置"))?;
         config.database.enable_logging = false;
-        config.settings = Some(app_settings(enable, true));
+        config.settings = Some(app_settings(enable, true, true));
+        self.router_with(config, clock, reviewer).await
+    }
+
+    /// 未装配成绩域的部署：社区照旧启停，只是没有可核对的成绩事实。
+    #[allow(dead_code, reason = "只有附件用例装配这种部署")]
+    pub async fn without_results(
+        &self,
+        clock: Arc<AtomicU64>,
+        reviewer: Arc<dyn TextSafety>,
+    ) -> Result<axum::Router> {
+        let mut config = App::load_config(&Environment::Test).await?;
+        config.database.enable_logging = false;
+        config.settings = Some(app_settings(true, true, false));
         self.router_with(config, clock, reviewer).await
     }
 
@@ -108,7 +126,7 @@ impl Isolation {
     ) -> Result<axum::Router> {
         let mut config = App::load_config(&Environment::Test).await?;
         config.database.enable_logging = false;
-        config.settings = Some(app_settings(true, false));
+        config.settings = Some(app_settings(true, false, true));
         self.router_with(config, clock, reviewer).await
     }
 
@@ -136,7 +154,7 @@ impl Isolation {
     }
 }
 
-fn app_settings(product: bool, text_safety: bool) -> serde_json::Value {
+fn app_settings(product: bool, text_safety: bool, results: bool) -> serde_json::Value {
     let apps: Vec<_> = APPS.iter().enumerate().map(|(i, (key, appid, enabled))| {
         let mut app = json!({
             "key": key, "id": Uuid::from_u128(i as u128 + 1).to_string(),
@@ -151,5 +169,9 @@ fn app_settings(product: bool, text_safety: bool) -> serde_json::Value {
         }
         app
     }).collect();
-    json!({"platform": {"apps": apps}, "products": {"precision_speed": {}}})
+    let mut product = json!({});
+    if results {
+        product["results_deployment_env"] = json!(DEPLOYMENT_SECRET);
+    }
+    json!({"platform": {"apps": apps}, "products": {"precision_speed": product}})
 }
