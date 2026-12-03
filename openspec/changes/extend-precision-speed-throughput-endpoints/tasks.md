@@ -6,6 +6,7 @@
 - [x] 1.2 投影输出 `downloadUrl`/`uploadUrl`；缺任一端点的节点排除。
 - [x] 1.3 微信双栏对账覆盖全部 HTTPS 端点，显式端口与省略端口不互认。
 - [x] 1.4 更新 `docs/api/openapi.json` 并跑 `cargo api-docs --check`。
+- [x] 1.5 候选上限改为 6 条（`MAX_PUBLISHED_CANDIDATES`），schema `maxItems`、控制器描述、wiki 与 OpenSpec 同步；Hub 不排序，超上限按目录成员顺序截断。
 
 ## 2. 事实与采集
 

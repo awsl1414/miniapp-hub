@@ -4,7 +4,7 @@
 
 为已启用的 Precision Speed 应用提供匿名国内测速候选。Hub 只发布已准入且健康的节点元数据，不转发手机测速流量。
 
-本规格记录已交付的候选契约：响应字段是 `snapshot_version`，每个候选含 `ping_url`、`download_url`、`upload_url`，查询键含 `network_type`。未完成的[选站契约改造](../../changes/add-precision-speed-testing/proposal.md)改用 `version`/`snapshotVersion`/`asOfMs`/`expiresAtMs` 与 `socketUrl`/`control`/`budget`、WSS 传输和只两个查询键；该变更归档前不要把这两套字段混写进本规格。
+本规格记录现行候选契约：响应字段是 `version`、`snapshotVersion`、`asOfMs` 和 `expiresAtMs`，每个候选含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 和 `budget`，查询键只有 `has_system_proxy` 和 `use_ip_hint`。旧的 `snapshot_version`、`ping_url` 与 `network_type` 已退役：前两者不再是响应字段，`network_type` 携带即 `422`。字段、状态码与示例以 [`docs/api/README.md`](../../docs/api/README.md) 和 [`docs/api/openapi.json`](../../docs/api/openapi.json) 为准。
 
 ## Requirements
 
@@ -58,21 +58,26 @@ IP 归属推断 MUST 在中国大陆部署的 Hub 内完成，支持 IPv4 和 IP
 #### Scenario: 用户跳过或归属数据缺失
 
 - **WHEN** 未传 `use_ip_hint`、明确传 `false`、使用系统代理、IP 库不可用或对应地址未知
-- **THEN** 返回按已准入节点的健康与多样性选出的候选，不弹定位授权窗
+- **THEN** 按目录成员顺序返回合格候选（不超过下发上限）；Hub 不据此重排，省份邻近与运营商的选站排序由客户端完成
 
 ### Requirement: 候选 API 和排序稳定
 
-`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` MUST 对启用该能力的应用开放，无需登录。可选查询参数为 `network_type`、`has_system_proxy`、`use_ip_hint`。成功响应 MUST 返回 `200` 和 JSON 对象，包含 `snapshot_version` 和由 1 至 3 个去重节点组成的 `candidates` 数组。每个候选包含 `id`、`operator`、`province`、`city`、`ping_url`、`download_url` 和 `upload_url`。响应 MUST 设置 `Cache-Control: no-store` 并保留 `x-request-id`。
+`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` MUST 对启用该能力的应用开放，无需登录。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint`，每键至多一次。成功响应 MUST 返回 `200` 和 JSON 对象，包含 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和由 1 至 6 个节点组成的 `candidates` 数组。`candidates` MUST 按目录成员的原始顺序列出当前目录中通过域名与健康校验的节点，并按实际 WSS 目的地去重；合格节点多于 6 个时按成员顺序截断。每个候选包含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 和 `budget`。上限 MUST 只描述下发条数：它由客户端选站阶段的探测预算决定，与目录成员数无关，也不是择优名额；Hub MUST NOT 排序或按名次挑选，省份邻近、运营商与实测延迟的选站排序由客户端完成。响应 MUST 设置 `Cache-Control: no-store` 并保留 `x-request-id`。
 
 #### Scenario: 已知同城同运营商
 
-- **WHEN** 有可信的省市和出口运营商推断，且同城同运营商候选健康有效
-- **THEN** 该候选优先于同省同运营商候选和其他备选。若有健康的跨运营商站点，最多三个候选中保留一个备选名额
+- **WHEN** 同城同运营商的节点与邻省或跨运营商的节点同时合格
+- **THEN** Hub 返回的顺序仍只是目录成员顺序，不把它排到前面；省份邻近、运营商与实测延迟的取舍由客户端在选择阶段完成
 
 #### Scenario: 仅有一个健康节点或同分
 
-- **WHEN** 仅一个合格节点，或多个节点排序信号相同
-- **THEN** 只返回实际存在的合格节点，平分时用节点 ID 作稳定排序，不复制节点或构造默认 URL
+- **WHEN** 仅一个合格节点，或多个节点在客户端的排序信号上同分
+- **THEN** 只返回实际存在的合格节点，不复制节点或构造默认 URL；同分如何打破由客户端决定
+
+#### Scenario: 合格节点多于上限
+
+- **WHEN** 当前目录有 7 个及以上通过域名与健康校验的节点
+- **THEN** 按目录成员顺序返回前 6 条，其余不返回；不重排、不按地域或运营商挑选，已返回节点的相对顺序不变
 
 #### Scenario: 默认关闭与严格查询
 

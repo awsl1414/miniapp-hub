@@ -5,7 +5,17 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 pub(crate) const VERSION: u8 = 1;
-pub(crate) const MAX_CANDIDATES: usize = 3;
+/// 一次响应最多下发多少条候选：合格节点更多时按目录成员顺序截断。
+///
+/// 它是下发条数的契约常量，改它要同步 schema `max_items`、控制器描述、OpenAPI、
+/// 文档和客户端校验；它不是 `health.max_nodes`（可配置 1–16，控制健康作业每轮
+/// 测几个），两者取值相同不意味着可以绑定。也不是目录规模或择优名额，更不是
+/// `MAX_RESPONSE_BYTES` 的反推值：客户端拿到清单后对每条候选各做一次延迟交换
+/// （`selectionMaxRequests` 固定为 1），清单越长，客户端选站阶段的探测次数和总等待
+/// 越长，所以这个数由客户端探测预算的口径给定，与目录里有几个合格节点无关。取舍
+/// 顺序仍由客户端用省份邻近、运营商和实测延迟完成，读侧只按目录成员原始顺序截断，
+/// 不排序也不按地域挑选。
+pub(crate) const MAX_PUBLISHED_CANDIDATES: usize = 6;
 pub(crate) const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 pub(crate) const MAX_RESPONSE_BYTES: usize = 32 * 1024;
 
@@ -30,7 +40,7 @@ pub(crate) struct CandidatePublication {
     as_of_ms: u64,
     #[schema(maximum = 9_007_199_254_740_991_u64)]
     expires_at_ms: u64,
-    #[schema(min_items = 1, max_items = 3)]
+    #[schema(min_items = 1, max_items = 6)]
     candidates: Vec<Candidate>,
 }
 
@@ -508,7 +518,7 @@ impl Snapshot {
                 let candidate = self.qualify(node, evidence, &socket, now_ms, common_deadline)?;
                 destinations.insert(socket.url).then_some(candidate)
             })
-            .take(MAX_CANDIDATES)
+            .take(MAX_PUBLISHED_CANDIDATES)
             .collect();
         let expires_at_ms = candidates
             .iter()

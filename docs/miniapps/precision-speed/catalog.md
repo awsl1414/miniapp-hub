@@ -64,7 +64,7 @@
 
 ## H3：只读候选（已退役接口）
 
-> 上文 `read_candidates` 与 `CandidateSnapshot` 已由 `SnapshotReader` + `publication_snapshot::current` 取代：现行读侧在同一只读事务读取目录、双栏、端点事实、健康与计量，再投影 1–3 条候选，见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)。以下保留为历史设计说明。
+> 上文 `read_candidates` 与 `CandidateSnapshot` 已由 `SnapshotReader` + `publication_snapshot::current` 取代：现行读侧在同一只读事务读取目录、双栏、端点事实、健康与计量，再按目录成员顺序投影合格候选（上限 6 条），见[新版选站与采集桥接](../../wiki/precision-speed.md#新版选站与采集桥接)。以下保留为历史设计说明。
 
 `Catalog::read_candidates(db, app, now, hint: Option<&RegionHint>) -> Result<Option<CandidateSnapshot>, CatalogError>` 在同一只读一致性视图中读取当前目录及对应应用的准入和健康；调用方须先解析已启用的应用和候选能力。端口只返回最终入选的 1–3 条公开候选和不透明版本。尚无已发布快照或没有合格节点均返回 `None`，没有兜底地址；传入归属提示与否只影响排序，不影响准入。完整目录与健康排序字段留在内部，内部指纹、证据和源引用不进入候选 JSON。
 

@@ -15173,7 +15173,7 @@
         ],
         "responses": {
           "200": {
-            "description": "同一有效发布代中有序且去重的 1 至 3 个候选。仅下发已获准且受支持的适配器。",
+            "description": "同一有效发布代中按目录成员顺序返回的合格候选，最多 6 条，并按实际 WSS 目的地去重。Hub 只过滤不排序，选站由客户端完成。仅下发已获准且受支持的适配器。",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -16651,7 +16651,7 @@
             "items": {
               "$ref": "#/components/schemas/Candidate"
             },
-            "maxItems": 3,
+            "maxItems": 6,
             "minItems": 1
           },
           "expiresAtMs": {

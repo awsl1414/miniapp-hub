@@ -4,7 +4,7 @@
 
 ### Requirement: 候选 API 和排序稳定
 
-GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–3 项有序去重候选；每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、downloadUrl、uploadUrl、control、budget。socket、download、upload 三类端点 MUST 同属一个完整多标签 DNS 主机且端口一致，downloadUrl/uploadUrl 为 HTTPS，socketUrl 为 WSS；control 入口（`https-request`）只要求同主机，其端口由 requestdomain 精确登记。兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
+GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–6 项候选；候选按目录成员原始顺序排列、按实际 WSS 目的地去重，列出当前目录中通过域名与健康校验的节点，多于 6 个时按成员顺序截断。上限只描述下发条数，由客户端选站阶段的探测预算决定，与目录成员数无关，也不是择优名额；Hub 不排序、不按名次挑选。每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、downloadUrl、uploadUrl、control、budget。socket、download、upload 三类端点 MUST 同属一个完整多标签 DNS 主机且端口一致，downloadUrl/uploadUrl 为 HTTPS，socketUrl 为 WSS；control 入口（`https-request`）只要求同主机，其端口由 requestdomain 精确登记。兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
 
 #### Scenario: 缺吞吐端点
 
@@ -18,13 +18,18 @@ GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；�
 
 #### Scenario: 已知同城同运营商
 
-- **WHEN** 有可信的省市和出口运营商推断，且同城同运营商候选健康有效
-- **THEN** 该候选优先于同省同运营商候选和其他备选。若有健康的跨运营商站点，最多三个候选中保留一个备选名额
+- **WHEN** 同城同运营商的节点与邻省或跨运营商的节点同时合格
+- **THEN** Hub 返回的顺序仍只是目录成员顺序，不把它排到前面；选站排序与备选名额由客户端完成
 
 #### Scenario: 仅有一个健康节点或同分
 
-- **WHEN** 仅一个合格节点，或多个节点排序信号相同
-- **THEN** 只返回实际存在的合格节点，平分时用节点 ID 作稳定排序，不复制节点或构造默认 URL
+- **WHEN** 仅一个合格节点，或多个节点在客户端的排序信号上同分
+- **THEN** 只返回实际存在的合格节点，不复制节点或构造默认 URL；同分如何打破由客户端决定
+
+#### Scenario: 合格节点多于上限
+
+- **WHEN** 当前目录有 7 个及以上通过域名与健康校验的节点
+- **THEN** 按目录成员顺序返回前 6 条，其余不返回；不重排、不按地域或运营商挑选
 
 #### Scenario: 默认关闭与严格查询
 

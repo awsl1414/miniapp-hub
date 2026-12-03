@@ -27,6 +27,9 @@ tests {
     expect(body.expiresAtMs).to.be.a("number").and.above(body.asOfMs - 1);
     expect(body.snapshotVersion).to.be.a("string").and.not.be.empty;
     expect(body.candidates).to.be.an("array");
+    // 上限由客户端选站阶段的探测预算给定（每条候选各一次延迟交换），与目录成员数无关：
+    // 目录里合格节点更多时也只下发前 6 条。
+    expect(body.candidates.length).to.be.at.most(6);
     if (body.candidates.length > 0) {
       const first = body.candidates[0];
       expect(first.id).to.be.a("string").and.not.be.empty;

@@ -227,7 +227,7 @@ fn n02_rejects_wrong_version_identity_endpoint_shape_and_unknown_adapter() {
 }
 
 #[test]
-fn n02_filters_in_order_deduplicates_wss_limits_count_and_rejects_identity_conflict() {
+fn n02_filters_in_order_deduplicates_wss_and_rejects_identity_conflict() {
     let mut snapshot = fixture();
     let original = snapshot.ranked_nodes[0].clone();
     snapshot.ranked_nodes.push(original.clone());
@@ -250,15 +250,98 @@ fn n02_filters_in_order_deduplicates_wss_limits_count_and_rejects_identity_confl
         snapshot.ranked_nodes.push(node);
     }
     let publication = project(&snapshot, NOW).unwrap();
-    assert_eq!(publication.expires_at_ms, NOW + 20_000);
+    // 截止取全部入选节点的最早一到：`fixture-four` 最短，不再被条数上限截掉。
+    assert_eq!(publication.expires_at_ms, NOW + 1_000);
     assert_eq!(
         publication
             .candidates
             .iter()
             .map(|c| c.id.as_str())
             .collect::<Vec<_>>(),
-        ["fixture-site-a", "fixture-two", "fixture-three"]
+        [
+            "fixture-site-a",
+            "fixture-two",
+            "fixture-three",
+            "fixture-four"
+        ]
     );
+}
+
+/// 造一个合格节点：延续 `fixture()` 的端点与证据，只换身份、主机和 WSS 路径。
+fn site(index: usize) -> Node {
+    let mut node = fixture().ranked_nodes[0].clone();
+    let id = format!("fixture-site-{index:02}");
+    node.id = id.clone();
+    node.endpoint_facts.as_mut().unwrap().node_id = id.clone();
+    node.endpoints.socket_url = format!("wss://node-{index:02}.example.invalid:51090/ws");
+    node.endpoints.download_url = format!("https://node-{index:02}.example.invalid:51090/download");
+    node.endpoints.upload_url = format!("https://node-{index:02}.example.invalid:51090/upload");
+    node.endpoints.control = Control::HttpsRequest {
+        url: format!("https://node-{index:02}.example.invalid:51090/hello"),
+    };
+    rebind_endpoint(&mut node);
+    let health = node.health.as_mut().unwrap();
+    health.completion.binding.node_id = id;
+    node
+}
+
+/// 把目录换成 `count` 个独立合格节点，并把每台主机写进双栏证据。
+fn catalog_with(count: usize) -> Snapshot {
+    let mut snapshot = fixture();
+    let domains = snapshot.domains.as_mut().unwrap();
+    for index in 1..=count {
+        domains
+            .requestdomain
+            .push(format!("https://node-{index:02}.example.invalid:51090"));
+        domains
+            .wsrequestdomain
+            .push(format!("wss://node-{index:02}.example.invalid"));
+    }
+    snapshot.ranked_nodes = (1..=count).map(site).collect();
+    snapshot
+}
+
+#[test]
+fn n02_publishes_every_qualified_node_below_the_bound() {
+    // 目录里的合格节点全出，不按名次裁剪：选站排序在客户端完成。
+    let expected: Vec<String> = (1..=5)
+        .map(|index| format!("fixture-site-{index:02}"))
+        .collect();
+    let publication = project(&catalog_with(5), NOW).unwrap();
+    assert_eq!(
+        publication
+            .candidates
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
+fn n02_caps_at_the_bound_and_drops_the_rest_in_catalog_order() {
+    // 上界前面一个、正好到界、以及上游目录的 15 个成员都只按目录成员顺序取前
+    // `MAX_PUBLISHED_CANDIDATES` 个：不重排、不挑选。剩下的一次响应仍须在
+    // `MAX_RESPONSE_BYTES` 以内，否则整条响应会退化成 503。
+    for count in [
+        MAX_PUBLISHED_CANDIDATES + 1,
+        MAX_PUBLISHED_CANDIDATES + 2,
+        15,
+    ] {
+        let publication = project(&catalog_with(count), NOW).unwrap();
+        let ids: Vec<&str> = publication
+            .candidates
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(ids.len(), MAX_PUBLISHED_CANDIDATES, "{count}");
+        assert_eq!(ids[0], "fixture-site-01");
+        assert_eq!(
+            ids[MAX_PUBLISHED_CANDIDATES - 1],
+            format!("fixture-site-{MAX_PUBLISHED_CANDIDATES:02}")
+        );
+        assert!(serde_json::to_vec(&publication).unwrap().len() <= MAX_RESPONSE_BYTES);
+    }
 }
 
 #[test]
@@ -505,6 +588,19 @@ fn n04_schema_maxima_match_budget_contract() {
             "{field}"
         );
     }
+}
+
+#[test]
+fn n02_schema_candidate_count_bound_matches_the_catalog_bound() {
+    // `max_items` 同样只能写字面量，写在这里的 6 必须等于 `MAX_PUBLISHED_CANDIDATES`。
+    let schema =
+        serde_json::to_value(<CandidatePublication as utoipa::PartialSchema>::schema()).unwrap();
+    let candidates = &schema["properties"]["candidates"];
+    assert_eq!(
+        candidates["maxItems"].as_u64(),
+        Some(MAX_PUBLISHED_CANDIDATES as u64)
+    );
+    assert_eq!(candidates["minItems"].as_u64(), Some(1));
 }
 
 #[test]

@@ -45,7 +45,7 @@ pub fn routes() -> Routes {
         ("use_ip_hint" = Option<bool>, Query, description = "获得用户同意时为 true；缺省为 false")
     ),
     responses(
-        (status = 200, description = "同一有效发布代中有序且去重的 1 至 3 个候选。仅下发已获准且受支持的适配器。", body = CandidatePublication),
+        (status = 200, description = "同一有效发布代中按目录成员顺序返回的合格候选，最多 6 条，并按实际 WSS 目的地去重。Hub 只过滤不排序，选站由客户端完成。仅下发已获准且受支持的适配器。", body = CandidatePublication),
         (status = 400, description = "bad_request：查询语法或编码损坏", body = ApiError),
         (status = 404, description = "not_found：应用未知、停用或未绑定本产品", body = ApiError),
         (status = 422, description = "invalid_input：未知键、非字面布尔值或重复项；`details.issues[].key` 指明键名，`reason` 区分 unknown 与 invalid", body = ApiError),

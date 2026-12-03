@@ -109,17 +109,22 @@ GET /api/v1/apps/{app}/precision-speed/network-info/public-egress MUST 独立于
 
 ### Requirement: 候选 API 和排序稳定
 
-GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–3 项有序去重候选；每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、control、budget。设计的 HTTP Contract 规范形状、状态、端口、预算和截止；兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
+GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–6 项去重候选（顺序取目录成员原始顺序，上限与目录成员数无关）；每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、control、budget。设计的 HTTP Contract 规范形状、状态、端口、预算和截止；兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
 
 #### Scenario: 已知同城同运营商
 
 - **WHEN** 真实可信归属与合格节点匹配且用户允许
-- **THEN** 同城同运营商优于同省同运营商，当有合格跨运营商备选时保留一席。
+- **THEN** Hub 仍按目录成员顺序返回，不把同城同运营商排到前面；同省与跨运营商备选的取舍由客户端完成。
 
 #### Scenario: 仅有一个健康节点或同分
 
-- **WHEN** 仅一个站合格，或多站排序打平
-- **THEN** 单站合法且不补默认站，打平以稳定 ID 确定顺序。
+- **WHEN** 仅一个站合格，或多站在客户端的排序信号上打平
+- **THEN** 单站合法且不补默认站；返回顺序就是目录成员顺序，同分如何打破由客户端决定。
+
+#### Scenario: 合格节点多于上限
+
+- **WHEN** 当前目录有 7 个及以上通过域名与健康校验的节点
+- **THEN** 按目录成员顺序返回前 6 条，其余不返回；不重排、不按地域或运营商挑选。
 
 #### Scenario: 默认关闭与严格查询
 
