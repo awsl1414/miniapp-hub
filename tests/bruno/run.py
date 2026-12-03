@@ -34,7 +34,7 @@ LIVE_SUITES = {
     'live-results': (['live/precision-speed/results'], 33),
     'live-leaderboard': (['live/precision-speed/leaderboard'], 12),
     'live-public-egress': (['live/precision-speed/public-egress'], 4),
-    'live-community': (['live/precision-speed/community'], 13),
+    'live-community': (['live/precision-speed/community'], 16),
     'live-auth': (['live/platform/auth'], 18),
 }
 SCOPE = {'fixture': SUITES, 'live': LIVE_SUITES}

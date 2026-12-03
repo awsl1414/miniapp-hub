@@ -19,7 +19,7 @@ python3 tests/bruno/run.py --target live live-results
 | `live-results` | `live/precision-speed/results` | 33 | 游客凭证签发与方法／应用边界、空主体 `404`、上报 `200`、同体重放、同键异体 `409 idempotency_conflict`、未来偏移与超上限 `422 result_ineligible`、多余字段、坏轮次 `404`、列表与单条读取、他人游客 `404`、保存与删除回执、删除缺前置条件 `422`、版本不符 `409 revision_conflict`、删除后不可读、公开／撤回／认领／认领预览的账号会话限制。 |
 | `live-leaderboard` | `live/precision-speed/leaderboard` | 12 | 匿名榜单页形状与脱敏、`limit` 上下界、坏游标 `cursor_invalid`、未知查询键与应用 `404`、匿名比较 `200`（样本不足百分位为 `null`）、比较的字段拒绝、`GET` 方法不允许。 |
 | `live-public-egress` | `live/precision-speed/public-egress` | 4 | 未启用时闭锁 `503`、HEAD 无正文、查询键拒绝 `422`、未知应用 `404`。 |
-| `live-community` | `live/precision-speed/community` | 13 | 公开帖子流与话题搜索的游客读取、分页与查询拒绝、帖子不存在／标识非法 `404`、上下文与发帖／回复／提交／草稿预留／取图的未认证 `401`。 |
+| `live-community` | `live/precision-speed/community` | 16 | 公开帖子流与话题搜索的游客读取、分页与查询拒绝、帖子不存在／标识非法 `404`、上下文与发帖／回复／提交／草稿图片预留、注销、封存、帖子取图授权与取图的未认证 `401`。 |
 | `live-auth` | `live/platform/auth` | 18 | `/me/profile`、`/me/profile/avatar`、头像上传、隐私同意、手机号解绑与验证、本人副本与擦除、会话撤销的未认证 `401` 与 `WWW-Authenticate: Bearer`；隐私声明游客可读；无效登录码 `400`、缺请求体 `400`、空对象 `422`、未知应用 `404`。 |
 
 请求数与 [`run.py`](run.py) 的 `LIVE_SUITES` 逐项一致；[`test_run.py`](test_run.py) 同时校验两张表的预期计数与集合实际文件数，并防止把带子目录的文件夹登记进 `LIVE_SUITES`（`bru run` 不递归子目录，会静默跑 0 条）。
