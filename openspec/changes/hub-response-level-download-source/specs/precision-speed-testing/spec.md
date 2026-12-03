@@ -4,7 +4,7 @@
 
 ### Requirement: 候选 API 和排序稳定
 
-`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` MUST 对启用该能力的应用开放，无需登录。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint`，每键至多一次。成功响应 MUST 返回 `200` 和 JSON 对象，包含 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（对象，含非空 `url`）和由 1 至 6 个节点组成的 `candidates` 数组。每个候选包含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control` 和 `budget`；候选 MUST NOT 携带 `downloadUrl`。响应 MUST 设置 `Cache-Control: no-store` 并保留 `x-request-id`。
+`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` MUST 对启用该能力的应用开放，无需登录。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint`，每键至多一次。成功响应 MUST 返回 `200` 和 JSON 对象，包含 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（对象，含非空 `url` 与 `source`）和由 1 至 6 个节点组成的 `candidates` 数组。每个候选包含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control` 和 `budget`；候选 MUST NOT 携带 `downloadUrl`。响应 MUST 设置 `Cache-Control: no-store` 并保留 `x-request-id`。
 
 #### Scenario: 已知同城同运营商
 
@@ -24,12 +24,17 @@
 #### Scenario: 下行源取镜像
 
 - **WHEN** `settings.products.precision_speed.candidates.download_source` 为 `tuna`，`mirror_url` 为 `https://mirrors.example.invalid/ubuntu.iso`
-- **THEN** 响应的 `download.url` 为该镜像地址，且与候选无关；候选按目录顺序照常出满上限
+- **THEN** 响应的 `download.url` 为该镜像地址、`download.source` 为 `tuna`，且与候选无关；候选按目录顺序照常出满上限
 
 #### Scenario: 下行源取节点
 
 - **WHEN** `download_source` 为 `node`，当前有多个合格节点
-- **THEN** 响应只下发 1 条候选（目录顺序第一条合格节点），`download.url` 取该节点自己的 `https://…/download`；下行与上行落在同一节点，成绩的下载读数归属该节点
+- **THEN** 响应只下发 1 条候选（目录顺序第一条合格节点），`download.url` 取该节点自己的 `https://…/download`、`download.source` 为 `node`；下行与上行落在同一节点，成绩的下载读数归属该节点
+
+#### Scenario: 来源标签与协议分派一致
+
+- **WHEN** 客户端收到响应级 `download`
+- **THEN** 它 MUST 按 `download.source` 分派测量协议（`tuna` 走 `Range` 分段、`node` 走 `?size=`），MUST NOT 用主机名匹配或 URL 形状猜测来源；`source` 与部署配置、成绩行的 `download_source` 同值
 
 #### Scenario: 下载地址未在请求域名里登记
 
@@ -56,6 +61,11 @@
 ### Requirement: 下行来源是显式部署配置
 
 `settings.products.precision_speed.candidates.download_source` MUST 只接受 `tuna` 或 `node`，MUST NOT 有缺省值：启用 precision-speed 应用或配置了成绩部署却没写它时，启动预检 MUST 失败。`download_source: tuna` 时 `mirror_url` MUST 必填，且 MUST 是 `https` 绝对地址、MUST 有路径（`/` 之后至少一个字符，裸 origin 与根路径不构成一次下载）、不带 query 与 fragment；路径这条 MUST 与客户端 DTO 的判据同口径，MUST NOT 出现 Hub 放行而客户端整批拒绝的地址。`node` 模式下 `mirror_url` 可省略，填写时仍 MUST 通过同一地址校验。更换来源 MUST 通过改配置并重启生效，同一响应 MUST NOT 混用两种来源，MUST NOT 在运行期按候选回退。
+
+#### Scenario: 响应回写来源标签
+
+- **WHEN** 部署选定 `download_source: tuna` 或 `node`，且候选响应可用
+- **THEN** 响应级 `download.source` MUST 回写同值的 `tuna` 或 `node`，不得省略；客户端按它分派下行协议，MUST NOT 靠比对主机名或 URL 形状猜
 
 #### Scenario: 缺少 download_source
 

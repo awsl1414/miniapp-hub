@@ -8,7 +8,7 @@
 
 ## What Changes
 
-- **BREAKING**：候选响应新增响应级 `download: { url }`，必有且不可为空；删除候选级 `downloadUrl`，不留读取路径。候选端点只剩 `socketUrl` 与 `uploadUrl`，二者仍必须同主机同端口。
+- **BREAKING**：候选响应新增响应级 `download: { url, source }`，必有且不可为空；`source` 取 `tuna` 或 `node`，让客户端按它分派下行协议而不靠主机名猜测。删除候选级 `downloadUrl`，不留读取路径。候选端点只剩 `socketUrl` 与 `uploadUrl`，二者仍必须同主机同端口。
 - `settings.products.precision_speed.candidates.download_source`：显式枚举 `tuna` / `node`，没有缺省值；启用 precision-speed 应用或配置了成绩部署却缺它即拒启。`tuna` 时 `mirror_url` 必填，必须是 `https` 绝对地址、必须有路径（裸 origin 或根路径不构成一次下载，前端 DTO 会整批拒绝）、不带 query 与 fragment。
 - `node` 模式一条响应只下发 1 条候选：下行与上行必须落在同一节点，否则成绩按 `(nodeId, methodId)` 归档时会把一个节点的下行记到另一个节点名下。`tuna` 模式候选仍按目录顺序出满上限。
 - 端点指纹去掉下载部分，`Endpoints::validated()` 不再校验下载端点；响应级 `download.url` 改为按应用的 `requestdomain` 证据核对，未登记时整条响应不可用（`503`）。

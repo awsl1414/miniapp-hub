@@ -24,7 +24,10 @@ tests {
     // 下行源是响应级单一取值：候选不再各带 downloadUrl。
     expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "candidates", "download", "expiresAtMs", "snapshotVersion", "version"]);
     expect(body.download).to.be.an("object");
+    expect(Object.keys(body.download).sort()).to.deep.equal(["source", "url"]);
     expect(body.download.url).to.match(/^https:\/\//);
+    // 来源显式下发（tuna 或 node），客户端按它分派下行协议。
+    expect(["tuna", "node"]).to.include(body.download.source);
     expect(body.version).to.be.a("number");
     expect(body.asOfMs).to.be.a("number");
     expect(body.expiresAtMs).to.be.a("number").and.above(body.asOfMs - 1);

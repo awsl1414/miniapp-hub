@@ -2,7 +2,7 @@
 
 ## 响应级下载源的类型
 
-`CandidatePublication` 增加 `download: DownloadSource`，`DownloadSource { url }` 用结构体而不是裸字符串，只放当前需要的字段。读侧在启动时把配置解析成 `DownloadPlan`（`Mirror(url)` / `Node`），投影只按它取一个值；没有「按候选回退」的路径，也没有旧形状的读取分支。
+`CandidatePublication` 增加 `download: DownloadSource`，`DownloadSource { url, source }` 用结构体而不是裸字符串，只放当前需要的字段。`source` 是与部署配置、成绩行 `download_source` 同值的来源标签：客户端按它分派下行协议（镜像 `Range` 分段、节点 `?size=`），不比对主机名或 URL 形状。读侧在启动时把配置解析成 `DownloadPlan`（`Mirror(url)` / `Node`），投影只按它取一个值；没有「按候选回退」的路径，也没有旧形状的读取分支。
 
 ## node 模式为什么只下发一条候选
 
