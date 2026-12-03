@@ -1,0 +1,33 @@
+meta {
+  name: post-create-unsupported-media
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/demo-b/demo-b/items
+  body: text
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-create-unsupported-media
+  Authorization: Bearer {{demoBToken}}
+  Content-Type: text/plain
+}
+
+body:text {
+  {"title":"合法标题"}
+}
+
+assert {
+  res.status: eq 415
+}
+
+tests {
+  test("非 JSON 正文明确拒绝", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("unsupported_media_type");
+    expect(body.details).to.equal(null);
+  });
+}

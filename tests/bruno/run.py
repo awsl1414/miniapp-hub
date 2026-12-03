@@ -25,6 +25,7 @@ SUITES = {
     'moderation': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/moderation'], 22),
     'candidates': ('bruno_precision_speed_candidates', ['miniapps/precision-speed/candidates'], 13),
     'public-egress': ('bruno_precision_speed_public_egress', ['miniapps/precision-speed/network-info'], 6),
+    'demo-b': ('bruno_demo_b', ['miniapps/demo-b'], 24),
 }
 # 真实环境套件：直连已部署实例，只覆盖不需要微信凭证的客户端可观察行为。
 # `bru run` 不递归子目录，因此每套都必须落到叶子目录。

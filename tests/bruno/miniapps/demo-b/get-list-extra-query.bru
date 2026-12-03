@@ -1,0 +1,30 @@
+meta {
+  name: get-list-extra-query
+  type: http
+  seq: 24
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b/demo-b/items?page=1
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-list-extra-query
+  Authorization: Bearer {{demoBToken}}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("回显未声明的查询键名", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("invalid_input");
+    expect(body.details.issues.length).to.equal(1);
+    expect(body.details.issues[0].field).to.equal("query");
+    expect(body.details.issues[0].key).to.equal("page");
+  });
+}

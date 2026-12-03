@@ -5,6 +5,8 @@ use super::{AppId, Binding, BindingError, validate_binding_iter};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Product {
     PrecisionSpeed,
+    /// 测试小程序 b：只提供 CRUD 靶子，不参与任何产品能力。
+    DemoB,
 }
 
 impl TryFrom<&str> for Product {
@@ -13,6 +15,7 @@ impl TryFrom<&str> for Product {
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value {
             "precision-speed" => Ok(Self::PrecisionSpeed),
+            "demo-b" => Ok(Self::DemoB),
             _ => Err(UnknownProduct),
         }
     }

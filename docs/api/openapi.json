@@ -9,6 +9,420 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/apps/{app}/demo-b/items": {
+      "get": {
+        "tags": [
+          "demo-b"
+        ],
+        "summary": "列出本应用的条目",
+        "description": "只接受无查询键的请求；返回按 id 升序排列的全部条目。需要 Bearer 会话。",
+        "operationId": "demoBListItems",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "显式绑定 demo-b 的启用应用键",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "本应用的全部条目",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Items"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized：缺少或无效的 Bearer 会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：应用未知、停用或未绑定本测试小程序",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input：携带了未声明的查询键",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "demo-b"
+        ],
+        "summary": "创建条目",
+        "description": "标题裁剪后须为 1–80 个字符；未知字段一律 422。需要 Bearer 会话。",
+        "operationId": "demoBCreateItem",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "显式绑定 demo-b 的启用应用键",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateItem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "已创建，响应体为服务端生成的条目",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request：请求体不是合法 JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized：缺少或无效的 Bearer 会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：应用未知、停用或未绑定本测试小程序",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type：Content-Type 不是 application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input：字段缺失、未知或标题不满足长度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/demo-b/items/{id}": {
+      "get": {
+        "tags": [
+          "demo-b"
+        ],
+        "summary": "读取单条条目",
+        "description": "id 必须是本应用条目的 UUID；格式不合法与不存在都返回 404。需要 Bearer 会话。",
+        "operationId": "demoBShowItem",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "显式绑定 demo-b 的启用应用键",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "条目 UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "条目内容",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized：缺少或无效的 Bearer 会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：应用未绑定、id 不是 UUID 或条目不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input：携带了未声明的查询键",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "demo-b"
+        ],
+        "summary": "删除条目",
+        "description": "删除后同一 id 再读返回 404。需要 Bearer 会话。",
+        "operationId": "demoBDeleteItem",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "显式绑定 demo-b 的启用应用键",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "条目 UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除，无正文"
+          },
+          "401": {
+            "description": "unauthorized：缺少或无效的 Bearer 会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：应用未绑定、id 不是 UUID 或条目不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input：携带了未声明的查询键",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "demo-b"
+        ],
+        "summary": "部分更新条目",
+        "description": "只写请求给出的字段；两个字段都不给、给出 null 或未知字段都是 422。需要 Bearer 会话。",
+        "operationId": "demoBUpdateItem",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "显式绑定 demo-b 的启用应用键",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "条目 UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateItem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的条目",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request：请求体不是合法 JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized：缺少或无效的 Bearer 会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：应用未绑定、id 不是 UUID 或条目不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type：Content-Type 不是 application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input：没有可更新字段、未知字段或标题不满足长度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/apps/{app}/me": {
       "get": {
         "tags": [
@@ -16461,6 +16875,25 @@
           }
         ]
       },
+      "CreateItem": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "缺省为 false。"
+          },
+          "title": {
+            "type": "string",
+            "description": "裁剪后须为 1–80 个字符。",
+            "maxLength": 80,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "CreatePost": {
         "type": "object",
         "required": [
@@ -16969,6 +17402,41 @@
           "image/png",
           "image/webp"
         ]
+      },
+      "Item": {
+        "type": "object",
+        "description": "单个条目。`id` 由服务端生成，客户端只把它当路径参数用。",
+        "required": [
+          "id",
+          "title",
+          "done"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "Items": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            }
+          }
+        }
       },
       "LeaderboardPage": {
         "type": "object",
@@ -18628,6 +19096,27 @@
           }
         }
       },
+      "UpdateItem": {
+        "type": "object",
+        "description": "部分更新：只写给出的字段。两个字段都不给、给出 `null` 或未知字段都是 422。",
+        "properties": {
+          "done": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "UploadMultipart": {
         "type": "object",
         "required": [
@@ -18702,6 +19191,10 @@
     {
       "name": "precision-speed-results",
       "description": "Precision Speed 成绩私存、公开、认领与匿名榜单；写入需已批准用途登记"
+    },
+    {
+      "name": "demo-b",
+      "description": "测试小程序 b 的条目增删改查；仅显式绑定且启用的应用，全部接口需要 Bearer 会话"
     }
   ]
 }

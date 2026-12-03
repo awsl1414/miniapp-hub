@@ -1,0 +1,27 @@
+meta {
+  name: delete-item
+  type: http
+  seq: 18
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/demo-b/demo-b/items/{{demoBItemId}}
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-delete
+  Authorization: Bearer {{demoBToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("删除成功且不返回正文", function () {
+    expect(res.getBody()).to.equal("");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

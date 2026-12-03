@@ -51,6 +51,7 @@ mod m20261202_030000_precision_speed_result_reporting_prefs;
 mod m20261202_040000_drop_precision_speed_result_reporting_prefs;
 mod m20261202_050000_precision_speed_community_image_grants;
 mod m20261202_060000_precision_speed_community_post_attachment;
+mod m20261203_000000_demo_b_items;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -110,6 +111,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_050000_precision_speed_community_image_grants::Migration),
             // 帖子附件快照只存三个读数：不存 resultId、节点或原报告。
             Box::new(m20261202_060000_precision_speed_community_post_attachment::Migration),
+            // 测试小程序 b 的条目表：只服务 CRUD 靶子，不参与任何产品能力。
+            Box::new(m20261203_000000_demo_b_items::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

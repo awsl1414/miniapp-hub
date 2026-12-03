@@ -69,6 +69,8 @@ const DROP_REPORTING_PREFS: &[&str] =
 const GRANTS: &[&str] = &["m20261202_050000_precision_speed_community_image_grants"];
 // 帖子附件列可回退：回退即丢弃已公开帖子的附件快照（读数事实变更）。
 const POST_ATTACHMENT: &[&str] = &["m20261202_060000_precision_speed_community_post_attachment"];
+// 测试小程序 b 的条目表排在最后，可回退：回退只丢靶子数据，不影响任何产品能力。
+const DEMO_B: &[&str] = &["m20261203_000000_demo_b_items"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -110,6 +112,7 @@ fn full_tail() -> Vec<&'static str> {
         DROP_REPORTING_PREFS,
         GRANTS,
         POST_ATTACHMENT,
+        DEMO_B,
     ]
     .concat()
 }
@@ -217,6 +220,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
                 DROP_REPORTING_PREFS,
                 GRANTS,
                 POST_ATTACHMENT,
+                DEMO_B,
             ]
             .concat(),
         )
@@ -309,6 +313,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                 DROP_REPORTING_PREFS,
                 GRANTS,
                 POST_ATTACHMENT,
+                DEMO_B,
             ]
             .concat(),
         )
@@ -359,6 +364,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                     DROP_REPORTING_PREFS,
                     GRANTS,
                     POST_ATTACHMENT,
+                    DEMO_B,
                 ]
                 .concat(),
             )

@@ -302,6 +302,7 @@ impl Hooks for App {
         };
         routes
             .add_route(controllers::webhooks::wechat_media_read::routes())
+            .add_route(controllers::miniapps::demo_b::routes())
             .add_route(controllers::miniapps::precision_speed::routes())
             .add_route(controllers::miniapps::precision_speed_results::routes())
             .add_route(controllers::platform::miniapp_sessions::routes())

@@ -20,7 +20,7 @@ pub async fn truncate_platform_fixtures(scope: &db::Scope) {
     scope.db().execute_unprepared(
         // 引用 miniapp_applications 的外键表必须一起清空，否则 TRUNCATE 会被外键拒绝。
         // 显式列出全部相关表，不用 CASCADE 隐式扩大清理范围。
-        "TRUNCATE trusted_clean_effects, trusted_clean_claims, trusted_clean_prepared,
+        "TRUNCATE demo_b_items, trusted_clean_effects, trusted_clean_claims, trusted_clean_prepared,
          trusted_clean_issues, trusted_clean_logins, trusted_clean_authority,
          miniapp_profile_avatars, miniapp_phone_claims, miniapp_phone_attempts, miniapp_phone_bindings,
          miniapp_phone_key_versions, miniapp_phone_policies, miniapp_media_review_attempts, miniapp_media_review_receipts,

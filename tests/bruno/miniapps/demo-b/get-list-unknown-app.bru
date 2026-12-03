@@ -1,0 +1,27 @@
+meta {
+  name: get-list-unknown-app
+  type: http
+  seq: 23
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/unknown-app/demo-b/items
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-list-unknown-app
+  Authorization: Bearer {{demoBToken}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("未登记应用不回显登记状态", function () {
+    expect(res.getBody().code).to.equal("not_found");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+  });
+}

@@ -14,7 +14,7 @@
 
 以 [`openapi.json`](../../api/openapi.json)（标准小程序客户端册）、[`openapi-service.json`](../../api/openapi-service.json)（微信服务间回调册）和 [`routes()`](../../../src/app.rs#L219) 为准。两册均已通过 `cargo api-docs --check`（输出 `docs/api/openapi.json 已同步。` / `docs/api/openapi-service.json 已同步。`）。
 
-- 客户端册：**44 条路径、56 个操作**，全部以 `/api/v1/apps/` 开头，由 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs) 断言 `client.len() == 56`。
+- 客户端册：**47 条路径、62 个操作**，全部以 `/api/v1/apps/` 开头，由 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs) 断言 `client.len() == 62`。
 - 服务间册：**1 条路径、2 个操作**，即 `GET/POST /webhooks/wechat/apps/{app}`（[`wechat_callback.rs:17`](../../../src/controllers/webhooks/wechat_callback.rs#L17)）。
 - 同一测试断言标准启动注册的方法/路径集合恰等于两册之并集（[`tests/requests/openapi.rs:100`](../../../tests/requests/openapi.rs#L100)），因此不存在「装了但没导出」或「导出了但没装」的标准路由。唯一不导出的已注册路由是微信取图内部路径 `/internal/wechat-media-review/`（[`review_url.rs:10`](../../../src/integrations/wechat/media_safety/review_url.rs#L10)，测试显式禁止导出 `/internal/` 前缀）。
 
@@ -96,17 +96,17 @@ Hub 侧接口都已导出到标准册；小程序按受信门控接入了一部�
 | 资料路径 | **成立。** `/me/profile-data`；`/me/personal-data` 不在标准册。 |
 | OpenAPI 分两册 | **成立。** 客户端册与服务间册分开导出，标准路由集合恰为两册并集（测试断言）。受控册 `openapi-controlled.json` 已删除。 |
 | `config-check` | **成立且已合入。** [`src/bin/main.rs:94`](../../../src/bin/main.rs#L94) 提供 `config-check`，按 `--target` 的 `start` 或 `miniapp_private_file_reap` 校验生效配置，不建数据库连接、不取秘密、不联网；用例见 [`tests/config_check_cli.rs`](../../../tests/config_check_cli.rs)。 |
-| 上一版判断的复核结果 | 其余逐条仍成立：匿名选站已接且 V0 已过；会话/资料/隐私/手机号/头像 Hub 有接口、前端未接；成绩上报、榜单、比较已由本工位接线为 `/precision-speed/me/results*` 与 `/precision-speed/leaderboard*` 的标准路由（成绩榜单标签 9 条路径、12 个操作），上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定（用户无权关闭），上榜与匿名比较不设开关、直接可用；话题已交付：`POST .../posts` 与修订都收 `topics`（最多 5 条），没有独立话题写接口，话题页与聚合读的页面接线以第三节为准；社区配图与帖子内测速附件**能力未交付**（提交携带 `imageIds` 或 `scoreReport` 会收到 `422 not_implemented`，并在 `details.issues[]` 回显 `unsupported`），客服回复、反馈、订阅也未交付；`src/platform/wechat/cloud-runtime.ts` 仍是全部旧云端点入口。两条已不成立：话题读已随 `77bd97b`、公网出口自查已随 `f96e8a2` 进入标准册。 |
+| 上一版判断的复核结果 | 其余逐条仍成立：匿名选站已接且 V0 已过；会话/资料/隐私/手机号/头像 Hub 有接口、前端未接；成绩上报、榜单、比较已由本工位接线为 `/precision-speed/me/results*` 与 `/precision-speed/leaderboard*` 的标准路由（成绩榜单标签 10 条路径、13 个操作），上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定（用户无权关闭），上榜与匿名比较不设开关、直接可用；话题已交付：`POST .../posts` 与修订都收 `topics`（最多 5 条），没有独立话题写接口，话题页与聚合读的页面接线以第三节为准；社区配图与帖子内测速附件**能力未交付**（提交携带 `imageIds` 或 `scoreReport` 会收到 `422 not_implemented`，并在 `details.issues[]` 回显 `unsupported`），客服回复、反馈、订阅也未交付；`src/platform/wechat/cloud-runtime.ts` 仍是全部旧云端点入口。两条已不成立：话题读已随 `77bd97b`、公网出口自查已随 `f96e8a2` 进入标准册。 |
 
 **文档滞后已同步：** [`docs/wiki/precision-speed.md:5`](../../wiki/precision-speed.md#L5) 的基线已更新到 `Hub dev@b17444b / 小程序 dev@afef8d0`，改为网页采集作业与产品绑定门；[`docs/wiki/status.md:41`](../../wiki/status.md#L41) 的话题已改为「随 `77bd97b` 合入标准册」，不再列为未合入候选；[`stage-handoff.md`](stage-handoff.md) 第三节是 2026-12-01 的冻结快照，保持原样，引用前须按本文对账。
 
-**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 44 路径/56 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取、文字社区和成绩榜单四组；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
+**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 47 路径/62 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取、文字社区、成绩榜单和测试小程序 `demo-b` 五组；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
 
 ## 六、核对方式与通过项
 
 | 核对项 | 本轮做法与结果 |
 | --- | --- |
-| Hub OpenAPI 与服务端一致 | `cargo api-docs --check` 通过，两册均报已同步；静态枚举 `openapi.json` 得到 44 路径 / 56 操作、`openapi-service.json` 得到 1 路径 / 2 操作，与 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs) 的断言数字一致。 |
+| Hub OpenAPI 与服务端一致 | `cargo api-docs --check` 通过，两册均报已同步；静态枚举 `openapi.json` 得到 47 路径 / 62 操作、`openapi-service.json` 得到 1 路径 / 2 操作，与 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs) 的断言数字一致。 |
 | 文档计数与生成物对账 | `python3 -B scripts/check-api-docs-counts.py` 解析 `docs/api/README.md` 与本报告的「N 条路径、M 个操作」类声明和路径表，逐项与两册生成物比对，不一致即非零退出；已接入 `make check` 与 CI。 |
 | Hub 路由装配 | 逐个读 [`src/app.rs`](../../../src/app.rs#L219) 的 `routes()` 与各控制器 `PREFIX`/`*_PATH` 常量，与标准册逐条对齐；旧社区根、受控举报前缀、`/internal/` 取图前缀单独确认为未导出。 |
 | 前端接入面 | 静态读已提交代码：`api/v1` 命中候选与第三方公网 IP，另在 Hub 传输层与历史客户端出现；`cloud-runtime` 仍被 `community`、`community-author`（未门控时的回退）、`community-media`、`moderation` 模块与页面的旧云路径引用；Hub Bearer/JSON 客户端已存在（`src/platform/hub/`），门控开启时历史、话题与社区文字/作者切到 Hub R7。 |
