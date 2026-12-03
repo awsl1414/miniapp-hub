@@ -88,6 +88,7 @@ fn app(binding: &Binding, wire: std::net::SocketAddr, with_token: bool) -> Enabl
                     WechatCredentials::new(WECHAT_APP.into(), SECRET.into()),
                 )]),
                 Some(wire),
+                std::time::Duration::from_secs(5),
             )
             .unwrap(),
         )

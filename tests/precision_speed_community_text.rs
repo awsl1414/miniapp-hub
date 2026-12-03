@@ -739,18 +739,22 @@ async fn review_failures_revision_and_strict_input() {
     assert_eq!(t.write(&rev, &a, "retry-again", &latest, 200).await, result);
     assert_eq!(t.write(&rev, &a, "retry", &retry, 409).await["details"], json!({"kind":"submission_superseded"}));
     t.write(&rev, &a, "retry-again", &json!({"mode":"revise","expectedRevision":2,"body":"不可用样本"}), 409).await;
+    // 审核依赖完全挂死时会一直等到请求总预算，由请求层返回 408；帖子没有被写入。
+    // 审核依赖完全挂死时会一直等到请求总预算，由请求层返回 408：这一层在路由的
+    // no-store 层之外，所以只核对状态、错误码与请求 ID，帖子不会被写入。
     let timed = t
-        .write(
-            &posts,
-            &a,
-            "timeout",
-            &draft("timeout", "标题", "超时样本"),
-            503,
-        )
+        .server
+        .post(&posts)
+        .authorization_bearer(token(&a))
+        .add_header("Idempotency-Key", common::action::action_key("timeout"))
+        .add_header("X-Mutation-Started-At-Ms", fixture::NOW.to_string())
+        .json(&draft("timeout", "标题", "超时样本"))
         .await;
-    assert_eq!(timed["details"]["kind"], "review_unavailable");
-    // 凭证轮换后的首个提交要等凭证取回；审核预算必须覆盖整条链，
-    // 否则这种「慢但成功」的审核会被判成不可用，可发布内容发不出去。
+    assert_eq!(timed.status_code().as_u16(), 408, "{}", timed.text());
+    assert!(!timed.headers()["x-request-id"].is_empty());
+    assert_eq!(timed.json::<Value>()["code"], "request_timeout");
+    // 凭证轮换后的首个提交要等凭证取回；审核链与请求共用同一个截止时间，
+    // 慢但成功的审核不被内层预算掐断，可发布内容发得出去。
     let cold = t
         .write(
             &posts,
@@ -761,8 +765,7 @@ async fn review_failures_revision_and_strict_input() {
         )
         .await;
     assert_eq!(cold["revision"], 1);
-    // 凭证刷新逼近它自己的 2 秒单次上限时，整链会到约 2.4 秒。2 秒预算会把这条链
-    // 判成超时；3.5 秒预算覆盖「慢凭证 + 一次判定」而不只是实测冷路径，仍发得出去。
+    // 慢凭证（约 2.4 秒）加上判定仍在请求总预算内，内容照常发布。
     let slow = t
         .write(
             &posts,

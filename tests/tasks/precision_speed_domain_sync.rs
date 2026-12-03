@@ -49,8 +49,7 @@ impl CodeSessionExchange for Secrets {
 fn settings() -> serde_json::Value {
     serde_json::json!({
         "platform": {
-            "apps": [],
-            "code_exchange_timeout_ms": 2000
+            "apps": []
         }
     })
 }

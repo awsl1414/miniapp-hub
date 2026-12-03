@@ -1,6 +1,6 @@
 use std::{
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use loco_rs::{Error, Result};
@@ -11,7 +11,7 @@ use super::{
     catalog::publication_gate::{
         Budget, DIRECTION_MAX_MS, DOWNLOAD_MAX_BYTES, DownloadPlan, UPLOAD_MAX_BYTES,
     },
-    community::{Community, REVIEW_BUDGET},
+    community::Community,
     ingress::Ingress,
     public_egress::PublicEgressSettings,
 };
@@ -260,10 +260,12 @@ impl Startup {
 }
 
 impl CommunityStartup {
+    /// `review_timeout` 是请求总预算，审核链直接用它。
     pub(crate) fn prepare(
         self,
         clock: Option<Clock>,
         review: Option<Arc<dyn TextSafety>>,
+        review_timeout: Duration,
     ) -> Result<Option<Arc<Community>>> {
         if !self.0 {
             return Ok(None);
@@ -276,7 +278,11 @@ impl CommunityStartup {
                     .as_millis() as u64
             })
         });
-        Ok(Some(Arc::new(Community::new(clock, review, REVIEW_BUDGET))))
+        Ok(Some(Arc::new(Community::new(
+            clock,
+            review,
+            review_timeout,
+        ))))
     }
 }
 

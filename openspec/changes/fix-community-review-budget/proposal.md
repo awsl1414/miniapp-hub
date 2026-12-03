@@ -1,5 +1,9 @@
 # Proposal
 
+> **已被取代**：`openspec/changes/hub-unified-network-timeout/` 把外部网络超时统一为 `REQUEST_TIMEOUT_MS` 一个值，
+> 本文所述的 `REVIEW_BUDGET`、`MAX_BUDGET`、`REFRESH_BUDGET`、`DEFAULT_EXCHANGE_TIMEOUT`、`REVIEW_WINDOW`、
+> `users::phone::WINDOW` 与 2 秒 / 3.5 秒 / 5 秒分层均已删除。本目录只作为当时判断的历史记录保留。
+
 ## Why
 
 社区发帖在微信开发者工具里恒返回 503 `review_unavailable`，标题、正文、话题三个字段全部 `unavailable`，即整条审核链失败关闭，而不是内容被拒。

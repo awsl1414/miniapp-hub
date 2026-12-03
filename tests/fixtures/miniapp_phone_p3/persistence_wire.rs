@@ -16,7 +16,7 @@ async fn p3_persistence_real_wire_wait_does_not_hold_subject_lock_and_never_repl
         let wire = listener().await;
         let actor = actor(&db, 1, 101, 1).await;
         let tokens = Arc::new(crate::integrations::wechat::access_token::AppAccessTokens::prepare(
-            HashMap::from([(actor.app_id(), crate::integrations::wechat::WechatCredentials::new(APPID.into(), APP_SECRET.into()))]), Some(stable.local_addr().unwrap())).unwrap());
+            HashMap::from([(actor.app_id(), crate::integrations::wechat::WechatCredentials::new(APPID.into(), APP_SECRET.into()))]), Some(stable.local_addr().unwrap()), WINDOW).unwrap());
         let (enabled, _) = app_and_actor(actor.app_id(), APPID, APP_SECRET, Some(tokens));
         let wechat = WechatPhone::loopback_fixture(wire.local_addr().unwrap(), || UNIX_EPOCH + Duration::from_secs(1_800_000_000));
         let keys = keys();
@@ -76,7 +76,7 @@ async fn p3_same_code_cross_subject_single_post_and_independent_app_lease() {
         let tokens = Arc::new(AppAccessTokens::prepare(HashMap::from([
             (a.app_id(), WechatCredentials::new(APPID.into(), APP_SECRET.into())),
             (b.app_id(), WechatCredentials::new(APP_B.into(), SECRET_B.into())),
-        ]), Some(stable.local_addr().unwrap())).unwrap());
+        ]), Some(stable.local_addr().unwrap()), WINDOW).unwrap());
         let (app_a, _) = app_and_actor(a.app_id(), APPID, APP_SECRET, Some(Arc::clone(&tokens)));
         let (app_b, _) = app_and_actor(b.app_id(), APP_B, SECRET_B, Some(tokens));
         let keys = keys();

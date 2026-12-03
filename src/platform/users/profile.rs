@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use loco_rs::app::AppContext;
 use tokio::time::{Instant, timeout_at};
 
@@ -12,16 +10,10 @@ use crate::{
     platform::{
         auth::{Authenticated, EnabledApp},
         content_safety::text::{TextReviewers, TextScene, TextVerdict},
+        settings::request_timeout,
     },
     telemetry::LogDomain,
 };
-
-/// 修改昵称时，从前置检查起计时到审核返回的可写回窗口。
-///
-/// 审核这一步是「取回稳定凭证 + 一次判定」，凭证单次上限 2 秒；窗口取 3.5 秒，
-/// 覆盖「凭证刷新逼近 2 秒上限 + 一次判定」的极端组合，而不只是实测暖路径。
-/// 仍在请求超时（5 秒）之内。
-const REVIEW_WINDOW: Duration = Duration::from_millis(3_500);
 
 pub(crate) async fn read(ctx: &AppContext, actor: &Authenticated) -> Result<Profile> {
     let subject = Subject::for_read(&ctx.db, actor).await?;
@@ -53,8 +45,8 @@ pub(crate) async fn patch(
     if !notice.allows(NICKNAME) {
         return Err(PrivacyError::NotFound);
     }
-    // 从前置检查起计时；任何等待锁或上游返回都不能扩展可写回窗口。
-    let deadline = Instant::now() + REVIEW_WINDOW;
+    // 从前置检查起计时；任何等待锁或上游返回都不能扩展可写回窗口。窗口就是请求总预算。
+    let deadline = Instant::now() + request_timeout(&ctx.config);
     let guard = Profile::check(&subject, expected, Some(&notice.version)).await?;
     subject.commit().await?;
 

@@ -55,7 +55,7 @@ Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前有两�
 ## 错误和请求保护
 
 - `/api` 及其子路径的失败响应使用 `code`、`message` 和 `details`。`HEAD` 响应保留无响应体的 HTTP 语义。框架错误按 HTTP 状态映射为稳定错误码，响应保留 `x-request-id`。预期的业务错误使用 `ApiError::respond`，只传入可公开的详情。服务端失败对客户端返回通用信息。
-- 默认请求超时为 5 秒，JSON 等请求体提取器的大小上限为 2 MB。开发和生产分别可用 `REQUEST_TIMEOUT_MS` 和 `REQUEST_BODY_LIMIT` 配置。Loco 负责 panic 捕获，生产环境启用安全响应头。
+- 默认请求超时为 30 秒，JSON 等请求体提取器的大小上限为 2 MB。开发和生产分别可用 `REQUEST_TIMEOUT_MS` 和 `REQUEST_BODY_LIMIT` 配置。这个值也是全仓唯一的网络超时：外部调用（微信换码、凭证刷新、审核）都用它，不另设更短的预算；详见[请求与依赖超时](wiki/timeouts.md)。Loco 负责 panic 捕获，生产环境启用安全响应头。
 - `/_health` 与 `/_readiness` 保留独立的探针响应。唯一 `GET/POST /webhooks/wechat/apps/{app}` 使用独立的文本确认和空错误体，不复用 Bearer 或 JSON 错误信封。F1 只对精确上传 POST 应用 multipart 独立限体及 60 秒预算。
 
 ## 运行与配置

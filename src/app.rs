@@ -224,11 +224,11 @@ impl Hooks for App {
             None
         };
         let (community, results) =
-            PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review| {
+            PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review, timeout| {
                 let results = product.results.prepare(secrets)?;
                 // 关闭的模块不装运行时：没有任何路由会用到它。
                 let community = if community_enabled {
-                    product.community.prepare(clock, review)?
+                    product.community.prepare(clock, review, timeout)?
                 } else {
                     None
                 };

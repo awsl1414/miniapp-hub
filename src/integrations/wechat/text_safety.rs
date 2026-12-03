@@ -1,4 +1,4 @@
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 use async_trait::async_trait;
 use sea_orm::DatabaseConnection;
@@ -24,13 +24,6 @@ mod tests;
 use transport::{Reply, TextClient};
 
 const MAX_CONTENT_CHARS: usize = 2500;
-
-/// 一次文本审核（取回稳定凭证 + 一次 `msg_sec_check`）的整链上限。
-///
-/// 凭证单次调用由 `access_token` 的 `REFRESH_BUDGET`（2 秒）约束；这里给整条链
-/// 3.5 秒，覆盖「凭证刷新逼近 2 秒上限 + 一次判定」的极端组合，而不是把实测冷路径
-/// （约 0.8 秒）放大若干倍。仍在请求超时（5 秒）之内，故障时回失败关闭而不是网关超时。
-const MAX_BUDGET: Duration = Duration::from_millis(3_500);
 
 pub struct WechatTextSafety {
     client: TextClient,
@@ -113,7 +106,6 @@ impl TextSafety for WechatTextSafety {
         canonical_text: &str,
         deadline: Instant,
     ) -> TextVerdict {
-        let deadline = deadline.min(Instant::now() + MAX_BUDGET);
         let operation = match scene {
             TextScene::Profile => "wechat.msg_sec_check.profile",
             TextScene::Reply => "wechat.msg_sec_check.reply",

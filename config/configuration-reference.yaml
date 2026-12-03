@@ -34,7 +34,7 @@
 #   判定      保留 / 待裁定 —— 与 T66 审计报告 `.tmp/t66-config-audit-report.md` 对应
 #
 # 分层规则（详见 docs/architecture.md「两部分组成」）
-#   平台通用：数据库、Redis、限体、超时、应用登记、遥测、私有文件、微信兑换预算
+#   平台通用：数据库、Redis、限体、超时、应用登记、遥测、私有文件
 #   PS 业务：采集与健康作业参数、候选限流、公开自查限额、成绩域数值政策
 #   判断标准：换一个小程序还会用吗？会 → 平台；只对它有意义 → PS。
 #
@@ -104,22 +104,22 @@
 # server.middlewares.fallback.enable: false       # 不注册兜底路由
 
 # 键 server.middlewares.timeout_request.enable    层 框架   环境变量 ─   必填 否
-#   请求总预算开关。**必须为 true**：微信兑换预算的校验会读取它，
-#   未启用时启动直接失败（src/platform/settings.rs:450-461）。
+#   是否真的在中间件里掐断请求。它不影响下面的 timeout 取值：
+#   外部网络调用一律按 timeout 设上限，所以关掉它只是让请求本身可以跑过这个数，
+#   不会让外部调用失去上限。
 # server.middlewares.timeout_request:
 #   enable: true
 
 # 键 server.middlewares.timeout_request.timeout   层 平台   环境变量 REQUEST_TIMEOUT_MS
-#   必填 否   默认 5000   单位 毫秒
-#   单个请求从进入到响应的总预算。
-#   与 WECHAT_TIMEOUT_MS 的约束：兑换预算必须 > 0 且**严格小于**本值，
-#   否则启用会话的应用启动失败（src/platform/settings.rs:445-463）。这是真实门禁，
-#   不是建议值。改小它必须同步改小 WECHAT_TIMEOUT_MS，反之不必。
-#   分层约定：单次外部调用 2 秒 / 外部链 3.5 秒 / 本值（天花板）5 秒。
-#   任何单次外部调用与外部链预算都必须严格小于本值，否则客户端拿到网关超时
-#   而不是业务错误。逐项取值与理由见 docs/wiki/timeouts.md。
+#   必填 条件   默认 30000   单位 毫秒   约束 > 0
+#   全仓唯一的网络超时。它既是单个请求从进入到响应的总预算，也是所有外部网络
+#   调用（微信换码、凭证刷新、文字审核、图片送审、手机号换取）的预算。
+#   没有第二个超时键，也没有按调用类型分层的常量；外部调用在请求里就沿用请求链
+#   传下来的截止时间，不在请求里（凭证后台刷新、图片送审清扫）就以本值作为上界。
+#   该块缺失或取值为零时启动直接失败（src/platform/settings.rs）：零意味着每条
+#   外部调用立刻超时。逐项对应关系与理由见 docs/wiki/timeouts.md。
 # 判定 保留
-#   timeout: 5000
+#   timeout: 30000
 
 # 键 server.middlewares.limit_payload.body_limit
 #   层 平台   环境变量 REQUEST_BODY_LIMIT   必填 否   默认 2mb
@@ -261,7 +261,7 @@
 # （src/platform/settings.rs:56-65,292-394）。
 #
 # 这一层承载「换一个小程序还会用」的东西：应用身份、微信凭证引用、隐私与审核能力、
-# 私有文件、Redis、微信兑换预算。
+# 私有文件、Redis。
 
 # ── apps[]：应用登记 ────────────────────────────────────────────────────────
 # 键 settings.platform.apps[]   层 平台   必填 否（三份模板都是空清单 []）
@@ -361,15 +361,6 @@
 #
 #   ⚠ 重要：`.env` 里设了 MINIAPP_REDIS_URI 并**不会**打开 Redis。
 #     必须先在 yaml 写 enabled: true + uri_env，缺一不可。
-
-# ── code_exchange_timeout_ms ────────────────────────────────────────────────
-# 键 settings.platform.code_exchange_timeout_ms
-#   层 平台   环境变量 WECHAT_TIMEOUT_MS   必填 否   默认 2000   单位 毫秒
-#   微信 jscode2session 兑换的预算。
-#   约束（启动硬校验，src/platform/settings.rs:445-463）：> 0 且严格小于
-#   server.middlewares.timeout_request.timeout。启用会话的应用缺此约束即拒启。
-# 判定 保留
-#     code_exchange_timeout_ms: 2000
 
 
 # =============================================================================

@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use loco_rs::app::AppContext;
 use sea_orm::{
@@ -308,6 +308,9 @@ pub struct MediaReviews {
     origins: HashMap<AppId, ReviewOrigin>,
     wechat: WechatMediaSafety,
     reads: Arc<Semaphore>,
+    /// 送审不在 HTTP 请求里（由清扫任务驱动），所以拿不到请求链上的 deadline；
+    /// 它的上界就是全仓唯一的网络超时。
+    timeout: Duration,
     #[cfg(test)]
     read_gate: std::sync::Mutex<Option<wire::ReadGate>>,
 }
@@ -477,6 +480,7 @@ impl MediaReviews {
         settings: &[EnabledSettings],
         files: Option<Arc<PrivateFiles>>,
         sessions: Option<Arc<Sessions>>,
+        timeout: Duration,
         handlers: &mut CallbackHandlers,
         #[cfg(test)] wechat_addr: Option<std::net::SocketAddr>,
     ) -> loco_rs::Result<Option<Arc<Self>>> {
@@ -509,6 +513,7 @@ impl MediaReviews {
             origins,
             wechat,
             reads: Arc::new(Semaphore::new(4)),
+            timeout,
             #[cfg(test)]
             read_gate: Default::default(),
         })))
@@ -585,9 +590,12 @@ impl MediaReviews {
                 claimed += 1;
                 let result = self
                     .wechat
-                    .submit_once(app, permit, async || {
-                        store::open_id(&self.db, binding).await.ok().flatten()
-                    })
+                    .submit_once(
+                        app,
+                        permit,
+                        async || store::open_id(&self.db, binding).await.ok().flatten(),
+                        tokio::time::Instant::now() + self.timeout,
+                    )
                     .await;
                 record_submission(&self.db, binding, result).await?;
             }

@@ -22,7 +22,6 @@ use transport::{IssuedToken, PlainTokenClient, StableTokenClient};
 const SAFETY_MARGIN: Duration = Duration::from_secs(30);
 const EARLY_REFRESH: Duration = Duration::from_secs(120);
 const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
-const REFRESH_BUDGET: Duration = Duration::from_secs(2);
 const MAX_CONCURRENT_REFRESHES: usize = 4;
 const MAX_REJECTED_VALUES: usize = 64;
 
@@ -185,29 +184,35 @@ struct State {
 }
 
 impl AppAccessTokens {
+    /// `budget` 是请求总预算。刷新由 `get` 派生到独立任务，会背离发起者继续跑，
+    /// 所以它拿不到调用链上的 deadline，只能以请求总预算为上界。
     pub(crate) fn prepare(
         bindings: HashMap<AppId, WechatCredentials>,
         addr: Option<std::net::SocketAddr>,
+        budget: Duration,
     ) -> Result<Self, super::ClientBuildError> {
         if let Some(addr) = addr {
             return Ok(Self::with_client(
                 StableTokenClient::loopback(addr),
                 PlainTokenClient::loopback(addr),
                 bindings,
-                REFRESH_BUDGET,
+                budget,
                 MAX_CONCURRENT_REFRESHES,
                 Instant::now,
             ));
         }
-        Self::new(bindings)
+        Self::new(bindings, budget)
     }
 
-    fn new(bindings: HashMap<AppId, WechatCredentials>) -> Result<Self, super::ClientBuildError> {
+    fn new(
+        bindings: HashMap<AppId, WechatCredentials>,
+        budget: Duration,
+    ) -> Result<Self, super::ClientBuildError> {
         Ok(Self::with_client(
             StableTokenClient::new()?,
             PlainTokenClient::new()?,
             bindings,
-            REFRESH_BUDGET,
+            budget,
             MAX_CONCURRENT_REFRESHES,
             Instant::now,
         ))

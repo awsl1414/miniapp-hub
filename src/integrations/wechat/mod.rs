@@ -16,7 +16,6 @@ pub mod media_safety;
 pub(crate) mod phone;
 pub mod text_safety;
 
-pub const DEFAULT_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
 const CODE_SESSION_ENDPOINT: &str = "https://api.weixin.qq.com/sns/jscode2session";
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 

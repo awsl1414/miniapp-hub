@@ -366,7 +366,8 @@ async fn controlled_exchange_child() {
             .is_ok()
     );
     let tokens =
-        AppAccessTokens::prepare(HashMap::from([(id(A), credentials)]), Some(token)).unwrap();
+        AppAccessTokens::prepare(HashMap::from([(id(A), credentials)]), Some(token), BUDGET)
+            .unwrap();
     let lease = tokens.get(id(A), Instant::now() + BUDGET).await.unwrap();
     assert!(
         tokens
@@ -638,7 +639,7 @@ async fn stable_protocol_rejects_http_and_invalid_json_without_echoing_details()
                 && !output.contains("untrusted")
         );
     }
-    let production = AppAccessTokens::new(HashMap::new()).unwrap();
+    let production = AppAccessTokens::new(HashMap::new(), BUDGET).unwrap();
     let (_, url) = production.refresh.stable.outbound_fixture();
     assert_eq!(
         url.as_str(),

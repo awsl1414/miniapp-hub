@@ -7,7 +7,6 @@
 ```yaml
 settings:
   platform:
-    code_exchange_timeout_ms: 2000
     private_files:
       enabled: false
     apps:
@@ -34,7 +33,7 @@ settings:
 
 - `key` 供现有 URL 使用，UUID 供所有持久关联使用；UUID、应用键和微信 AppID 分别唯一，停用条目也要通过校验。`enabled` 必填；停用条目不可声明启用的子能力，且不会读取秘密或构造出站客户端。
 - 秘密只写环境变量名。回调 Token 和 AES 密钥分别使用独立的大写引用，不跨应用复用值；禁止在配置中填明文，也不要输出渲染后的配置。
-- `code_exchange_timeout_ms` 仅在启用了会话时要求大于零且小于 Loco 已启用的请求总超时。开发/生产模板仍可通过 `WECHAT_TIMEOUT_MS` 设置此预算。登录并发与每应用频率、稳定票据刷新并发和 T1 期限仍各自限流；没有跨实例共享配额。
+- 外部网络调用不在这里配置预算：微信换码、凭证刷新和各条审核链都用 Loco 的请求总预算 `server.middlewares.timeout_request.timeout`（`REQUEST_TIMEOUT_MS`，默认 30000 毫秒），也没有旧键别名。登录并发与每应用频率、稳定票据刷新并发和 T1 期限仍各自限流；没有跨实例共享配额。
 - T1 依赖 `stable_token`；资料声明可独立启用以提供读取、撤回及擦除。没有文本审核时，设置非空昵称仍不可用。程序客服收件依赖安全回调，安全回调必须有实际消费者；普通 CLI 不获 K1 查询或清理权限。
 - `platform.private_files.enabled` 控制 F1。必须同时配置 Loco `storage.kind: Local` 和绝对独占私有根，且不得与静态目录重叠。普通回收任务只解析设置并装配 Local；没有启用应用时也能回收已持久认领的旧代次。路径检查不能替代存储独占、备份及恢复验收。
 
@@ -63,7 +62,7 @@ redis:
 | 旧设置（拒绝加载） | 替换位置（均相对于 `settings.platform`） |
 | --- | --- |
 | `miniapp_sessions.apps[]` | `apps[]`；`wechat_app_id` → `wechat.app_id`，`secret_env` → `wechat.secret_env` |
-| `miniapp_sessions.wechat_timeout_ms` | `code_exchange_timeout_ms` |
+| `miniapp_sessions.wechat_timeout_ms` | 无同名替换：外部调用改用 `server.middlewares.timeout_request.timeout` |
 | `wechat.stable_token_apps` | 对应应用的 `wechat.stable_token` |
 | `wechat_callbacks.apps` | 对应应用的 `wechat.callback`，保留两项引用 |
 | `wechat_text_safety` | 对应应用的 `capabilities.text_safety` |

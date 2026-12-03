@@ -325,7 +325,7 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
         assert_eq!(counts(scope.db()).await, (0, 0, 0));
 
         for apps in [vec![], vec![app(3, false)]] {
-            let settings = json!({"platform":{"apps":apps, "code_exchange_timeout_ms":0}});
+            let settings = json!({"platform":{"apps":apps}});
             cli.configure(&settings.to_string(), false, None)?;
             let (child, url) = cli.start().await;
             assert_eq!(http().post(format!("{url}/api/v1/apps/r1-3/sessions")).send().await.unwrap().status(), 404);

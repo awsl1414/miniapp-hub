@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
-use loco_rs::{app::Hooks, config::Config, environment::Environment};
+use loco_rs::{
+    app::Hooks, config::Config, controller::middleware::timeout::TimeOut, environment::Environment,
+};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 
@@ -92,12 +94,14 @@ async fn wechat_foundation_a1_assembles_shared_tokens_and_revalidates_same_app_a
 async fn verify_foundation(mut config: Config, db: DatabaseConnection) {
     let mut server = Server::start().await;
 
-    let mut invalid = settings(&["a1-off"]);
-    invalid["platform"]["code_exchange_timeout_ms"] = json!(0);
-    config.settings = Some(invalid);
-    let ctx = db_guard::context::<App>(config.clone(), db.clone())
-        .await
-        .unwrap();
+    // 全仓唯一的网络超时为零等于让每条外部调用立即超时，必须拒启。
+    let mut invalid = config.clone();
+    invalid.server.middlewares.timeout_request = Some(TimeOut {
+        enable: true,
+        timeout: 0,
+    });
+    invalid.settings = Some(settings(&["a1-off"]));
+    let ctx = db_guard::context::<App>(invalid, db.clone()).await.unwrap();
     assert!(App::before_run(&ctx).await.is_err());
     assert!(Sessions::get(&ctx).is_none());
 

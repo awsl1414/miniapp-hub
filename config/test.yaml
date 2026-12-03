@@ -41,4 +41,3 @@ settings:
     otlp_traces_endpoint: ''
   platform:
     apps: []
-    code_exchange_timeout_ms: 2000

@@ -74,9 +74,10 @@ pub enum AuthError {
 }
 
 impl Sessions {
+    /// `timeout` 是请求总预算：换码与凭证刷新都直接用它，不再另设更短的预算。
     pub(crate) fn prepare(
         settings: &[EnabledSettings],
-        budget: Duration,
+        timeout: Duration,
         controlled: Option<&Dependencies>,
         secrets: &dyn SecretReader,
         token_addr: Option<std::net::SocketAddr>,
@@ -84,8 +85,9 @@ impl Sessions {
         let (exchange, unix_millis) = if let Some(deps) = controlled {
             (Arc::clone(&deps.exchange), Arc::clone(&deps.unix_millis))
         } else {
-            let exchange: Arc<dyn CodeSessionExchange> =
-                Arc::new(WechatClient::new(budget).map_err(|err| Error::string(&err.to_string()))?);
+            let exchange: Arc<dyn CodeSessionExchange> = Arc::new(
+                WechatClient::new(timeout).map_err(|err| Error::string(&err.to_string()))?,
+            );
             let clock: Clock = Arc::new(|| {
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -118,7 +120,7 @@ impl Sessions {
         }
         if !token_bindings.is_empty() {
             let tokens = Arc::new(
-                AppAccessTokens::prepare(token_bindings, token_addr)
+                AppAccessTokens::prepare(token_bindings, token_addr, timeout)
                     .map_err(|_| Error::string("无法初始化微信稳定凭证客户端"))?,
             );
             for entry in settings.iter().filter(|entry| entry.wechat.stable_token) {

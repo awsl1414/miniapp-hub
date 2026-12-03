@@ -1,5 +1,9 @@
 # Proposal
 
+> **已被取代**：`openspec/changes/hub-unified-network-timeout/` 把外部网络超时统一为 `REQUEST_TIMEOUT_MS` 一个值，
+> 本文所述的 `REVIEW_BUDGET`、`MAX_BUDGET`、`REFRESH_BUDGET`、`DEFAULT_EXCHANGE_TIMEOUT`、`REVIEW_WINDOW`、
+> `users::phone::WINDOW` 与 2 秒 / 3.5 秒 / 5 秒分层均已删除。本目录只作为当时判断的历史记录保留。
+
 ## Why
 
 T116 查明社区发帖恒失败的真实根因：文字审核预算 700ms 小于「取回稳定凭证 + 一次 `msg_sec_check`」整条链的实测耗时（冷路径 721–791ms），每次凭证轮换或进程重启后的首次提交必然超时并失败关闭。T116 把这一处抬到 2000ms，但同类结构问题不止一处：审核/取号的预算按「单次调用」给值，而实际等待是「取回凭证 + 一次调用」两段之和。

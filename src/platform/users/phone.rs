@@ -38,13 +38,6 @@ pub(crate) use crypto::PhoneKeys;
 #[path = "../../../tests/fixtures/miniapp_phone_p3/persistence.rs"]
 mod tests;
 
-/// 一次手机号验证（取回稳定凭证 + 一次换取）从开始计时到写回的窗口。
-///
-/// 与 `integrations::wechat::phone` 的整链上限对齐（3.5 秒）：那一步内部先取回凭证
-/// （单次上限 2 秒）再换取手机号，窗口必须容得下两者而不仅是其中一段。仍在请求超时
-/// （5 秒）之内。
-const WINDOW: Duration = Duration::from_millis(3_500);
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PhoneSettings {
@@ -86,6 +79,9 @@ impl PhoneSettings {
 pub(crate) struct Phones {
     apps: HashMap<AppId, PhoneApp>,
     wechat: Option<WechatPhone>,
+    /// 一次验证从认领到写回的窗口：请求总预算。凭证与换取都在同一个请求里，
+    /// 各自再短一点只会把慢凭证挤成失败。
+    timeout: Duration,
 }
 
 struct PhoneApp {
@@ -99,6 +95,7 @@ impl Phones {
         apps: &[EnabledSettings],
         secrets: &dyn SecretReader,
         loopback: Option<std::net::SocketAddr>,
+        timeout: Duration,
     ) -> loco_rs::Result<Self> {
         let mut configured = HashMap::new();
         let mut used_keys = Vec::new();
@@ -161,6 +158,7 @@ impl Phones {
                         addr,
                         std::time::SystemTime::now,
                     )),
+                    timeout,
                 });
             }
             Some(WechatPhone::new().map_err(Error::wrap)?)
@@ -168,6 +166,7 @@ impl Phones {
         Ok(Self {
             apps: configured,
             wechat,
+            timeout,
         })
     }
 
@@ -220,6 +219,7 @@ impl Phones {
                 PHONE,
                 &configured.version,
                 code,
+                self.timeout,
             )
             .await?;
             pending
@@ -357,11 +357,12 @@ pub(crate) async fn begin(
     purpose: &str,
     version: &str,
     code: DedicatedPhoneCode,
+    timeout: Duration,
 ) -> Result<PendingPhone> {
     if purpose != PHONE || !valid_version(version) {
         return Err(PrivacyError::InvalidInput);
     }
-    let deadline = Instant::now() + WINDOW;
+    let deadline = Instant::now() + timeout;
     tokio::time::timeout_at(
         deadline,
         claim_attempt(

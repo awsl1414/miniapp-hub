@@ -125,7 +125,7 @@ async fn boot(
     };
     cfg.settings = Some(
         json!({"platform":{"apps":[app(1,"alpha","A"),app(2,"beta","B")],
-        "private_files":{"enabled":true},"code_exchange_timeout_ms":10}}),
+        "private_files":{"enabled":true}}}),
     );
     let ctx = db_guard::context::<App>(cfg, db.clone()).await.unwrap();
     let mut deps = ControlledDependencies::new(Dependencies {

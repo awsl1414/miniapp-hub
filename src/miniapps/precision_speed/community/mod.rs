@@ -23,18 +23,6 @@ use policy::{Error, MAX_SAFE_INTEGER, Result, Viewer};
 
 const MINUTE_MS: i64 = 60_000;
 
-/// 一次文字审核（标题、正文、话题并发）允许占用的最长时间。
-///
-/// 这条链是「取回同一应用的稳定凭证 + 一次 `msg_sec_check`」：凭证由进程级缓存后台
-/// 刷新，轮换后的首个提交要等它取回。凭证的单次调用上限是 `access_token` 的
-/// `REFRESH_BUDGET`（2 秒），判定本身也要留出与实测相近的量级，所以整链取 3.5 秒——
-/// 覆盖的是「凭证刷新逼近其 2 秒单次上限 + 一次判定」这种极端组合，而不是把实测冷路径
-/// （约 0.8 秒）乘以某个倍数。2 秒只够实测冷路径；凭证一旦慢到接近自身上限，判定就被
-/// 挤到几百毫秒内，可发布内容会被判成不可用。
-/// 3.5 秒仍在请求超时（5 秒）之内：即使凭证和判定都各自逼近 2 秒，4 秒的病态组合也落在
-/// 天花板内，故障时客户端拿到可识别的 503，而不是网关超时。
-pub(crate) const REVIEW_BUDGET: Duration = Duration::from_millis(3_500);
-
 pub struct Community {
     pub(crate) clock: Clock,
     pub(crate) review: TextReview,
@@ -49,6 +37,7 @@ struct QuotaWindow {
 }
 
 impl Community {
+    /// `review_timeout` 是请求总预算：审核发生在请求里，不再在这层另算更短的预算。
     pub fn new(
         clock: Clock,
         reviewer: Option<Arc<dyn TextSafety>>,
