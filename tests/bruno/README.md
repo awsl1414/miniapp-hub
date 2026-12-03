@@ -47,7 +47,7 @@ python3 tests/bruno/run.py all
 | --- | --- | ---: | --- |
 | `sessions` | `bruno_sessions` | 24 | 健康、就绪、两应用签发和撤销、跨应用隔离、错误与头；合成身份使用相同的 OpenID。 |
 | `callback` | `bruno_wechat_callback` | 5 | 合成握手、签名拒绝、接收和重复确认、停用应用。 |
-| `privacy` | `bruno_profile_privacy` | 60 | `/me/profile-data` 本人副本和确认擦除、手机号、F1 头像上传、审核登记和候选隔离。 |
+| `privacy` | `bruno_profile_privacy` | 61 | `/me/profile-data` 本人副本和确认擦除、手机号、F1 头像上传、审核登记和候选隔离；头像 `HEAD` 的 `405` 与 `Allow` 契约。 |
 | `files` | `bruno_private_files` | 7 | 正常、错应用、错字段、超限、封存冲突和写入暂时失败。 |
 | `text` | `bruno_precision_speed_community` | 28 | 游客和作者视图、跨应用会话、审核失败、重提、回复、删除、会话撤销、旧路径不可达，以及 `imageIds` 形状错误与 `scoreReport` 引用不存在的成绩按字段拒绝。 |
 | `moderation` | `bruno_precision_speed_community` | 22 | 标准路由上的举报、队列、详情、下架、重放与跨应用拒绝；维护角色由合成 `precision_speed_community_moderation_maintainers` 行提供。 |
