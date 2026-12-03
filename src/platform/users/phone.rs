@@ -28,6 +28,7 @@ use crate::{
         runtime::PlatformRuntime,
         settings::{EnabledSettings, Object, SecretRef, WechatSettings},
     },
+    telemetry::LogDomain,
 };
 
 mod crypto;
@@ -223,6 +224,15 @@ impl Phones {
                 .await
         }
         .await;
+        match &result {
+            Ok(_) => crate::log_info!(LogDomain::PLATFORM, "phone_verified"),
+            // 换绑手机号涉及凭证与微信接口，失败必须能区分是哪一类。
+            Err(error) => crate::log_warn!(
+                LogDomain::PLATFORM,
+                error = ?error,
+                "phone_verification_failed"
+            ),
+        }
         result.map_err(dependency_failure)
     }
 
@@ -240,7 +250,9 @@ impl Phones {
         invalidate_in_transaction(&subject)
             .await
             .map_err(dependency_failure)?;
-        subject.commit().await.map_err(dependency_failure)
+        subject.commit().await.map_err(dependency_failure)?;
+        crate::log_info!(LogDomain::PLATFORM, "phone_unlinked");
+        Ok(())
     }
 
     pub async fn own_copy(&self, subject: &Subject, app: AppId) -> Result<Option<OwnPhoneCopy>> {

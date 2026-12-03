@@ -21,6 +21,7 @@ use crate::{
         content_safety::media::{MediaReviews, confirm_publish_in},
         storage::{FileError, FileReference, PrivateFiles, SealedFile, UploadForm},
     },
+    telemetry::LogDomain,
 };
 
 use super::privacy::Privacy;
@@ -233,7 +234,10 @@ pub(crate) async fn delete(ctx: &AppContext, actor: &Authenticated) -> Result<()
         return Err(PrivacyError::NotFound);
     }
     clear_in(&subject).await?;
-    subject.commit().await
+    subject.commit().await?;
+    // 删头像是用户可见的状态转换：随后审核回执到达也不能让它复活。
+    crate::log_info!(LogDomain::PLATFORM, "profile_avatar_cleared");
+    Ok(())
 }
 
 async fn current(ctx: &AppContext, actor: &Authenticated) -> Result<FileReference> {

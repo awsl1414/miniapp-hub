@@ -37,6 +37,17 @@ pub enum Purpose {
     Feedback = 3,
 }
 
+impl Purpose {
+    /// 用途的稳定日志名；数值随 DDL 变化，日志不能跟着数字漂。
+    pub(crate) const fn log_name(self) -> &'static str {
+        match self {
+            Self::Community => "community",
+            Self::Avatar => "avatar",
+            Self::Feedback => "feedback",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Slot {
     pub app: AppId,

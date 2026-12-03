@@ -13,6 +13,7 @@ use crate::{
         auth::{Authenticated, EnabledApp},
         content_safety::text::{TextReviewers, TextScene, TextVerdict},
     },
+    telemetry::LogDomain,
 };
 
 const REVIEW_WINDOW: Duration = Duration::from_secs(2);
@@ -70,8 +71,25 @@ pub(crate) async fn patch(
     .await
     {
         Ok(TextVerdict::Pass) => (),
-        Ok(TextVerdict::Rejected) => return Err(PrivacyError::Rejected),
-        Ok(TextVerdict::Unavailable) | Err(_) => return Err(PrivacyError::Unavailable),
+        Ok(TextVerdict::Rejected) => {
+            crate::log_info!(
+                LogDomain::PLATFORM,
+                scene = "profile",
+                verdict = "rejected",
+                "text_review_decided"
+            );
+            return Err(PrivacyError::Rejected);
+        }
+        // 审不可用即拒绝写入：昵称会公开展示，宁可让用户重试也不能放过未审内容。
+        Ok(TextVerdict::Unavailable) | Err(_) => {
+            crate::log_warn!(
+                LogDomain::PLATFORM,
+                scene = "profile",
+                verdict = "unavailable",
+                "text_review_failed_closed"
+            );
+            return Err(PrivacyError::Unavailable);
+        }
     }
 
     let subject = Subject::for_write(&ctx.db, actor).await?;

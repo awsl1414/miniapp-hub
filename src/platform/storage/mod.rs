@@ -21,6 +21,7 @@ use crate::{
         auth::{AuthError, Authenticated, SessionReference, Sessions},
         runtime::PlatformRuntime,
     },
+    telemetry::LogDomain,
 };
 use objects::ObjectKind;
 use sealing::{Completion, Upload};
@@ -300,13 +301,40 @@ impl PrivateFiles {
         };
         let staged = match self.completion(upload).await? {
             Completion::Staged(id) => id,
-            Completion::Sealed(id) => return Ok(id),
+            // 重放同一份完成请求：已封存就是已完成，不再写第二遍。
+            Completion::Sealed(id) => {
+                crate::log_debug!(
+                    LogDomain::PLATFORM,
+                    purpose = slot.purpose.log_name(),
+                    replay = true,
+                    "private_file_sealed"
+                );
+                return Ok(id);
+            }
         };
         self.seal_as(upload, staged, expected)
             .await
-            .map_err(|error| match error {
-                FileError::Object(_) => FileError::Unavailable,
-                other => other,
+            .inspect(|_| {
+                // 封存是私有文件的唯一写入完成点；字节数由存储层自己核对，这里只记事实。
+                crate::log_info!(
+                    LogDomain::PLATFORM,
+                    purpose = slot.purpose.log_name(),
+                    "private_file_sealed"
+                );
+            })
+            .map_err(|error| {
+                let error = match error {
+                    FileError::Object(_) => FileError::Unavailable,
+                    other => other,
+                };
+                // 写入失败时用户侧只看到「暂不可用」，原因必须留在日志里。
+                crate::log_warn!(
+                    LogDomain::PLATFORM,
+                    purpose = slot.purpose.log_name(),
+                    error = ?error,
+                    "private_file_seal_failed"
+                );
+                error
             })
     }
 
