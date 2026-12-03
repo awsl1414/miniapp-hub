@@ -14,7 +14,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::{
     catalog::publication_gate::{
-        CandidatePublication, Unavailable,
+        CandidatePublication, DownloadPlan, Unavailable,
         publication_snapshot::{self, CurrentPublication, EvidenceReader, TrustedSource},
     },
     ingress::{Ingress, IngressMode},
@@ -41,6 +41,15 @@ pub(crate) struct CandidateSettings {
     /// 即使登记，节点仍须具备当前健康与计量证据才会进入候选。
     #[serde(default = "default_adapters")]
     adapters: Vec<String>,
+    /// 客户端的下行来源：`tuna` 走镜像，`node` 走节点。
+    ///
+    /// 故意不给缺省值：它决定客户端本轮能否量到下行，缺少或写错会让测速
+    /// 完全不可用，所以启动预检就拒绝，逼运维显式选一个。
+    download_source: Option<DownloadSource>,
+    /// 镜像地址，`download_source: tuna` 时必填。
+    ///
+    /// `node` 模式下不读它，但填了仍然校验，切回 `tuna` 时不必重新核对格式。
+    mirror_url: Option<String>,
 }
 
 impl Default for CandidateSettings {
@@ -52,8 +61,21 @@ impl Default for CandidateSettings {
             trusted_proxies: Vec::new(),
             xdb_directory: None,
             adapters: default_adapters(),
+            download_source: None,
+            mirror_url: None,
         }
     }
+}
+
+/// `settings.products.precision_speed.candidates.download_source` 的两个取值。
+///
+/// 只允许二选一，不存在「优先镜像、镜像挂了再走节点」这类运行期列表：
+/// 同一部署同一时间只有一种下行来源，换了配置下一轮才生效。
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DownloadSource {
+    Tuna,
+    Node,
 }
 
 /// `speedtest-cn-v3` 是 T5 实测的 ver=2 节点协议族：延迟走 WS 回显，
@@ -78,6 +100,30 @@ impl CandidateSettings {
 
     pub(crate) fn adapters(&self) -> &[String] {
         &self.adapters
+    }
+
+    /// 把配置解析成读侧的单一取值。
+    ///
+    /// 没有缺省值：它决定客户端本轮能不能量到下行，缺失或写错会让测速完全不可用。
+    /// 调用方只在真的下发候选时才要求它（见 `startup::Settings::validate` 与
+    /// `prepare_with_ingress`），没启用 precision-speed 的部署不受影响。
+    pub(crate) fn download(&self) -> Result<DownloadPlan> {
+        let source = self
+            .download_source
+            .ok_or_else(|| Error::string("精准测速候选缺少 download_source"))?;
+        let mirror = self
+            .mirror_url
+            .as_deref()
+            .map(|raw| {
+                DownloadPlan::mirror(raw).ok_or_else(|| Error::string("精准测速镜像地址无效"))
+            })
+            .transpose()?;
+        match source {
+            DownloadSource::Tuna => {
+                mirror.ok_or_else(|| Error::string("精准测速镜像下载源需要 mirror_url"))
+            }
+            DownloadSource::Node => Ok(DownloadPlan::Node),
+        }
     }
 
     pub(crate) fn validate(&self) -> Result<Ingress> {
@@ -140,6 +186,8 @@ pub(crate) struct CandidateRuntime {
     region: OfflineRegionLookup,
     source: Option<Arc<dyn PublicationReader>>,
     adapters: Vec<String>,
+    /// 已校验的下行来源；读侧只按它填响应级 `download`，不再回退到候选端点。
+    download: DownloadPlan,
     #[cfg(test)]
     fixture_now: Option<u64>,
 }
@@ -236,6 +284,7 @@ impl CandidateRuntime {
         source: Option<Arc<dyn PublicationReader>>,
     ) -> Result<Self> {
         let budget = settings.budget()?;
+        let download = settings.download()?;
         let apps: HashMap<_, _> = apps
             .map(|app| (app.id(), (app.clone(), Quota::default())))
             .collect();
@@ -257,6 +306,7 @@ impl CandidateRuntime {
             region,
             source,
             adapters: settings.adapters,
+            download,
             #[cfg(test)]
             fixture_now: None,
         })
@@ -330,14 +380,23 @@ impl CandidateRuntime {
         if self.fixture_now.is_some() {
             return publication
                 .snapshot
-                .project_fixture(binding.wechat_app_id(), &publication.hub_url, now)
+                .project_fixture(
+                    binding.wechat_app_id(),
+                    &publication.hub_url,
+                    now,
+                    &self.download,
+                )
                 .map_err(|_| CandidateError::Unavailable);
         }
         publication
             .snapshot
-            .project_supported(binding.wechat_app_id(), &publication.hub_url, now, |key| {
-                self.adapters.iter().any(|adapter| adapter == key)
-            })
+            .project_supported(
+                binding.wechat_app_id(),
+                &publication.hub_url,
+                now,
+                &self.download,
+                |key| self.adapters.iter().any(|adapter| adapter == key),
+            )
             .map_err(|_| CandidateError::Unavailable)
     }
 }

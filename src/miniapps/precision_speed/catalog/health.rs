@@ -94,7 +94,11 @@ impl Settings {
     }
 }
 
-/// 单个节点的测量目标。三个端点必须同主机同端口，这是目录准入时就已校验的形状。
+/// 单个节点的测量目标。socket 与 upload 同主机同端口，这是目录准入时就已校验的形状。
+///
+/// `download_url` 是节点自己的 `/download`，健康作业用它证明节点下行可用。
+/// 它不一定等于客户端本轮的下行源：下行源是部署配置（镜像或节点），镜像模式下
+/// 客户端量的是镜像而不是节点。不要因为这里的下行通过就推断客户端能跑通下行。
 pub(crate) struct Target {
     pub(crate) host: String,
     pub(crate) port: u16,
@@ -714,6 +718,9 @@ impl TlsProber {
         .map_err(|_| "latency-echo")?
     }
 
+    /// 下行探测量的是节点自己的 `/download`：健康证据独立于客户端，用来证明节点
+    /// 下行可用。客户端量到的下行源由部署配置决定（镜像或节点），两者可能不同——
+    /// 镜像模式下这里通过不等于客户端的下行可用。
     async fn download(
         &self,
         target: &Target,

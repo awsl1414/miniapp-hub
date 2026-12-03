@@ -40,8 +40,74 @@ pub(crate) struct CandidatePublication {
     as_of_ms: u64,
     #[schema(maximum = 9_007_199_254_740_991_u64)]
     expires_at_ms: u64,
+    download: DownloadSource,
     #[schema(min_items = 1, max_items = 6)]
     candidates: Vec<Candidate>,
+}
+
+/// 客户端下行测量的来源。部署级单一取值，整条响应只有这一个，不由候选携带。
+///
+/// 用结构体而不是裸字符串，是为了将来只在这一层扩充；当前只有 `url` 一个字段。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DownloadSource {
+    #[schema(pattern = "^https://", max_length = 2048)]
+    url: String,
+}
+
+impl DownloadSource {
+    /// 客户端要能真正请求到该地址：下行与上行共用同一条 requestdomain 证据。
+    /// 镜像源没在微信请求域名里登记时整条响应不可用（503），而不是下发一个
+    /// 客户端一定会失败的地址。
+    fn permitted(url: String, domains: &Domains) -> Result<Self, Unavailable> {
+        let endpoint = Endpoint::parse(&url, "https").ok_or(Unavailable)?;
+        domains
+            .allows_request(&endpoint)
+            .then_some(Self { url })
+            .ok_or(Unavailable)
+    }
+}
+
+/// 启动时由配置解析出的下行来源。读侧只按它取一个值，既不按候选回退，
+/// 也不在同一响应里混用两种来源。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum DownloadPlan {
+    /// 镜像：整条响应用同一个固定地址。
+    Mirror(String),
+    /// 节点：用本轮唯一候选所属节点的 `/download`。
+    Node,
+}
+
+impl DownloadPlan {
+    /// 镜像地址必须是 https 绝对地址，且不带查询与片段：客户端会自己拼
+    /// `?size=N`，地址里已有查询参数会让测量目标不可控。
+    pub(crate) fn mirror(raw: &str) -> Option<Self> {
+        Endpoint::parse(raw, "https")?;
+        (!raw.contains('?')).then(|| Self::Mirror(raw.to_owned()))
+    }
+
+    /// 落库用的稳定令牌。成绩行只记这两个值，不记完整镜像地址：换镜像后同一类下行
+    /// 仍可对得上，而具体 URL 已在部署配置里逐份保留。
+    #[allow(dead_code, reason = "只由成绩保存路径取用；只读测试装配不需要")]
+    pub(crate) fn token(&self) -> &'static str {
+        match self {
+            Self::Mirror(_) => "tuna",
+            Self::Node => "node",
+        }
+    }
+
+    /// 一条响应最多下发几条候选。
+    ///
+    /// 节点模式下只能下发一条：下载与上传必须落在同一节点。成绩按
+    /// `(nodeId, methodId)` 归档，若下载取自甲节点而客户端选中的是乙节点，
+    /// 榜单会把甲节点（或镜像）的下行速率记在乙节点名下。镜像模式没有这个
+    /// 约束，候选的下载来源与节点无关，仍按目录顺序下发前 `MAX_PUBLISHED_CANDIDATES` 条。
+    fn candidate_limit(&self) -> usize {
+        match self {
+            Self::Mirror(_) => MAX_PUBLISHED_CANDIDATES,
+            Self::Node => 1,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
@@ -63,8 +129,6 @@ struct Candidate {
     expires_at_ms: u64,
     #[schema(pattern = "^wss://", max_length = 2048)]
     socket_url: String,
-    #[schema(pattern = "^https://", max_length = 2048)]
-    download_url: String,
     #[schema(pattern = "^https://", max_length = 2048)]
     upload_url: String,
     control: Control,
@@ -106,11 +170,14 @@ pub(crate) struct Budget {
 }
 
 /// 节点的实测端点。按 T5 协议实测：延迟走 `wss://…/ws` 文本回显，
-/// 吞吐分别走同主机同端口的 `GET /download` 与 `POST /upload`。
+/// 上行走同主机同端口的 `POST /upload`。
 ///
-/// socket、下载、上传三类端点都必须存在、同属一个完整主机名且端口一致；
-/// 缺任一端点时节点不可下发，否则客户端即使拿到候选也无处执行吞吐测量，
-/// 健康证据也就无从产生。
+/// 候选契约只剩 socket 与 upload，二者必须存在、同属一个完整主机名且端口一致；
+/// 缺任一端点时节点不可下发，否则客户端即使拿到候选也无处执行上行测量。
+///
+/// `download_url` 不再是候选字段，只是节点自身的 `/download` 事实：下行来源由部署
+/// 配置决定（`DownloadPlan`），节点模式下才用它填响应级 `download.url`。它因此不进
+/// 端点指纹、也不参与同主机同端口校验——否则换镜像源会让既有健康证据整体失效。
 #[derive(Clone)]
 pub(crate) struct Endpoints {
     pub socket_url: String,
@@ -128,7 +195,6 @@ impl Endpoints {
             hash.update(text.as_bytes());
         };
         field(&self.socket_url);
-        field(&self.download_url);
         field(&self.upload_url);
         match &self.control {
             Control::HttpsRequest { url } => {
@@ -140,21 +206,17 @@ impl Endpoints {
         hash.finalize().into()
     }
 
-    /// 返回 socket 与全部 HTTPS 端点（下载、上传及可选控制入口）。
-    /// 下载与上传必须与 socket 同主机同端口：客户端按三项 effective port 一致
+    /// 返回 socket 与全部 HTTPS 端点（上传及可选控制入口）。
+    /// 上传必须与 socket 同主机同端口：客户端按两项 effective port 一致
     /// 才授权整条候选，Hub 放行不同端口会让候选表面 200、客户端整条丢弃。
     /// 控制入口只要求同主机，其端口由 requestdomain 逐端口精确登记。
     pub(crate) fn validated(&self) -> Option<(Endpoint, Vec<Endpoint>)> {
         let socket = Endpoint::parse(&self.socket_url, "wss")?;
-        let mut https = Vec::with_capacity(3);
-        for raw in [&self.download_url, &self.upload_url] {
-            let endpoint = Endpoint::parse(raw, "https")?;
-            if endpoint.host != socket.host || endpoint.effective_port() != socket.effective_port()
-            {
-                return None;
-            }
-            https.push(endpoint);
+        let upload = Endpoint::parse(&self.upload_url, "https")?;
+        if upload.host != socket.host || upload.effective_port() != socket.effective_port() {
+            return None;
         }
+        let mut https = vec![upload];
         if let Control::HttpsRequest { url } = &self.control {
             let request = Endpoint::parse(url, "https")?;
             if request.host != socket.host {
@@ -435,8 +497,9 @@ impl Snapshot {
         target_app_id: &str,
         hub_url: &str,
         now_ms: u64,
+        download: &DownloadPlan,
     ) -> Result<CandidatePublication, Unavailable> {
-        self.project_with(target_app_id, hub_url, now_ms, |_| false)
+        self.project_with(target_app_id, hub_url, now_ms, download, |_| false)
     }
 
     /// 受控夹具投影。适配器白名单由调用方显式给出：标准生产装配仍调 `project`，
@@ -447,9 +510,10 @@ impl Snapshot {
         target_app_id: &str,
         hub_url: &str,
         now_ms: u64,
+        download: &DownloadPlan,
         supported: impl Fn(&str) -> bool,
     ) -> Result<CandidatePublication, Unavailable> {
-        self.project_with(target_app_id, hub_url, now_ms, supported)
+        self.project_with(target_app_id, hub_url, now_ms, download, supported)
     }
 
     /// 测试夹具投影：放行 `FIXTURE_ADAPTER`，供既有夹具与受控集成测试复用。
@@ -459,8 +523,11 @@ impl Snapshot {
         target_app_id: &str,
         hub_url: &str,
         now_ms: u64,
+        download: &DownloadPlan,
     ) -> Result<CandidatePublication, Unavailable> {
-        self.project_supported(target_app_id, hub_url, now_ms, |key| key == FIXTURE_ADAPTER)
+        self.project_supported(target_app_id, hub_url, now_ms, download, |key| {
+            key == FIXTURE_ADAPTER
+        })
     }
 
     fn project_with(
@@ -468,6 +535,7 @@ impl Snapshot {
         target_app_id: &str,
         hub_url: &str,
         now_ms: u64,
+        download: &DownloadPlan,
         supported: impl Fn(&str) -> bool,
     ) -> Result<CandidatePublication, Unavailable> {
         let evidence = self.domains.as_ref().ok_or(Unavailable)?;
@@ -500,6 +568,8 @@ impl Snapshot {
             return Err(Unavailable);
         }
         let mut destinations = HashSet::new();
+        // 节点模式下响应级下行取自唯一入选节点的 `/download`；镜像模式下不用它。
+        let mut node_download_url = None;
         let candidates: Vec<_> = self
             .ranked_nodes
             .iter()
@@ -516,20 +586,30 @@ impl Snapshot {
                     return None;
                 }
                 let candidate = self.qualify(node, evidence, &socket, now_ms, common_deadline)?;
-                destinations.insert(socket.url).then_some(candidate)
+                if !destinations.insert(socket.url) {
+                    return None;
+                }
+                node_download_url.get_or_insert_with(|| node.endpoints.download_url.clone());
+                Some(candidate)
             })
-            .take(MAX_PUBLISHED_CANDIDATES)
+            .take(download.candidate_limit())
             .collect();
         let expires_at_ms = candidates
             .iter()
             .map(|c| c.expires_at_ms)
             .min()
             .ok_or(Unavailable)?;
+        let url = match download {
+            DownloadPlan::Mirror(url) => url.clone(),
+            DownloadPlan::Node => node_download_url.ok_or(Unavailable)?,
+        };
+        let download = DownloadSource::permitted(url, &domains)?;
         let publication = CandidatePublication {
             version: VERSION,
             snapshot_version: self.snapshot_version.clone(),
             as_of_ms: now_ms,
             expires_at_ms,
+            download,
             candidates,
         };
         if serde_json::to_vec(&publication)
@@ -607,7 +687,6 @@ impl Snapshot {
                 adapter_id: node.adapter_id.clone(),
                 expires_at_ms,
                 socket_url: node.endpoints.socket_url.clone(),
-                download_url: node.endpoints.download_url.clone(),
                 upload_url: node.endpoints.upload_url.clone(),
                 control: node.endpoints.control.clone(),
                 budget,
