@@ -11,9 +11,18 @@ const ROUND: &str = "fixture-round-a";
 /// 夹具镜像地址。必须在 `fixture()` 的 requestdomain 里，读侧才认为客户端能取到它。
 pub(crate) const MIRROR: &str = "https://mirror.example.invalid/ubuntu-26.04-live-server-amd64.iso";
 
+/// 夹具 Apple CDN 地址，主机同样登记在 `fixture()` 的 requestdomain 里。
+pub(crate) const APPLE_MIRROR: &str =
+    "https://updates.cdn-apple.com/2026FallFCS/f1cb4dfc/iPhone17,3_27.2.1_24B156_Restore.ipsw";
+
 /// 镜像模式的下载源夹具。
 pub(crate) fn mirror() -> DownloadPlan {
-    DownloadPlan::mirror(MIRROR).expect("夹具镜像地址合法")
+    DownloadPlan::mirror(MIRROR, MirrorSource::Tuna).expect("夹具镜像地址合法")
+}
+
+/// Apple CDN 的下载源夹具：与 TUNA 同属 `Mirror`，只换来源标签。
+pub(crate) fn apple() -> DownloadPlan {
+    DownloadPlan::mirror(APPLE_MIRROR, MirrorSource::Apple).expect("夹具 Apple 地址合法")
 }
 
 pub(crate) fn fixture() -> Snapshot {
@@ -50,6 +59,9 @@ pub(crate) fn fixture() -> Snapshot {
                 "https://hub.example.invalid".into(),
                 "https://node-a.example.invalid:51090".into(),
                 "https://mirror.example.invalid".into(),
+                // 微信后台已登记 updates.cdn-apple.com；读侧核对的是双栏证据，
+                // 不是代码里的常量。
+                "https://updates.cdn-apple.com".into(),
             ],
             wsrequestdomain: vec!["wss://node-a.example.invalid".into()],
         }),
@@ -450,26 +462,48 @@ fn n03_node_download_must_be_permitted_by_the_request_column() {
 
 #[test]
 fn n03_mirror_address_is_an_https_absolute_url_with_a_path_and_no_query_or_fragment() {
-    assert_eq!(
-        DownloadPlan::mirror(MIRROR),
-        Some(DownloadPlan::Mirror(MIRROR.to_owned()))
-    );
-    for raw in [
-        "",
-        "mirror.example.invalid/ubuntu.iso",
-        "/ubuntu.iso",
-        "http://mirror.example.invalid/ubuntu.iso",
-        // 裸 origin 与根路径不构成一次下载：前端 DTO 要求斜杠后至少一个字符，
-        // 会整批拒掉这种 `download.url`，所以启动预检就不同意。
-        "https://mirror.example.invalid",
-        "https://mirror.example.invalid/",
-        "https://mirror.example.invalid/ubuntu.iso?size=1",
-        "https://mirror.example.invalid/ubuntu.iso#fragment",
-        "https://127.0.0.1/ubuntu.iso",
-        "https://mirror.example.invalid.:443/ubuntu.iso",
-    ] {
-        assert!(DownloadPlan::mirror(raw).is_none(), "{raw:?}");
+    // 两个镜像来源共用同一个校验入口：同一组坏地址必须对两个来源全部拒绝，
+    // 只要有一边放行，就说明有人复制出了第二套判据。
+    for source in [MirrorSource::Tuna, MirrorSource::Apple] {
+        assert_eq!(
+            DownloadPlan::mirror(MIRROR, source),
+            Some(DownloadPlan::Mirror {
+                url: MIRROR.to_owned(),
+                source,
+            })
+        );
+        for raw in [
+            "",
+            "mirror.example.invalid/ubuntu.iso",
+            "/ubuntu.iso",
+            "http://mirror.example.invalid/ubuntu.iso",
+            // 裸 origin 与根路径不构成一次下载：前端 DTO 要求斜杠后至少一个字符，
+            // 会整批拒掉这种 `download.url`，所以启动预检就不同意。
+            "https://mirror.example.invalid",
+            "https://mirror.example.invalid/",
+            "https://updates.cdn-apple.com",
+            "https://updates.cdn-apple.com/",
+            "https://updates.cdn-apple.com/2026FallFCS/a.ipsw?x=1",
+            "https://mirror.example.invalid/ubuntu.iso?size=1",
+            "https://mirror.example.invalid/ubuntu.iso#fragment",
+            "https://127.0.0.1/ubuntu.iso",
+            "https://mirror.example.invalid.:443/ubuntu.iso",
+        ] {
+            assert!(DownloadPlan::mirror(raw, source).is_none(), "{raw:?}");
+        }
     }
+}
+
+/// Apple 是第三种下行来源，但走的仍是镜像协议：响应级 `download.source` 为 `apple`
+/// 让客户端分派到 `Range` 分段，候选条数限制与 TUNA 一致（都是 6）。
+#[test]
+fn n03_apple_plan_publishes_apple_source_over_the_mirror_path() {
+    let publication = project_with(&catalog_with(5), NOW, &apple()).unwrap();
+    let output = serde_json::to_value(&publication).unwrap();
+    assert_eq!(output["download"]["url"], APPLE_MIRROR);
+    assert_eq!(output["download"]["source"], "apple");
+    // 与 TUNA 同属 `Mirror`：候选不受节点约束，按目录顺序出满。
+    assert_eq!(publication.candidates.len(), 5);
 }
 
 #[test]

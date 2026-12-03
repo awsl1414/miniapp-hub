@@ -63,14 +63,34 @@ pub(crate) struct DownloadSource {
 pub(crate) enum DownloadChannel {
     Tuna,
     Node,
+    Apple,
 }
 
 impl DownloadChannel {
     /// 落库与响应共用同一组字符串，避免两处各写一套映射后漂移。
-    fn token(self) -> &'static str {
+    pub(crate) fn token(self) -> &'static str {
         match self {
             Self::Tuna => "tuna",
             Self::Node => "node",
+            Self::Apple => "apple",
+        }
+    }
+}
+
+/// 镜像来源。TUNA 与 Apple 的分发协议相同（`Range` 分段、只接受 `206`），所以共用
+/// `DownloadPlan::Mirror` 这一条测量路径；区别只在响应标签与启动时点名的风险。
+/// 单独成型是为了让 `Mirror` 不可能配上 `node` 标签：镜像与节点不是同一类来源。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MirrorSource {
+    Tuna,
+    Apple,
+}
+
+impl MirrorSource {
+    pub(crate) fn channel(self) -> DownloadChannel {
+        match self {
+            Self::Tuna => DownloadChannel::Tuna,
+            Self::Apple => DownloadChannel::Apple,
         }
     }
 }
@@ -99,8 +119,9 @@ impl DownloadSource {
 /// 也不在同一响应里混用两种来源。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DownloadPlan {
-    /// 镜像：整条响应用同一个固定地址。
-    Mirror(String),
+    /// 镜像：整条响应用同一个固定地址。`tuna` 与 `apple` 走同一条协议，只有 `source`
+    /// 不同——它决定响应标签与（仅 `tuna` 有的）启动风险提示，不改变任何测量逻辑。
+    Mirror { url: String, source: MirrorSource },
     /// 节点：用本轮唯一候选所属节点的 `/download`。
     Node,
 }
@@ -112,13 +133,19 @@ impl DownloadPlan {
     /// 路径这一条与前端 DTO 同口径（`candidate-dto-v1.ts` 的 `downloadSource` 要求
     /// `https://<host>/<至少一个字符>`）：裸 origin 或根路径不构成一次下载，前端会整批
     /// 拒掉这个响应，所以启动预检就不同意——不能 Hub 放行、客户端必拒。
-    pub(crate) fn mirror(raw: &str) -> Option<Self> {
+    ///
+    /// 两个镜像来源共用这一个入口，不各写一份校验：Apple CDN 与 TUNA 对客户端的要求
+    /// 一样，分开校验只会让其中一份悄悄放宽。
+    pub(crate) fn mirror(raw: &str, source: MirrorSource) -> Option<Self> {
         let endpoint = Endpoint::parse(raw, "https")?;
-        (endpoint.has_path() && !raw.contains('?')).then(|| Self::Mirror(raw.to_owned()))
+        (endpoint.has_path() && !raw.contains('?')).then(|| Self::Mirror {
+            url: raw.to_owned(),
+            source,
+        })
     }
 
-    /// 落库用的稳定令牌。成绩行只记这两个值，不记完整镜像地址：换镜像后同一类下行
-    /// 仍可对得上，而具体 URL 已在部署配置里逐份保留。
+    /// 落库用的稳定令牌。成绩行只记这个令牌，不记完整镜像地址：换镜像或换来源后同一类
+    /// 下行仍可对得上，而具体 URL 已在部署配置里逐份保留。
     #[allow(dead_code, reason = "只由成绩保存路径取用；只读测试装配不需要")]
     pub(crate) fn token(&self) -> &'static str {
         self.channel().token()
@@ -127,7 +154,7 @@ impl DownloadPlan {
     /// 响应级 `download.source` 的取值，与 `token()` 同源。
     fn channel(&self) -> DownloadChannel {
         match self {
-            Self::Mirror(_) => DownloadChannel::Tuna,
+            Self::Mirror { source, .. } => source.channel(),
             Self::Node => DownloadChannel::Node,
         }
     }
@@ -140,7 +167,7 @@ impl DownloadPlan {
     /// 约束，候选的下载来源与节点无关，仍按目录顺序下发前 `MAX_PUBLISHED_CANDIDATES` 条。
     fn candidate_limit(&self) -> usize {
         match self {
-            Self::Mirror(_) => MAX_PUBLISHED_CANDIDATES,
+            Self::Mirror { .. } => MAX_PUBLISHED_CANDIDATES,
             Self::Node => 1,
         }
     }
@@ -645,7 +672,7 @@ impl Snapshot {
             .min()
             .ok_or(Unavailable)?;
         let url = match download {
-            DownloadPlan::Mirror(url) => url.clone(),
+            DownloadPlan::Mirror { url, .. } => url.clone(),
             DownloadPlan::Node => node_download_url.ok_or(Unavailable)?,
         };
         let download = DownloadSource::permitted(url, download.channel(), &domains)?;

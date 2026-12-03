@@ -75,6 +75,8 @@ const DEMO_B: &[&str] = &["m20261203_000000_demo_b_items"];
 const DOWNLOAD_ORDER: &[&str] = &["m20261203_010000_precision_speed_public_results_download_order"];
 // 成绩行记下行来源列追加在末尾，可回退：回退只丢这一列，不丢成绩。
 const DOWNLOAD_SOURCE: &[&str] = &["m20261203_020000_precision_speed_round_download_source"];
+// 下行来源多出 Apple：只放宽已登记的 CHECK 取值，可回退。
+const APPLE_SOURCE: &[&str] = &["m20261204_010000_precision_speed_apple_download_source"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -119,6 +121,7 @@ fn full_tail() -> Vec<&'static str> {
         DEMO_B,
         DOWNLOAD_ORDER,
         DOWNLOAD_SOURCE,
+        APPLE_SOURCE,
     ]
     .concat()
 }
@@ -229,6 +232,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
                 DEMO_B,
                 DOWNLOAD_ORDER,
                 DOWNLOAD_SOURCE,
+                APPLE_SOURCE,
             ]
             .concat(),
         )
@@ -324,6 +328,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                 DEMO_B,
                 DOWNLOAD_ORDER,
                 DOWNLOAD_SOURCE,
+                APPLE_SOURCE,
             ]
             .concat(),
         )
@@ -377,6 +382,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                     DEMO_B,
                     DOWNLOAD_ORDER,
                     DOWNLOAD_SOURCE,
+                    APPLE_SOURCE,
                 ]
                 .concat(),
             )
@@ -421,6 +427,72 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
             assert_eq!(new_score[index], old_score[index]);
         }
         assert_eq!(b2_rows(db).await, community);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 断言一条 UPDATE 被指定名字的 CHECK 约束拒绝（23514）。
+fn assert_check_violation(err: &DbErr, constraint: &str) {
+    let (DbErr::Exec(sea_orm::RuntimeErr::SqlxError(driver))
+    | DbErr::Query(sea_orm::RuntimeErr::SqlxError(driver))) = err
+    else {
+        panic!("{err:?}");
+    };
+    let sea_orm::sqlx::Error::Database(error) = driver.as_ref() else {
+        panic!("{driver:?}");
+    };
+    assert_eq!(error.code().as_deref(), Some("23514"));
+    assert_eq!(error.constraint(), Some(constraint));
+}
+
+/// Apple 是第三种下行来源：约束放宽之前 `apple` 写不进去，放宽之后能写，未知取值仍
+/// 被拒；回退把约束收回窄集合，并把 apple 读数退回 NULL 而不是伪记成 tuna。
+///
+/// 这条回归盯的是数据库约束本身：只改 Rust 枚举而忘改 CHECK，会让 Apple 部署在保存
+/// 成绩时才失败，而那时客户端已经测完了一整轮。
+#[tokio::test]
+async fn download_source_check_accepts_apple_only_after_the_widening_migration() {
+    const CONSTRAINT: &str = "precision_speed_private_rounds_download_source_check";
+    let set = |value: &str| {
+        format!("UPDATE precision_speed_private_rounds SET download_source='{value}'")
+    };
+    Scope::run_with::<Empty, _>(async |scope| {
+        let db = scope.db();
+        // 先把成绩行种在它还带 consent_* 列的那个阶段（同上面脏行用例），再往后推进：
+        // 行一路保留，列则按后续迁移的定义增删。
+        Migrator::up(db, Some(B2.len().try_into().unwrap())).await?;
+        seed_b2(db).await;
+        Migrator::up(db, Some(3)).await?;
+        seed_old_score(db).await;
+        Migrator::up(db, Some((full_tail().len() - 4).try_into().unwrap())).await?;
+        // 迁移前：Apple 还不在允许集合里，tuna/node 维持原状。
+        let rejected = db.execute_unprepared(&set("apple")).await.unwrap_err();
+        assert_check_violation(&rejected, CONSTRAINT);
+        for accepted in ["tuna", "node"] {
+            db.execute_unprepared(&set(accepted)).await?;
+        }
+
+        Migrator::up(db, None).await?;
+        for accepted in ["tuna", "node", "apple"] {
+            db.execute_unprepared(&set(accepted)).await?;
+        }
+        // 放宽取值不等于放开校验。
+        let unknown = db.execute_unprepared(&set("mirror")).await.unwrap_err();
+        assert_check_violation(&unknown, CONSTRAINT);
+
+        Migrator::down(db, Some(1)).await?;
+        db.execute_unprepared(&set("apple")).await.unwrap_err();
+        let recorded: Option<String> = scalar(
+            db,
+            "SELECT download_source FROM precision_speed_private_rounds",
+        )
+        .await;
+        assert_eq!(
+            recorded, None,
+            "回退后 apple 读数应退回 NULL，而不是被改写成 tuna"
+        );
         Ok(())
     })
     .await
