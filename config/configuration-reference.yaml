@@ -437,10 +437,10 @@
 #         #   改目录或替换文件**不会**热更新，必须重启。
 #         # xdb_directory: '/opt/miniapp/data/ip-example'
 #
-#         # 键 adapters              层 PS   环境变量 ─   默认 [speedtest-cn-v2]
+#         # 键 adapters              层 PS   环境变量 ─   默认 [speedtest-cn-v3]
 #         #   允许下发的适配器白名单（最多 8 项，每项字母数字与 . _ -）。
 #         #   这是**准入**而不是启用开关：即使登记，节点仍须有当前健康与计量证据。
-#         adapters: [speedtest-cn-v2]
+#         adapters: [speedtest-cn-v3]
 
 # ── public_egress：公网出口自查限额 ─────────────────────────────────────────
 # 键 settings.products.precision_speed.public_egress.requests_per_minute

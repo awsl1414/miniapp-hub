@@ -32,7 +32,11 @@ pub(crate) const CATALOG_TTL_MS: u64 = 30 * 60 * 1000;
 
 /// 网页池节点的协议族标签，对应 T5 实测的 ver=2 协议：
 /// 延迟走 `wss://…/ws` 文本回显，吞吐走同主机 `GET /download` 与 `POST /upload`。
-pub(crate) const WEB_JOB_ADAPTER: &str = "speedtest-cn-v2";
+///
+/// `-v3` 是采集口径版本，不是节点协议版本：客户端把延迟从「三次取中位数」改成「三次取
+/// 最小值」、下行从单连接改成多连接合计，读数与 v2 不是同一个量。Hub 用
+/// `(nodeId, methodId)` 给比较与榜单分组，两类读数混在一组会让比较失真，因此随客户端一起升级。
+pub(crate) const WEB_JOB_ADAPTER: &str = "speedtest-cn-v3";
 
 fn fact_member(member: &WebMember, adapter_id: &str) -> FactMember {
     FactMember {

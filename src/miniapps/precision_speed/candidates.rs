@@ -53,8 +53,9 @@ impl Default for CandidateSettings {
     }
 }
 
-/// `speedtest-cn-v2` 是 T5 实测的 ver=2 协议族：延迟走 WS 回显，
-/// 吞吐走同主机 `/download` 与 `/upload`。其他适配器默认不放行。
+/// `speedtest-cn-v3` 是 T5 实测的 ver=2 节点协议族：延迟走 WS 回显，
+/// 吞吐走同主机 `/download` 与 `/upload`。后缀 `-v3` 是采集口径版本，
+/// 与客户端 `SPEEDTEST_CN_V3_ADAPTER_ID` 必须同值。其他适配器默认不放行。
 fn default_adapters() -> Vec<String> {
     vec![crate::miniapps::precision_speed::catalog::bridge::WEB_JOB_ADAPTER.to_owned()]
 }
