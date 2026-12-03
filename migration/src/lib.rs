@@ -53,6 +53,7 @@ mod m20261202_050000_precision_speed_community_image_grants;
 mod m20261202_060000_precision_speed_community_post_attachment;
 mod m20261203_000000_demo_b_items;
 mod m20261203_010000_precision_speed_public_results_download_order;
+mod m20261203_020000_precision_speed_round_download_source;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -116,6 +117,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261203_000000_demo_b_items::Migration),
             // 榜单按下行速率排名：公开结果行上的生成列与排序索引，可回退到按完成时间排序。
             Box::new(m20261203_010000_precision_speed_public_results_download_order::Migration),
+            // 成绩记下行来源：每条成绩留下列它是从镜像还是节点量的下行，可回退；
+            // 旧行没有这个事实，留 NULL，不回溯填充。
+            Box::new(m20261203_020000_precision_speed_round_download_source::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

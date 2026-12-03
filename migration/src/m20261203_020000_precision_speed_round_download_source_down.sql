@@ -1,0 +1,1 @@
+ALTER TABLE precision_speed_private_rounds DROP COLUMN download_source;

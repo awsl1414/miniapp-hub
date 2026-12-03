@@ -23,6 +23,12 @@ pub(crate) struct ReportingPolicy {
     pub max_future_skew_ms: u64,
     /// 下载、上传、时延的上限；超出即判本轮不合格。
     pub max_readings: [u64; 3],
+    /// 本部署下发给客户端的下行来源令牌（`tuna` 或 `node`）。
+    ///
+    /// 随每条被接受的成绩一起落库：`methodId` 描述测量方法，不随下载源变化，
+    /// 但“这个数字是从镜像还是从节点量到的”必须事后可查——换源前后同一节点的
+    /// 下行样本不是同一个量。它不参与可否接收的判定。
+    pub download_source: &'static str,
 }
 
 pub(crate) struct SaveContext<'a> {
@@ -37,6 +43,7 @@ pub(crate) struct ProposedSave<'a> {
     pub summary: &'a Summary,
     pub digest: SummaryDigest,
     pub method_revision: Revision,
+    pub download_source: &'static str,
     pub saved_at_ms: u64,
     pub replay_until_ms: u64,
     pub retained_until_ms: u64,
@@ -178,6 +185,7 @@ impl SaveContext<'_> {
             summary,
             digest: summary.digest(),
             method_revision,
+            download_source: self.policy.download_source,
             saved_at_ms: now,
             replay_until_ms: submit_until,
             retained_until_ms,
