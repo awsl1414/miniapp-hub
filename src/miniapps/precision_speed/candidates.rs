@@ -126,6 +126,24 @@ impl CandidateSettings {
         }
     }
 
+    /// 启用镜像源时点名它的已知风险。
+    ///
+    /// 公共镜像站服务 apt 下载，带宽成本敏感；测速每轮要拉几百 MB，对它们等于滥用。
+    /// 实测 TUNA 按 `Referer` 封 `servicewechat.com`（微信客户端自动附加，代码去不掉），
+    /// 华为云 WAF 连发几段后封 IP、阿里云跳到已不可达的主机、南大依赖小程序带不上的
+    /// cookie。因此镜像源保留协议实现但默认关闭（`node`），这里不拒绝启动——开关要能
+    /// 开——只在启动日志里留下证据，提醒运维先拿真实小程序验证目标镜像是否可用。
+    fn warn_mirror_risk(download: &DownloadPlan) {
+        if let DownloadPlan::Mirror(url) = download {
+            crate::log_warn!(
+                LogDomain::MINIAPP_PRECISION_SPEED,
+                mirror = %url,
+                risk = "公共镜像站可能按 Referer 或频率封禁微信小程序流量，启用前请先用真实小程序验证",
+                "precision_speed_mirror_download_source_enabled"
+            );
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<Ingress> {
         self.budget()?;
         if self.adapters.len() > 8
@@ -285,6 +303,7 @@ impl CandidateRuntime {
     ) -> Result<Self> {
         let budget = settings.budget()?;
         let download = settings.download()?;
+        CandidateSettings::warn_mirror_risk(&download);
         let apps: HashMap<_, _> = apps
             .map(|app| (app.id(), (app.clone(), Quota::default())))
             .collect();
