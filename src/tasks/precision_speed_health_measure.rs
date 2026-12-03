@@ -6,7 +6,8 @@
 //! 旧证据，使候选立即回落到 503。
 //!
 //! 调度条目默认 `run_on_start: false`；未显式触发时任务不运行，也不会产生外部请求。
-//! 没有可测节点时在建立网络客户端之前就返回，不访问公网。
+//! 没有可测节点时在建立网络客户端之前就返回，不访问公网。调度进程启动时的有序预热
+//! 由 `precision_speed_evidence_chain` 统一调用本作业的实现。
 
 use loco_rs::prelude::*;
 
@@ -30,69 +31,73 @@ impl Task for PrecisionSpeedHealthMeasure {
         if !vars.args().is_empty() {
             return Err(Error::string("此任务不接受参数"));
         }
-        // 任务进程与 HTTP 进程分开启动：独立调度进程需要自己完成平台登记。
-        if PlatformRuntime::get(ctx).is_none() {
-            PlatformRuntime::assemble(ctx).await?;
-        }
-        let runtime = PlatformRuntime::get(ctx).ok_or_else(|| Error::string("平台运行时不可用"))?;
-        let settings = health::Settings::parse(&ctx.config)?;
-        let now = || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis() as u64)
-        };
-        let bindings = crate::platform::settings::PlatformSettings::parse(&ctx.config)?
-            .bindings
-            .into_iter()
-            .filter(|binding| {
-                runtime.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
-            })
-            .collect::<Vec<_>>();
-        let mut prober = None::<TlsProber>;
-        let mut total = Counts {
-            measured: 0,
-            failed: 0,
-            skipped: 0,
-        };
-        for binding in bindings {
-            let binding = &binding;
-            let plan = health::plan(&ctx.db, binding, &settings, now())
-                .await
-                .map_err(Error::wrap)?;
-            if plan.nodes.is_empty() {
-                // 无节点时既不建客户端也不外呼；这才是「默认关闭」以外的第二道静默边界。
-                println!(
-                    "app={} healthy=skipped nodes=0 skipped={}",
-                    binding.key(),
-                    plan.skipped
-                );
-                total.skipped += plan.skipped;
-                continue;
-            }
-            if prober.is_none() {
-                prober = Some(TlsProber::new(settings.timeout()).map_err(Error::wrap)?);
-            }
-            let prober = prober.as_ref().expect("客户端刚初始化");
-            let counts = health::execute(&ctx.db, prober, &plan, &now)
-                .await
-                .map_err(Error::wrap)?;
-            println!(
-                "app={} healthy=done measured={} failed={} skipped={}",
-                binding.key(),
-                counts.measured,
-                counts.failed,
-                counts.skipped
-            );
-            total.measured += counts.measured;
-            total.failed += counts.failed;
-            total.skipped += counts.skipped;
-        }
-        tracing::info!(
-            measured = total.measured,
-            failed = total.failed,
-            skipped = total.skipped,
-            "precision_speed_health_completed"
-        );
-        Ok(())
+        measure(ctx).await
     }
+}
+
+pub(crate) async fn measure(ctx: &AppContext) -> Result<()> {
+    // 任务进程与 HTTP 进程分开启动：独立调度进程需要自己完成平台登记。
+    if PlatformRuntime::get(ctx).is_none() {
+        PlatformRuntime::assemble(ctx).await?;
+    }
+    let runtime = PlatformRuntime::get(ctx).ok_or_else(|| Error::string("平台运行时不可用"))?;
+    let settings = health::Settings::parse(&ctx.config)?;
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64)
+    };
+    let bindings = crate::platform::settings::PlatformSettings::parse(&ctx.config)?
+        .bindings
+        .into_iter()
+        .filter(|binding| {
+            runtime.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
+        })
+        .collect::<Vec<_>>();
+    let mut prober = None::<TlsProber>;
+    let mut total = Counts {
+        measured: 0,
+        failed: 0,
+        skipped: 0,
+    };
+    for binding in bindings {
+        let binding = &binding;
+        let plan = health::plan(&ctx.db, binding, &settings, now())
+            .await
+            .map_err(Error::wrap)?;
+        if plan.nodes.is_empty() {
+            // 无节点时既不建客户端也不外呼，所以空目录不会产生任何公网请求。
+            println!(
+                "app={} healthy=skipped nodes=0 skipped={}",
+                binding.key(),
+                plan.skipped
+            );
+            total.skipped += plan.skipped;
+            continue;
+        }
+        if prober.is_none() {
+            prober = Some(TlsProber::new(settings.timeout()).map_err(Error::wrap)?);
+        }
+        let prober = prober.as_ref().expect("客户端刚初始化");
+        let counts = health::execute(&ctx.db, prober, &plan, &now)
+            .await
+            .map_err(Error::wrap)?;
+        println!(
+            "app={} healthy=done measured={} failed={} skipped={}",
+            binding.key(),
+            counts.measured,
+            counts.failed,
+            counts.skipped
+        );
+        total.measured += counts.measured;
+        total.failed += counts.failed;
+        total.skipped += counts.skipped;
+    }
+    tracing::info!(
+        measured = total.measured,
+        failed = total.failed,
+        skipped = total.skipped,
+        "precision_speed_health_completed"
+    );
+    Ok(())
 }

@@ -110,7 +110,7 @@ MINIAPP_RESULTS_DEPLOYMENT_SECRET='<部署 UUID>'
 | Redis | 仅在启用后需要。`uri_env` 指向服务进程秘密；不要把它传给所有 HTTP 副本。 |
 | 精准测速秘密 | 启用 `product: precision-speed` 时，社区无需秘密；成绩需 `results_deployment_env`（缺失则成绩路由 `503`）。它必须是独立的大写引用，详见[精准测速必填秘密](#精准测速必填秘密)。 |
 | 验证专库 | `TEST_DATABASE_URL` 只传给 [Rust/Bruno 的隔离验证](local.md#postgresql-与隔离验证)；它不是 `DATABASE_URL`，也不是 Compose 初始化的测试库。普通 `-e test` 不会自动套用护栏。 |
-| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的网页采集、桥接、健康测量与微信双栏同步四个作业，全部默认不随启动运行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[健康测量作业](precision-speed.md#健康测量作业)与[微信双栏同步作业](precision-speed.md#微信双栏同步作业)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
+| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的证据链启动预热作业，以及网页采集、桥接、微信双栏同步与健康测量四个单环节作业；只有证据链随调度进程启动跑一轮，四个单环节作业按错峰排程各自执行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[健康测量作业](precision-speed.md#健康测量作业)与[微信双栏同步作业](precision-speed.md#微信双栏同步作业)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
 
 | 场景 | 从哪里注入值 |
 | --- | --- |

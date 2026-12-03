@@ -327,6 +327,7 @@ impl Hooks for App {
         tasks.register(tasks::precision_speed_catalog_bridge::PrecisionSpeedCatalogBridge);
         tasks.register(tasks::precision_speed_health_measure::PrecisionSpeedHealthMeasure);
         tasks.register(tasks::precision_speed_domain_sync::PrecisionSpeedDomainSync);
+        tasks.register(tasks::precision_speed_evidence_chain::PrecisionSpeedEvidenceChain);
         // tasks-inject：Loco 生成器在此注册任务。
     }
 

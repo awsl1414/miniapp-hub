@@ -1,13 +1,32 @@
 output: stdout
-# 采集、桥接与健康测量只跑在独立调度进程。
+# 采集、桥接、双栏与健康测量只跑在独立调度进程。
 # HTTP 副本既不启动调度，也不在启动时外呼。
+#
+# 四段之间有严格顺序，顺序由代码保证，不靠排程时序：
+#   precision_speed_web_job → precision_speed_catalog_bridge
+#   → precision_speed_domain_sync → precision_speed_health_measure
+# 桥接只把完整采集批次推进为当前代目录与端点事实，双栏与健康都依赖它。
+# 健康证据的绑定包含当前代目录与双栏版本，目录或双栏任一先推进都会把它作废。
+#
+# 唯一带 run_on_start 的是 precision_speed_evidence_chain。调度器给每个 run_on_start
+# 作业各起一个子进程且不等待完成，四个单环节作业同时 run_on_start 会并发打乱上面的顺序，
+# 候选在启动窗口里恒为 503。启动预热因此集中到一个作业，由它按序调用四段实现。
 jobs:
+  # 启动预热：唯一带 run_on_start 的作业，在启动时按 采集 → 桥接 → 双栏 → 健康 跑一轮，
+  # 任一环节失败即停，不继续用不完整的上游事实写下游证据。
+  # cron 是调度配置的必填项，这里只放年度占位（1 月 1 日 04:20 UTC），避开四个作业的
+  # :00 / :00:30 / :01 / :02 错峰窗口；周期刷新仍由下面四个作业各自负责。
+  precision_speed_evidence_chain:
+    run: precision_speed_evidence_chain
+    schedule: '0 20 4 1 1 *'
+    run_on_start: true
   # 社区配图待审版只在图片审核回执到达后由本作业推进：全组通过且仍在期限内才收敛公开，
   # 任一确定拒绝或不可读就整版失败。没有待审版时不做任何写入；默认不随进程启动。
   advance_community_media:
     run: advance_community_media
     schedule: '0 * * * * *'
     run_on_start: false
+  # 每 30 分钟从网页接口采集一轮，只有完整批次推进当前目录。
   precision_speed_web_job:
     run: precision_speed_web_job
     schedule: '0 */30 * * * *'
@@ -19,7 +38,7 @@ jobs:
     schedule: '30 */30 * * * *'
     run_on_start: false
   # 对当前目录节点做真实延迟与双向吞吐测量，写健康与计量证据。
-  # 默认关闭：未显式启动调度或手动触发时不会运行，也不产生任何外部请求。
+  # 不带 run_on_start：只在两个排程点、证据链启动预热或手工触发时运行，不随服务副本外呼。
   # 必须排在采集、桥接与双栏**之后**：健康证据的绑定包含当前代目录与双栏版本，
   # 任一先推进都会把它作废。排在双栏之前时，每轮双栏一推进就把刚写的健康证据
   # 作废，直到下一轮健康才恢复，候选在这段窗口里恒为 503。
@@ -29,7 +48,7 @@ jobs:
     schedule: '0 2,32 * * * *'
     run_on_start: false
   # 读取微信服务器域名双栏，推进候选的 domains 发布事实。
-  # 默认关闭：未显式启动调度或手动触发时不会运行，也不产生任何外部请求。
+  # 不带 run_on_start：只在两个排程点、证据链启动预热或手工触发时运行，不随服务副本外呼。
   # 成功读取才推进代次；无凭证、微信错误或畸形响应不写事实，既有证据自然到期。
   # 依赖桥接推进的当前代目录，所以排在桥接（:00:30/:30:30）之后、健康之前。
   precision_speed_domain_sync:

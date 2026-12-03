@@ -11,14 +11,15 @@
 
 ## 现行采集与桥接
 
-现行实现已不再读取 `CN.csv`，也没有 `precision_speed_sync`、`precision_speed_import`、`precision_speed_rollback` 或 `precision_speed_catalog_batch` 任务。`config/scheduler.yaml` 登记四个作业，全部 `run_on_start: false`，只在独立调度进程运行，HTTP 副本不启动调度：
+现行实现已不再读取 `CN.csv`，也没有 `precision_speed_sync`、`precision_speed_import`、`precision_speed_rollback` 或 `precision_speed_catalog_batch` 任务。`config/scheduler.yaml` 登记五个作业，只在独立调度进程运行，HTTP 副本不启动调度。四个单环节作业由代码里的顺序约束组织，启动预热集中在一个带 `run_on_start` 的作业上：
 
 | 作业 | 排程 | 作用 |
 | --- | --- | --- |
-| `precision_speed_web_job` | 每 30 分钟 | 从 `nodes-api.speedtest.cn` 取并集，完整批次才推进当前目录。 |
-| `precision_speed_catalog_bridge` | 错开一分钟 | 把完整批次推进为发布事实与端点技术事实，不写健康或计量。 |
-| `precision_speed_health_measure` | 每 30 分钟错开五分钟 | 对当前目录节点做真实延迟与双向吞吐测量，写健康与计量证据。 |
-| `precision_speed_domain_sync` | 每 30 分钟错开十分钟 | 读取微信 `getDomainInfo` 双栏，推进候选的 domains 发布事实（双栏唯一写入口）。 |
+| `precision_speed_evidence_chain` | `run_on_start: true`（cron 为年度占位） | 启动时按采集 → 桥接 → 双栏 → 健康的顺序调用四段实现，任一环节失败即停。 |
+| `precision_speed_web_job` | `:00/:30` | 从 `nodes-api.speedtest.cn` 取并集，完整批次才推进当前目录。 |
+| `precision_speed_catalog_bridge` | `:00:30/:30:30` | 把完整批次推进为发布事实与端点技术事实，不写健康或计量。 |
+| `precision_speed_domain_sync` | `:01/:31` | 读取微信 `getDomainInfo` 双栏，推进候选的 domains 发布事实（双栏唯一写入口）。 |
+| `precision_speed_health_measure` | `:02/:32` | 对当前目录节点做真实延迟与双向吞吐测量，写健康与计量证据。必须排在最后：健康证据绑定当前代目录与双栏版本，任一先推进都会把它作废。 |
 
 采集参数集为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1`，两集并集去重；`https` 与 `domainType` 联合生效，缺 `domainType=2` 时接口只返回明文池，所以明文参数集不能与 HTTPS 池并集，否则同一节点 ID 的端点不一致会让整批判为冲突身份。作业参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000）和 `concurrency`（1–8）；健康测量参数为同产品块下的 `health.timeout_ms`（1000–15000）、`health.max_nodes`（1–16）和 `health.ttl_ms`（60000–1800000）；下发给客户端的测速预算为同产品块下的 `budget`（见[配置参考](../../../config/configuration-reference.yaml)）。旧的 `precision_speed_health` 名称已退役，不再注册也不再出现在调度列表。
 
