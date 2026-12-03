@@ -2,7 +2,7 @@ use std::{
     io,
     net::SocketAddr,
     sync::{Arc, Mutex},
-    time::UNIX_EPOCH,
+    time::{Duration, UNIX_EPOCH},
 };
 
 use sea_orm::{DatabaseConnection, DbBackend, MockDatabase, prelude::Uuid};
@@ -39,6 +39,8 @@ const NATIONAL: &str = "2025550107";
 const NUMBER: &str = "+12025550107";
 const NOW: u64 = 1_800_000_000;
 const WAIT: Duration = Duration::from_millis(45);
+/// 夹具只需一个不会在本地检查途中到期的预算；真实值来自请求总预算。
+const WINDOW: Duration = Duration::from_secs(5);
 
 fn now() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(NOW)
@@ -206,6 +208,7 @@ pub(crate) fn with_tokens(addr: SocketAddr) -> Arc<AppAccessTokens> {
                 ),
             ]),
             Some(addr),
+            WINDOW,
         )
         .unwrap(),
     )

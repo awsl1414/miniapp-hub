@@ -7,6 +7,9 @@ use crate::{
     integrations::wechat::phone::verified_fixture, platform::auth::phone_fixture::app_and_actor,
 };
 
+/// 夹具里的窗口只需长到不会在本地检查途中过期；网络预算由运行时配置给出。
+const WINDOW: Duration = Duration::from_secs(5);
+
 const PURPOSE: &str = "phone";
 const VERSION: &str = "v1";
 const PHONE: &str = "+12025550107";
@@ -116,6 +119,7 @@ async fn begin_for(
         PURPOSE,
         VERSION,
         DedicatedPhoneCode::parse(code.into()).unwrap(),
+        WINDOW,
     )
     .await
 }
@@ -146,8 +150,8 @@ async fn p3_persistence_app_scope_duplicate_concurrency_and_expiry() {
         let b = actor(&db,2,201,3).await;
         let keys = keys();
         let code = "synthetic-shared-code";
-        assert!(matches!(begin(&db,&a,&keys,"other",VERSION,DedicatedPhoneCode::parse(code.into()).unwrap()).await,Err(PrivacyError::InvalidInput)));
-        assert!(matches!(begin(&db,&a,&keys,PURPOSE,"old",DedicatedPhoneCode::parse(code.into()).unwrap()).await,Err(PrivacyError::NotFound)));
+        assert!(matches!(begin(&db,&a,&keys,"other",VERSION,DedicatedPhoneCode::parse(code.into()).unwrap(),WINDOW).await,Err(PrivacyError::InvalidInput)));
+        assert!(matches!(begin(&db,&a,&keys,PURPOSE,"old",DedicatedPhoneCode::parse(code.into()).unwrap(),WINDOW).await,Err(PrivacyError::NotFound)));
         assert_eq!(count(&db,"miniapp_phone_claims").await,0);
         let (x,y,z) = tokio::join!(begin_for(&db,&a,&keys,code), begin_for(&db,&a,&keys,code), begin_for(&db,&other,&keys,code));
         let outcomes = [x,y,z];

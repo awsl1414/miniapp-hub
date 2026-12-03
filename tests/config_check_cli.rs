@@ -54,9 +54,14 @@ impl Fixture {
     }
 
     fn configure(&self, settings: &str) {
+        self.configure_with_timeout(settings, 5000);
+    }
+
+    /// 请求总预算是全仓唯一的网络超时，用它可以构造「静态错误 + 覆盖修正」的用例。
+    fn configure_with_timeout(&self, settings: &str, timeout: u64) {
         let base = format!(
             "logger: {{enable: false, level: info, format: json}}\n\
-             server:\n  port: 5150\n  binding: '127.0.0.1'\n  host: 'http://localhost:5150'\n  middlewares:\n    timeout_request: {{enable: true, timeout: 5000}}\n\
+             server:\n  port: 5150\n  binding: '127.0.0.1'\n  host: 'http://localhost:5150'\n  middlewares:\n    timeout_request: {{enable: true, timeout: {timeout}}}\n\
              database:\n  uri: '<%= get_env(name=\"PREFLIGHT_DB\") %>'\n  connect_timeout: 300\n  idle_timeout: 1000\n  enable_logging: false\n  min_connections: 1\n  max_connections: 1\n  auto_migrate: true\n  dangerously_truncate: false\n  dangerously_recreate: false\n\
              storage:\n  kind: Local\n  path: '{}'\n",
             self.private_root.display(),
@@ -123,11 +128,11 @@ impl Fixture {
 #[test]
 fn preflight_uses_loco_template_and_overlay_without_runtime_dependencies() {
     let fixture = Fixture::new();
-    fixture.configure(&VALID.replace("apps:", "code_exchange_timeout_ms: 0\n    apps:"));
-    fixture.assert_failure(&["config-check"], "微信兑换预算");
+    fixture.configure_with_timeout(VALID, 0);
+    fixture.assert_failure(&["config-check"], "请求总预算");
     fs::write(
         fixture.dir.path().join("fixture.local.yaml"),
-        "settings:\n  platform:\n    code_exchange_timeout_ms: 1\n",
+        "server:\n  middlewares:\n    timeout_request: {enable: true, timeout: 5000}\n",
     )
     .unwrap();
     for args in [
@@ -397,7 +402,6 @@ fn common_config_errors_fail_preflight_and_real_entries_before_connections() {
 fn preflight_and_start_reject_static_semantics_without_reading_app_secrets() {
     let fixture = Fixture::new();
     for (settings, category) in [
-        (VALID.replace("apps:", "code_exchange_timeout_ms: 5000\n    apps:"), "微信兑换预算"),
         (VALID.replace("xdb_directory:", "query_timeout_ms: 0\n        xdb_directory:"), "精准测速候选设置无效"),
         (VALID.replace(&format!("secret_env: {APP_REF}}}"), &format!("secret_env: {APP_REF}, callback: {{token_env: FIXTURE_TOKEN, encoding_aes_key_env: FIXTURE_AES}}}}")), "缺少消费者"),
         (VALID.replace("  platform:", "  telemetry: {synthetic-preflight-unknown-key: 1}\n  platform:"), "链路追踪配置格式无效"),
@@ -420,12 +424,12 @@ fn reap_checks_only_shared_structure_and_its_own_semantics() {
             "redis: {enabled: true, uri_env: SYNTHETIC_PREFLIGHT_REDIS_REF}",
             "redis: {enabled: true}",
         )
-        .replace("apps:", "code_exchange_timeout_ms: 0\n    apps:")
         .replace(
             "xdb_directory:",
             "query_timeout_ms: 0\n        xdb_directory:",
         );
-    fixture.configure(&settings);
+    // 回收目标只校验共享结构与自己那部分语义，读不到请求预算也不该因此拒启。
+    fixture.configure_with_timeout(&settings, 0);
     let output = fixture
         .invoke(&["config-check", "--target", REAP])
         .output()

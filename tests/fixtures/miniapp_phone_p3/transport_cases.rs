@@ -1,5 +1,7 @@
 use super::*;
 
+use std::time::Duration;
+
 #[test]
 fn production_endpoint_has_no_override_or_embedded_credential() {
     let client = PhoneClient::new().unwrap();

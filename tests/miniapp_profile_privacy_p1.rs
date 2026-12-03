@@ -483,7 +483,9 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
         patch(&srv, "a", &a, 1, Some("不可用"), 503).await["code"],
         "service_unavailable"
     );
-    patch(&srv, "a", &a, 1, Some("超时"), 503).await;
+    // 审核依赖完全挂死时会一直等到请求总预算，由请求层返回 408；内容仍未被写入。
+    let timed_out = patch(&srv, "a", &a, 1, Some("超时"), 408).await;
+    assert_eq!(timed_out["code"], "request_timeout");
     let without_reviewer = server(iso.start("v2", "本应用展示昵称", None).await.unwrap());
     patch(&without_reviewer, "a", &a, 1, Some("没有审核端口"), 503).await;
     let expected = profile(1, Some("Café 👨‍👩‍👧"));

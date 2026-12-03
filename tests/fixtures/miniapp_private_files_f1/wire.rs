@@ -71,9 +71,8 @@ impl Fixture {
             path: Some(self.root.path().to_string_lossy().into_owned()),
         });
         let apps=["alpha","beta"].map(|key|json!({"key":key,"id":Uuid::new_v4(),"enabled":true,"wechat":{"app_id":format!("fixture-{key}"),"secret_env":"F1_FIXTURE"}}));
-        config.settings = Some(
-            json!({"platform":{"apps":apps,"code_exchange_timeout_ms":5,"private_files":{"enabled":enabled}}}),
-        );
+        config.settings =
+            Some(json!({"platform":{"apps":apps,"private_files":{"enabled":enabled}}}));
         let ctx = crate::common::db::context::<App>(config, self.db.clone())
             .await
             .map_err(|_| Error::string("F1 上下文初始化失败"))?;

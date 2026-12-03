@@ -17,7 +17,7 @@ server:
       enable: true
     timeout_request:
       enable: true
-      timeout: <%= get_env(name="REQUEST_TIMEOUT_MS", default="5000") %>
+      timeout: <%= get_env(name="REQUEST_TIMEOUT_MS", default="30000") %>
     limit_payload:
       body_limit: '<%= get_env(name="REQUEST_BODY_LIMIT", default="2mb") %>'
     secure_headers:
@@ -88,5 +88,3 @@ settings:
       <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>
   platform:
     apps: []
-    code_exchange_timeout_ms:
-      <%= get_env(name="WECHAT_TIMEOUT_MS", default="2000") %>

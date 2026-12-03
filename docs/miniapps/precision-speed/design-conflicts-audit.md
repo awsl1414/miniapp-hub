@@ -89,7 +89,7 @@
         ingress: direct
         xdb_directory: /opt/miniapp/data/ip-example
   ```
-- **位置 B**：`src/platform/settings.rs:57-68` 的 `PlatformSettings` 为 `deny_unknown_fields`，字段只有 `apps`、`private_files`、`notifications`、`redis`、`code_exchange_timeout_ms`；`docs/miniapps/precision-speed/integration-status.md:23` 明确「删除 `settings.platform.speed_test_candidates`：这是旧平台字段」；现行键位于 `settings.products.precision_speed.candidates`（`src/miniapps/precision_speed/candidates.rs:29-41`、`docs/miniapps/precision-speed/ingress.md:7`）
+- **位置 B**：`src/platform/settings.rs:57-68` 的 `PlatformSettings` 为 `deny_unknown_fields`，字段只有 `apps`、`private_files`、`notifications`、`redis`、`code_exchange_timeout_ms`（其中 `code_exchange_timeout_ms` 已在 T120 随网络超时统一删除）；`docs/miniapps/precision-speed/integration-status.md:23` 明确「删除 `settings.platform.speed_test_candidates`：这是旧平台字段」；现行键位于 `settings.products.precision_speed.candidates`（`src/miniapps/precision_speed/candidates.rs:29-41`、`docs/miniapps/precision-speed/ingress.md:7`）
 - **是否互斥**：是。照抄会导致配置预检失败、进程拒启。
 - **影响**：启用离线归属的运维步骤完全不可执行；也是“文档要求但代码不认”的配置键。
 - **建议**：改为 `settings.products.precision_speed.candidates` 下的 `ingress`、`trusted_proxies`、`xdb_directory`；删除旧示例。

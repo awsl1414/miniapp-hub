@@ -10,6 +10,8 @@ use tokio::{
 
 use super::*;
 
+const EXCHANGE_BUDGET: Duration = Duration::from_secs(2);
+
 const APP_A: &str = "app-a";
 const APP_B: &str = "app-b";
 const SECRET_A: &str = "secret-a+/%&";
@@ -84,7 +86,7 @@ impl Stub {
     }
 
     async fn next_request(&mut self) -> String {
-        timeout(DEFAULT_EXCHANGE_TIMEOUT, self.requests.recv())
+        timeout(EXCHANGE_BUDGET, self.requests.recv())
             .await
             .expect("未收到回环请求")
             .unwrap()
@@ -151,7 +153,7 @@ impl SecretReader for FakeSecrets {
 #[tokio::test]
 async fn sends_only_each_apps_own_credentials_and_code() {
     let mut stub = Stub::start(Reply::content(200, SUCCESS)).await;
-    let client = stub.client(DEFAULT_EXCHANGE_TIMEOUT);
+    let client = stub.client(EXCHANGE_BUDGET);
     let exchange: &dyn CodeSessionExchange = &client;
     let secrets: &dyn SecretReader = &FakeSecrets;
 
@@ -191,7 +193,7 @@ async fn sends_only_each_apps_own_credentials_and_code() {
 
 #[test]
 fn production_endpoint_is_fixed_and_errors_have_no_sources() {
-    let client = WechatClient::new(DEFAULT_EXCHANGE_TIMEOUT).unwrap();
+    let client = WechatClient::new(EXCHANGE_BUDGET).unwrap();
     assert_eq!(
         client.endpoint.as_str(),
         "https://api.weixin.qq.com/sns/jscode2session"
@@ -200,9 +202,7 @@ fn production_endpoint_is_fixed_and_errors_have_no_sources() {
     let error = EnvSecretReader.read("invalid=secret-name").unwrap_err();
     assert!(error.source().is_none());
     assert!(!format!("{error:?} {error}").contains("invalid=secret-name"));
-    let Err(error) =
-        WechatClient::build("not-a-url?secret=secret-a", DEFAULT_EXCHANGE_TIMEOUT, true)
-    else {
+    let Err(error) = WechatClient::build("not-a-url?secret=secret-a", EXCHANGE_BUDGET, true) else {
         panic!("非法 URL 已通过验证");
     };
     assert!(error.source().is_none());
@@ -260,12 +260,7 @@ async fn classifies_wechat_codes_without_retrying() {
         let body = format!(
             r#"{{"errcode":{code},"errmsg":"{OPEN_ID} {SESSION_KEY} {UNION_ID} {CODE_A} {SECRET_A}"}}"#
         );
-        expect_error(
-            Reply::content(200, body),
-            DEFAULT_EXCHANGE_TIMEOUT,
-            expected,
-        )
-        .await;
+        expect_error(Reply::content(200, body), EXCHANGE_BUDGET, expected).await;
     }
 }
 
@@ -281,12 +276,12 @@ async fn http_status_takes_precedence_over_body() {
     ] {
         expect_error(
             Reply::content(status, r#"{"errcode":40029}"#),
-            DEFAULT_EXCHANGE_TIMEOUT,
+            EXCHANGE_BUDGET,
             expected,
         )
         .await;
     }
-    expect_error(Reply::content(204, ""), DEFAULT_EXCHANGE_TIMEOUT, Malformed).await;
+    expect_error(Reply::content(204, ""), EXCHANGE_BUDGET, Malformed).await;
 }
 
 #[tokio::test]
@@ -296,12 +291,7 @@ async fn redirect_does_not_send_credentials_to_another_endpoint() {
         "HTTP/1.1 307 Temporary Redirect\r\nLocation: {}?secret={SECRET_A}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         destination.endpoint()
     ));
-    expect_error(
-        redirect,
-        DEFAULT_EXCHANGE_TIMEOUT,
-        ExchangeError::UnexpectedUpstream,
-    )
-    .await;
+    expect_error(redirect, EXCHANGE_BUDGET, ExchangeError::UnexpectedUpstream).await;
     destination.assert_no_more_requests().await;
 }
 
@@ -335,13 +325,13 @@ async fn times_out_before_headers_or_during_body_without_resending() {
 async fn uncertain_transport_does_not_resend() {
     expect_error(
         Reply { parts: vec![] },
-        DEFAULT_EXCHANGE_TIMEOUT,
+        EXCHANGE_BUDGET,
         ExchangeError::Transport,
     )
     .await;
     expect_error(
         Reply::raw("HTTP/1.1 200 OK\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n{"),
-        DEFAULT_EXCHANGE_TIMEOUT,
+        EXCHANGE_BUDGET,
         ExchangeError::Transport,
     )
     .await;
@@ -369,7 +359,7 @@ async fn rejects_malformed_response_and_does_not_resend() {
     ] {
         expect_error(
             Reply::content(200, body),
-            DEFAULT_EXCHANGE_TIMEOUT,
+            EXCHANGE_BUDGET,
             ExchangeError::Malformed,
         )
         .await;
@@ -382,7 +372,7 @@ async fn caps_fixed_length_and_chunked_bodies() {
     body.resize(MAX_RESPONSE_BYTES, b' ');
     let mut stub = Stub::start(Reply::content(200, &body)).await;
     let session = stub
-        .client(DEFAULT_EXCHANGE_TIMEOUT)
+        .client(EXCHANGE_BUDGET)
         .exchange(&credentials(), CODE_A)
         .await
         .unwrap();
@@ -393,7 +383,7 @@ async fn caps_fixed_length_and_chunked_bodies() {
     body.push(b' ');
     expect_error(
         Reply::content(200, &body),
-        DEFAULT_EXCHANGE_TIMEOUT,
+        EXCHANGE_BUDGET,
         ExchangeError::Malformed,
     )
     .await;
@@ -406,7 +396,7 @@ async fn caps_fixed_length_and_chunked_bodies() {
     chunked.extend_from_slice(b"\r\n1\r\n \r\n0\r\n\r\n");
     expect_error(
         Reply::raw(chunked),
-        DEFAULT_EXCHANGE_TIMEOUT,
+        EXCHANGE_BUDGET,
         ExchangeError::Malformed,
     )
     .await;

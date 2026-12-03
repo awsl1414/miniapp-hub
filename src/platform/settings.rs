@@ -19,7 +19,7 @@ use super::{
 use crate::integrations::{
     redis::RedisFailure,
     storage::local::private_root,
-    wechat::{DEFAULT_EXCHANGE_TIMEOUT, SecretReader, media_safety::ReviewOrigin},
+    wechat::{SecretReader, media_safety::ReviewOrigin},
 };
 
 #[derive(Default, Deserialize)]
@@ -56,7 +56,7 @@ impl TelemetrySettings {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct PlatformSettings {
     apps: Vec<Object<AppSettings>>,
@@ -64,18 +64,6 @@ pub(crate) struct PlatformSettings {
     private_files: FileSettings,
     #[serde(deserialize_with = "object")]
     redis: RedisSettings,
-    code_exchange_timeout_ms: u64,
-}
-
-impl Default for PlatformSettings {
-    fn default() -> Self {
-        Self {
-            apps: Vec::new(),
-            private_files: FileSettings::default(),
-            redis: RedisSettings::default(),
-            code_exchange_timeout_ms: DEFAULT_EXCHANGE_TIMEOUT.as_millis() as u64,
-        }
-    }
 }
 
 #[derive(Default, Deserialize)]
@@ -194,7 +182,6 @@ pub(crate) struct ValidatedPlatform {
     pub enabled: Vec<EnabledSettings>,
     pub private_files: bool,
     pub redis: ValidatedRedis,
-    code_exchange_timeout_ms: u64,
 }
 
 pub(crate) struct EnabledSettings {
@@ -403,7 +390,6 @@ impl PlatformSettings {
                 enabled,
                 private_files: platform.private_files.enabled,
                 redis,
-                code_exchange_timeout_ms: platform.code_exchange_timeout_ms,
             },
             product_settings,
         ))
@@ -421,8 +407,12 @@ impl ValidatedPlatform {
         reference.is_uppercase() && !self.app_secret_refs.contains(reference)
     }
 
-    pub fn validate_start(&self, config: &Config) -> Result<Option<Duration>> {
-        let budget = self.exchange_budget(config)?;
+    pub fn validate_start(&self, config: &Config) -> Result<()> {
+        if configured_request_timeout(config).is_none_or(|timeout| timeout.is_zero()) {
+            return Err(Error::string(
+                "请求总预算必须大于零：外部调用的网络超时全部取 server.middlewares.timeout_request.timeout",
+            ));
+        }
         if self.private_files {
             validate_private_root(config)?;
         }
@@ -431,7 +421,7 @@ impl ValidatedPlatform {
                 phone.validate_keyring(&app.wechat)?;
             }
         }
-        Ok(budget)
+        Ok(())
     }
 
     pub fn validate_standard_callbacks(&self) -> Result<()> {
@@ -444,26 +434,26 @@ impl ValidatedPlatform {
         }
         Ok(())
     }
+}
 
-    fn exchange_budget(&self, config: &Config) -> Result<Option<Duration>> {
-        if self.enabled.is_empty() {
-            return Ok(None);
-        }
-        let budget = self.code_exchange_timeout_ms;
-        if budget == 0
-            || config
-                .server
-                .middlewares
-                .timeout_request
-                .as_ref()
-                .is_none_or(|timeout| !timeout.enable || budget >= timeout.timeout)
-        {
-            return Err(Error::string(
-                "微信兑换预算必须大于零且小于启用的请求总预算",
-            ));
-        }
-        Ok(Some(Duration::from_millis(budget)))
-    }
+/// 全仓唯一的网络超时：请求自身的总预算。
+///
+/// 微信兑换、凭证刷新与各条审核链都直接取这个数，不再各自定义更短的预算：
+/// 外部调用本来就发生在请求处理链里，请求链上已经有一个截止时间，多造一层只会
+/// 让慢凭证把后一段挤没。
+///
+/// `validate_start` 已拒绝缺失或为零的部署，因此这里按启动不变量直接取值。
+pub(crate) fn request_timeout(config: &Config) -> Duration {
+    configured_request_timeout(config).expect("启动校验已保证请求总预算已配置且大于零")
+}
+
+fn configured_request_timeout(config: &Config) -> Option<Duration> {
+    config
+        .server
+        .middlewares
+        .timeout_request
+        .as_ref()
+        .map(|timeout| Duration::from_millis(timeout.timeout))
 }
 
 #[derive(Default)]

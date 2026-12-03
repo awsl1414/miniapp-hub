@@ -214,18 +214,22 @@ async fn startup_validation_and_disabled_restart_use_real_loco_lifecycle() {
         let fake = Fake::new();
         let valid = settings();
         let mut production_boot = App::load_config(&Environment::Test).await.unwrap();
-        production_boot.settings = Some({
-            let mut enabled = settings();
-            enabled["platform"]["code_exchange_timeout_ms"] = json!(0);
-            enabled
-        });
+        production_boot.settings = Some(settings());
+        // 全仓唯一的网络超时为零意味着每条外部调用立刻超时，必须拒启。
+        production_boot
+            .server
+            .middlewares
+            .timeout_request
+            .as_mut()
+            .unwrap()
+            .timeout = 0;
         let ctx = crate::common::db::context::<App>(production_boot, scope.db().clone())
             .await
             .unwrap();
         let error = boot::run_app::<App>(&StartMode::ServerOnly, ctx)
             .await
             .err()
-            .expect("Loco 路由启动必须校验预算");
+            .expect("Loco 路由启动必须校验请求总预算");
         assert!(error.to_string().contains("请求总预算"));
         for (field, value) in [
             ("key", json!("b")),
@@ -249,11 +253,6 @@ async fn startup_validation_and_disabled_restart_use_real_loco_lifecycle() {
                 .err()
                 .expect("启动必须失败");
             assert!(!err.to_string().contains("must-not-leak"));
-        }
-        for timeout in [0, 5000, 5001] {
-            let mut bad = settings();
-            bad["platform"]["code_exchange_timeout_ms"] = json!(timeout);
-            assert!(start(scope, bad, fake.clone()).await.is_err());
         }
         let (enabled, _) = server(start(scope, settings(), fake.clone()).await.unwrap());
         let token = login(&enabled, "a", "new").await;
@@ -671,7 +670,6 @@ async fn framework_rejections_and_database_failure_keep_cache_and_request_header
     let fake = Fake::new();
     let mut config = App::load_config(&Environment::Test).await.unwrap();
     config.settings = Some(settings());
-    config.settings.as_mut().unwrap()["platform"]["code_exchange_timeout_ms"] = json!(10);
     config
         .server
         .middlewares

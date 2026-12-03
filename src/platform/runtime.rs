@@ -12,7 +12,7 @@ use super::{
         text::{TextReviewers, TextSafety},
     },
     customer_service::register_program_consumers,
-    settings::{PlatformSettings, ValidatedPlatform, ValidatedRedis},
+    settings::{PlatformSettings, ValidatedPlatform, ValidatedRedis, request_timeout},
     storage::PrivateFiles,
     users::{
         phone::Phones,
@@ -122,7 +122,7 @@ impl PlatformRuntime {
         Self::assemble_inner(
             ctx,
             || PlatformSettings::parse(&ctx.config),
-            |_, _, _| Ok(()),
+            |_, _, _, _| Ok(()),
             persist,
         )
         .await
@@ -132,7 +132,12 @@ impl PlatformRuntime {
     pub(crate) async fn assemble_app<T: Send>(
         ctx: &AppContext,
         settings: ValidatedPlatform,
-        prepare: impl FnOnce(&dyn SecretReader, Option<Clock>, Option<Arc<dyn TextSafety>>) -> Result<T>
+        prepare: impl FnOnce(
+            &dyn SecretReader,
+            Option<Clock>,
+            Option<Arc<dyn TextSafety>>,
+            Duration,
+        ) -> Result<T>
         + Send,
     ) -> Result<T> {
         Self::assemble_inner(ctx, || Ok(settings), prepare, persist).await
@@ -152,7 +157,7 @@ impl PlatformRuntime {
         Self::assemble_inner(
             ctx,
             || PlatformSettings::parse(&ctx.config),
-            |_, _, _| Ok(()),
+            |_, _, _, _| Ok(()),
             persist_candidate,
         )
         .await
@@ -161,7 +166,12 @@ impl PlatformRuntime {
     async fn assemble_inner<T: Send>(
         ctx: &AppContext,
         settings: impl FnOnce() -> Result<ValidatedPlatform> + Send,
-        prepare: impl FnOnce(&dyn SecretReader, Option<Clock>, Option<Arc<dyn TextSafety>>) -> Result<T>
+        prepare: impl FnOnce(
+            &dyn SecretReader,
+            Option<Clock>,
+            Option<Arc<dyn TextSafety>>,
+            Duration,
+        ) -> Result<T>
         + Send,
         persist_candidate: impl AsyncFnOnce(
             &DatabaseConnection,
@@ -185,24 +195,25 @@ impl PlatformRuntime {
             .remove::<StagedDependencies>()
             .map(|deps| deps.0);
         let settings = settings()?;
-        let budget = settings.validate_start(&ctx.config)?;
+        settings.validate_start(&ctx.config)?;
+        let timeout = request_timeout(&ctx.config);
         let private_files = PrivateFiles::prepare(ctx, settings.private_files)?;
         let env = EnvSecretReader;
         let secrets = controlled
             .as_ref()
             .map_or(&env as &dyn SecretReader, |deps| deps.auth.secrets.as_ref());
-        let sessions = budget
-            .map(|budget: Duration| {
-                Sessions::prepare(
-                    &settings.enabled,
-                    budget,
-                    controlled.as_ref().map(|deps| &deps.auth),
-                    secrets,
-                    controlled.as_ref().and_then(|deps| deps.stable_token_addr),
-                )
-            })
-            .transpose()?
-            .map(Arc::new);
+        // 没有任何启用的应用就不构造会话：换码客户端只服务于这些应用。
+        let sessions = if settings.enabled.is_empty() {
+            None
+        } else {
+            Some(Arc::new(Sessions::prepare(
+                &settings.enabled,
+                timeout,
+                controlled.as_ref().map(|deps| &deps.auth),
+                secrets,
+                controlled.as_ref().and_then(|deps| deps.stable_token_addr),
+            )?))
+        };
         let mut handlers = controlled
             .as_ref()
             .map(|deps| deps.callbacks.clone())
@@ -213,6 +224,7 @@ impl PlatformRuntime {
             &settings.enabled,
             private_files.clone(),
             sessions.clone(),
+            timeout,
             &mut handlers,
             #[cfg(test)]
             controlled.as_ref().and_then(|deps| deps.media_review_addr),
@@ -229,7 +241,7 @@ impl PlatformRuntime {
         let clock = controlled
             .as_ref()
             .map(|deps| Arc::clone(&deps.auth.unix_millis));
-        let product = prepare(secrets, clock, text_review.clone())?;
+        let product = prepare(secrets, clock, text_review.clone(), timeout)?;
         let redis = match settings.redis {
             ValidatedRedis::Disabled => None,
             ValidatedRedis::Enabled(reference) => {
@@ -248,6 +260,7 @@ impl PlatformRuntime {
             &settings.enabled,
             secrets,
             controlled.as_ref().and_then(|deps| deps.phone_addr),
+            timeout,
         )?);
         let mut publications: Vec<_> = settings
             .enabled

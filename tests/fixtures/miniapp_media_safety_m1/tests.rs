@@ -608,6 +608,7 @@ async fn explicit_credential_rejection_only_retires_original_a1_lease() {
             })
             .collect(),
         Some(stable.addr()),
+        std::time::Duration::from_secs(5),
     )
     .unwrap();
     let mut leases = Vec::new();
