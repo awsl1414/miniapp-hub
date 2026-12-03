@@ -6,6 +6,21 @@
 
 社区 SHALL 接受 `networkExperience`、`broadbandPlan` 分类，裁剪和 NFC 后标题 1–40、正文 1–1000、回复 1–500 字素；标题、正文及回复通过文字审核才公开。文字提交只产生 `published/rejected/reviewUnavailable`，维护可转为 `takenDown`；带配图的提交 SHALL 先进入 `pending`，纯文字提交永不出现 `pending`。作者可查本人状态，并只可从驳回或审核暂不可用重提同帖同草稿的当前版本。
 
+#### Scenario: 凭证轮换后的首次提交
+
+- **WHEN** 进程内还没有该应用的可用稳定凭证，提交要等凭证取回后再发一次判定，而两者合计的耗时尚在请求总预算之内
+- **THEN** 提交按上游判定结果发布或拒绝，不因为凭证取回占用了同一段等待而被判成 `review_unavailable`。
+
+#### Scenario: 凭证刷新逼近其单次上限
+
+- **WHEN** 凭证刷新耗时逼近它自己的单次上限，加上一次判定后整链耗时逼近请求总预算
+- **THEN** 提交按判定结果发布，不被判成 `review_unavailable`；该耗时在旧的 3.5 秒链预算下会超时。
+
+#### Scenario: 外部依赖挂死
+
+- **WHEN** 凭证服务或文字审核长时间无响应，直到请求总预算耗尽
+- **THEN** 请求以 `408 request_timeout` 结束，客户端拿到可识别的服务端错误；不产生 `reviewUnavailable` 状态，也不无限等待。
+
 #### Scenario: 文字审核失败与超时恢复
 
 - **WHEN** 标题或正文被拒绝或服务暂不可用，或回复审核失败
