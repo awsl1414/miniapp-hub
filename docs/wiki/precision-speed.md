@@ -197,7 +197,7 @@ curl -4 --noproxy '*' -sS https://ifconfig.me; echo
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
 ```
 
-有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（`{"url": "https://…"}`）和 `candidates`——按目录成员顺序列出当前通过白名单与健康校验的节点，`tuna` 模式最多 6 个、`node` 模式只有 1 个；Hub 不排序也不按名次挑选，选站排序由客户端完成。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control` 与 `budget`。客户端按 T5 实测协议工作：延迟走该候选 `wss://…/ws` 的 `PING <ts>` 文本回显，下行只按响应级 `download.url` 取字节（镜像或节点，由部署配置决定），上传走该候选 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
+有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（`{"url": "https://…", "source": "tuna"}`）和 `candidates`——按目录成员顺序列出当前通过白名单与健康校验的节点，`tuna` 模式最多 6 个、`node` 模式只有 1 个；Hub 不排序也不按名次挑选，选站排序由客户端完成。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control` 与 `budget`。客户端按 T5 实测协议工作：延迟走该候选 `wss://…/ws` 的 `PING <ts>` 文本回显，下行按响应级 `download.url` 取字节、按 `download.source` 分派协议（镜像走 `Range` 分段，节点走 `?size=`；由部署配置决定），上传走该候选 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。两条下行路径都只用一条连接：实测两端单连接已打满线路，多连接不提高读数、只会把流量成倍放大。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
 
 `budget` 是客户端的测速上限，来自 `settings.products.precision_speed.budget`，默认每个方向「10 秒或流量上限，先到先停」：`downloadMaxMs`、`uploadMaxMs` 默认 `10000`，`downloadMaxBytes` 默认 `10000000000`（10 GB），`uploadMaxBytes` 默认 `1000000000`（1 GB），`totalMaxBytes` 是两个方向之和 `11000000000`。时间先到或流量先到都算正常结束，两种结束都应产出该方向的读数；只有该方向一个有效字节都没拿到才算失败。达到流量上限提前结束时，客户端把该方向标成 `limited`（时间到不算 `limited`，也不算超时）。`selectionMaxMs`（默认 `1200`，上限 `2000`）只覆盖延迟段的 `PING` 回显往返，`selectionMaxRequests` 固定为 `1`，两者都不随 `budget` 配置变化。
 
@@ -405,7 +405,7 @@ settings:
 
 ## 下行来源（镜像或节点）
 
-客户端本轮的下行只打一个地址，由部署配置二选一，不存在「优先镜像、失败回退节点」这类运行期列表：镜像挂了这一轮就失败，改配置重启后下一轮恢复。
+客户端本轮的下行只打一个地址，由部署配置二选一，不存在「优先镜像、失败回退节点」这类运行期列表：镜像挂了这一轮就失败，改配置重启后下一轮恢复。响应里的 `download.source` 把选中的源显式告诉客户端，客户端按它分派协议（镜像 `Range` 分段、节点 `?size=`），不靠比对主机名或 URL 形状猜。
 
 **要改的文件和字段。** `settings.products.precision_speed.candidates.download_source`（`tuna` 或 `node`）与同层的 `mirror_url`。`config/development.yaml` 与 `config/production.yaml` 已经由环境变量 `PS_DOWNLOAD_SOURCE`（默认 `tuna`）和 `PS_MIRROR_URL`（默认清华 Ubuntu 镜像的 ISO）提供这两个键；也可以在本机 `.local.yaml` 里写死：
 
@@ -419,10 +419,10 @@ settings:
 ```
 
 - `download_source` 没有缺省值：启用 precision-speed 应用或配置了成绩部署却没有它，启动预检直接拒启（`精准测速候选缺少 download_source`），逼运维显式选一个。既没启用候选、也没配成绩的部署不受影响。
-- `tuna` 时 `mirror_url` 必填，且必须是 `https` 绝对地址、**必须有路径**、不带 query 与 fragment：客户端会自己拼 `?size=N`，地址里已有的查询参数会让测量目标不可控；而裸 origin（`https://mirrors.example.invalid`）或根路径（`https://mirrors.example.invalid/`）不构成一次下载，小程序的候选 DTO 要求斜杠后至少一个字符，会整批拒掉这种 `download.url`，所以启动预检就不同意。
+- `tuna` 时 `mirror_url` 必填，且必须是 `https` 绝对地址、**必须有路径**、不带 query 与 fragment：镜像模式按该地址直接发 `Range` 请求（不追加查询串），节点模式会在其后追加 `?size=`，地址里已有的查询参数都会让测量目标不可控；而裸 origin（`https://mirrors.example.invalid`）或根路径（`https://mirrors.example.invalid/`）不构成一次下载，小程序的候选 DTO 要求斜杠后至少一个字符，会整批拒掉这种 `download.url`，所以启动预检就不同意。
 - `node` 模式下不读 `mirror_url`，但填了仍然校验，切回 `tuna` 时不必重新核对。
 
-**预期结果。** 请求[匿名选站](#匿名选站)后，正文顶层出现 `download.url`：`tuna` 模式它就是 `mirror_url`；`node` 模式它是本轮唯一候选所属节点的 `https://…/download`，此时 `candidates` 只有 1 条（下行与上行必须落在同一节点，否则成绩会把一个节点的下行记到另一个节点名下）。上传始终打候选的 `uploadUrl`，与下载源无关。
+**预期结果。** 请求[匿名选站](#匿名选站)后，正文顶层出现 `download`：`url` 在 `tuna` 模式下就是 `mirror_url`，在 `node` 模式下是本轮唯一候选所属节点的 `https://…/download`（此时 `candidates` 只有 1 条，因为下行与上行必须落在同一节点，否则成绩会把一个节点的下行记到另一个节点名下）；`source` 显式标出 `tuna` 或 `node`，客户端按它分派协议，不靠比对主机名。上传始终打候选的 `uploadUrl`，与下载源无关。
 
 **失败判断。** 候选整体 `503` 而节点健康正常时，先查 `download.url` 的主机是否登记在目标 AppID 的 `requestdomain` 里——读侧按当前微信双栏证据逐次核对，没登记就不下发（否则客户端一定取不到字节）。改微信后台的服务器域名并重新发布小程序后恢复。`node` 模式下镜像配置写错也会拒启，即使当前不读它。
 

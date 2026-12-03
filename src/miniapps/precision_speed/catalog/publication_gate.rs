@@ -47,23 +47,50 @@ pub(crate) struct CandidatePublication {
 
 /// 客户端下行测量的来源。部署级单一取值，整条响应只有这一个，不由候选携带。
 ///
-/// 用结构体而不是裸字符串，是为了将来只在这一层扩充；当前只有 `url` 一个字段。
+/// `source` 是显式的来源标签，客户端按它分派各自的测量协议：镜像走 `Range` 分段读，
+/// 节点走自己的 `?size=`，两源不共用请求形状。客户端不靠比对主机名或 URL 形状猜来源。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DownloadSource {
     #[schema(pattern = "^https://", max_length = 2048)]
     url: String,
+    source: DownloadChannel,
+}
+
+/// 下行来源的稳定标签，取值与成绩行保存的 `download_source` 令牌相同。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum DownloadChannel {
+    Tuna,
+    Node,
+}
+
+impl DownloadChannel {
+    /// 落库与响应共用同一组字符串，避免两处各写一套映射后漂移。
+    fn token(self) -> &'static str {
+        match self {
+            Self::Tuna => "tuna",
+            Self::Node => "node",
+        }
+    }
 }
 
 impl DownloadSource {
     /// 客户端要能真正请求到该地址：下行与上行共用同一条 requestdomain 证据。
     /// 镜像源没在微信请求域名里登记时整条响应不可用（503），而不是下发一个
     /// 客户端一定会失败的地址。
-    fn permitted(url: String, domains: &Domains) -> Result<Self, Unavailable> {
+    fn permitted(
+        url: String,
+        channel: DownloadChannel,
+        domains: &Domains,
+    ) -> Result<Self, Unavailable> {
         let endpoint = Endpoint::parse(&url, "https").ok_or(Unavailable)?;
         domains
             .allows_request(&endpoint)
-            .then_some(Self { url })
+            .then_some(Self {
+                url,
+                source: channel,
+            })
             .ok_or(Unavailable)
     }
 }
@@ -94,9 +121,14 @@ impl DownloadPlan {
     /// 仍可对得上，而具体 URL 已在部署配置里逐份保留。
     #[allow(dead_code, reason = "只由成绩保存路径取用；只读测试装配不需要")]
     pub(crate) fn token(&self) -> &'static str {
+        self.channel().token()
+    }
+
+    /// 响应级 `download.source` 的取值，与 `token()` 同源。
+    fn channel(&self) -> DownloadChannel {
         match self {
-            Self::Mirror(_) => "tuna",
-            Self::Node => "node",
+            Self::Mirror(_) => DownloadChannel::Tuna,
+            Self::Node => DownloadChannel::Node,
         }
     }
 
@@ -616,7 +648,7 @@ impl Snapshot {
             DownloadPlan::Mirror(url) => url.clone(),
             DownloadPlan::Node => node_download_url.ok_or(Unavailable)?,
         };
-        let download = DownloadSource::permitted(url, &domains)?;
+        let download = DownloadSource::permitted(url, download.channel(), &domains)?;
         let publication = CandidatePublication {
             version: VERSION,
             snapshot_version: self.snapshot_version.clone(),

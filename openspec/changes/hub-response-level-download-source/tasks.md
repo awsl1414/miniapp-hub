@@ -2,7 +2,7 @@
 
 ## 1. 契约与配置
 
-- [x] 1.1 `CandidatePublication` 增加响应级 `download: DownloadSource`（结构体，只有 `url`）；删除候选级 `downloadUrl`，不留读取路径。
+- [x] 1.1 `CandidatePublication` 增加响应级 `download: DownloadSource`（结构体，`url` 与 `source`，`source` 取 `tuna` 或 `node`）；删除候选级 `downloadUrl`，不留读取路径。
 - [x] 1.2 `settings.products.precision_speed.candidates.download_source`（`tuna` / `node`）与 `mirror_url`；前者无缺省值，启用候选或成绩却缺它即拒启。
 - [x] 1.3 `mirror_url` 校验：`https` 绝对地址、必须有路径（与客户端 DTO 同口径，裸 origin 与根路径不构成一次下载）、无 query、无 fragment；`tuna` 必填，`node` 填写时仍校验。
 - [x] 1.4 启动解析出 `DownloadPlan`（`Mirror(url)` / `Node`），投影只按它取一个值。
@@ -24,7 +24,7 @@
 ## 4. 文档、夹具与验收
 
 - [x] 4.1 同步 `config/configuration-reference.yaml`、`config/development.yaml`、`config/production.yaml`。
-- [x] 4.2 同步 `docs/api/README.md`、`docs/api/openapi.json`（`cargo api-docs`）、`docs/wiki/precision-speed.md`、`docs/wiki/status.md`。
+- [x] 4.2 同步 `docs/api/README.md`、`docs/api/openapi.json`（`cargo api-docs`）、`docs/wiki/precision-speed.md`、`docs/wiki/status.md`；响应级 `download` 增加 `source` 字段并写明两源协议差异。
 - [x] 4.3 更新候选与成绩夹具：`tests/bruno/live/precision-speed/candidates/get-candidates.bru`、`examples/bruno_demo_b.rs`、`tests/fixtures/**`、`tests/config_check_cli.rs`。
 - [x] 4.6 双仓口径对齐：`DownloadPlan::mirror` 的路径判据与前端 `candidate-dto-v1.ts` 的 `downloadSource` 一致（斜杠后至少一个字符），避免 Hub 放行而客户端整批拒绝。
 - [x] 4.4 验收：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo api-docs --check`、`cargo test --workspace --locked`（跳过两条既有豁免用例）、`python3 tests/bruno/run.py all`、`openspec validate --all --strict`。

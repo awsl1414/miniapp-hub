@@ -145,7 +145,7 @@ fn n02_fixture_projection_matches_v1_and_default_path_accepts_no_fixture_adapter
         "snapshotVersion": "fixture-release-1",
         "asOfMs": NOW,
         "expiresAtMs": NOW + 60_000,
-        "download": {"url": MIRROR},
+        "download": {"url": MIRROR, "source": "tuna"},
         "candidates": [{
             "id": "fixture-site-a",
             "label": "合成站 A",
@@ -405,6 +405,8 @@ fn n03_node_download_is_not_a_candidate_endpoint() {
     assert_eq!(before, node.endpoints.fingerprint());
     let output = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
     assert_eq!(output["download"]["url"], MIRROR);
+    // 镜像来源显式标出，客户端按它走 Range 分段而不是节点的大小参数。
+    assert_eq!(output["download"]["source"], "tuna");
     assert!(output["candidates"][0].get("downloadUrl").is_none());
 }
 
@@ -420,6 +422,8 @@ fn n03_node_plan_publishes_one_candidate_and_its_own_download() {
         output["download"]["url"],
         "https://node-01.example.invalid:51090/download"
     );
+    // 节点来源显式标出，客户端按它走节点自己的大小参数而不是 Range。
+    assert_eq!(output["download"]["source"], "node");
     // 镜模式下同一目录仍按目录顺序出满前 6 条。
     assert_eq!(project(&catalog_with(5), NOW).unwrap().candidates.len(), 5);
 }
@@ -550,6 +554,7 @@ fn n03_socket_control_does_not_require_node_in_request_and_query_is_exactly_boun
         "wss://node-a.example.invalid:51090/ws?fixture=one"
     );
     assert_eq!(output["download"]["url"], MIRROR);
+    assert_eq!(output["download"]["source"], "tuna");
     assert_eq!(
         output["candidates"][0]["uploadUrl"],
         "https://node-a.example.invalid:51090/upload"
