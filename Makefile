@@ -3,14 +3,16 @@
 DOCS_PORT ?= 8081
 PROBE_URL ?= http://127.0.0.1:5150
 SUITE ?= sessions
-export DOCS_PORT PROBE_URL SUITE
+SCHEDULER_CONFIG ?= config/scheduler.yaml
+export DOCS_PORT PROBE_URL SUITE SCHEDULER_CONFIG
 
-.PHONY: help dev routes health openapi openapi-check docs fmt fmt-check lint check test verify bruno spec-check
+.PHONY: help dev scheduler routes health openapi openapi-check docs fmt fmt-check lint check test verify bruno spec-check
 
 help:
 	@printf '%s\n' \
 	  '开发服务（前台运行，Ctrl+C 停止）' \
 	  '  make dev              启动本机 Hub，沿用 .env 和开发配置' \
+	  '  make scheduler        启动独立调度进程；只起 HTTP 服务时定时任务不会运行' \
 	  '  make routes           检查开发配置并列出路由，不启动服务' \
 	  '  make health           检查健康和就绪，可设置 PROBE_URL' \
 	  'API 文档' \
@@ -27,6 +29,14 @@ help:
 
 dev:
 	./scripts/dev
+
+# `make dev` 只起 HTTP 服务：loco 的 start 不带 flag 时是 StartMode::ServerOnly，
+# 调度器压根不启动，run_on_start 和 cron 都不会触发。定时任务必须由独立的
+# scheduler 子命令驱动。run_on_start 只决定「进程启动瞬间是否额外跑一次」，
+# 关闭它的作业仍按各自 cron 周期运行。
+scheduler:
+	@set -a; . ./.env; set +a; \
+	cargo loco --environment development scheduler --config "$$SCHEDULER_CONFIG"
 
 routes:
 	./scripts/dev routes
