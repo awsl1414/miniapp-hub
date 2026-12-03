@@ -320,21 +320,28 @@ fn n02_publishes_every_qualified_node_below_the_bound() {
 
 #[test]
 fn n02_caps_at_the_bound_and_drops_the_rest_in_catalog_order() {
-    // 多出上限的节点按目录成员顺序丢掉尾部，不重排、不挑选；剩下的一次响应
-    // 仍须在 `MAX_RESPONSE_BYTES` 以内，否则整条响应会退化成 503。
-    let publication = project(&catalog_with(MAX_PUBLISHED_CANDIDATES + 2), NOW).unwrap();
-    let ids: Vec<&str> = publication
-        .candidates
-        .iter()
-        .map(|c| c.id.as_str())
-        .collect();
-    assert_eq!(ids.len(), MAX_PUBLISHED_CANDIDATES);
-    assert_eq!(ids[0], "fixture-site-01");
-    assert_eq!(
-        ids[MAX_PUBLISHED_CANDIDATES - 1],
-        format!("fixture-site-{MAX_PUBLISHED_CANDIDATES:02}")
-    );
-    assert!(serde_json::to_vec(&publication).unwrap().len() <= MAX_RESPONSE_BYTES);
+    // 上界前面一个、正好到界、以及上游目录的 15 个成员都只按目录成员顺序取前
+    // `MAX_PUBLISHED_CANDIDATES` 个：不重排、不挑选。剩下的一次响应仍须在
+    // `MAX_RESPONSE_BYTES` 以内，否则整条响应会退化成 503。
+    for count in [
+        MAX_PUBLISHED_CANDIDATES + 1,
+        MAX_PUBLISHED_CANDIDATES + 2,
+        15,
+    ] {
+        let publication = project(&catalog_with(count), NOW).unwrap();
+        let ids: Vec<&str> = publication
+            .candidates
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(ids.len(), MAX_PUBLISHED_CANDIDATES, "{count}");
+        assert_eq!(ids[0], "fixture-site-01");
+        assert_eq!(
+            ids[MAX_PUBLISHED_CANDIDATES - 1],
+            format!("fixture-site-{MAX_PUBLISHED_CANDIDATES:02}")
+        );
+        assert!(serde_json::to_vec(&publication).unwrap().len() <= MAX_RESPONSE_BYTES);
+    }
 }
 
 #[test]
