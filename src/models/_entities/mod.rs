@@ -2,6 +2,7 @@
 
 pub mod prelude;
 
+pub mod demo_b_items;
 pub mod miniapp_applications;
 pub mod miniapp_identities;
 pub mod miniapp_sessions;

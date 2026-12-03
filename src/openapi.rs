@@ -10,7 +10,7 @@ use utoipa::{Modify, OpenApi};
 use crate::{
     controllers::{
         miniapps::{
-            precision_speed as candidates, precision_speed_community as community,
+            demo_b, precision_speed as candidates, precision_speed_community as community,
             precision_speed_results as results,
         },
         platform::{miniapp_sessions, private_files, profile_privacy},
@@ -30,6 +30,7 @@ use crate::{
         profile_privacy::copy, profile_privacy::erase, profile_privacy::verify_phone, profile_privacy::unlink_phone,
         profile_privacy::avatar_http::reserve, profile_privacy::avatar_http::complete, profile_privacy::avatar_http::read, profile_privacy::avatar_http::head, profile_privacy::avatar_http::delete,
         candidates::candidates, candidates::public_egress,
+        demo_b::list, demo_b::create, demo_b::show, demo_b::update, demo_b::destroy,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
@@ -49,7 +50,8 @@ use crate::{
         (name = "platform", description = "平台公共接口"),
         (name = "precision-speed", description = "Precision Speed 匿名候选；仅显式绑定且启用的应用"),
         (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用。部署可用 settings.products.precision_speed.community.enabled 整组关闭社区模块，关闭时本标签全部路径返回 404"),
-        (name = "precision-speed-results", description = "Precision Speed 成绩私存、公开、认领与匿名榜单；写入需已批准用途登记")
+        (name = "precision-speed-results", description = "Precision Speed 成绩私存、公开、认领与匿名榜单；写入需已批准用途登记"),
+        (name = "demo-b", description = "测试小程序 b 的条目增删改查；仅显式绑定且启用的应用，全部接口需要 Bearer 会话")
     )
 )]
 pub struct ApiDoc;

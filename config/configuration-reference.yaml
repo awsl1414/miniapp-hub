@@ -258,7 +258,10 @@
 #     #   enabled: true                 必填。停用条目**不得**声明任何启用中的子能力，
 #     #                                 否则启动失败（settings.rs:328-339）。
 #     #   product: precision-speed      可选。声明后该应用才可使用精准测速业务。
-#     #                                 目前唯一合法值；写错即拒启。
+#     #                                 合法值只有 precision-speed 与 demo-b；写错即拒启。
+#     #                                 demo-b 是给 Bruno 和联调用的 CRUD 靶子，只提供
+#     #                                 /api/v1/apps/{app}/demo-b/items 的增删改查，
+#     #                                 不需要任何真实微信能力，也不要开 capabilities。
 #     #   wechat:
 #     #     app_id: wx-example          必填。微信 AppID。首尾不能有空白。
 #     #     secret_env: EXAMPLE_WECHAT_SECRET
@@ -720,6 +723,7 @@
 # 只想本机跑起来          → DATABASE_URL、PORT、LOG_LEVEL（其余全有默认值）
 # 要部署生产              → DATABASE_URL、HOST（两者无默认值，缺失即失败）
 #                           + 在 production.local.yaml 写 settings.platform.apps
+# 要试条目 CRUD 靶子      → apps[].product: demo-b（合成 AppID 与秘密即可，不开 capabilities）
 # 要开启精准测速业务      → apps[].product: precision-speed（社区无需秘密）
 #                           + results_deployment_env（成绩与榜单）
 # 要整个关掉社区          → PS_COMMUNITY_ENABLED=false（整组路由 404；小程序侧同步关闭社区入口，

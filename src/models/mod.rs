@@ -1,4 +1,5 @@
 pub mod _entities;
+pub mod demo_b_items;
 pub mod miniapp_applications;
 pub(crate) mod miniapp_customer_service_inboxes;
 pub mod miniapp_identities;

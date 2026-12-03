@@ -14,13 +14,13 @@ make docs
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 45 条路径、58 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 48 条路径、64 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
 | 册 | 文件 | 面向 | 规模 |
 | --- | --- | --- | --- |
-| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 44 条路径、56 个操作 |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 47 条路径、62 个操作 |
 | 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
@@ -114,7 +114,7 @@ make docs
 
 ### 客户端册：精准测速成绩与榜单
 
-路径相对 `/api/v1/apps/{app}/precision-speed`，带 `precision-speed-results` 标签，共 9 条路径、12 个操作。应用必须显式绑定并启用 `product: precision-speed`；读取使用既有 `Authorization: Bearer`，匿名榜单与比较不消费会话。
+路径相对 `/api/v1/apps/{app}/precision-speed`，带 `precision-speed-results` 标签，共 10 条路径、13 个操作。应用必须显式绑定并启用 `product: precision-speed`；读取使用既有 `Authorization: Bearer`，匿名榜单与比较不消费会话。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -127,6 +127,7 @@ make docs
 | `/me/results/{resultId}/claim-previews` | POST | 1 |
 | `/me/results/{resultId}/publication` | DELETE, PUT | 2 |
 | `/me/results/{resultId}/publication-preview` | GET | 1 |
+| `/results/guest-credentials` | POST | 1 |
 
 - 本人结果读、删、公开与撤回复用应用会话和 `CredentialFacts`；未认证、跨应用或撤权按既有错误语义拒绝，不回退成匿名或游客。列表按完成时间与结果 ID 倒序，`limit` 1–50，`cursor` 为不签名的不透明游标（与榜单游标不可互换，换账号重放只看到自己的行）。
 - 部署前置：应用需在 `settings.products.precision_speed.results_deployment_env` 引用一个独立的部署秘密（内容为「部署 UUID」）；缺失时不装配成绩路由，本人读写与榜单返回 `503 service_unavailable`。这不涉及任何数据库用途登记。
@@ -135,6 +136,18 @@ make docs
 - 游客认领（`claim-previews`、`claim`）已实现：游客凭证签发后以 `Authorization: PrecisionGuest <opaque>` 保存成绩，登录后凭短票认领到账号。首次绑定不可改绑；已被其他账号认领返回 `409 conflict` + `details.kind="claim_conflict"`。`claim` 的回执查询在短票过期时返回 `outcome: "unresolved"`，不伪造已应用。
 - 原动作回执的 `action` 取 `save|delete|claim|publish|unpublish`，`save` 的键为轮次 UUID，其余为原动作键。命中原动作返回 `applied`，查不到返回 `unresolved`，不据此判定「未写入」。未列出的动作返回 `422 invalid_input`：用户开关作废后 `reporting` 也在其中，`consent-grant`／`consent-withdraw` 不保留。
 - 该接口的正式启用仍需真实配置开关与生产部署输入；当前 `cargo api-docs` 只声明契约，派生自控制器签名与上述配置。
+
+### 客户端册：测试小程序 `demo-b` 的条目
+
+路径相对 `/api/v1/apps/{app}/demo-b`，带 `demo-b` 标签，共 2 条路径、5 个操作，随标准启动挂载。应用键必须显式声明并启用 `product: demo-b`，否则返回 `404`；五个入口都要求同应用 Bearer 会话。它是给 Bruno 与联调用的 CRUD 靶子，不提供分页、批量或审计字段。[用法](../wiki/demo-b.md)
+
+| 路径 | 方法 | 操作数 |
+| --- | --- | --- |
+| `/items` | GET, POST | 2 |
+| `/items/{id}` | DELETE, GET, PATCH | 3 |
+
+- 列表按 `id` 升序返回本应用全部条目；创建由服务端生成 UUID。标题裁剪后须为 1–80 个字符，`done` 缺省 `false`；未知字段、空 `PATCH` 与多余查询键均为 `422 invalid_input`，非 UUID 的 `id` 与不存在的条目同为 `404`。
+- 响应一律 `Cache-Control: no-store`；跨应用访问不区分「别人的 id」与「不存在的 id」。
 
 ### 候选契约现状
 

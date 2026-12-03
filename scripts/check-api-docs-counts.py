@@ -47,6 +47,7 @@ GROUP_KEYWORDS = (
     ("community", ("community", "社区")),
     ("precision_speed_results", ("成绩榜单", "precision-speed-results")),
     ("precision_speed", ("精准测速", "precision-speed")),
+    ("demo_b", ("demo-b",)),
     ("platform", ("平台能力", "platform")),
     ("client", ("客户端", "openapi.json")),
 )
@@ -131,6 +132,7 @@ def groups(client: dict, service: dict) -> dict[str, tuple[int, int]]:
         "precision_speed": summarize(tag_paths(client, "precision-speed")),
         "precision_speed_results": summarize(tag_paths(client, "precision-speed-results")),
         "community": summarize(tag_paths(client, "precision-speed-community")),
+        "demo_b": summarize(tag_paths(client, "demo-b")),
     }
 
 
