@@ -21,9 +21,12 @@ use super::{
     ip_region::{COMMUNITY_V3_19_0, OfflineRegionLookup, RegionHint, RegionLookup},
     public_read::QuotaWindow,
 };
-use crate::platform::{
-    applications::{AppId, Binding},
-    query::{Field, KeyIssue, Parser, QueryError},
+use crate::{
+    platform::{
+        applications::{AppId, Binding},
+        query::{Field, KeyIssue, Parser, QueryError},
+    },
+    telemetry::LogDomain,
 };
 
 #[derive(serde::Deserialize)]
@@ -241,7 +244,10 @@ impl CandidateRuntime {
             && let Some(directory) = settings.xdb_directory
             && region.reload(directory, COMMUNITY_V3_19_0).await.is_err()
         {
-            tracing::warn!("精准测速双栈归属数据不可用");
+            crate::log_warn!(
+                LogDomain::MINIAPP_PRECISION_SPEED,
+                "precision_speed_dual_stack_region_unavailable"
+            );
         }
         Ok(Self {
             apps,

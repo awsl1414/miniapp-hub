@@ -4,12 +4,15 @@ use sea_orm::{
 };
 
 use crate::models::miniapp_private_files::CLOCK_MS;
-use crate::platform::{
-    applications::AppId,
-    content_safety::media::{
-        ImageBinding, ReceiptOutcome, RecordedSubmission, ReviewImage, StateError,
+use crate::{
+    platform::{
+        applications::AppId,
+        content_safety::media::{
+            ImageBinding, ReceiptOutcome, RecordedSubmission, ReviewImage, StateError,
+        },
+        storage::{Purpose, UNBOUND_FULL},
     },
-    storage::{Purpose, UNBOUND_FULL},
+    telemetry::LogDomain,
 };
 
 fn sql(text: &str, args: impl IntoIterator<Item = Value>) -> Statement {
@@ -676,7 +679,10 @@ pub(crate) async fn receive(
     )).await.map_err(|_| StateError::Storage)?;
     commit(txn).await?;
     if conflict && needs_alert && changed.rows_affected() != 0 {
-        tracing::warn!("已公开图片的审核回执发生冲突，请按审核台账核对");
+        crate::log_warn!(
+            LogDomain::PLATFORM,
+            "media_review_receipt_conflict_on_published"
+        );
     }
     Ok(if conflict {
         ReceiptOutcome::Conflict
