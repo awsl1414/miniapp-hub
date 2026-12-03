@@ -373,9 +373,13 @@ pub struct LeaderboardPage {
     pub as_of_ms: u64,
 }
 
+/// 榜单游标：负载就是上一页最后一行的榜单键，缺任一项都无法续翻。
+/// 键位曾随排序口径变过，旧形状令牌因此直接判为无效（`cursor_invalid`），不做兼容。
+/// 旧令牌若用 `serde(default)` 补齐，调用方拿旧位置去比新键只会静静漏行。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderboardCursor {
+    pub download_bps: u64,
     pub completed_at_ms: u64,
     pub published_at_ms: u64,
     pub publication_id: Uuid,
@@ -1333,6 +1337,7 @@ impl Results {
         let boundary = cursor.map(|cursor| super::private_store::public_read::Boundary {
             domain: authority.domain(),
             key: (
+                cursor.download_bps,
                 cursor.completed_at_ms,
                 cursor.published_at_ms,
                 cursor.publication_id,
@@ -1353,9 +1358,10 @@ impl Results {
             .map(|value| serde_json::from_value(value).map_err(|_| Failure::Unavailable))
             .collect::<Result<Vec<_>>>()?;
         let next = page.next.map(|boundary| LeaderboardCursor {
-            completed_at_ms: boundary.key.0,
-            published_at_ms: boundary.key.1,
-            publication_id: boundary.key.2,
+            download_bps: boundary.key.0,
+            completed_at_ms: boundary.key.1,
+            published_at_ms: boundary.key.2,
+            publication_id: boundary.key.3,
         });
         Ok(LeaderboardPage {
             items,

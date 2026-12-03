@@ -517,3 +517,37 @@ fn s07_intent_defaults_to_auto_and_unknown_values_are_rejected() {
     assert!(parse(Some("bogus")).is_err());
     assert!(parse(Some("")).is_err());
 }
+
+/// 榜单游标形状随排序口径变过：旧令牌只差一个 `downloadBps`，必须整条判无效而不是补默认值。
+/// 补默认值会让调用方拿旧位置在新排序里“续翻”，既不报错也不会命中正确的下一页。
+#[test]
+fn s08_leaderboard_cursor_in_the_previous_shape_is_rejected() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
+
+    use super::production::LeaderboardCursor;
+    use super::production::{Failure, decode_leaderboard_cursor, encode_leaderboard_cursor};
+
+    let id = Uuid::new_v4();
+    let legacy = BASE64.encode(
+        serde_json::json!({
+            "scope": "leaderboard",
+            "after": {"completedAtMs": 1_700_000_000_000u64, "publishedAtMs": 1_700_000_001_000u64,
+                "publicationId": id},
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        decode_leaderboard_cursor(&legacy),
+        Err(Failure::InvalidInput)
+    );
+
+    // 新形状必须能原样往返，否则翻页会静默退化成一页。
+    let current = LeaderboardCursor {
+        download_bps: 900_000_000,
+        completed_at_ms: 1_700_000_000_000,
+        published_at_ms: 1_700_000_001_000,
+        publication_id: id,
+    };
+    let token = encode_leaderboard_cursor(current).unwrap();
+    assert_eq!(decode_leaderboard_cursor(&token), Ok(current));
+}

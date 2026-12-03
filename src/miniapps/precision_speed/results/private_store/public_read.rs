@@ -16,7 +16,9 @@ pub(crate) const MAX_PAGE_SIZE: usize = 50;
 const CANDIDATE_LIMIT: usize = 1024;
 const READ_BUDGET: Duration = Duration::from_secs(2);
 type ReadResult<T> = std::result::Result<T, ReadError>;
-pub(crate) type OrderKey = (u64, u64, Uuid);
+/// 榜单键：下行速率是主键，其余只在相同时才参与比较，末位保证键唯一。
+/// 必须与 `PublicItem::order_key` 逐位一致，否则分页会重复或漏行。
+pub(crate) type OrderKey = (u64, u64, u64, Uuid);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Domain {
@@ -140,25 +142,30 @@ impl<'a, A: ReadAuthority> Snapshot<'a, A> {
             ],
             String::new(),
         );
-        if let Some((completed, published, id)) = before {
+        if let Some((download, completed, published, id)) = before {
             filters.push_str(
-                " AND (p.completed_at_ms, p.published_at_ms, p.publication_id) < ($4,$5,$6)",
+                " AND (p.download_bps, p.completed_at_ms, p.published_at_ms, p.publication_id)\n                    < ($4,$5,$6,$7)",
             );
             values.extend([
+                signed(download)?.into(),
                 signed(completed)?.into(),
                 signed(published)?.into(),
                 id.into(),
             ]);
         }
 
-        let sql = format!("SELECT p.generation, p.publication_id, p.source_revision, p.material,
-                p.completed_at_ms, p.published_at_ms, r.private_revision, r.summary_digest,
-                r.deleted_at_ms, r.retained_until_ms, p.result_id
+        // `p.download_bps` 是 material 上的生成列，排序因此走 download_order 索引，不必每批重排全表。
+        let sql = format!(
+            "SELECT p.generation, p.publication_id, p.source_revision, p.material,
+                p.completed_at_ms, p.published_at_ms, p.download_bps, r.private_revision,
+                r.summary_digest, r.deleted_at_ms, r.retained_until_ms, p.result_id
             FROM precision_speed_public_results p
             LEFT JOIN precision_speed_private_rounds r USING (deployment_id, app_id, result_id)
             WHERE p.deployment_id=$1 AND p.app_id=$2 AND p.publication_id IS NOT NULL
                 AND p.completed_at_ms > $3{filters}
-            ORDER BY p.completed_at_ms DESC, p.published_at_ms DESC, p.publication_id DESC LIMIT {limit}");
+            ORDER BY p.download_bps DESC, p.completed_at_ms DESC, p.published_at_ms DESC,
+                p.publication_id DESC LIMIT {limit}"
+        );
         self.tx
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -361,6 +368,8 @@ fn cohort_query(
     (node, method): (&str, &str),
     at: TransactionTime,
 ) -> ReadResult<Statement> {
+    // 这里取的是「同口径最近的 N 条样本」，排序只决定 LIMIT 选哪几条，与榜单名次无关；
+    // 百分位只统计低于目标的行数，样本顺序不参与计算，按下行重排反而会换掉样本集。
     Ok(sql!(
         "SELECT p.generation, p.publication_id, p.source_revision, p.material,
                 p.completed_at_ms, p.published_at_ms, r.private_revision, r.summary_digest,
@@ -409,6 +418,7 @@ impl CurrentSample {
 fn row_key(row: &QueryResult) -> ReadResult<OrderKey> {
     let time = |column| ms(row.try_get("", column).map_err(unavailable)?).map_err(unavailable);
     Ok((
+        time("download_bps")?,
         time("completed_at_ms")?,
         time("published_at_ms")?,
         row.try_get("", "publication_id").map_err(unavailable)?,

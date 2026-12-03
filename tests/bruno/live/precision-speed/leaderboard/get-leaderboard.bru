@@ -37,4 +37,25 @@ tests {
     expect(res.getHeader("x-request-id")).not.to.equal("bruno-live-request");
     expect(res.getHeader("www-authenticate") == null).to.equal(true);
   });
+
+  // 排序由 Hub 完成：下行速率是主键，上行不参与；同下行才比完成时间与发布时间。
+  // 真实环境的数据不可造，所以只断言返回页自身单调，不假设具体成员。
+  test("榜单按下行速率排序且上行不参与排序", function () {
+    const items = res.getBody().items;
+    items.forEach(function (item) {
+      expect(item.downloadBps).to.be.a("number");
+      expect(item.uploadBps).to.be.a("number");
+    });
+    for (let i = 1; i < items.length; i += 1) {
+      const previous = items[i - 1];
+      const current = items[i];
+      expect(previous.downloadBps).to.be.at.least(current.downloadBps);
+      if (previous.downloadBps === current.downloadBps) {
+        expect(previous.completedAtMs).to.be.at.least(current.completedAtMs);
+        if (previous.completedAtMs === current.completedAtMs) {
+          expect(previous.publishedAtMs).to.be.at.least(current.publishedAtMs);
+        }
+      }
+    }
+  });
 }

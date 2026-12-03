@@ -1180,7 +1180,7 @@ pub(crate) async fn receipt(
 
 #[utoipa::path(get, path = LEADERBOARD_PATH, tag = TAG, operation_id = "precisionSpeedListLeaderboard",
     summary = "读取匿名榜单",
-    description = "只读当前公开投影，按完成时间、发布时间、公开 ID 倒序；不含主体、设备或轮次字段。",
+    description = "只读当前公开投影，按下行速率、完成时间、发布时间、公开 ID 倒序；上行速率只展示，不参与排序。不含主体、设备或轮次字段。",
     params(("app" = String, Path), ("limit" = Option<u32>, Query), ("cursor" = Option<String>, Query)),
     security(()),
     responses((status = 200, description = "匿名榜单页", body = LeaderboardPage)))]
