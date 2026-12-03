@@ -50,7 +50,7 @@ settings:
       # 健康测量作业：单次连接超时、每轮最多测量节点数、健康证据有效期。
       health:
         timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
-        max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="3") %>
+        max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="6") %>
         ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="1800000") %>
       # 候选下发的测速预算：上行、下行各最多测 10 秒，或下行累计 10 GB、上行累计
       # 1 GB 先到先停；总量是两个方向之和，不单独配置。
