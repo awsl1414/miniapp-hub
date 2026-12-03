@@ -63,7 +63,7 @@ Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问�
 `rulesync.jsonc` 将上游 Loco 技能固定到 `Cargo.lock` 解析的 `loco-rs` 版本。运行 `rulesync install --frozen` 和 `rulesync generate` 后，Codex 从 `.agents/skills/loco/` 读取技能，Claude Code 从 `.claude/skills/loco/` 读取。下表路径相对于技能目录。
 
 | 文件 | 用途 |
-|---|---|
+| --- | --- |
 | `SKILL.md` | 了解路由、`AppContext`、目录结构和 CLI。 |
 | `doctrine.md` | 编写 Loco 代码前阅读框架约定。 |
 | `api-index.md` | 查阅由 rustdoc 生成的 `loco_rs` 公开 API 索引。 |
@@ -76,6 +76,25 @@ Rust 语言问题参考已选的 Rust 技能。数据库设计和诊断参考 Su
 - Bruno 集合维护在 `tests/bruno/`，随接口代码提交。`smoke/` 存放无副作用的冒烟用例，业务用例按 `platform/<模块>/` 或 `miniapps/<应用>/` 组织。
 - 使用 `api-testing` 设计接口用例，使用 `api-test-bruno` 编写和运行集合，使用 `test-case-reviewer` 评审用例。以 OpenAPI 核对请求结构，以 OpenSpec 验收场景确定断言。接口行为变更时，同步更新并运行受影响的 Bruno 用例。事务、并发和受控依赖继续用 Rust 测试验证。
 - 请求通过 `{{baseUrl}}` 指向本地或隔离测试环境。凭据通过本机密钥或 CI secrets 注入，报告保存在 `target/bruno/` 或 CI 产物中。运行方式见 `tests/bruno/README.md`。
+
+## 日志
+
+- 每条日志都必须带域。用 `crate::log_info!` / `log_warn!` / `log_error!` / `log_debug!` / `log_trace!` 并传入 `crate::telemetry::LogDomain` 常量，不要直接 `tracing::info!`：域写在 tracing 的 `target` 上（`EnvFilter` 只按 target 过滤级别），同时作为 `domain` 字段进入日志聚合。
+- 域清单集中在 `src/telemetry/log.rs`，由 `domains!` 宏生成 `LogDomain` 常量与 `LogDomain::ALL`。新增域只改这一处，不要在调用点手写域字符串。命名规则：`PLATFORM`/`HTTP`/`MINIAPP` 为跨应用分组，`MINIAPP_<KEY>` 对应 `miniapp::<key>`，`INTEGRATION_<PROVIDER>` 对应 `integration::<provider>`，`TASK_<任务名>` 对应 `task::<任务名>`；域路径用 snake_case，且必须保持「整段前缀」关系。
+- 事件名用稳定的英文 snake_case（如 `private_file_sealed`、`task_failed`）、不带变量插值；可变诊断数据放字段（`app_id = %...`、`errcode`、`count`）。中文写在代码注释和文档里，不写进事件名，否则告警规则和检索会随文案漂移。
+- 级别约定：
+
+  | 级别 | 用途 |
+  | --- | --- |
+  | `error` | 需要人工介入：数据可能不一致、外部依赖持续不可用、任务以失败结束。 |
+  | `warn` | 可自动恢复但值得关注：单次外部调用失败、降级到备用端点、限流或配额触发、审核不可用后的失败关闭。 |
+  | `info` | 状态转换与关键业务动作：任务生命周期、会话建立与撤销、同意变更、数据擦除、文件封存、业务判定结论。 |
+  | `debug` | 诊断中间数据：请求拒绝原因、缓存与凭证刷新、判定依据、跳过分支。 |
+  | `trace` | 逐字节细节，默认永远不开。 |
+
+- 按域设级别写在 `settings.logging.domain_levels`（域前缀 → 级别，如 `task: debug`、`task::precision_speed_web_job: trace`），全局默认仍是 `logger.level`（`LOG_LEVEL`）。`RUST_LOG` 优先级最高，现场排障时整层接管。域前缀必须是已登记域的前缀，拼错会在启动时报错并列出可用域——不要用运行期静默丢弃日志换来「配置正确」的错觉。
+- 敏感数据红线：不记录 token、密码、openid 原文、完整请求体、用户内容原文。凭据只记端点与代次，用户只记 `app_id`。响应体与解密后的回调报文一律不入日志；`safe_log_target` 继续兜底过滤客户端、ORM 和框架中间件目标。
+- 定时任务不接受 `std::println!`：调度器把作业当独立进程跑，`println!` 只是往调度进程的 stdout 上糊原始行，没有级别、没有域、不过滤。任务用 `crate::tasks::logged!` 包住主体，自动记录 `task_started`/`task_completed`/`task_failed` 和关键分支事件。命令行工具（`src/bin/`）面向终端的输出仍用 `println!`，那不是服务日志。
 
 ## Loco 开发约定
 

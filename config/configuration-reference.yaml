@@ -230,6 +230,27 @@
 
 
 # =============================================================================
+# ── 平台通用 · 3.1 settings.logging（按域设级别） ──
+# =============================================================================
+# 键 settings.logging.domain_levels
+#   层 平台   环境变量 ─   必填 否   默认 {}（所有域跟随 LOG_LEVEL）
+#   格式 域前缀 → 级别（trace/debug/info/warn/error/off）的映射。
+#   行为：域写在 tracing target 上（miniapp_hub::log::<域路径>），所以域指令比
+#         logger.level 的基础指令更具体，能在全局 info 下单独把某个域开到 debug。
+#         可用前缀 = 已登记域前缀：platform、http、miniapp、miniapp::<应用键>、
+#         integration::wechat、task，以及 task::<任务名> 等完整路径。
+#   校验：前缀必须是已登记域的前缀，拼错**阻止启动**并列出可用域
+#         （src/telemetry/log.rs，域清单由 LogDomain::ALL 生成）。
+#   安全：RUST_LOG 优先级高于本键，会整层接管基础过滤（域覆盖不再生效），
+#         适合现场排障后立刻撤掉；不记录 token、openid、请求体或用户内容。
+#   settings:
+#     logging:
+#       domain_levels:
+#         task: debug
+#         task::precision_speed_web_job: trace
+
+
+# =============================================================================
 # ── 平台通用 · 4. settings.platform（应用登记与共用能力） ──
 # =============================================================================
 # settings.platform 是 deny_unknown_fields 的严格结构：写入任何未知键、
