@@ -68,8 +68,11 @@ pub(crate) struct PublicItem<'a> {
 }
 
 impl PublicItem<'_> {
-    pub(crate) fn order_key(&self) -> (u64, u64, Uuid) {
+    /// 榜单键：下行速率高的排前面，相同时才退回时间倒序与稳定 ID。
+    /// 上行速率只展示，不进键；它一旦参与比较，就必须与 SQL 的排序键拆分维护。
+    pub(crate) fn order_key(&self) -> (u64, u64, u64, Uuid) {
         (
+            self.download_bps,
             self.completed_at_ms,
             self.published_at_ms,
             self.publication_id,
