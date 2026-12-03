@@ -6,7 +6,7 @@
 | --- | --- |
 | 第一次启动 | [主机 Rust + PostgreSQL，或用 Compose 启动](local.md#本地启动) |
 | 接入小程序 | [登记应用、用 wx.login 换会话并验证](applications.md) |
-| 配置与部署 | [配置文件和环境变量](configuration.md) · [部署、探针、升级和恢复](deployment.md) |
+| 配置与部署 | [配置文件和环境变量](configuration.md) · [请求与依赖超时](timeouts.md) · [部署、探针、升级和恢复](deployment.md) |
 | 管理本人资料 | [资料与隐私](privacy.md) · [设置和清除本人头像](privacy.md#设置和清除本人头像) · [验证和解绑本人手机号](privacy.md#验证查看和解绑本人手机号) |
 | 接入微信能力 | [稳定凭证、回调和客服](wechat.md) · [私有文件与文本审核](content.md) · [图片异步审核（内部，默认关闭）](content.md#图片异步审核) |
 | 运行维护与接口验证 | [Redis](local.md#可选-redis) · [接口范围与 OpenAPI 预览](../api/README.md#接口范围) · [隔离 Bruno 演练](local.md#api-契约与-bruno) |

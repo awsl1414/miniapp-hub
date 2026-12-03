@@ -38,7 +38,12 @@ pub(crate) use crypto::PhoneKeys;
 #[path = "../../../tests/fixtures/miniapp_phone_p3/persistence.rs"]
 mod tests;
 
-const WINDOW: Duration = Duration::from_secs(2);
+/// 一次手机号验证（取回稳定凭证 + 一次换取）从开始计时到写回的窗口。
+///
+/// 与 `integrations::wechat::phone` 的整链上限对齐（3.5 秒）：那一步内部先取回凭证
+/// （单次上限 2 秒）再换取手机号，窗口必须容得下两者而不仅是其中一段。仍在请求超时
+/// （5 秒）之内。
+const WINDOW: Duration = Duration::from_millis(3_500);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

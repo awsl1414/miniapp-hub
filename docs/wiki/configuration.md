@@ -105,7 +105,7 @@ MINIAPP_RESULTS_DEPLOYMENT_SECRET='<部署 UUID>'
 | 环境与目录 | 主机用 `./scripts/dev`；部署通常用 `production`；自带模板目录才设置 `LOCO_CONFIG_FOLDER`，建议绝对路径。 |
 | PostgreSQL | `./scripts/dev` 与生产配置都要求 `DATABASE_URL`，主机可在根 `.env` 填写或从终端注入。直接用 `cargo loco` 时，开发模板仍有默认连接串。URI 密码中的保留字符要百分号编码。 |
 | 监听与 URL | 主机和镜像进程用 `PORT`（默认 5150）和 `BINDING`（开发 127.0.0.1，生产 0.0.0.0）；CLI `start --port/--binding` 可覆盖本次监听。`HOST` 是服务 URL，不控制监听，生产必填。`APP_PORT` / `POSTGRES_PORT` 只控制 Compose 的宿主机映射。 |
-| 日志与超时 | `LOG_LEVEL=info`；`REQUEST_TIMEOUT_MS=5000`、`WECHAT_TIMEOUT_MS=2000`（启用会话时应大于零且严格小于请求总超时）、`REQUEST_BODY_LIMIT=2mb`。`MINIAPP_OTLP_TRACES_ENDPOINT` 缺失或留空均不导出。 |
+| 日志与超时 | `LOG_LEVEL=info`；`REQUEST_TIMEOUT_MS=5000`、`WECHAT_TIMEOUT_MS=2000`（启用会话时应大于零且严格小于请求总超时）、`REQUEST_BODY_LIMIT=2mb`。超时按「单次外部调用 2 秒 / 外部链 3.5 秒 / 请求天花板」分层，全仓取值与理由见[请求与依赖超时](timeouts.md)。`MINIAPP_OTLP_TRACES_ENDPOINT` 缺失或留空均不导出。 |
 | 微信 AppSecret / 回调密钥 | 每个应用分别引用，在启用对应能力的服务进程注入。`secret_env` 是变量名；回调另用 `token_env` 与 `encoding_aes_key_env`。标识和引用放 YAML，密钥值不进 YAML 或模板。 |
 | Redis | 仅在启用后需要。`uri_env` 指向服务进程秘密；不要把它传给所有 HTTP 副本。 |
 | 精准测速秘密 | 启用 `product: precision-speed` 时，社区无需秘密；成绩需 `results_deployment_env`（缺失则成绩路由 `503`）。它必须是独立的大写引用，详见[精准测速必填秘密](#精准测速必填秘密)。 |
