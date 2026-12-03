@@ -53,6 +53,8 @@ printf '%s' "$GRANT" | curl -sSi "$API/private-file-uploads/$UPLOAD" \
 
 不让客户端传 OpenID 或审核场景。拒绝让用户修改；不可用先恢复微信依赖，再由用户重新发起。停用时去掉 `text_safety` 或设为 `false` 并重启，保留声明可继续读取、撤回和擦除，但不能再写非空昵称。[文本审核规格](../../openspec/specs/miniapp-content-safety/spec.md)
 
+审核预算覆盖「取回该应用的稳定凭证 + 一次判定」整条链，社区写作 2 秒（`REVIEW_BUDGET`）。凭证由进程级缓存后台刷新、约两小时轮换，因此轮换后或进程重启后的第一个提交要连凭证一起等，冷路径约 0.8 秒：这次提交较慢是正常的，应成功。发帖返回 503 且 `details.kind` 为 `review_unavailable` 时是审核链路失败关闭，不是内容被拒；按日志的 `operation=wechat.msg_sec_check.*` 与 `outcome` 判：`timeout` 是超出预算，`upstream_unavailable` 带 `errcode`（`43104` 是 OpenID 与 AppID 不匹配，换过 AppID 时先查旧身份），`token_unavailable` 是取凭证失败，都要先修依赖而不是重试内容。已落成 `reviewUnavailable` 的草稿不用改内容，用同版本 `retryUnchanged` 重提会重新审核；`Idempotency-Key` 相同的重放只返回原结果，重试要换键。
+
 ## 图片异步审核
 
 M1 默认关闭，供已获准的业务后端使用。已接入[本人头像](privacy.md#设置和清除本人头像)，社区未接入；没有通用客户端送审或下载操作。生产须先确认本应用的微信审核许可和额度、业务用途和撤销流程、[私有盘与备份恢复](../private-file-lifecycle-verification.md#升级与签收)，并验收微信能从批准的 HTTPS 主机拉图。
