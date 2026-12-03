@@ -59,6 +59,7 @@ rulesync generate
 - Supabase PostgreSQL 技能用于 SeaORM 迁移、索引、连接池和查询诊断。
 - CloudBase 技能用于涉及 `wx.cloud` 身份、云函数或 CloudBase Run 托管的任务。
 - `api-design-principles` 用于设计和审查小程序 REST API 契约。
+- `open-code-review` 与 `open-code-review-delegate` 使用 OCR 做改动审查，依赖本机安装的 `ocr` CLI（`npm install -g @alibaba-group/open-code-review@latest`）。没有单独配置 OCR 模型供应商时使用 `open-code-review-delegate`，由当前 agent 的模型完成审查。
 
 工作区使用 Rust 2024 edition。升级依赖时，采用项目兼容的最新稳定版本，同时更新依赖声明和 `Cargo.lock`。升级 `loco-rs` 时，将 `rulesync.jsonc` 中的 Loco 技能标签同步到 `Cargo.lock` 解析的版本。
 

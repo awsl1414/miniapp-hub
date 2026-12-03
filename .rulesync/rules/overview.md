@@ -24,6 +24,7 @@ Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问�
 - 新增或修改 API 客户端可观察的行为前，在 `openspec/changes/<name>/` 建立 OpenSpec 变更，记录提案、必要设计、规格增量、验收场景和任务。只有整个变更的约定范围及必需验收完成后才归档，将已交付的行为同步到 `openspec/specs/`。
 - 阶段是可独立验收并交接的一组任务，开工前确定涉及仓库、产物和通过标准。协调者核对证据并完成双仓文档对账后才签收；一个 worker 回执或切片通过不代表整个变更完成。涉及 Precision Speed 时，在同一阶段整理 Hub 与小程序两仓受影响的 OpenSpec、使用说明和验收证据；另一仓无需变更也要记录依据。判据与清单见[阶段验收与双仓文档收尾](docs/openspec-stage-closeout.md)。
 - 设计或审查小程序 REST 契约时，使用 `api-design-principles` 技能，将客户端可观察的行为和验收场景记入 OpenSpec。修改 `/api` 及其子路径的接口后，运行 `cargo api-docs`，将更新后的 `docs/api/openapi.json` 随接口提交。
+- 需要独立审查改动时使用 `open-code-review` 技能；没有单独配置 OCR 模型供应商时用 `open-code-review-delegate`，由当前 agent 的模型完成审查。两者都依赖本机安装的 `ocr` CLI。
 - OpenSpec 文档使用简体中文，保留英文结构标题和规范关键词，以 `openspec/config.yaml` 为准。
 - 新增、改变或退役能力时，在同一交付中更新 `docs/wiki/` 的使用页和次级状态页。首页按用户任务导航；使用页写明前置、要改的文件和字段、可复制的命令或请求、预期结果、失败判断和停用或恢复。验收时从干净配置照走受影响的最短闭环，例如复制 `.env.example` 后启动并读两个探针，或用合成会话验证一次调用和失败路径；把需外部权限、受控验证和生产启用分开，不将测试或源码阅读作为操作步骤。核对 OpenAPI、OpenSpec、Bruno 及相对链接，架构、开发和测试细节链接既有参考，全局计划由路线图维护。
 

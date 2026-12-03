@@ -117,6 +117,16 @@
       ],
       "ref": "main",
       "path": "skills"
+    },
+    {
+      "source": "https://github.com/alibaba/open-code-review.git",
+      "skills": [
+        "open-code-review",
+        "open-code-review-delegate"
+      ],
+      "transport": "git",
+      "ref": "main",
+      "path": "skills"
     }
   ],
   "outputRoots": ["."],
