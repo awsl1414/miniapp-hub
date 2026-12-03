@@ -93,14 +93,14 @@
 
 ## 批次 E：错误与响应一致性
 
-- [ ] E.1 成绩 409 改为 `conflict` + `details.kind`；删除具体顶层码。
-- [ ] E.2 成绩游标错误加 `details.kind:"cursor_invalid"`。
-- [ ] E.3 社区能力未交付从 `422` 改 `501 not_implemented`。
-- [ ] E.4 社区 `cursor_invalid`/`request_expired`/`upload_expired`/`media_invalid` 收敛到统一码 + `kind`。
-- [ ] E.5 save 的 `disabled` 改为 `Receipt` 变体（带 `action`/`key`）。
-- [ ] E.6 话题搜索响应加 `asOfMs`；`limit` 放宽到 1–50。
-- [ ] E.7 预留配图首次成功返回 `201`，重放 `200`。
-- [ ] E.8 用例：逐条错误码与 `kind`、`nextCursor` 末页 `null`、`asOfMs` 存在。
+- [x] E.1 成绩 409 改为 `conflict` + `details.kind`；删除具体顶层码。
+- [x] E.2 成绩游标错误加 `details.kind:"cursor_invalid"`。
+- [x] E.3 社区能力未交付从 `422` 改 `501 not_implemented`。
+- [x] E.4 社区 `cursor_invalid`/`request_expired`/`upload_expired`/`media_invalid` 收敛到统一码 + `kind`。
+- [x] E.5 save 的 `disabled` 改为 `Receipt` 变体（带 `action`/`key`）。
+- [x] E.6 话题搜索响应加 `asOfMs`；`limit` 放宽到 1–50。
+- [x] E.7 预留配图首次成功返回 `201`，重放 `200`。
+- [x] E.8 用例：逐条错误码与 `kind`、`nextCursor` 末页 `null`、`asOfMs` 存在。
 
 ## 批次 F：命名与幂等
 
@@ -117,12 +117,12 @@
 
 ## 批次 G：OpenAPI、Bruno 与文档
 
-- [ ] G.1 `cargo api-docs` 重生成 `docs/api/openapi.json`，断言 30 路径/37 操作 + 游客凭证。
-- [ ] G.2 更新 `tests/bruno/miniapps/precision-speed/` 受影响的请求与断言。
-- [ ] G.3 更新 `docs/api/README.md`、`docs/wiki/precision-speed.md`、`config/configuration-reference.yaml`。
-- [ ] G.4 修正 `add-precision-speed-result-reporting` 里 `PublicItem` 节点字段与附件 `userShared` 的旧表述。
-- [ ] G.5 更新 `docs/miniapps/precision-speed/api-contract.md` 的「当前差距」状态。
-- [ ] G.6 双仓对账：小程序仓的预算、错误码、`intent`、附件字段按本契约同步，并记录无需变更项的依据。
+- [x] G.1 `cargo api-docs` 重生成 `docs/api/openapi.json`，断言 30 路径/37 操作 + 游客凭证。
+- [x] G.2 更新 `tests/bruno/miniapps/precision-speed/` 受影响的请求与断言。
+- [x] G.3 更新 `docs/api/README.md`、`docs/wiki/precision-speed.md`、`config/configuration-reference.yaml`。
+- [x] G.4 修正 `add-precision-speed-result-reporting` 里 `PublicItem` 节点字段与附件 `userShared` 的旧表述。
+- [x] G.5 更新 `docs/miniapps/precision-speed/api-contract.md` 的「当前差距」状态。
+- [x] G.6 双仓对账：小程序仓的预算、错误码、`intent`、附件字段按本契约同步，并记录无需变更项的依据。
 
 ## 验收
 
