@@ -237,7 +237,7 @@ APP=precision-speed
 curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=20"
 ```
 
-- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 只含 `publicationId`、方法 ID、下载／上传原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`；不投影测速节点（没有节点 ID、标签、运营商或地区），也不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是不签名的不透明字符串（Base64url 编码的 JSON：作用域、首屏时间与上一页末位置）；拿榜单游标翻本人列表或改动到无法解码会得到 `422 invalid_input`。授权不由游标保证：本人列表按 `owner_id` 过滤，换账号重放同一游标只能看到自己的行。
+- 匿名榜单成功返回 `200`，含 `items`、`nextCursor`、`asOfMs`；`items` 按下载速率倒序，速率相同才比完成时间、发布时间和公开 ID（上行速率只展示，不参与排序）；只含 `publicationId`、方法 ID、下载／上传原始 bit/s 读数、时延、完成／发布时间和固定 168 小时截止，`source` 固定为 `userShare`；不投影测速节点（没有节点 ID、标签、运营商或地区），也不含轮次、主体或设备字段。没有公开样本时是空页。`cursor` 是不签名的不透明字符串（Base64url 编码的 JSON：作用域、首屏时间与上一页末位置，键含下载速率）；拿榜单游标翻本人列表或改动到无法解码会得到 `422 invalid_input`（`details.kind="cursor_invalid"`）。旧口径（不含下载速率）的游标令牌同样按无效拒绝，客户端重拉第一页即可，Hub 不提供旧游标迁移。授权不由游标保证：本人列表按 `owner_id` 过滤，换账号重放同一游标只能看到自己的行。
 - 上报：`PUT /me/results/{resultId}` 的路径参数是轮次 UUID，即幂等键；不要求 `consentRevision`，带该字段按未知字段 `422` 拒绝。是否接收上报由**部署配置** `settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）决定，**用户无权关闭**：关闭后保存返回 `200 {"outcome":"disabled"}` 且不落库，不占原动作键；已存数据仍可读、可删、可公开与撤回。用户开关路由 `GET/PUT /me/results/reporting` 与旧 `/me/results/reporting-consent` 都已删除，均返回 `404`。
 - 动作结果未知时用 `GET /me/results/receipts/{action}/{key}` 按原动作键查证：命中原动作返回 `applied`，查不到返回 `unresolved`。`unresolved` 只表示查不到这一条原动作，不能据此判定未写入，也不应重试成新动作键。动作枚举为 `save|delete|claim|publish|unpublish`，其他值（含已作废的 `reporting`）返回 `422 invalid_input`。
 - 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标与列表不匹配、过期或无法解码，以及查询键不合法，均为 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。

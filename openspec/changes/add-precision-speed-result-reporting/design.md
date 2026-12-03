@@ -66,7 +66,7 @@
 | PUT `/me/results/{resultId}/publication` | `publishPrecisionResult` | A | `{expectedPublicationRevision}` + 动作键 → 200 `Receipt`，含 `{resultId,publicationRevision,state,expiresAtMs}`；仅确认预览中的同一版及固定公开范围 |
 | DELETE `/me/results/{resultId}/publication` | `withdrawPrecisionResultPublication` | A | `X-Expected-Publication-Revision` + 动作键 → 200 `Receipt`，含相同状态字段；已撤回/未公开按当前版幂等无副作用，不能撤掉未知新版；**不受任何部署配置影响**，随时可用 |
 | GET `/me/results/receipts/{action}/{key}` | `getPrecisionResultReceipt` | 原 G/A；claim 用原 AG | `action=save|delete|claim|publish|unpublish`，save 的 key 为 roundId，其他为原 `Idempotency-Key` → 200 `Receipt` 或 200 `{action,key,outcome:"unresolved"}`，后者不证明未提交；已作废的 `reporting` 与其他未列动作同为 422；普通 404 不解释为确定失败 |
-| GET `/leaderboard` | `listPrecisionLeaderboard` | 匿名 | `limit`/`cursor` → 200 `{items:[PublicItem],nextCursor,asOfMs}`，`completedAtMs DESC,publishedAtMs DESC,publicationId DESC` |
+| GET `/leaderboard` | `listPrecisionLeaderboard` | 匿名 | `limit`/`cursor` → 200 `{items:[PublicItem],nextCursor,asOfMs}`，`downloadBps DESC,completedAtMs DESC,publishedAtMs DESC,publicationId DESC`；上行只展示不参与排序 |
 | POST `/leaderboard/comparisons` | `comparePrecisionLeaderboardSamples` | 匿名 | `{summary,comparisonKey?}` → 200 `{asOfMs,sampleCount,downloadPercentile,uploadPercentile}`；无写入、不缓存，使用 POST 避免读数或私有排除键进入 URL |
 
 ## DTO 与资格

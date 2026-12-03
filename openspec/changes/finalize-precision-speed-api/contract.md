@@ -450,7 +450,7 @@
 
 - 认证：匿名（不消费会话）。
 - 查询：`limit`、`cursor`。
-- 成功 `200`：`CursorPage<PublicItem>`，按 `completedAtMs DESC, publishedAtMs DESC, publicationId DESC`。
+- 成功 `200`：`CursorPage<PublicItem>`，按 `downloadBps DESC, completedAtMs DESC, publishedAtMs DESC, publicationId DESC`；上行速率只展示，不参与排序。
 
 `PublicItem`：
 
