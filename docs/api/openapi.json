@@ -17204,7 +17204,8 @@
         "description": "下行来源的稳定标签，取值与成绩行保存的 `download_source` 令牌相同。",
         "enum": [
           "tuna",
-          "node"
+          "node",
+          "apple"
         ]
       },
       "DownloadSource": {

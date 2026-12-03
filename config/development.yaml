@@ -57,14 +57,16 @@ settings:
         upload_max_ms: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_MS", default="10000") %>
         download_max_bytes: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_BYTES", default="10000000000") %>
         upload_max_bytes: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_BYTES", default="1000000000") %>
-      # 下行来源二选一：tuna 走镜像，node 走节点。配置键本身没有缺省值，缺了即拒启；
-      # 这里给的默认是 node。镜像源保留实现但默认关闭：公共镜像站实测会按 Referer 或
-      # 频率封禁微信小程序流量，目前没有可用站点。改 tuna 前先用真实小程序验证目标镜像，
-      # 启动日志会点名这项风险。tuna 时镜像地址须登记在小程序 requestdomain 里，
-      # 否则候选整条 503。
+      # 下行来源三选一：tuna、apple 走镜像（Range 分段读），node 走节点。配置键本身没有
+      # 缺省值，缺了即拒启；这里给的默认是 node。tuna 保留实现但默认关闭：公共镜像站
+      # 实测会按 Referer 或频率封禁微信小程序流量，目前没有可用站点，启用时启动日志会
+      # 点名这项风险。apple 指向 Apple 公开固件 CDN（updates.cdn-apple.com），实测不按
+      # Referer 封，不为它告警。两种镜像都要求地址是 https 绝对地址、带路径、不带 query
+      # 与 fragment，且主机已登记在小程序 requestdomain 里，否则候选整条 503。
       candidates:
         download_source: <%= get_env(name="PS_DOWNLOAD_SOURCE", default="node") %>
         mirror_url: <%= get_env(name="PS_MIRROR_URL", default="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/26.04/ubuntu-26.04-live-server-amd64.iso") %>
+        apple_mirror_url: <%= get_env(name="PS_APPLE_MIRROR_URL", default="https://updates.cdn-apple.com/2026FallFCS/f1cb4dfc-33bd-4c76-a4b2-c97b22339085/iPhone17,3_27.2.1_24B156_Restore.ipsw") %>
       # 社区是部署级模块开关：关闭时整组 /community/** 路由不注册（404）；默认开启。
       # 与小程序仓 community-env.ts 的 communityEnabled 必须同值。
       community:

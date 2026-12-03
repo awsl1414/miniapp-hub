@@ -54,6 +54,7 @@ mod m20261202_060000_precision_speed_community_post_attachment;
 mod m20261203_000000_demo_b_items;
 mod m20261203_010000_precision_speed_public_results_download_order;
 mod m20261203_020000_precision_speed_round_download_source;
+mod m20261204_010000_precision_speed_apple_download_source;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -120,6 +121,8 @@ impl MigratorTrait for Migrator {
             // 成绩记下行来源：每条成绩留下列它是从镜像还是节点量的下行，可回退；
             // 旧行没有这个事实，留 NULL，不回溯填充。
             Box::new(m20261203_020000_precision_speed_round_download_source::Migration),
+            // 下行来源多出 Apple CDN：只放宽已有的 CHECK 取值，可回退。
+            Box::new(m20261204_010000_precision_speed_apple_download_source::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }
