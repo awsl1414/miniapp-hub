@@ -20,7 +20,12 @@ pub use review_url::{PATH, PREFIX, ReviewOrigin, ReviewTicket, ReviewUrl, Review
 pub(crate) mod tests;
 
 const WECHAT_VERSION: u8 = 2;
-const MAX_BUDGET: Duration = Duration::from_secs(2);
+
+/// 一次图片送审（取回稳定凭证 + 一次 `media_check_async` 提交）的整链上限。
+///
+/// 凭证单次调用由 `access_token` 的 `REFRESH_BUDGET`（2 秒）约束；这里给整条链
+/// 3.5 秒，覆盖「凭证刷新逼近 2 秒上限 + 一次提交」的极端组合。仍在请求超时（5 秒）之内。
+const MAX_BUDGET: Duration = Duration::from_millis(3_500);
 const MAX_TRACE_BYTES: usize = 128;
 
 #[derive(Clone, PartialEq, Eq, Hash)]

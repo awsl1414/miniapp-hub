@@ -16,7 +16,12 @@ use crate::{
     telemetry::LogDomain,
 };
 
-const REVIEW_WINDOW: Duration = Duration::from_secs(2);
+/// 修改昵称时，从前置检查起计时到审核返回的可写回窗口。
+///
+/// 审核这一步是「取回稳定凭证 + 一次判定」，凭证单次上限 2 秒；窗口取 3.5 秒，
+/// 覆盖「凭证刷新逼近 2 秒上限 + 一次判定」的极端组合，而不只是实测暖路径。
+/// 仍在请求超时（5 秒）之内。
+const REVIEW_WINDOW: Duration = Duration::from_millis(3_500);
 
 pub(crate) async fn read(ctx: &AppContext, actor: &Authenticated) -> Result<Profile> {
     let subject = Subject::for_read(&ctx.db, actor).await?;

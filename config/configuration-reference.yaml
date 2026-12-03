@@ -115,6 +115,9 @@
 #   与 WECHAT_TIMEOUT_MS 的约束：兑换预算必须 > 0 且**严格小于**本值，
 #   否则启用会话的应用启动失败（src/platform/settings.rs:445-463）。这是真实门禁，
 #   不是建议值。改小它必须同步改小 WECHAT_TIMEOUT_MS，反之不必。
+#   分层约定：单次外部调用 2 秒 / 外部链 3.5 秒 / 本值（天花板）5 秒。
+#   任何单次外部调用与外部链预算都必须严格小于本值，否则客户端拿到网关超时
+#   而不是业务错误。逐项取值与理由见 docs/wiki/timeouts.md。
 # 判定 保留
 #   timeout: 5000
 
@@ -760,7 +763,8 @@
 #   Hub 应用 UUID（规范小写 UUID v4），对应 Hub 的 apps[].id，不是微信 AppID。
 # 键 VITE_PRECISION_SPEED_HUB_CLOCK_SKEW_MS 默认 0   范围 0-60000
 #   允许的时钟偏差毫秒，仅用于公开榜单的到期判断。
-# 开关 src/platform/wechat/community-env.ts 的 communityEnabled   默认 true（源码常量，不是环境变量）
+# 开关 src/platform/wechat/community-env.ts 的 communityEnabled
+#   默认 true（源码常量，不是环境变量）
 #   必须与 Hub 的 PS_COMMUNITY_ENABLED 同值。false 时构建产物不含社区 tab、
 #   说明页举报处理入口和所有 pages/community/* 跳转；改成 false 后重新构建并发布。
 #   不做成环境变量的原因：tabBar 写在 app.json 里，是静态配置；weapp-vite 在 Node 里求值

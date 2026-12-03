@@ -761,6 +761,18 @@ async fn review_failures_revision_and_strict_input() {
         )
         .await;
     assert_eq!(cold["revision"], 1);
+    // 凭证刷新逼近它自己的 2 秒单次上限时，整链会到约 2.4 秒。2 秒预算会把这条链
+    // 判成超时；3.5 秒预算覆盖「慢凭证 + 一次判定」而不只是实测冷路径，仍发得出去。
+    let slow = t
+        .write(
+            &posts,
+            &a,
+            "slow-credential",
+            &draft("slow-credential", "1", "慢凭证样本"),
+            201,
+        )
+        .await;
+    assert_eq!(slow["revision"], 1);
     for (field, value) in [("topics", Value::Null)] {
         let mut rich = draft("rich", "标题", "正文");
         rich[field] = value;

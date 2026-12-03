@@ -53,7 +53,7 @@ printf '%s' "$GRANT" | curl -sSi "$API/private-file-uploads/$UPLOAD" \
 
 不让客户端传 OpenID 或审核场景。拒绝让用户修改；不可用先恢复微信依赖，再由用户重新发起。停用时去掉 `text_safety` 或设为 `false` 并重启，保留声明可继续读取、撤回和擦除，但不能再写非空昵称。[文本审核规格](../../openspec/specs/miniapp-content-safety/spec.md)
 
-审核预算覆盖「取回该应用的稳定凭证 + 一次判定」整条链，社区写作 2 秒（`REVIEW_BUDGET`）。凭证由进程级缓存后台刷新、约两小时轮换，因此轮换后或进程重启后的第一个提交要连凭证一起等，冷路径约 0.8 秒：这次提交较慢是正常的，应成功。发帖返回 503 且 `details.kind` 为 `review_unavailable` 时是审核链路失败关闭，不是内容被拒；按日志的 `operation=wechat.msg_sec_check.*` 与 `outcome` 判：`timeout` 是超出预算，`upstream_unavailable` 带 `errcode`（`43104` 是 OpenID 与 AppID 不匹配，换过 AppID 时先查旧身份），`token_unavailable` 是取凭证失败，都要先修依赖而不是重试内容。已落成 `reviewUnavailable` 的草稿不用改内容，用同版本 `retryUnchanged` 重提会重新审核；`Idempotency-Key` 相同的重放只返回原结果，重试要换键。
+审核预算覆盖「取回该应用的稳定凭证 + 一次判定」整条链，按「单次外部调用 2 秒 / 链 3.5 秒 / 请求天花板 5 秒」分层，社区链预算 3.5 秒（`REVIEW_BUDGET`），全仓超时清单见[请求与依赖超时](timeouts.md)。凭证由进程级缓存后台刷新、约两小时轮换，因此轮换后或进程重启后的第一个提交要连凭证一起等，冷路径约 0.8 秒：这次提交较慢是正常的，应成功；凭证刷新逼近其 2 秒单次上限时整链可到约 2.4 秒，仍在 3.5 秒内。发帖返回 503 且 `details.kind` 为 `review_unavailable` 时是审核链路失败关闭，不是内容被拒；按日志的 `operation=wechat.msg_sec_check.*` 与 `outcome` 判：`timeout` 是超出预算，`upstream_unavailable` 带 `errcode`（`43104` 是 OpenID 与 AppID 不匹配，换过 AppID 时先查旧身份），`token_unavailable` 是取凭证失败，都要先修依赖而不是重试内容。已落成 `reviewUnavailable` 的草稿不用改内容，用同版本 `retryUnchanged` 重提会重新审核；`Idempotency-Key` 相同的重放只返回原结果，重试要换键。
 
 ## 图片异步审核
 
