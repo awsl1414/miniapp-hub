@@ -23,6 +23,15 @@ use policy::{Error, MAX_SAFE_INTEGER, Result, Viewer};
 
 const MINUTE_MS: i64 = 60_000;
 
+/// 一次文字审核（标题、正文、话题并发）允许占用的最长时间。
+///
+/// 这条链是「同一应用的稳定凭证 + 一次 `msg_sec_check`」：凭证由进程级缓存后台刷新，
+/// 轮换后的首个提交要等它取回，因此预算必须覆盖整条链，而不只是判定本身。
+/// 实测冷路径约 0.8 秒（凭证约 0.3 秒 + 判定约 0.4 秒），暖路径约 0.4 秒；
+/// 只留 0.7 秒会让每次凭证轮换后的首个提交必然超时，把可发布内容判成不可用。
+/// 2 秒约为冷路径实测的 2.5 倍，仍在请求超时（5 秒）之内，故障时客户端拿到 503 而不是网关超时。
+pub(crate) const REVIEW_BUDGET: Duration = Duration::from_millis(2_000);
+
 pub struct Community {
     pub(crate) clock: Clock,
     pub(crate) review: TextReview,

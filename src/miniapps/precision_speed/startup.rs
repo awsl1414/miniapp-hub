@@ -1,6 +1,6 @@
 use std::{
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use loco_rs::{Error, Result};
@@ -11,7 +11,7 @@ use super::{
     catalog::publication_gate::{
         Budget, DIRECTION_MAX_MS, DOWNLOAD_MAX_BYTES, DownloadPlan, UPLOAD_MAX_BYTES,
     },
-    community::Community,
+    community::{Community, REVIEW_BUDGET},
     ingress::Ingress,
     public_egress::PublicEgressSettings,
 };
@@ -276,11 +276,7 @@ impl CommunityStartup {
                     .as_millis() as u64
             })
         });
-        Ok(Some(Arc::new(Community::new(
-            clock,
-            review,
-            Duration::from_millis(700),
-        ))))
+        Ok(Some(Arc::new(Community::new(clock, review, REVIEW_BUDGET))))
     }
 }
 

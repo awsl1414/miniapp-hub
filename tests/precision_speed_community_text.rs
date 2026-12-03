@@ -749,6 +749,18 @@ async fn review_failures_revision_and_strict_input() {
         )
         .await;
     assert_eq!(timed["details"]["kind"], "review_unavailable");
+    // 凭证轮换后的首个提交要等凭证取回；审核预算必须覆盖整条链，
+    // 否则这种「慢但成功」的审核会被判成不可用，可发布内容发不出去。
+    let cold = t
+        .write(
+            &posts,
+            &a,
+            "cold-chain",
+            &draft("cold-chain", "1", "冷链路样本"),
+            201,
+        )
+        .await;
+    assert_eq!(cold["revision"], 1);
     for (field, value) in [("topics", Value::Null)] {
         let mut rich = draft("rich", "标题", "正文");
         rich[field] = value;
