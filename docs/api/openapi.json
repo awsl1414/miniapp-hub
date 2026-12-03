@@ -16558,7 +16558,6 @@
           "adapterId",
           "expiresAtMs",
           "socketUrl",
-          "downloadUrl",
           "uploadUrl",
           "control",
           "budget"
@@ -16581,11 +16580,6 @@
           },
           "control": {
             "$ref": "#/components/schemas/Control"
-          },
-          "downloadUrl": {
-            "type": "string",
-            "maxLength": 2048,
-            "pattern": "^https://"
           },
           "expiresAtMs": {
             "type": "integer",
@@ -16637,6 +16631,7 @@
           "snapshotVersion",
           "asOfMs",
           "expiresAtMs",
+          "download",
           "candidates"
         ],
         "properties": {
@@ -16653,6 +16648,9 @@
             },
             "maxItems": 6,
             "minItems": 1
+          },
+          "download": {
+            "$ref": "#/components/schemas/DownloadSource"
           },
           "expiresAtMs": {
             "type": "integer",
@@ -17198,6 +17196,20 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "DownloadSource": {
+        "type": "object",
+        "description": "客户端下行测量的来源。部署级单一取值，整条响应只有这一个，不由候选携带。\n\n用结构体而不是裸字符串，是为了将来只在这一层扩充；当前只有 `url` 一个字段。",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^https://"
           }
         }
       },
