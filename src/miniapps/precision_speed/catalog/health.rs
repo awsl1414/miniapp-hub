@@ -63,7 +63,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             timeout_ms: 4_000,
-            max_nodes: 3,
+            max_nodes: 6,
             ttl_ms: 30 * 60 * 1000,
         }
     }

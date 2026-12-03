@@ -504,24 +504,29 @@
 #   注意：PING 往返另有端点事实下发的 selectionMaxMs 预算（默认 1200ms，上限 2000ms），
 #   两段分开计时，握手慢不会误判节点不可用。
 # 键 settings.products.precision_speed.health.max_nodes
-#   层 PS   环境变量 PS_HEALTH_MAX_NODES   必填 否   默认 3   范围 1-16
+#   层 PS   环境变量 PS_HEALTH_MAX_NODES   必填 否   默认 6   范围 1-16
 #   每轮最多测量多少个节点。名额按「最久未尝试优先」轮换，
 #   失败节点下一轮让位，但不会被永久排除（尝试账本 precision_speed_health_attempts）。
 # 键 settings.products.precision_speed.health.ttl_ms
 #   层 PS   环境变量 PS_HEALTH_TTL_MS   必填 否   默认 1800000   范围 60000-1800000
 #   健康证据有效期（毫秒）。默认与上限都是 30 分钟。
 #   ⚠ 结构约束（T66 报告 R-5）：ttl_ms 必须 ≥ ceil(节点数 / max_nodes) × 调度周期。
-#     调度周期是 30 分钟（scheduler.yaml），ttl 上限也是 30 分钟，因此：
-#       节点数 ≤ 3  → 每轮全测，恰好卡在边界（建议留余量或缩短周期）
-#       节点数 4-6  → 单节点刷新间隔 60 分钟 > TTL，约一半节点证据始终过期，
-#                     候选数量会随轮次抖动（看起来像节点故障，其实是配置必然结果）
+#     调度周期是 30 分钟（scheduler.yaml），ttl 上限也是 30 分钟，因此要让每个节点
+#     的证据都不过期，必须满足 max_nodes ≥ 节点数：
+#       节点数 ≤ max_nodes → 每轮全测，证据常新（剩余名额不产生额外开销）
+#       节点数 > max_nodes → 单节点刷新间隔 = ceil(节点数/max_nodes) × 30 分钟 > TTL，
+#                            一部分节点证据始终过期，候选数量随轮次抖动
+#                            （看起来像节点故障，其实是配置必然结果）
+#     当前目录是 15 个成员、默认 6：单节点刷新 90 分钟 > 30 分钟 TTL，约 1/3 节点
+#     的证据长期有效，其余轮换过期。要全量常新就把 max_nodes 调到 ≥ 目录成员数，
+#     或把健康作业周期缩短到 10 分钟以内（见 scheduler.yaml）。
 #     过期即从候选中消失，读侧不做延长（src/miniapps/precision_speed/catalog/
 #     publication_gate.rs:574-585 取 health.expires_at_ms 参与最早截止）。
 #     不要靠调大 TTL 解决——上限等于周期。
 # 判定 保留
 #       health:
 #         timeout_ms: 4000
-#         max_nodes: 3
+#         max_nodes: 6
 #         ttl_ms: 1800000
 
 # ── budget：下发给客户端的测速预算 ───────────────────────────────────────
