@@ -10,6 +10,7 @@ T5 实测推翻「吞吐走 WebSocket」的前提：`wss://<host>:51090/ws` 只�
 - `Control` 语义按实测修正：`socket` 表示延迟走 WS 回显；`https-request` 只表示控制用途，不再代表吞吐端点。
 - 目录采集成员、发布事实 `Member`、端点事实与健康/计量绑定同步扩展；缺下载或上传任一端点的节点不可发布。
 - `adapterId` 登记为 `speedtest-cn-v2`，由 `settings.products.precision_speed.candidates.adapters` 控制，默认登记该协议族。
+- 候选下发不再裁剪到 3 条：返回目录里通过白名单与健康校验的节点，上限 6 条，顺序仍取目录成员顺序，选站排序全部交给客户端。6 是客户端选站阶段的探测预算口径（每条候选各一次延迟交换），与目录成员数无关。
 - 同步更新 OpenAPI（`docs/api/openapi.json`）。
 
 ## Capabilities

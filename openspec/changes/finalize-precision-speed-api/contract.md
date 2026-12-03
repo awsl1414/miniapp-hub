@@ -270,7 +270,7 @@
 }
 ```
 
-- `candidates`：1–3 个，同一发布代内有序且去重；只下发已获准且受支持的适配器。
+- `candidates`：1–6 个，同一发布代内按目录成员原始顺序排列、按实际 WSS 目的地去重；上限只描述下发条数，由客户端选站阶段的探测预算决定、与目录成员数无关，不按名次挑选，选站排序由客户端完成；只下发已获准且受支持的适配器。
 - `control.kind = "socket"` 时没有 `url`；`https-request` 时有。
 - 隐式 `HEAD` 保留状态与响应头，无正文。
 - 错误：`400 bad_request`、`404 not_found`、`422 invalid_input`、`429 too_many_requests`、`503 service_unavailable`。

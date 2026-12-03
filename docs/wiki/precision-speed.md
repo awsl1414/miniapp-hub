@@ -197,7 +197,7 @@ curl -4 --noproxy '*' -sS https://ifconfig.me; echo
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
 ```
 
-有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和 1–3 条 `candidates`。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 与 `budget`；客户端按 T5 实测协议直连同一站：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
+有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和最多 6 条 `candidates`——按目录成员顺序列出当前通过白名单与健康校验的节点，合格节点更多时只取前 6 个；Hub 不排序也不按名次挑选，选站排序由客户端完成。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 与 `budget`；客户端按 T5 实测协议直连同一站：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
 
 `budget` 是客户端的测速上限，来自 `settings.products.precision_speed.budget`，默认每个方向「10 秒或流量上限，先到先停」：`downloadMaxMs`、`uploadMaxMs` 默认 `10000`，`downloadMaxBytes` 默认 `10000000000`（10 GB），`uploadMaxBytes` 默认 `1000000000`（1 GB），`totalMaxBytes` 是两个方向之和 `11000000000`。时间先到或流量先到都算正常结束，两种结束都应产出该方向的读数；只有该方向一个有效字节都没拿到才算失败。达到流量上限提前结束时，客户端把该方向标成 `limited`（时间到不算 `limited`，也不算超时）。`selectionMaxMs`（默认 `1200`，上限 `2000`）只覆盖延迟段的 `PING` 回显往返，`selectionMaxRequests` 固定为 `1`，两者都不随 `budget` 配置变化。
 

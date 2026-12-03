@@ -109,7 +109,7 @@ GET /api/v1/apps/{app}/precision-speed/network-info/public-egress MUST 独立于
 
 ### Requirement: 候选 API 和排序稳定
 
-GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–3 项有序去重候选；每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、control、budget。设计的 HTTP Contract 规范形状、状态、端口、预算和截止；兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
+GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–6 项去重候选（顺序取目录成员原始顺序，上限与目录成员数无关）；每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、control、budget。设计的 HTTP Contract 规范形状、状态、端口、预算和截止；兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
 
 #### Scenario: 已知同城同运营商
 
