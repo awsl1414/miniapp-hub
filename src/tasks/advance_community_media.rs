@@ -13,6 +13,7 @@ use crate::{
         applications::Product, auth::Sessions, runtime::PlatformRuntime,
         settings::PlatformSettings, storage::PrivateFiles,
     },
+    telemetry::LogDomain,
 };
 
 /// 单轮单应用最多推进的待审版数量：失败或等待的版不占配额，下一轮继续。
@@ -30,40 +31,48 @@ impl Task for AdvanceCommunityMedia {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        if !vars.args().is_empty() {
-            return Err(Error::string("此任务不接受参数"));
-        }
-        // 独立调度进程不经过 HTTP 启动钩子，自己完成平台登记。
-        if PlatformRuntime::get(ctx).is_none() {
-            PlatformRuntime::assemble(ctx).await?;
-        }
-        let runtime = PlatformRuntime::get(ctx).ok_or_else(|| Error::string("平台运行时不可用"))?;
-        let files = PrivateFiles::get(ctx).ok_or_else(|| Error::string("私有文件未启用"))?;
-        let sessions = Sessions::get(ctx).ok_or_else(|| Error::string("会话运行时不可用"))?;
-        let bindings = PlatformSettings::parse(&ctx.config)?
-            .bindings
-            .into_iter()
-            .filter(|binding| {
-                runtime.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
-            })
-            .collect::<Vec<_>>();
-        let mut total = Outcome::default();
-        for binding in &bindings {
-            let Some(app) = sessions.resolve(binding.key()) else {
-                continue;
-            };
-            let outcome = driver::advance(&ctx.db, &files, app, BATCH)
-                .await
-                .map_err(|_| Error::string("配图待审推进未完成，下一轮从库中状态重试"))?;
-            total.converged += outcome.converged;
-            total.failed += outcome.failed;
-            total.waiting += outcome.waiting;
-            total.skipped += outcome.skipped;
-        }
-        println!(
-            "converged={} failed={} waiting={} skipped={}",
-            total.converged, total.failed, total.waiting, total.skipped
-        );
-        Ok(())
+        crate::tasks::logged!(LogDomain::TASK_ADVANCE_COMMUNITY_MEDIA, async {
+            if !vars.args().is_empty() {
+                return Err(Error::string("此任务不接受参数"));
+            }
+            // 独立调度进程不经过 HTTP 启动钩子，自己完成平台登记。
+            if PlatformRuntime::get(ctx).is_none() {
+                PlatformRuntime::assemble(ctx).await?;
+            }
+            let runtime =
+                PlatformRuntime::get(ctx).ok_or_else(|| Error::string("平台运行时不可用"))?;
+            let files = PrivateFiles::get(ctx).ok_or_else(|| Error::string("私有文件未启用"))?;
+            let sessions = Sessions::get(ctx).ok_or_else(|| Error::string("会话运行时不可用"))?;
+            let bindings = PlatformSettings::parse(&ctx.config)?
+                .bindings
+                .into_iter()
+                .filter(|binding| {
+                    runtime.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
+                })
+                .collect::<Vec<_>>();
+            let mut total = Outcome::default();
+            for binding in &bindings {
+                let Some(app) = sessions.resolve(binding.key()) else {
+                    continue;
+                };
+                let outcome = driver::advance(&ctx.db, &files, app, BATCH)
+                    .await
+                    .map_err(|_| Error::string("配图待审推进未完成，下一轮从库中状态重试"))?;
+                total.converged += outcome.converged;
+                total.failed += outcome.failed;
+                total.waiting += outcome.waiting;
+                total.skipped += outcome.skipped;
+            }
+            crate::log_info!(
+                LogDomain::TASK_ADVANCE_COMMUNITY_MEDIA,
+                converged = total.converged,
+                failed = total.failed,
+                waiting = total.waiting,
+                skipped = total.skipped,
+                "community_media_advanced"
+            );
+            Ok(())
+        })
+        .await
     }
 }

@@ -28,7 +28,8 @@ use crate::{
         miniapp_identities::Model as Identity,
         miniapp_sessions::{IssuedSession, Model as Session, UserId},
     },
-    telemetry::observe_dependency,
+    observe_dependency,
+    telemetry::LogDomain,
 };
 
 const MINUTE_MS: u64 = 60_000;
@@ -163,7 +164,8 @@ impl Sessions {
     ) -> Result<(String, IssuedSession), AuthError> {
         let code_session = {
             let _permit = self.admit(app)?;
-            observe_dependency(
+            observe_dependency!(
+                LogDomain::INTEGRATION_WECHAT,
                 "wechat.code2session",
                 self.exchange.exchange(&app.credentials, code),
                 |result| match result {
@@ -186,13 +188,19 @@ impl Sessions {
         let mut random = [0_u8; 32];
         getrandom::fill(&mut random).map_err(|_| AuthError::Internal)?;
         let token = URL_SAFE_NO_PAD.encode(random);
-        let issued = observe_dependency(
+        let issued = observe_dependency!(
+            LogDomain::PLATFORM,
             "postgresql.session.issue",
             Session::issue(db, app.id, code_session.open_id(), digest(&token)),
             database_outcome,
         )
         .await
         .map_err(|_| AuthError::Internal)?;
+        crate::log_info!(
+            LogDomain::PLATFORM,
+            app = self.key_for_id(app.id()).unwrap_or("-"),
+            "miniapp_session_issued"
+        );
         Ok((token, issued))
     }
 
@@ -207,14 +215,23 @@ impl Sessions {
             };
         }
         if quota.used >= PER_MINUTE {
-            return Err(AuthError::RateLimited(
-                (MINUTE_MS - now % MINUTE_MS).div_ceil(1000),
-            ));
+            let retry_after_s = (MINUTE_MS - now % MINUTE_MS).div_ceil(1000);
+            crate::log_warn!(
+                LogDomain::PLATFORM,
+                app = self.key_for_id(app.id()).unwrap_or("-"),
+                retry_after_s,
+                "miniapp_session_rate_limited"
+            );
+            return Err(AuthError::RateLimited(retry_after_s));
         }
-        let permit = self
-            .in_flight
-            .try_acquire()
-            .map_err(|_| AuthError::RateLimited(1))?;
+        let permit = self.in_flight.try_acquire().map_err(|_| {
+            crate::log_warn!(
+                LogDomain::PLATFORM,
+                app = self.key_for_id(app.id()).unwrap_or("-"),
+                "miniapp_session_in_flight_full"
+            );
+            AuthError::RateLimited(1)
+        })?;
         quota.used += 1;
         Ok(permit)
     }
@@ -244,7 +261,8 @@ impl SessionReference {
         app: AppId,
         user: UserId,
     ) -> Result<(), AuthError> {
-        observe_dependency(
+        observe_dependency!(
+            LogDomain::PLATFORM,
             "postgresql.session.lock_for_write",
             Session::lock_active_reference(tx, app, user, self.0),
             database_outcome,
@@ -354,7 +372,8 @@ impl EnabledApp {
         if actor.app != self.id {
             return Err(AuthError::Unauthorized);
         }
-        observe_dependency(
+        observe_dependency!(
+            LogDomain::PLATFORM,
             "postgresql.identity.open_id_for_session",
             Identity::open_id_for_session(db, self.id, actor.user, actor.digest),
             database_outcome,
@@ -424,7 +443,8 @@ impl EnabledApp {
         db: &DatabaseConnection,
         token: &str,
     ) -> Result<(), AuthError> {
-        if observe_dependency(
+        if observe_dependency!(
+            LogDomain::PLATFORM,
             "postgresql.session.revoke_active",
             Session::revoke_active(db, self.id, digest(token)),
             database_outcome,
@@ -432,8 +452,14 @@ impl EnabledApp {
         .await
         .map_err(|_| AuthError::Internal)?
         {
+            crate::log_info!(LogDomain::PLATFORM, "miniapp_session_revoked");
             Ok(())
         } else {
+            crate::log_debug!(
+                LogDomain::PLATFORM,
+                reason = "no_active_session",
+                "miniapp_session_revoke_skipped"
+            );
             Err(AuthError::Unauthorized)
         }
     }
@@ -475,14 +501,24 @@ async fn find_active(
     app: AppId,
     digest: [u8; 32],
 ) -> Result<UserId, AuthError> {
-    observe_dependency(
+    let found = observe_dependency!(
+        LogDomain::PLATFORM,
         "postgresql.session.find_active",
         Session::find_active(db, app, digest),
         database_outcome,
     )
     .await
-    .map_err(|_| AuthError::Internal)?
-    .ok_or(AuthError::Unauthorized)
+    .map_err(|_| AuthError::Internal)?;
+    found.ok_or_else(|| {
+        // 不存在、已撤销、已过期在这里合流，是鉴权失败的唯一出口；各控制器不要再
+        // 各记一份。不记 token 原文。
+        crate::log_debug!(
+            LogDomain::PLATFORM,
+            reason = "no_active_session",
+            "miniapp_session_rejected"
+        );
+        AuthError::Unauthorized
+    })
 }
 
 fn database_outcome<T, E>(result: &Result<T, E>) -> &'static str {

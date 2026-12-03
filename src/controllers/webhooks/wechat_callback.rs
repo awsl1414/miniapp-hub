@@ -12,6 +12,7 @@ use crate::{
         MAX_QUERY_BYTES, now_seconds,
     },
     platform::auth::Sessions,
+    telemetry::LogDomain,
 };
 
 pub const PATH: &str = "/webhooks/wechat/apps/{app}";
@@ -124,7 +125,36 @@ pub async fn receive(
         Ok(event) => event,
         Err(error) => return invalid(error),
     };
-    match app.dispatch(event).await {
+    let outcome = app.dispatch(event).await;
+    // 回调只以状态码答复微信，看清「哪类回调、落到哪个分支」只能靠这条事件。
+    // 不记录解密后的报文内容。
+    let reason = match &outcome {
+        DispatchOutcome::Handled(CallbackOutcome::Committed) => "committed",
+        DispatchOutcome::Handled(CallbackOutcome::Duplicate) => "duplicate",
+        DispatchOutcome::Ignored => "ignored",
+        DispatchOutcome::Handled(CallbackOutcome::Malformed) => "malformed",
+        DispatchOutcome::Handled(CallbackOutcome::Unavailable) => "unavailable",
+        DispatchOutcome::Unknown => "unknown",
+        DispatchOutcome::WrongApp => "wrong_app",
+    };
+    if matches!(
+        outcome,
+        DispatchOutcome::Handled(CallbackOutcome::Committed | CallbackOutcome::Duplicate)
+            | DispatchOutcome::Ignored
+    ) {
+        crate::log_info!(
+            LogDomain::INTEGRATION_WECHAT,
+            outcome = reason,
+            "wechat_callback_handled"
+        );
+    } else {
+        crate::log_warn!(
+            LogDomain::INTEGRATION_WECHAT,
+            outcome = reason,
+            "wechat_callback_rejected"
+        );
+    }
+    match outcome {
         DispatchOutcome::Handled(CallbackOutcome::Committed | CallbackOutcome::Duplicate)
         | DispatchOutcome::Ignored => text(Body::from("success")),
         DispatchOutcome::Handled(CallbackOutcome::Malformed) => empty(StatusCode::BAD_REQUEST),
@@ -210,11 +240,18 @@ fn text(body: impl Into<Body>) -> Response {
 }
 
 fn invalid(error: CallbackError) -> Response {
-    empty(match error {
-        CallbackError::Malformed => StatusCode::BAD_REQUEST,
-        CallbackError::Forbidden => StatusCode::FORBIDDEN,
-        CallbackError::LimitExceeded => StatusCode::PAYLOAD_TOO_LARGE,
-    })
+    let (reason, status) = match error {
+        CallbackError::Malformed => ("malformed", StatusCode::BAD_REQUEST),
+        CallbackError::Forbidden => ("signature_rejected", StatusCode::FORBIDDEN),
+        CallbackError::LimitExceeded => ("limit_exceeded", StatusCode::PAYLOAD_TOO_LARGE),
+    };
+    // 签名、时间戳与报文解析失败都可能导致微信反复重试，必须能看到原因分类。
+    crate::log_warn!(
+        LogDomain::INTEGRATION_WECHAT,
+        reason,
+        "wechat_callback_verification_failed"
+    );
+    empty(status)
 }
 
 pub fn routes() -> Routes {

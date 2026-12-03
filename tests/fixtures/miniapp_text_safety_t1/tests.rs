@@ -528,10 +528,36 @@ async fn miniapp_text_safety_t1_fails_closed_on_wire_status_and_malformed_respon
         (40014, Ok(Reply::InvalidToken)),
         (42001, Ok(Reply::InvalidToken)),
         (61010, Err(Failure::RecentVisit)),
-        (44991, Err(Failure::Upstream)),
-        (45009, Err(Failure::Upstream)),
-        (-1, Err(Failure::Upstream)),
-        (99999, Err(Failure::Upstream)),
+        // 上游错误码必须原样带出：只报「上游不可用」时，配置错、限流和上游故障
+        // 在日志里长得一模一样。
+        (
+            44991,
+            Err(Failure::Upstream {
+                errcode: Some(44991),
+                http_status: Some(200),
+            }),
+        ),
+        (
+            45009,
+            Err(Failure::Upstream {
+                errcode: Some(45009),
+                http_status: Some(200),
+            }),
+        ),
+        (
+            -1,
+            Err(Failure::Upstream {
+                errcode: Some(-1),
+                http_status: Some(200),
+            }),
+        ),
+        (
+            99999,
+            Err(Failure::Upstream {
+                errcode: Some(99999),
+                http_status: Some(200),
+            }),
+        ),
     ] {
         let (result, ()) = tokio::join!(check(&client, Instant::now() + WAIT), async {
             server
@@ -556,7 +582,13 @@ async fn miniapp_text_safety_t1_fails_closed_on_wire_status_and_malformed_respon
                 ),
             );
         });
-        assert_eq!(result, Err(Failure::Upstream));
+        assert_eq!(
+            result,
+            Err(Failure::Upstream {
+                errcode: None,
+                http_status: Some(status.as_u16()),
+            })
+        );
     }
     let (result, ()) = tokio::join!(check(&client, Instant::now() + WAIT), async {
         server

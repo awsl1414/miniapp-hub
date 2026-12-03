@@ -23,9 +23,12 @@
 
 use loco_rs::prelude::*;
 
-use crate::tasks::{
-    precision_speed_catalog_bridge::bridge, precision_speed_domain_sync::sync,
-    precision_speed_health_measure::measure, precision_speed_web_job::collect,
+use crate::{
+    tasks::{
+        precision_speed_catalog_bridge::bridge, precision_speed_domain_sync::sync,
+        precision_speed_health_measure::measure, precision_speed_web_job::collect,
+    },
+    telemetry::LogDomain,
 };
 
 pub struct PrecisionSpeedEvidenceChain;
@@ -40,10 +43,13 @@ impl Task for PrecisionSpeedEvidenceChain {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        if !vars.args().is_empty() {
-            return Err(Error::string("此任务不接受参数"));
-        }
-        run_chain(ctx).await
+        crate::tasks::logged!(LogDomain::TASK_PRECISION_SPEED_EVIDENCE_CHAIN, async {
+            if !vars.args().is_empty() {
+                return Err(Error::string("此任务不接受参数"));
+            }
+            run_chain(ctx).await
+        })
+        .await
     }
 }
 

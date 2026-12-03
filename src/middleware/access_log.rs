@@ -34,7 +34,7 @@ use crate::{
     },
     controllers::webhooks::wechat_media_read::{PATH as MEDIA_PATH, is_media_path},
     dtos::common::{RoutePolicies, route_policy},
-    telemetry::SPAN_TARGET,
+    telemetry::{LogDomain, SPAN_TARGET},
 };
 
 pub(crate) struct ScopedFrameworkLog {
@@ -278,7 +278,8 @@ async fn log_request(policies: RoutePolicies, mut request: Request, next: Next) 
         let context = span.context();
         let otel_span = context.span();
         let ids = otel_span.span_context();
-        tracing::info!(
+        crate::log_info!(
+            LogDomain::HTTP,
             trace_id = ids.is_valid().then(|| field::display(ids.trace_id())),
             span_id = ids.is_valid().then(|| field::display(ids.span_id())),
             status = response.status().as_u16(),

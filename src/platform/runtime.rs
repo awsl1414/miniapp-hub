@@ -28,6 +28,7 @@ use crate::{
         },
     },
     models::miniapp_applications::ensure_bindings_in,
+    telemetry::LogDomain,
 };
 
 #[derive(Default)]
@@ -271,7 +272,7 @@ impl PlatformRuntime {
         });
         persist_candidate(&ctx.db, &settings.bindings, &publications, &phones).await?;
         ctx.shared_store.insert(candidate);
-        tracing::debug!(redis_status, "平台运行态已发布");
+        crate::log_debug!(LogDomain::PLATFORM, redis_status, "platform_runtime_ready");
         Ok(product)
     }
 }

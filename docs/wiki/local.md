@@ -117,6 +117,19 @@ python3 tests/bruno/run.py sessions
 
 根据响应的 `x-request-id` 找 `http_request_completed` 日志，再用 `trace_id` 关联。`LOG_LEVEL` 调节级别；有自己的 Collector 才在启动环境设置 `MINIAPP_OTLP_TRACES_ENDPOINT` 为完整 OTLP/HTTP 地址（通常以 `/v1/traces` 结尾）；留空关闭导出，不妨碍本地链路 ID。失败核对路径、可达性和证书，或清空并重启。[日志与链路参考](../architecture.md#链路追踪)
 
+日志按域分开：`platform`（认证会话、内容安全、私有文件、资料与隐私）、`http`（请求完成）、`miniapp::<应用键>`（各小程序业务）、`integration::wechat`（微信接口、回调、审核）、`task::<任务名>`（定时任务，`task` 覆盖全部任务）。域写在 tracing target 上，所以能直接按域过滤：
+
+```sh
+# 只看定时任务的 debug 进展
+RUST_LOG='miniapp_hub=info,miniapp_hub::log::task=debug' cargo loco --environment development task precision_speed_web_job
+# 只看微信集成
+RUST_LOG='miniapp_hub::log::integration::wechat=debug' cargo loco --environment development start
+```
+
+长期配置不用记 target：在 `config/development.local.yaml` 的 `settings.logging.domain_levels` 写域前缀到级别的覆盖，例如 `task: debug`、`task::precision_speed_web_job: trace`；全局默认仍是 `LOG_LEVEL`。域前缀必须是已登记域的前缀，拼错会在启动时报错并列出可用域。`RUST_LOG` 优先级最高，会整层接管基础过滤（域覆盖不再生效），适合现场排障后立刻撤掉。
+
+定时任务在调度进程里以子进程运行，输出落在调度进程继承的 stdout 上，日志因此遵循同一套域与级别：`task_started`、`task_completed`（带 `elapsed_ms`）、`task_failed`（带 `error`）以及各任务的关键分支事件（如 `domain_sync_fetch_failed`、`media_reviews_swept`）。`cargo loco task <name>` 直接运行时同样能看到这些事件。
+
 ## 可选 Redis
 
 只需要验证 Redis 连接时使用，不会为会话、队列、缓存或排行榜提供存储。默认关闭，不需要 Redis 服务或秘密。先准备自己可控的实例和 ACL 账号（只需 `PING`），按[配对示例](configuration.md#本机配对示例)在 `config/development.local.yaml` 的 `settings.platform` 下开启 `redis.enabled: true`，`uri_env: MINIAPP_REDIS_URI`。在 `.env` 注入 `MINIAPP_REDIS_URI='redis://:example-password@127.0.0.1:16379'`，替换为自己的独占实例，再按主机路径重启。开发回环样例认证默认用户；部署用 `rediss://` 和具名 ACL 用户、受信证书、单节点 DB 0，不能跳过 TLS 检查。

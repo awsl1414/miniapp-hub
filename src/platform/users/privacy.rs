@@ -14,6 +14,7 @@ use crate::{
     platform::{
         applications::AppId, auth::Authenticated, runtime::PlatformRuntime, settings::Object,
     },
+    telemetry::LogDomain,
 };
 
 #[derive(Deserialize)]
@@ -164,7 +165,16 @@ impl Privacy {
                 _ => (),
             }
         }
-        subject.commit().await
+        let granted = version.is_some();
+        subject.commit().await?;
+        // 同意与撤回都必须留痕：撤回会连带清掉手机号与头像，出问题要能定位是哪一次。
+        crate::log_info!(
+            LogDomain::PLATFORM,
+            purpose,
+            granted,
+            "privacy_consent_changed"
+        );
+        Ok(())
     }
 
     pub async fn copy(&self, ctx: &AppContext, actor: &Authenticated) -> Result<PersonalData> {
@@ -193,7 +203,9 @@ impl Privacy {
         super::phone::invalidate_in_transaction(&subject).await?;
         super::avatar::clear_in(&subject).await?;
         subject.erase().await?;
-        subject.commit().await
+        subject.commit().await?;
+        crate::log_info!(LogDomain::PLATFORM, "personal_data_erased");
+        Ok(())
     }
 }
 

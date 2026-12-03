@@ -1,6 +1,6 @@
 use loco_rs::prelude::*;
 
-use crate::models::miniapp_sessions::Model as Session;
+use crate::{models::miniapp_sessions::Model as Session, telemetry::LogDomain};
 
 pub struct PurgeMiniappSessions;
 
@@ -14,11 +14,18 @@ impl Task for PurgeMiniappSessions {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        if !vars.args().is_empty() {
-            return Err(Error::string("此任务不接受参数"));
-        }
-        let removed = Session::purge_inactive(&ctx.db, 1000).await?;
-        tracing::info!(removed, "小程序会话清理完成");
-        Ok(())
+        crate::tasks::logged!(LogDomain::TASK_PURGE_MINIAPP_SESSIONS, async {
+            if !vars.args().is_empty() {
+                return Err(Error::string("此任务不接受参数"));
+            }
+            let removed = Session::purge_inactive(&ctx.db, 1000).await?;
+            crate::log_info!(
+                LogDomain::TASK_PURGE_MINIAPP_SESSIONS,
+                removed,
+                "miniapp_sessions_purged"
+            );
+            Ok(())
+        })
+        .await
     }
 }

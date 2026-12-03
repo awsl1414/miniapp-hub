@@ -12,7 +12,7 @@ use tracing_subscriber::{
     Layer, filter::filter_fn, fmt::MakeWriter, layer::SubscriberExt, util::SubscriberInitExt,
 };
 
-use crate::{app::App, platform::settings::TelemetrySettings};
+use crate::{platform::settings::TelemetrySettings, telemetry::log};
 
 pub(crate) const SPAN_TARGET: &str = "miniapp_hub::telemetry::request";
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -59,12 +59,11 @@ where
         .with_filter(filter_fn(|meta| {
             meta.is_span() && meta.target() == SPAN_TARGET
         }));
+    // 先解析过滤配置，即使 stdout 日志关闭也要在启动时暴露拼错的域。
+    let filter = log::env_filter(config)?;
     let logs = config.logger.enable.then(|| {
         logger::init_layer(writer, &config.logger.format, true)
-            .with_filter(logger::init_env_filter::<App>(
-                config.logger.override_filter.as_ref(),
-                &config.logger.level,
-            ))
+            .with_filter(filter)
             .with_filter(filter_fn(safe_log_target))
     });
     let subscriber = tracing_subscriber::registry().with(logs).with(otel);

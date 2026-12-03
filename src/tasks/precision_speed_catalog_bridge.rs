@@ -16,6 +16,7 @@ use crate::{
         publication_gate::publication_facts::StoreError,
     },
     platform::{applications::Product, runtime::PlatformRuntime},
+    telemetry::LogDomain,
 };
 
 /// 适配器键由候选设置显式登记。默认空集合表示没有可测协议，桥接只登记目录。
@@ -40,10 +41,13 @@ impl Task for PrecisionSpeedCatalogBridge {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        if !vars.args().is_empty() {
-            return Err(Error::string("此任务不接受参数"));
-        }
-        bridge(ctx).await
+        crate::tasks::logged!(LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE, async {
+            if !vars.args().is_empty() {
+                return Err(Error::string("此任务不接受参数"));
+            }
+            bridge(ctx).await
+        })
+        .await
     }
 }
 
@@ -72,22 +76,38 @@ pub(crate) async fn bridge(ctx: &AppContext) -> Result<()> {
         let binding = &binding;
         match publish_catalog(&ctx.db, binding, &adapter, budget, now).await {
             Ok(Bridged::NotReady) => {
-                println!("app={} bridged=not-ready", binding.key());
+                crate::log_info!(
+                    LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE,
+                    app = binding.key(),
+                    "catalog_bridge_not_ready"
+                );
             }
             Ok(Bridged::Unchanged) => {
-                println!("app={} bridged=unchanged", binding.key());
+                crate::log_info!(
+                    LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE,
+                    app = binding.key(),
+                    "catalog_bridge_unchanged"
+                );
             }
             Ok(Bridged::Applied {
                 generation,
                 members,
             }) => {
-                println!(
-                    "app={} bridged=applied generation={generation} members={members}",
-                    binding.key()
+                crate::log_info!(
+                    LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE,
+                    app = binding.key(),
+                    generation,
+                    members,
+                    "catalog_bridge_applied"
                 );
             }
             Err(StoreError::InvalidInput) => {
-                println!("app={} bridged=rejected", binding.key());
+                // 候选目录的入参不合规属于上游数据问题，需要有人看。
+                crate::log_warn!(
+                    LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE,
+                    app = binding.key(),
+                    "catalog_bridge_rejected"
+                );
             }
             Err(error) => {
                 return Err(Error::string(&format!(

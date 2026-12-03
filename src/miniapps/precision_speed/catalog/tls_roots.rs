@@ -10,12 +10,18 @@
 
 use rustls::{RootCertStore, pki_types::CertificateDer};
 
+use crate::telemetry::LogDomain;
+
 /// 读取系统信任库并返回可用于 rustls 的根证书集。
 pub(crate) fn system_roots() -> Result<RootCertStore, SystemRootsError> {
     let loaded = rustls_native_certs::load_native_certs();
     let errors = loaded.errors.len();
     for error in &loaded.errors {
-        tracing::warn!(%error, "precision_speed_tls_root_load_error");
+        crate::log_warn!(
+            LogDomain::MINIAPP_PRECISION_SPEED,
+            error = %error,
+            "precision_speed_tls_root_load_error"
+        );
     }
     roots_from_loaded(loaded.certs, errors)
 }
@@ -28,13 +34,22 @@ pub(crate) fn roots_from_loaded(
 ) -> Result<RootCertStore, SystemRootsError> {
     let (roots, ignored) = root_store_from_certificates(certs);
     if ignored > 0 {
-        tracing::warn!(ignored, "precision_speed_tls_root_unparsable");
+        crate::log_warn!(
+            LogDomain::MINIAPP_PRECISION_SPEED,
+            ignored,
+            "precision_speed_tls_root_unparsable"
+        );
     }
     if roots.is_empty() {
-        tracing::error!(errors, "precision_speed_tls_system_roots_empty");
+        crate::log_error!(
+            LogDomain::MINIAPP_PRECISION_SPEED,
+            errors,
+            "precision_speed_tls_system_roots_empty"
+        );
         return Err(SystemRootsError::Unavailable { errors });
     }
-    tracing::info!(
+    crate::log_info!(
+        LogDomain::MINIAPP_PRECISION_SPEED,
         roots = roots.len(),
         errors,
         "precision_speed_tls_system_roots_loaded"

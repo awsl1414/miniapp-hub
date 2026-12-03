@@ -39,7 +39,10 @@ use super::{
         },
     },
 };
-use crate::platform::applications::{AppId, Binding};
+use crate::{
+    platform::applications::{AppId, Binding},
+    telemetry::LogDomain,
+};
 
 const MAX_HEAD_BYTES: usize = 8 * 1024;
 const MAX_WS_FRAME_BYTES: u64 = 4 * 1024;
@@ -461,7 +464,8 @@ pub(crate) async fn execute(
                     "measured",
                 )
                 .await?;
-                tracing::info!(
+                crate::log_info!(
+                    LogDomain::MINIAPP_PRECISION_SPEED,
                     node = %node.binding.node_id,
                     latency_ms,
                     "precision_speed_health_measured"
@@ -484,7 +488,8 @@ pub(crate) async fn execute(
                     "failed",
                 )
                 .await?;
-                tracing::info!(
+                crate::log_info!(
+                    LogDomain::MINIAPP_PRECISION_SPEED,
                     node = %node.binding.node_id,
                     reason,
                     "precision_speed_health_failed"

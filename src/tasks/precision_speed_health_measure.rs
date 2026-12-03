@@ -14,6 +14,7 @@ use loco_rs::prelude::*;
 use crate::{
     miniapps::precision_speed::catalog::health::{self, Counts, TlsProber},
     platform::{applications::Product, runtime::PlatformRuntime},
+    telemetry::LogDomain,
 };
 
 pub struct PrecisionSpeedHealthMeasure;
@@ -28,10 +29,13 @@ impl Task for PrecisionSpeedHealthMeasure {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        if !vars.args().is_empty() {
-            return Err(Error::string("此任务不接受参数"));
-        }
-        measure(ctx).await
+        crate::tasks::logged!(LogDomain::TASK_PRECISION_SPEED_HEALTH_MEASURE, async {
+            if !vars.args().is_empty() {
+                return Err(Error::string("此任务不接受参数"));
+            }
+            measure(ctx).await
+        })
+        .await
     }
 }
 
@@ -66,11 +70,13 @@ pub(crate) async fn measure(ctx: &AppContext) -> Result<()> {
             .await
             .map_err(Error::wrap)?;
         if plan.nodes.is_empty() {
-            // 无节点时既不建客户端也不外呼，所以空目录不会产生任何公网请求。
-            println!(
-                "app={} healthy=skipped nodes=0 skipped={}",
-                binding.key(),
-                plan.skipped
+            // 无节点时既不建客户端也不外呼；这才是「默认关闭」以外的第二道静默边界。
+            crate::log_info!(
+                LogDomain::TASK_PRECISION_SPEED_HEALTH_MEASURE,
+                app = binding.key(),
+                skipped = plan.skipped,
+                reason = "no_nodes",
+                "health_measure_skipped"
             );
             total.skipped += plan.skipped;
             continue;
@@ -82,22 +88,24 @@ pub(crate) async fn measure(ctx: &AppContext) -> Result<()> {
         let counts = health::execute(&ctx.db, prober, &plan, &now)
             .await
             .map_err(Error::wrap)?;
-        println!(
-            "app={} healthy=done measured={} failed={} skipped={}",
-            binding.key(),
-            counts.measured,
-            counts.failed,
-            counts.skipped
+        crate::log_info!(
+            LogDomain::TASK_PRECISION_SPEED_HEALTH_MEASURE,
+            app = binding.key(),
+            measured = counts.measured,
+            failed = counts.failed,
+            skipped = counts.skipped,
+            "health_measured"
         );
         total.measured += counts.measured;
         total.failed += counts.failed;
         total.skipped += counts.skipped;
     }
-    tracing::info!(
+    crate::log_info!(
+        LogDomain::TASK_PRECISION_SPEED_HEALTH_MEASURE,
         measured = total.measured,
         failed = total.failed,
         skipped = total.skipped,
-        "precision_speed_health_completed"
+        "health_measure_completed"
     );
     Ok(())
 }

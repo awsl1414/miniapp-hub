@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use super::WechatCredentials;
-use crate::platform::applications::AppId;
+use crate::{platform::applications::AppId, telemetry::LogDomain};
 
 mod transport;
 
@@ -153,6 +153,16 @@ enum Endpoint {
     #[default]
     Stable,
     Plain,
+}
+
+impl Endpoint {
+    /// 端点名的稳定短标识，用于日志区分 `stable_token` 与普通凭证接口。
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Plain => "plain",
+        }
+    }
 }
 
 struct Slot {
@@ -452,6 +462,12 @@ impl Refresh {
                     b.failure = None;
                     b.next_attempt = Some(now + MIN_REFRESH_INTERVAL);
                     b.consecutive_failures = 0;
+                    // 凭证只记端点与代次，不记任何可用于构造请求的片段。
+                    crate::log_debug!(
+                        LogDomain::INTEGRATION_WECHAT,
+                        endpoint = endpoint.name(),
+                        "wechat_access_token_fetched"
+                    );
                 }
                 Err(error) => {
                     // 已确认的端点不支持关系跨失败保留，下一轮直接走备用端点，
@@ -460,6 +476,14 @@ impl Refresh {
                         b.endpoint = Endpoint::Plain;
                     }
                     b.record_failure(now, error);
+                    // 凭证失败会让所有微信接口跟着失败，必须能单独看到。
+                    crate::log_warn!(
+                        LogDomain::INTEGRATION_WECHAT,
+                        endpoint = endpoint.name(),
+                        error = %error,
+                        consecutive_failures = b.consecutive_failures,
+                        "wechat_access_token_unavailable"
+                    );
                 }
             }
         }

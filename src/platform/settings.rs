@@ -30,6 +30,9 @@ struct Settings<P: Default> {
     platform: PlatformSettings,
     #[serde(rename = "telemetry")]
     _telemetry: Option<de::IgnoredAny>,
+    /// 日志域级别由 telemetry 自己解析，平台设置只做到不当成未知字段。
+    #[serde(rename = "logging")]
+    _logging: Option<de::IgnoredAny>,
 }
 
 #[derive(Default, Deserialize)]

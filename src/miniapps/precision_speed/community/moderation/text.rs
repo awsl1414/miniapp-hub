@@ -4,9 +4,12 @@ use futures_util::future::join_all;
 use sea_orm::DatabaseConnection;
 use tokio::time::{Instant, timeout_at};
 
-use crate::platform::{
-    auth::{Authenticated, EnabledApp},
-    content_safety::text::{TextSafety, TextScene, TextVerdict},
+use crate::{
+    platform::{
+        auth::{Authenticated, EnabledApp},
+        content_safety::text::{TextSafety, TextScene, TextVerdict},
+    },
+    telemetry::LogDomain,
 };
 
 use serde::{Deserialize, Serialize};
@@ -176,7 +179,31 @@ fn failure(checks: impl IntoIterator<Item = (Field, TextVerdict)>) -> Option<Rev
 #[path = "../../../../../tests/fixtures/precision_speed/community/text/topic_review.rs"]
 mod topic_review_tests;
 
-fn classify<T>(checks: impl IntoIterator<Item = (T, TextVerdict)>) -> (Vec<T>, Vec<T>) {
+/// 审核结论落事件。
+///
+/// 拒绝是业务结论（发帖被拦），不可用是外部依赖故障（审核服务不可达），
+/// 两者起诉方向完全不同，级别必须分开；字段位置可记，正文原句不可记。
+fn log_verdict<T: std::fmt::Debug>(rejected: &[T], unavailable: &[T]) {
+    if !rejected.is_empty() {
+        crate::log_info!(
+            LogDomain::MINIAPP_PRECISION_SPEED,
+            locations = ?rejected,
+            "text_review_rejected"
+        );
+    }
+    if !unavailable.is_empty() {
+        crate::log_warn!(
+            LogDomain::MINIAPP_PRECISION_SPEED,
+            locations = ?unavailable,
+            reason = "review_unavailable",
+            "text_review_failed_closed"
+        );
+    }
+}
+
+fn classify<T: std::fmt::Debug>(
+    checks: impl IntoIterator<Item = (T, TextVerdict)>,
+) -> (Vec<T>, Vec<T>) {
     let (mut rejected, mut unavailable) = (Vec::new(), Vec::new());
     for (location, outcome) in checks {
         match outcome {
@@ -185,5 +212,6 @@ fn classify<T>(checks: impl IntoIterator<Item = (T, TextVerdict)>) -> (Vec<T>, V
             TextVerdict::Unavailable => unavailable.push(location),
         }
     }
+    log_verdict(&rejected, &unavailable);
     (rejected, unavailable)
 }

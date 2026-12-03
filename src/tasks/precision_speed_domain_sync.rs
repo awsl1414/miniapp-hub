@@ -14,6 +14,7 @@ use crate::{
     integrations::wechat::domain_info::WechatDomainInfo,
     miniapps::precision_speed::catalog::domain_sync::{self, Synced},
     platform::{applications::Product, runtime::PlatformRuntime},
+    telemetry::LogDomain,
 };
 
 pub struct PrecisionSpeedDomainSync;
@@ -28,10 +29,13 @@ impl Task for PrecisionSpeedDomainSync {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        if !vars.args().is_empty() {
-            return Err(Error::string("此任务不接受参数"));
-        }
-        sync(ctx).await
+        crate::tasks::logged!(LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC, async {
+            if !vars.args().is_empty() {
+                return Err(Error::string("此任务不接受参数"));
+            }
+            sync(ctx).await
+        })
+        .await
     }
 }
 
@@ -49,7 +53,11 @@ pub(crate) async fn sync(ctx: &AppContext) -> Result<()> {
         })
         .collect::<Vec<_>>();
     if bindings.is_empty() {
-        println!("domains=skipped reason=no-bound-app");
+        crate::log_info!(
+            LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC,
+            reason = "no_bound_app",
+            "domain_sync_skipped"
+        );
         return Ok(());
     }
     let sessions = runtime
@@ -66,7 +74,12 @@ pub(crate) async fn sync(ctx: &AppContext) -> Result<()> {
         let key = binding.key().to_owned();
         let binding = &binding;
         let Some(app) = sessions.resolve_id(binding.id()) else {
-            println!("app={key} domains=skipped reason=not_enabled");
+            crate::log_info!(
+                LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC,
+                app = key.as_str(),
+                reason = "not_enabled",
+                "domain_sync_skipped"
+            );
             continue;
         };
         if client.is_none() {
@@ -78,13 +91,29 @@ pub(crate) async fn sync(ctx: &AppContext) -> Result<()> {
             .map_err(Error::wrap)?;
         match &outcome {
             Synced::Applied { generation } => {
-                println!("app={key} domains=applied generation={generation}");
+                crate::log_info!(
+                    LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC,
+                    app = key.as_str(),
+                    generation,
+                    "domain_sync_applied"
+                );
             }
             Synced::FetchFailed(error) => {
-                println!("app={key} domains=fetch-failed error={error}");
+                // 单轮读取失败不清既有事实，可自动恢复，但要知道是哪种失败。
+                crate::log_warn!(
+                    LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC,
+                    app = key.as_str(),
+                    error = %error,
+                    "domain_sync_fetch_failed"
+                );
             }
             other => {
-                println!("app={key} domains={}", other.outcome());
+                crate::log_info!(
+                    LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC,
+                    app = key.as_str(),
+                    outcome = other.outcome(),
+                    "domain_sync_unchanged"
+                );
             }
         }
     }
