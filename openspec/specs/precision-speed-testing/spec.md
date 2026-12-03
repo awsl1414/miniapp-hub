@@ -62,7 +62,7 @@ IP 归属推断 MUST 在中国大陆部署的 Hub 内完成，支持 IPv4 和 IP
 
 ### Requirement: 候选 API 和排序稳定
 
-`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` MUST 对启用该能力的应用开放，无需登录。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint`，每键至多一次。成功响应 MUST 返回 `200` 和 JSON 对象，包含 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和由 1 至 6 个节点组成的 `candidates` 数组。`candidates` MUST 按目录成员的原始顺序列出当前目录中通过域名与健康校验的节点，并按实际 WSS 目的地去重；合格节点多于 6 个时按成员顺序截断。每个候选包含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 和 `budget`。上限 MUST 只描述下发条数：它由客户端选站阶段的探测预算决定，与目录成员数无关，也不是择优名额；Hub MUST NOT 排序或按名次挑选，省份邻近、运营商与实测延迟的选站排序由客户端完成。响应 MUST 设置 `Cache-Control: no-store` 并保留 `x-request-id`。
+`GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates` MUST 对启用该能力的应用开放，无需登录。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint`，每键至多一次。成功响应 MUST 返回 `200` 和 JSON 对象，包含 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和由 1 至 6 个节点组成的 `candidates` 数组。每个候选包含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 和 `budget`。响应 MUST 设置 `Cache-Control: no-store` 并保留 `x-request-id`。
 
 #### Scenario: 已知同城同运营商
 
