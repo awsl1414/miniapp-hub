@@ -8,7 +8,9 @@ use serde::Deserialize;
 
 use super::{
     candidates::CandidateSettings,
-    catalog::publication_gate::{Budget, DIRECTION_MAX_MS, DOWNLOAD_MAX_BYTES, UPLOAD_MAX_BYTES},
+    catalog::publication_gate::{
+        Budget, DIRECTION_MAX_MS, DOWNLOAD_MAX_BYTES, DownloadPlan, UPLOAD_MAX_BYTES,
+    },
     community::Community,
     ingress::Ingress,
     public_egress::PublicEgressSettings,
@@ -206,6 +208,8 @@ pub(crate) struct Startup {
 pub(crate) struct ResultsStartup {
     deployment: Option<SecretRef>,
     settings: ResultsSettings,
+    /// 下行来源；成绩行记下每条读数的下行是从镜像还是节点量的。
+    download: Option<DownloadPlan>,
 }
 
 /// 是否存在启用的 precision-speed 应用；决定装配不装配社区路由。
@@ -215,6 +219,14 @@ impl Settings {
     pub(crate) fn validate(self, platform: &ValidatedPlatform) -> Result<Startup> {
         let ingress = Arc::new(self.candidates.0.validate()?);
         let community = platform.products.has_enabled(Product::PrecisionSpeed);
+        // 下行源只在下发候选或接收成绩时才必需：既没启用 precision-speed 应用、也没
+        // 配置成绩部署的部署不提供这两项能力，不必凑一个用不到的下载源。两种能力任一
+        // 打开就必须显式选：候选要按它下发，成绩要按它记下每条读数的来源。
+        let download = if community || self.results_deployment_env.is_some() {
+            Some(self.candidates.0.download()?)
+        } else {
+            None
+        };
         if self
             .results_deployment_env
             .as_ref()
@@ -233,6 +245,7 @@ impl Settings {
             results: ResultsStartup {
                 deployment: self.results_deployment_env,
                 settings: self.results.validate()?,
+                download,
             },
             budget: self.budget.validated()?,
         })
@@ -280,12 +293,18 @@ impl ResultsStartup {
         let Some(reference) = self.deployment else {
             return Ok(None);
         };
+        // 启动预检已保证配置了成绩部署的部署选了下载源；这里仍按硬错误处理，
+        // 不给「来源不明的成绩」留一条静默路径。
+        let Some(download) = self.download else {
+            return Err(Error::string("Precision Speed 成绩需要已选定的下行来源"));
+        };
         let invalid = || Error::string("Precision Speed 成绩部署秘密不可用或不是部署 UUID");
         let value = reference.read_value(secrets).ok_or_else(invalid)?;
         let deployment = value.parse().map_err(|_| invalid())?;
         Ok(Some(super::results::production::DeploymentKeys::new(
             deployment,
             self.settings,
+            download.token(),
         )))
     }
 }

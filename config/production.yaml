@@ -59,6 +59,11 @@ settings:
         upload_max_ms: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_MS", default="10000") %>
         download_max_bytes: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_BYTES", default="10000000000") %>
         upload_max_bytes: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_BYTES", default="1000000000") %>
+      # 下行来源二选一：tuna 走镜像，node 走节点。没有缺省值，缺了即拒启。
+      # tuna 时镜像地址须登记在小程序 requestdomain 里，否则候选整条 503。
+      candidates:
+        download_source: <%= get_env(name="PS_DOWNLOAD_SOURCE", default="tuna") %>
+        mirror_url: <%= get_env(name="PS_MIRROR_URL", default="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/26.04/ubuntu-26.04-live-server-amd64.iso") %>
       # 社区是部署级模块开关：关闭时整组 /community/** 路由不注册（404）；默认开启。
       # 与小程序仓 community-env.ts 的 communityEnabled 必须同值。
       community:
