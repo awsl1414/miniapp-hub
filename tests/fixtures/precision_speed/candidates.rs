@@ -60,7 +60,7 @@ pub fn settings(limit: u32) -> Value {
             if bound { item["product"] = json!("precision-speed"); }
             item
         }).collect::<Vec<_>>();
-    json!({"platform":{"apps":apps},"products":{"precision_speed":{"candidates":{"requests_per_minute":limit}}}})
+    json!({"platform":{"apps":apps},"products":{"precision_speed":{"candidates":{"requests_per_minute":limit,"download_source":"node"}}}})
 }
 
 pub async fn router(

@@ -169,7 +169,9 @@ fn app_settings(product: bool, text_safety: bool, results: bool) -> serde_json::
         }
         app
     }).collect();
-    let mut product = json!({});
+    // 下行来源是启动硬校验项：装配候选或成绩的部署都要显式声明，否则 before_run 拒启。
+    // 成绩行要记这条成绩的下行是从镜像还是节点量的，所以启用成绩时同样必需。
+    let mut product = json!({"candidates": {"download_source": "node"}});
     if results {
         product["results_deployment_env"] = json!(DEPLOYMENT_SECRET);
     }

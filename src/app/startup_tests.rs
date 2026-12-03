@@ -53,7 +53,11 @@ async fn context(settings: Value, reader: Arc<Reader>) -> AppContext {
 #[tokio::test]
 async fn unbound_start_installs_no_community_and_reads_no_secrets() {
     let reader = Arc::new(Reader::default());
-    let ctx = context(json!({"products":{"precision_speed":{}}}), reader.clone()).await;
+    let ctx = context(
+        json!({"products":{"precision_speed":{"candidates":{"download_source":"node"}}}}),
+        reader.clone(),
+    )
+    .await;
     assert!(resolve_community(&ctx, "example").is_err());
     App::before_run(&ctx).await.unwrap();
     assert!(resolve_community(&ctx, "example").unwrap().is_none());
@@ -65,7 +69,7 @@ async fn unbound_start_installs_no_community_and_reads_no_secrets() {
 #[tokio::test]
 async fn community_routes_stay_registered_by_default() {
     let ctx = context(
-        json!({"products":{"precision_speed":{}}}),
+        json!({"products":{"precision_speed":{"candidates":{"download_source":"node"}}}}),
         Arc::new(Reader::default()),
     )
     .await;
@@ -85,7 +89,7 @@ async fn community_routes_stay_registered_by_default() {
 #[tokio::test]
 async fn disabled_community_registers_no_path_and_answers_404() {
     let ctx = context(
-        json!({"products":{"precision_speed":{"community":{"enabled":false}}}}),
+        json!({"products":{"precision_speed":{"candidates":{"download_source":"node"},"community":{"enabled":false}}}}),
         Arc::new(Reader::default()),
     )
     .await;

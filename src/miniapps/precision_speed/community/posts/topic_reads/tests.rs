@@ -40,6 +40,8 @@ fn results() -> Option<Arc<crate::miniapps::precision_speed::results::production
     Some(Arc::new(Results::new(
         Deployment::new(Uuid::from_u128(7)),
         ResultsSettings::default(),
+        // 合成成绩运行时用不到下行来源；这里只是装配期必需的值。
+        "node",
     )))
 }
 

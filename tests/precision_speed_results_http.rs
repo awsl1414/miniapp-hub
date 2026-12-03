@@ -101,6 +101,7 @@ fn settings_with(overrides: Value) -> Value {
     json!({
         "platform": {"apps": apps},
         "products": {"precision_speed": {
+            "candidates": {"download_source": "node"},
             "results_deployment_env": RESULTS_SECRET,
             "results": results
         }}
@@ -706,6 +707,20 @@ async fn withdraw_result(
         .unwrap()
 }
 
+/// 成绩行记下下行来源：`methodId` 只描述测量方法，来源另外留痕供事后核对。
+async fn stored_download_source(db: &DatabaseConnection) -> Option<String> {
+    use sea_orm::{DbBackend, Statement};
+    db.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT download_source FROM precision_speed_private_rounds",
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "download_source")
+    .unwrap()
+}
+
 async fn count_rounds(db: &DatabaseConnection) -> i64 {
     use sea_orm::{DbBackend, Statement};
     db.query_one_raw(Statement::from_string(
@@ -845,6 +860,8 @@ async fn save_without_consent_revision_persists_private_record() {
         assert_eq!(body["key"], json!(round.to_string()));
         assert!(body["result"]["resultId"].as_str().is_some());
         assert_eq!(count_rounds(&db).await, 1);
+        // 夹具部署选的是节点下行（`candidates.download_source: node`）。
+        assert_eq!(stored_download_source(&db).await.as_deref(), Some("node"));
         Ok(())
     })
     .await

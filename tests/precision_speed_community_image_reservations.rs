@@ -106,7 +106,7 @@ async fn start(db: DatabaseConnection) -> Result<Fixture> {
             }],
             "private_files": {"enabled": true}
         },
-        "products": {"precision_speed": {}}
+        "products": {"precision_speed": {"candidates": {"download_source": "node"}}}
     }));
     let ctx = common::db::context::<App>(config, db)
         .await

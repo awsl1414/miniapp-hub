@@ -70,7 +70,9 @@ fn settings() -> Value {
          "product": "demo-b", "wechat": {"app_id": "wx-demo-off", "secret_env": "DEMO_OFF_SECRET"}},
         {"key": "precision-speed", "id": "b0000000-0000-4000-8000-000000000004", "enabled": true,
          "product": "precision-speed", "wechat": {"app_id": "wx-precision", "secret_env": "PRECISION_SECRET"}}
-    ]}})
+    ]},
+    // 绑定 precision-speed 就有候选下发的可能性，下行源必须显式给出。
+    "products": {"precision_speed": {"candidates": {"download_source": "node"}}}})
 }
 
 async fn start(scope: &crate::common::db::Scope) -> loco_rs::Result<(TestServer, AppContext)> {

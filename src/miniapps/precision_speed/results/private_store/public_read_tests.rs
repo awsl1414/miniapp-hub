@@ -752,7 +752,7 @@ async fn assert_cohort_schema(
         .iter()
         .map(|row| row.try_get_by_index::<String>(0))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    // 账本顺序与 WithDownloadOrderSchema 的追加顺序一致；分组迁移只在最后。
+    // 账本按版本升序；分组迁移夹在中间，成绩下行来源列是按时间最后的追加。
     let mut expected = [
         "m20261201_014642_create_precision_speed_private_results",
         "m20261201_021151_scope_precision_speed_private_claims",
@@ -760,6 +760,7 @@ async fn assert_cohort_schema(
         "m20261202_030000_precision_speed_result_reporting_prefs",
         "m20261202_040000_drop_precision_speed_result_reporting_prefs",
         "m20261203_010000_precision_speed_public_results_download_order",
+        "m20261203_020000_precision_speed_round_download_source",
     ]
     .to_vec();
     if applied {

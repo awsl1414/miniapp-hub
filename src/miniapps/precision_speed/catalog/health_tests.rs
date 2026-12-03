@@ -29,8 +29,8 @@ use crate::miniapps::precision_speed::catalog::{
     CATALOG_SOURCE, DOMAIN_SOURCE,
     bridge::WEB_JOB_ADAPTER,
     publication_gate::{
-        Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, MeasurementBinding,
-        UploadReceipt,
+        Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan,
+        MeasurementBinding, UploadReceipt,
         publication_facts::{
             Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication,
             publish, with_current,
@@ -675,6 +675,7 @@ async fn measured_node_becomes_readable_evidence_and_a_200_candidate() {
                 &publication.snapshot.app_id.clone(),
                 &publication.hub_url,
                 NOW,
+                &DownloadPlan::Node,
                 |key| key == WEB_JOB_ADAPTER,
             )
             .map_err(|_| loco_rs::Error::string("候选投影未通过"))?;

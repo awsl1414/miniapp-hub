@@ -27,7 +27,8 @@ use super::publication_gate::publication_snapshot::{
 };
 use super::publication_gate::tests::ADAPTER;
 use super::publication_gate::{
-    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, MeasurementBinding, UploadReceipt,
+    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan, MeasurementBinding,
+    UploadReceipt,
 };
 use super::{CATALOG_SOURCE, DOMAIN_SOURCE};
 use crate::miniapps::precision_speed::candidates::{CandidateRuntime, SnapshotReader};
@@ -265,6 +266,7 @@ fn project(publication: Option<CurrentPublication>) -> Option<serde_json::Value>
             publication.snapshot.app_id.as_str(),
             &publication.hub_url,
             NOW,
+            &DownloadPlan::Node,
         )
         .ok()?;
     Some(serde_json::to_value(value).unwrap())
@@ -471,6 +473,7 @@ async fn candidate_runtime_reaches_200_through_the_production_reader() {
                 "ingress": "unknown",
                 "adapters": [ADAPTER],
                 "query_timeout_ms": 1000,
+                "download_source": "node",
             }))
             .unwrap();
         let reader = SnapshotReader {
@@ -715,7 +718,12 @@ async fn unregistered_adapter_is_never_projected_even_with_full_evidence() {
         assert!(
             publication
                 .snapshot
-                .project(&publication.snapshot.app_id, &publication.hub_url, NOW)
+                .project(
+                    &publication.snapshot.app_id,
+                    &publication.hub_url,
+                    NOW,
+                    &DownloadPlan::Node,
+                )
                 .is_err()
         );
         // 只放行别的适配器同样不放行本节点。
@@ -726,6 +734,7 @@ async fn unregistered_adapter_is_never_projected_even_with_full_evidence() {
                     &publication.snapshot.app_id,
                     &publication.hub_url,
                     NOW,
+                    &DownloadPlan::Node,
                     |key| { key == "other-adapter" }
                 )
                 .is_err()

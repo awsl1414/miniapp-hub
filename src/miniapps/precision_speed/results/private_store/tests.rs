@@ -53,6 +53,7 @@ mount_migration!(m20261201_110000_scope_precision_speed_public_cohorts);
 mount_migration!(m20261202_030000_precision_speed_result_reporting_prefs);
 mount_migration!(m20261202_040000_drop_precision_speed_result_reporting_prefs);
 mount_migration!(m20261203_010000_precision_speed_public_results_download_order);
+mount_migration!(m20261203_020000_precision_speed_round_download_source);
 
 pub(super) struct PrivateSchema;
 pub(super) struct WithPublicationSchema;
@@ -66,6 +67,8 @@ impl MigratorTrait for PrivateSchema {
             Box::new(m20261201_021151_scope_precision_speed_private_claims::Migration),
             Box::new(m20261202_030000_precision_speed_result_reporting_prefs::Migration),
             Box::new(m20261202_040000_drop_precision_speed_result_reporting_prefs::Migration),
+            // 成绩行记下行来源：写行时就必须有这一列。
+            Box::new(m20261203_020000_precision_speed_round_download_source::Migration),
         ]
     }
 }
@@ -104,7 +107,7 @@ impl MigratorTrait for WithCohortSchema {
 #[tokio::test]
 async fn postgres_private_migration_round_trip() {
     db::Scope::run_with::<PrivateSchema, _>(async |scope| {
-        PrivateSchema::down(scope.db(), Some(4)).await?;
+        PrivateSchema::down(scope.db(), Some(5)).await?;
         let present: bool = scope
             .db()
             .query_one_raw(sql!(
@@ -182,7 +185,7 @@ async fn postgres_forward_scope_migration_accepts_clean_and_rejects_cross_scope_
                 Some(sea_orm::SqlErr::ForeignKeyConstraintViolation(_))
             ));
             // 回退到范围约束迁移之前的状态，才能写跨范围链接再验它拒绝。
-            PrivateSchema::down(conn, Some(3)).await?;
+            PrivateSchema::down(conn, Some(4)).await?;
             assert_eq!(conn.execute_raw(set_wrong).await?.rows_affected(), 1);
             assert!(PrivateSchema::up(conn, None).await.is_err());
             let restore = Statement::from_sql_and_values(
@@ -248,6 +251,7 @@ impl Fixture {
                 retention_ms: get("retentionMs"),
                 max_future_skew_ms: get("maxFutureSkewMs"),
                 max_readings: [8_000_000_000, 800_000_000, 6000],
+                download_source: "tuna",
             },
             // 方法口径版本取摘要的 methodId；登记表移除后不再有独立方法版本。
             method: token(score["summary"]["methodId"].as_str().unwrap()).unwrap(),

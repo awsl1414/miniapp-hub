@@ -75,6 +75,7 @@ impl Fixture {
                 max_future_skew_ms: ms("maxFutureSkewMs"),
                 max_readings: ["maxDownloadBps", "maxUploadBps", "maxLatencyMs"]
                     .map(|k| policy[k].as_u64().unwrap()),
+                download_source: "tuna",
             },
             // 没有登记表后，方法口径版本直接取摘要中的 methodId。
             method_revision: rev(score["summary"]["methodId"].as_str().unwrap()),
@@ -284,6 +285,7 @@ fn s01_rejects_readings_above_the_configured_caps() {
         retention_ms: f.policy.retention_ms,
         max_future_skew_ms: f.policy.max_future_skew_ms,
         max_readings: [8_000_000_000, 800_000_000, 6_000],
+        download_source: f.policy.download_source,
     };
     let check = |download: u64, upload: u64| {
         let mut value = f.json["score"]["summary"].clone();
