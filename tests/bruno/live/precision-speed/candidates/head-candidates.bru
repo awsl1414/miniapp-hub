@@ -1,0 +1,28 @@
+meta {
+  name: head-candidates
+  type: http
+  seq: 3
+}
+
+head {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("HEAD 无正文且沿用同一缓存与请求标识约束", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+    expect(res.getBody()).to.be.empty;
+  });
+
+}

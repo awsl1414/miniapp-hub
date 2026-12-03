@@ -193,7 +193,7 @@ curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-te
 
 `budget` 是客户端的测速上限，来自 `settings.products.precision_speed.budget`，默认每个方向「10 秒或流量上限，先到先停」：`downloadMaxMs`、`uploadMaxMs` 默认 `10000`，`downloadMaxBytes` 默认 `10000000000`（10 GB），`uploadMaxBytes` 默认 `1000000000`（1 GB），`totalMaxBytes` 是两个方向之和 `11000000000`。时间先到或流量先到都算正常结束，两种结束都应产出该方向的读数；只有该方向一个有效字节都没拿到才算失败。达到流量上限提前结束时，客户端把该方向标成 `limited`（时间到不算 `limited`，也不算超时）。`selectionMaxMs`（默认 `1200`，上限 `2000`）只覆盖延迟段的 `PING` 回显往返，`selectionMaxRequests` 固定为 `1`，两者都不随 `budget` 配置变化。
 
-当前 `dev` 的生产链路需要启用微信双栏读取与健康／计量写入并产生有效证据，否则真实部署拿不到 `200`；`200` 只由隔离 Rust 用例用合成证据验证。[Bruno 候选套件](../../tests/bruno/README.md)只断言失败码、响应头和脱敏，不覆盖 `200`：执行 `python3 tests/bruno/run.py candidates` 需要[隔离专库](local.md#postgresql-与隔离验证)。
+当前 `dev` 的生产链路需要启用微信双栏读取与健康／计量写入并产生有效证据，否则真实部署拿不到 `200`；合成证据下的 `200` 由隔离 Rust 用例验证。[Bruno 候选套件](../../tests/bruno/README.md)分两条路径：`python3 tests/bruno/run.py candidates` 打合成夹具，需要[隔离专库](local.md#postgresql-与隔离验证)，只断言失败码、响应头和脱敏；`python3 tests/bruno/run.py --target live live-candidates` 打已启动实例，断言真实候选正文（`snapshotVersion`、`asOfMs`、`expiresAtMs` 与候选字段），无合格证据时该套件按 `503` 失败而非跳过。
 
 - `404` 查应用与产品绑定；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 依次查当前目录版本、微信双栏事实、端点事实、健康与计量证据和数据库；不改用硬编码地址、不向旧云补站，也不把缺证据当成空结果。健康作业日志的 `reason` 直接指出失败阶段：`latency-tls` 是握手失败或超过 `health.timeout_ms`（节点停摆或本机链路慢都有可能），`latency-upgrade` 是非 101 或升级超时，`latency-accept` 是 `Sec-WebSocket-Accept` 不符，`latency-echo` 是回显不符或 PING 往返超过 `selectionMaxMs`。
 - 暂停整个应用的选站时去掉该项 `product` 并重启，复查候选与社区路径都返回 `404`。当前没有单独停用某个节点的普通 CLI 或 HTTP 端口：节点随下一轮采集不再返回，或端点变化使旧端点事实和健康证据一并失效。无合格节点时应保留 `503`。

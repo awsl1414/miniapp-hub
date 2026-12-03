@@ -23,6 +23,7 @@ tests {
     const body = res.getBody();
     expect(res.getHeader("cache-control")).to.equal("no-store");
     expect(res.getHeader("x-request-id")).to.equal("bruno-b2-inactive-search");
-    expect(body).to.deep.equal({items: []});
+    expect(body.items).to.deep.equal([]);
+    expect(body.asOfMs).to.be.a("number");
   });
 }

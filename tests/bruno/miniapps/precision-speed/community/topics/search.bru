@@ -12,7 +12,6 @@ get {
 
 headers {
   x-request-id: bruno-b2-search
-  Authorization: Bearer malformed
 }
 
 assert {
@@ -25,5 +24,9 @@ tests {
     expect(res.getHeader("cache-control")).to.equal("no-store");
     expect(res.getHeader("x-request-id")).to.equal("bruno-b2-search");
     expect(body.items[0].name).to.equal("Café"); expect(body.items[0].publicPostCount).to.equal(1); expect(body.exactTopicId).to.equal(body.items[0].topicId); bru.setVar("topicId", body.exactTopicId);
+  });
+
+  test("缺凭据按游客读取，不返回认证挑战", function () {
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
   });
 }

@@ -1,0 +1,43 @@
+meta {
+  name: delete-stale-revision
+  type: http
+  seq: 24
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{resultId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  X-Expected-Result-Revision: {{staleRevision}}
+  Idempotency-Key: {{staleDeleteKey}}
+}
+
+script:pre-request {
+  function uuid() {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      const r = Math.random() * 16 | 0;
+      return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+  }
+  // 版本与动作键每轮新生成：写死的动作键会与上一轮留在开发库的回执冲突，得到 409。
+  bru.setVar("staleRevision", uuid());
+  bru.setVar("staleDeleteKey", uuid());
+}
+
+assert {
+  res.status: eq 409
+}
+
+tests {
+  test("版本不符按版本冲突拒绝", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("conflict");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(body.details).to.deep.equal({kind: "revision_conflict"});
+  });
+}

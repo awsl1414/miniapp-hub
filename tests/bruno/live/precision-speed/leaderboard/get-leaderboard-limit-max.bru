@@ -1,0 +1,21 @@
+meta {
+  name: get-leaderboard-limit-max
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/leaderboard?limit=50
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("上限 50 被接受", function () {
+    expect(res.getBody().items).to.be.an("array");
+  });
+}

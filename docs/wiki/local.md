@@ -100,6 +100,8 @@ python3 tests/bruno/run.py sessions
 
 它启动独占回环服务、以合成码兑换会话、读取本人、撤销并检查失效。换成 `all` 跑全部，或从[集合运行说明](../../tests/bruno/README.md)选择场景。查看终端和 `target/bruno/` 的通过/失败摘要；失败先核 PATH、专库与套件名。不要将合成集合改指远程服务，或打印真实令牌与收件正文。
 
+要对着已启动的实例验证客户端契约，用另一条路径：`python3 tests/bruno/run.py --target live all`（或用 `--base-url` 指向其他实例）。它不建 schema、不读写 `TEST_DATABASE_URL`，用例在 `tests/bruno/live/` 下，与合成集合分开存放，断言的是已部署实例的实际契约；需要真实微信登录换码的成功路径不在其中。跑前先做上面的两条探针。写入只发生在游客成绩，带 TTL，详见[集合运行说明](../../tests/bruno/README.md#脏数据与清理)。
+
 ## 探针和日志
 
 `/_health` 验进程响应，`/_readiness` 检查 PostgreSQL 等框架运行依赖，不证明微信、应用、Redis 或私有盘就绪。`doctor` 只输出检查名称和状态，不验证平台装配。直接运行 Cargo 时只在确认 `.env` 可信且符合 shell 语法后使用下例；它不会沿用 `./scripts/dev` 的字面量解析及已导出变量优先规则：

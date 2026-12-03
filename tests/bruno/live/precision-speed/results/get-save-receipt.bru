@@ -1,0 +1,30 @@
+meta {
+  name: get-save-receipt
+  type: http
+  seq: 20
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/receipts/save/{{roundId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("按轮次键读到原保存回执", function () {
+    const body = res.getBody();
+    expect(body.action).to.equal("save");
+    expect(body.key).to.equal(bru.getVar("roundId"));
+    expect(body.outcome).to.equal("applied");
+    expect(body.appliedAtMs).to.equal(bru.getVar("appliedAtMs"));
+    expect(body.result.resultId).to.equal(bru.getVar("resultId"));
+  });
+}

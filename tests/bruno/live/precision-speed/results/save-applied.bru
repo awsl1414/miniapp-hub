@@ -1,0 +1,57 @@
+meta {
+  name: save-applied
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{roundId}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  content-type: application/json
+}
+
+body:json {
+  {"summary":{"nodeId":"434015","methodId":"speedtest-cn-v3","completedAtMs":{{completedAtMs}},"downloadBps":950000000,"uploadBps":40000000,"latencyMs":18},"intent":"explicit"}
+}
+
+script:pre-request {
+  function uuid() {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      const r = Math.random() * 16 | 0;
+      return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+  }
+  bru.setVar("roundId", uuid());
+  bru.setVar("completedAtMs", Date.now() - 5000);
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("首次上报被受理并保存动作键派生变量", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["action", "appliedAtMs", "key", "outcome", "result"]);
+    expect(body.outcome).to.equal("applied");
+    expect(body.action).to.equal("save");
+    expect(body.key).to.equal(bru.getVar("roundId"));
+    const result = body.result;
+    expect(Object.keys(result).sort()).to.deep.equal(["comparisonKey", "resultId", "resultRevision", "retainedUntilMs"]);
+    expect(/^[a-f0-9-]{36}$/.test(result.resultId)).to.equal(true);
+    expect(result.retainedUntilMs).to.be.above(body.appliedAtMs);
+    bru.setVar("resultId", result.resultId);
+    bru.setVar("resultRevision", result.resultRevision);
+    bru.setVar("appliedAtMs", body.appliedAtMs);
+  });
+
+  test("上报响应不缓存", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+  });
+}

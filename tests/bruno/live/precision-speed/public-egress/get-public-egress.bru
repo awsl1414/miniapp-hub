@@ -1,0 +1,36 @@
+meta {
+  name: get-public-egress
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/network-info/public-egress
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 503
+}
+
+tests {
+  test("公网出口自查在本部署未启用时按不可用闭锁", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("service_unavailable");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.equal(null);
+  });
+
+  test("闭锁响应不缓存且不泄露私有输入", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+    expect(res.getHeader("x-request-id")).not.to.equal("bruno-live-request");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+  });
+}

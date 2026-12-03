@@ -1,0 +1,32 @@
+meta {
+  name: get-feed
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("游客可读公开帖子流", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "items", "nextCursor"]);
+    expect(body.asOfMs).to.be.a("number");
+    expect(body.items).to.be.an("array");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+
+  test("帖子摘要不泄露私有字段", function () {
+    res.getBody().items.forEach(function (item) {
+      expect(item).to.not.have.property("authorId");
+      expect(item).to.not.have.property("state");
+    });
+  });
+}

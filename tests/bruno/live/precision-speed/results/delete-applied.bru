@@ -1,0 +1,43 @@
+meta {
+  name: delete-applied
+  type: http
+  seq: 25
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{resultId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  X-Expected-Result-Revision: {{resultRevision}}
+  Idempotency-Key: {{deleteKey}}
+}
+
+script:pre-request {
+  function uuid() {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      const r = Math.random() * 16 | 0;
+      return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+  }
+  bru.setVar("deleteKey", uuid());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("删除受理并返回动作回执", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["action", "appliedAtMs", "key", "outcome", "result"]);
+    expect(body.outcome).to.equal("applied");
+    expect(body.action).to.equal("delete");
+    expect(body.key).to.equal(bru.getVar("deleteKey"));
+    expect(body.result.resultId).to.equal(bru.getVar("resultId"));
+    bru.setVar("deleteAppliedAtMs", body.appliedAtMs);
+  });
+}

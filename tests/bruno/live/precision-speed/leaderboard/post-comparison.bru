@@ -1,0 +1,44 @@
+meta {
+  name: post-comparison
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/leaderboard/comparisons
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+}
+
+script:pre-request {
+  bru.setVar("completedAtMs", Date.now() - 5000);
+}
+
+body:json {
+  {"summary":{"nodeId":"434015","methodId":"speedtest-cn-v3","completedAtMs":{{completedAtMs}},"downloadBps":950000000,"uploadBps":40000000,"latencyMs":18}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("匿名比较返回样本数，样本不足时百分位为 null", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "downloadPercentile", "sampleCount", "uploadPercentile"]);
+    expect(body.asOfMs).to.be.a("number");
+    expect(body.sampleCount).to.be.a("number").and.at.least(0);
+    if (body.sampleCount < 20) {
+      expect(body.downloadPercentile).to.equal(null);
+      expect(body.uploadPercentile).to.equal(null);
+    }
+  });
+
+  test("比较结果不缓存", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

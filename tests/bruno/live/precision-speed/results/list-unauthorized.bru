@@ -1,0 +1,30 @@
+meta {
+  name: list-unauthorized
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("账号或游客路由同时声明两个挑战", function () {
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer, PrecisionGuest");
+    const body = res.getBody();
+    expect(body.code).to.equal("unauthorized");
+    expect(body.details).to.equal(null);
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+  });
+}

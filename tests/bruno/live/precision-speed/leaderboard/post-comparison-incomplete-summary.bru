@@ -1,0 +1,33 @@
+meta {
+  name: post-comparison-incomplete-summary
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/leaderboard/comparisons
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {"summary":{"nodeId":"434015"}}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("缺少必填读数被拒绝", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.deep.equal({issues: [{field: "input", reason: "invalid"}]});
+  });
+}

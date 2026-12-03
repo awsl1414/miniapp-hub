@@ -1,0 +1,25 @@
+meta {
+  name: get-feed-limit-invalid
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts?limit=0
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("帖子流分页大小越界被拒绝", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.deep.equal({issues: [{field: "limit", reason: "invalid"}]});
+  });
+}

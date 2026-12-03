@@ -1,0 +1,35 @@
+meta {
+  name: post-image-reservation-unauthorized
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/me/drafts/bruno-live-draft/image-reservations
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {"count":1}
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("草稿图片预留需要账号会话", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("unauthorized");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(body.details).to.equal(null);
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}
