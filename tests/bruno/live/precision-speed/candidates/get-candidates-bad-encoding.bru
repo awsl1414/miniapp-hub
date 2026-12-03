@@ -1,0 +1,30 @@
+meta {
+  name: get-candidates-bad-encoding
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/speed-tests/candidates?has_system_proxy=%zz
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 400
+}
+
+tests {
+  test("无法解码的查询串按请求格式错误拒绝", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("bad_request");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.details).to.equal(null);
+  });
+
+}

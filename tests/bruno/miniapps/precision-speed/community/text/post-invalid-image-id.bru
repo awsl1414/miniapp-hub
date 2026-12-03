@@ -1,5 +1,5 @@
 meta {
-  name: post-unsupported-image
+  name: post-invalid-image-id
   type: http
   seq: 21
 }
@@ -31,10 +31,9 @@ tests {
     expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
   });
 
-  test("图片能力未交付按字段回显，不报成输入错误", function () {
+  test("图片槽标识不是 UUID 时按字段回显位置", function () {
     const body = res.getBody();
-    expect(body.code).to.equal("not_implemented");
-    expect(body.message).to.equal("该能力尚未实现");
-    expect(body.details.issues).to.deep.equal([{ field: "imageIds", reason: "unsupported" }]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.details.issues).to.deep.equal([{ field: "imageIds", index: 0, reason: "invalid" }]);
   });
 }

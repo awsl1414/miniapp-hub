@@ -1,0 +1,24 @@
+meta {
+  name: get-topics
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/topics
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("游客可读话题搜索页", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "items"]);
+    expect(body.items).to.be.an("array");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

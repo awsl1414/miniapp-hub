@@ -1,0 +1,38 @@
+meta {
+  name: save-conflict
+  type: http
+  seq: 10
+}
+
+put {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{roundId}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  content-type: application/json
+}
+
+body:json {
+  {"summary":{"nodeId":"999999","methodId":"speedtest-cn-v3","completedAtMs":{{completedAtMs}},"downloadBps":1,"uploadBps":1,"latencyMs":1},"intent":"explicit"}
+}
+
+script:pre-request {
+  bru.setVar("completedAtMs", Date.now() - 5000);
+}
+
+assert {
+  res.status: eq 409
+}
+
+tests {
+  test("同一轮次键对应不同请求按冲突拒绝", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("conflict");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(body.details).to.deep.equal({kind: "idempotency_conflict"});
+  });
+}

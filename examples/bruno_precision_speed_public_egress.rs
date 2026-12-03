@@ -26,7 +26,7 @@ async fn main() -> loco_rs::Result<()> {
         let product = &mut settings["products"]["precision_speed"];
         product["candidates"]["ingress"] = json!("proxy");
         product["candidates"]["trusted_proxies"] = json!(["127.0.0.1"]);
-        product["public_egress"] = json!({"enabled": true, "requests_per_minute": 2});
+        product["public_egress"] = json!({"requests_per_minute": 2});
         let (router, wechat) = candidates::router(scope.db().clone(), settings).await?;
         let hub = axum::serve(
             hub,

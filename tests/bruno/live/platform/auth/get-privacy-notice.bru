@@ -1,0 +1,29 @@
+meta {
+  name: get-privacy-notice
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/privacy-notice
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("隐私声明对游客开放且列出用途", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["purposes", "version"]);
+    expect(body.version).to.be.a("string").and.not.be.empty;
+    expect(body.purposes).to.be.an("array").and.not.be.empty;
+    body.purposes.forEach(function (purpose) {
+      expect(purpose.id).to.be.a("string");
+      expect(purpose.dataTypes).to.be.an("array");
+    });
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

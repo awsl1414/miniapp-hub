@@ -1,0 +1,25 @@
+meta {
+  name: get-public-egress-unknown-query
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/network-info/public-egress?source=bruno
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("自查不接受任何查询键", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.deep.equal({issues: [{field: "query", key: "source", reason: "unknown"}]});
+  });
+}

@@ -1,0 +1,29 @@
+meta {
+  name: delete-replay
+  type: http
+  seq: 26
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{resultId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  X-Expected-Result-Revision: {{resultRevision}}
+  Idempotency-Key: {{deleteKey}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("同一删除动作键按原回执重放", function () {
+    const body = res.getBody();
+    expect(body.appliedAtMs).to.equal(bru.getVar("deleteAppliedAtMs"));
+    expect(body.result.resultId).to.equal(bru.getVar("resultId"));
+  });
+}

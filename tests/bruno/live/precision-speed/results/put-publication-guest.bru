@@ -1,0 +1,36 @@
+meta {
+  name: put-publication-guest
+  type: http
+  seq: 30
+}
+
+put {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{resultId}}/publication
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  Idempotency-Key: 33333333-3333-4333-8333-333333333333
+  content-type: application/json
+}
+
+body:json {
+  {"expectedPublicationRevision":"44444444-4444-4444-8444-444444444444"}
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("发布只接受账号会话", function () {
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    const body = res.getBody();
+    expect(body.code).to.equal("unauthorized");
+    expect(body.details).to.equal(null);
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+  });
+}

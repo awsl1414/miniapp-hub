@@ -1,0 +1,26 @@
+meta {
+  name: list-after-delete
+  type: http
+  seq: 28
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("列表不再包含已删除记录", function () {
+    const body = res.getBody();
+    expect(body.items.map(function (item) { return item.resultId; })).to.not.include(bru.getVar("resultId"));
+  });
+}

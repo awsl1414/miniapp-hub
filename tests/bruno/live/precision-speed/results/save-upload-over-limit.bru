@@ -1,0 +1,45 @@
+meta {
+  name: save-upload-over-limit
+  type: http
+  seq: 13
+}
+
+put {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{nextRoundId}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  content-type: application/json
+}
+
+body:json {
+  {"summary":{"nodeId":"434015","methodId":"speedtest-cn-v3","completedAtMs":{{completedAtMs}},"downloadBps":950000000,"uploadBps":900000000,"latencyMs":18},"intent":"explicit"}
+}
+
+script:pre-request {
+  function uuid() {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      const r = Math.random() * 16 | 0;
+      return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+  }
+  bru.setVar("nextRoundId", uuid());
+  bru.setVar("completedAtMs", Date.now() - 5000);
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("上行超出部署上限按不合格拒绝", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(body.details).to.deep.equal({kind: "result_ineligible"});
+  });
+}

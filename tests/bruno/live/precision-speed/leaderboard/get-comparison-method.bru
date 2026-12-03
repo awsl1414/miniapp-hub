@@ -1,0 +1,24 @@
+meta {
+  name: get-comparison-method
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/leaderboard/comparisons
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 405
+}
+
+tests {
+  test("比较只接受 POST，避免读数进入 URL", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("method_not_allowed");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+  });
+}
