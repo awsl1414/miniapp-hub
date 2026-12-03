@@ -301,6 +301,32 @@ fn candidate_settings_require_an_explicit_and_valid_download_source() {
     }
 }
 
+/// 镜像源默认关闭，但开关要能开：启用时必须在启动日志里点名已知风险，否则运维会
+/// 以为公共镜像站仍能当测速靶，把失败当成自己的网络问题。
+#[test]
+fn mirror_source_warns_about_the_known_public_mirror_bans() {
+    let filter = tracing_subscriber::EnvFilter::try_new("miniapp_hub=warn").expect("过滤指令合法");
+    let quiet = crate::telemetry::capture(&filter, || {
+        CandidateSettings::warn_mirror_risk(&DownloadPlan::Node);
+    });
+    assert!(quiet.is_empty(), "节点模式不该告警：{quiet}");
+    let mirror = DownloadPlan::mirror("https://mirror.example.invalid/ubuntu.iso")
+        .expect("夹具镜像地址合法");
+    let logs = crate::telemetry::capture(&filter, || {
+        CandidateSettings::warn_mirror_risk(&mirror);
+    });
+    assert!(
+        logs.contains("precision_speed_mirror_download_source_enabled"),
+        "启用镜像源应有稳定事件名：{logs}"
+    );
+    assert!(
+        logs.contains(
+            "公共镜像站可能按 Referer 或频率封禁微信小程序流量，启用前请先用真实小程序验证"
+        ),
+        "启动日志必须点名镜像源的封禁风险：{logs}"
+    );
+}
+
 #[tokio::test]
 async fn n01_synthetic_publication_only_through_real_route_and_bound_app() {
     use crate::{

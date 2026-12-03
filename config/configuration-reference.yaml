@@ -421,15 +421,22 @@
 #       candidates:
 #         # 键 download_source      层 PS   环境变量 PS_DOWNLOAD_SOURCE   必填 是
 #         #   取值 tuna 或 node，二选一。客户端本轮的下行只打这一个来源，没有
-#         #   「优先 + 回退」：镜像挂了这一轮就失败，改配置后下一轮恢复。
+#         #   「优先 + 回退」：镜像源这一轮失败就失败，改配置后下一轮恢复。
 #         #   故意不给缺省值：缺它、写错、或选了 tuna 却没给可用 mirror_url，
 #         #   启动预检一律拒启（src/miniapps/precision_speed/candidates.rs 的
 #         #   `CandidateSettings::download`）。关掉它等于客户端量不到下行，
-#         #   所以必须由运维显式选一个。
+#         #   所以必须由运维显式选一个。仓库模板（config/*.yaml 的 get_env
+#         #   default）给的是 node。
 #         #   tuna = 响应级 download.url 取 mirror_url，不随候选变化；
 #         #   node = 响应级 download.url 取本轮唯一候选所属节点的 /download，
 #         #          下行与上行落在同一节点，成绩的下载读数才归属该节点。
-#         download_source: tuna
+#         #   镜像源保留实现但默认关闭：公共镜像站服务 apt 下载、带宽成本敏感，
+#         #   测速每轮拉几百 MB 对它们等于滥用，实测 TUNA 按 Referer 封
+#         #   servicewechat.com（微信客户端自动附加，代码去不掉），华为云 WAF
+#         #   连发几段后封 IP，目前无可用站点。选 tuna 不拒启，但启动日志会打
+#         #   precision_speed_mirror_download_source_enabled 的 warn（字段 risk
+#         #   说明必须先拿真实小程序验证）。
+#         download_source: node
 #
 #         # 键 mirror_url           层 PS   环境变量 PS_MIRROR_URL        必填 否
 #         #   download_source: tuna 时必填；node 模式下不读它，但填了仍然校验格式，

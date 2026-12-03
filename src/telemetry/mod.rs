@@ -3,6 +3,9 @@
 mod log;
 mod tracing;
 
+/// 供其他测试模块复用：按给定过滤层捕获日志文本。
+#[cfg(test)]
+pub(crate) use self::log::capture;
 pub(crate) use self::tracing::{SPAN_TARGET, init, shutdown};
 pub use self::{log::LogDomain, tracing::build_subscriber};
 
