@@ -43,8 +43,9 @@ fn complete_columns_preserve_explicit_port_and_do_not_cross() {
     let domains = Domains::parse(&facts.evidence("fixture", "v1".into(), DEADLINE)).unwrap();
     let endpoints = member("old").endpoints();
     let (socket, https) = endpoints.validated().unwrap();
-    // 下载与上传端点同属节点主机；控制入口用显式 :443 恰好命中 request 栏。
-    assert_eq!(https.len(), 3);
+    // 上传端点同属节点主机；控制入口用显式 :443 恰好命中 request 栏。下行已提升到
+    // 响应级，不再出现在这条校验里。
+    assert_eq!(https.len(), 2);
     assert!(
         https
             .iter()

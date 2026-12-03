@@ -104,7 +104,7 @@ fn settings() -> Value {
             "wechat": {"app_id": WECHAT_APP, "secret_env": "CHAIN_APP_SECRET"}
         }]},
         "products": {"precision_speed": {
-            "candidates": {"adapters": [ADAPTER]}
+            "candidates": {"adapters": [ADAPTER], "download_source": "node"}
         }}
     })
 }
@@ -339,6 +339,9 @@ async fn standard_route_answers_200_for_a_complete_catalog_and_evidence_chain() 
         assert_eq!(candidate["socketUrl"], expected["socket"]);
         assert_eq!(candidate["control"], expected["control"]);
         assert_eq!(candidate["budget"], expected["budget"]);
+        // 下行源是响应级的单一取值：节点模式下就是这个节点的 `/download`。
+        assert_eq!(body["download"]["url"], member().download_url);
+        assert!(candidate.get("downloadUrl").is_none());
         Ok(())
     })
     .await

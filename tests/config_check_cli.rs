@@ -23,6 +23,7 @@ const VALID: &str = "settings:
   products:
     precision_speed:
       candidates:
+        download_source: node
         xdb_directory: '/synthetic-preflight-xdb'
 ";
 
@@ -220,11 +221,42 @@ fn product_preflight_needs_no_cursor_secret() {
 #[test]
 fn candidate_config_accepts_only_the_product_namespace() {
     let fixture = Fixture::new();
+    // 下行源只在下发候选时必需：绑定产品的配置才校验它。
+    let bound = VALID.replace(
+        "        enabled: true",
+        "        enabled: true\n        product: precision-speed",
+    );
     for (settings, error) in [
         (VALID.replace("    apps:", "    speed_test_candidates: {ingress: unknown}\n    apps:"), "平台设置格式无效"),
         (VALID.replace("  products:", "  precision_speed_catalog: {sync_enabled: false}\n  products:"), "平台设置格式无效"),
         (VALID.replace("  products:", "        capabilities: {speed_test_candidates: false}\n  products:"), "平台设置格式无效"),
-        (VALID.replace("candidates:\n        xdb_directory: '/synthetic-preflight-xdb'", "candidates: null"), "平台设置格式无效"),
+        (
+            VALID.replace(
+                "      candidates:\n        download_source: node\n        xdb_directory: '/synthetic-preflight-xdb'",
+                "      candidates: null",
+            ),
+            "平台设置格式无效",
+        ),
+        // 下行源没有缺省值：绑定了产品却没选、或选了镜像却没给可用地址，都拒启。
+        (
+            bound.replace("        download_source: node\n", ""),
+            "精准测速候选缺少 download_source",
+        ),
+        (
+            bound.replace("download_source: node", "download_source: tuna"),
+            "精准测速镜像下载源需要 mirror_url",
+        ),
+        (
+            bound.replace("download_source: node", "download_source: mirror"),
+            "平台设置格式无效",
+        ),
+        (
+            bound.replace(
+                "download_source: node",
+                "download_source: tuna\n        mirror_url: 'http://mirror.example.invalid/ubuntu.iso'",
+            ),
+            "精准测速镜像地址无效",
+        ),
         (VALID.replace("        xdb_directory:", "        ingress: proxy\n        xdb_directory:"), "精准测速候选设置无效"),
         (VALID.replace("        xdb_directory:", "        ingress: direct\n        trusted_proxies: [127.0.0.1]\n        xdb_directory:"), "精准测速候选设置无效"),
         (VALID.replace("        xdb_directory:", "        requests_per_minute: 0\n        xdb_directory:"), "平台设置格式无效"),
@@ -233,6 +265,19 @@ fn candidate_config_accepts_only_the_product_namespace() {
         fixture.assert_failure(&["config-check", "--target", "start"], error);
         fixture.assert_failure(&["start"], error);
     }
+    // 绑定产品后镜像源补齐即预检通过，不需要任何运行依赖。
+    fixture.configure(&bound.replace(
+        "download_source: node",
+        "download_source: tuna\n        mirror_url: 'https://mirror.example.invalid/ubuntu.iso'",
+    ));
+    assert!(
+        fixture
+            .invoke(&["config-check"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
     fixture.configure(&VALID.replace(
         "        xdb_directory:",
         "        ingress: proxy\n        trusted_proxies: [127.0.0.1]\n        xdb_directory:",

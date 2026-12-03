@@ -171,8 +171,10 @@ async fn shared_ingress_never_shares_availability_or_quota_with_egress() {
     .unwrap();
     let products =
         ProductBindings::register(&[(app.clone(), true, Some(Product::PrecisionSpeed))]).unwrap();
-    let settings: CandidateSettings =
-        serde_json::from_str(r#"{"ingress":"direct","requests_per_minute":1}"#).unwrap();
+    let settings: CandidateSettings = serde_json::from_str(
+        r#"{"ingress":"direct","requests_per_minute":1,"download_source":"node"}"#,
+    )
+    .unwrap();
     let ingress = Arc::new(settings.validated_ingress().unwrap());
     let egress = PublicEgress::new(
         serde_json::from_str(r#"{"requests_per_minute":2}"#).unwrap(),
@@ -236,12 +238,64 @@ fn candidate_settings_keep_the_existing_ingress_and_budget_contract() {
     );
     assert!(
         serde_json::from_str::<CandidateSettings>(
-            r#"{"ingress":"proxy","trusted_proxies":["127.0.0.1"],"query_timeout_ms":1500}"#,
+            r#"{"ingress":"proxy","trusted_proxies":["127.0.0.1"],"query_timeout_ms":1500,"download_source":"node"}"#,
         )
         .unwrap()
         .validate()
         .is_ok()
     );
+}
+
+/// 下行源只接受两个字面值，写错即解析失败，不会被当成未知键悄悄忽略。
+#[test]
+fn candidate_settings_reject_other_download_source_spellings() {
+    for raw in [
+        r#"{"download_source":"mirror"}"#,
+        r#"{"download_source":"Tuna"}"#,
+        r#"{"download_source":"TUNA"}"#,
+        r#"{"download_source":"tuna "}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<CandidateSettings>(raw).is_err(),
+            "{raw}"
+        );
+    }
+}
+
+/// 下行源没有缺省值：缺它、选了镜像却没给可用地址、填了坏地址，都在启动预检拒启。
+/// 这个校验只在真的要下发候选时执行，见 `startup::Settings::validate`。
+#[test]
+fn candidate_settings_require_an_explicit_and_valid_download_source() {
+    for raw in [
+        r#"{}"#,
+        r#"{"download_source":"tuna"}"#,
+        r#"{"download_source":"tuna","mirror_url":"http://mirror.example.invalid/ubuntu.iso"}"#,
+        r#"{"download_source":"tuna","mirror_url":"https://mirror.example.invalid/ubuntu.iso?size=1"}"#,
+        r#"{"download_source":"tuna","mirror_url":"/ubuntu.iso"}"#,
+        // `node` 模式不读镜像地址，但填了仍然校验，写错同样拒启。
+        r#"{"download_source":"node","mirror_url":"https://mirror.example.invalid/a#b"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<CandidateSettings>(raw)
+                .unwrap()
+                .download()
+                .is_err(),
+            "{raw}"
+        );
+    }
+    for raw in [
+        r#"{"download_source":"node"}"#,
+        r#"{"download_source":"node","mirror_url":"https://mirror.example.invalid/ubuntu.iso"}"#,
+        r#"{"download_source":"tuna","mirror_url":"https://mirror.example.invalid/ubuntu.iso"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<CandidateSettings>(raw)
+                .unwrap()
+                .download()
+                .is_ok(),
+            "{raw}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -312,7 +366,11 @@ async fn n01_synthetic_publication_only_through_real_route_and_bound_app() {
         .await
         .unwrap();
     let mut runtime = CandidateRuntime::prepare(
-        CandidateSettings::default(),
+        serde_json::from_value(json!({
+            "download_source": "tuna",
+            "mirror_url": fixture::MIRROR,
+        }))
+        .unwrap(),
         bindings[..2].iter(),
         Some(Arc::new(Synthetic)),
     )
@@ -349,7 +407,7 @@ async fn n01_synthetic_publication_only_through_real_route_and_bound_app() {
         let actual: serde_json::Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap();
         let expected = fixture::fixture()
-            .project_fixture(fixture::APP, fixture::HUB, fixture::NOW)
+            .project_fixture(fixture::APP, fixture::HUB, fixture::NOW, &fixture::mirror())
             .unwrap();
         assert_eq!(actual, serde_json::to_value(expected).unwrap());
         if let Some(previous) = previous.replace(actual.clone()) {

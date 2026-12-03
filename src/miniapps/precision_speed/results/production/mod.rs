@@ -462,14 +462,21 @@ pub enum Attachment {
 pub struct DeploymentKeys {
     deployment: Deployment,
     settings: ResultsSettings,
+    /// 本部署的下行来源令牌；随每条被接受的成绩落库，供事后核对读数来源。
+    download_source: &'static str,
 }
 
 impl DeploymentKeys {
     #[must_use]
-    pub const fn new(deployment: Uuid, settings: ResultsSettings) -> Self {
+    pub const fn new(
+        deployment: Uuid,
+        settings: ResultsSettings,
+        download_source: &'static str,
+    ) -> Self {
         Self {
             deployment: Deployment::new(deployment),
             settings,
+            download_source,
         }
     }
 
@@ -477,6 +484,7 @@ impl DeploymentKeys {
         ctx.shared_store.insert(std::sync::Arc::new(Results::new(
             self.deployment,
             self.settings,
+            self.download_source,
         )));
         Ok(())
     }
@@ -486,14 +494,20 @@ impl DeploymentKeys {
 pub struct Results {
     deployment: Deployment,
     settings: ResultsSettings,
+    download_source: &'static str,
 }
 
 impl Results {
     #[must_use]
-    pub const fn new(deployment: Deployment, settings: ResultsSettings) -> Self {
+    pub const fn new(
+        deployment: Deployment,
+        settings: ResultsSettings,
+        download_source: &'static str,
+    ) -> Self {
         Self {
             deployment,
             settings,
+            download_source,
         }
     }
 
@@ -670,7 +684,7 @@ impl Results {
                 key: round.to_string(),
             }));
         }
-        let policy = policy_from_config(&self.settings);
+        let policy = policy_from_config(&self.settings, self.download_source);
         let deployment = self.deployment.id();
         let now = transaction_time(db).await?;
         let stored = on_subject(

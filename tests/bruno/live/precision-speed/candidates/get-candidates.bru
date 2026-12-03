@@ -21,7 +21,10 @@ assert {
 tests {
   test("返回可下发的候选快照和不可缓存约束", function () {
     const body = res.getBody();
-    expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "candidates", "expiresAtMs", "snapshotVersion", "version"]);
+    // 下行源是响应级单一取值：候选不再各带 downloadUrl。
+    expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "candidates", "download", "expiresAtMs", "snapshotVersion", "version"]);
+    expect(body.download).to.be.an("object");
+    expect(body.download.url).to.match(/^https:\/\//);
     expect(body.version).to.be.a("number");
     expect(body.asOfMs).to.be.a("number");
     expect(body.expiresAtMs).to.be.a("number").and.above(body.asOfMs - 1);
@@ -29,11 +32,13 @@ tests {
     expect(body.candidates).to.be.an("array");
     // 上限由客户端选站阶段的探测预算给定（每条候选各一次延迟交换），与目录成员数无关：
     // 目录里合格节点更多时也只下发前 6 条。
+    // tuna 模式最多 6 条；node 模式只下发 1 条（下行与上行落在同一节点）。
     expect(body.candidates.length).to.be.at.most(6);
     if (body.candidates.length > 0) {
       const first = body.candidates[0];
       expect(first.id).to.be.a("string").and.not.be.empty;
       expect(first.socketUrl).to.match(/^wss?:\/\//);
+      expect(first.downloadUrl).to.equal(undefined);
       expect(first.adapterId).to.be.a("string").and.not.be.empty;
       expect(first.expiresAtMs).to.be.a("number");
     }

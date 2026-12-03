@@ -9,8 +9,8 @@ mod publication_gate;
 use miniapp_hub::platform;
 use platform::applications::{AppId, Binding};
 use publication_gate::{
-    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, EndpointFacts, Health,
-    MeasurementBinding, UploadReceipt,
+    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan, EndpointFacts,
+    Health, MeasurementBinding, UploadReceipt,
     publication_facts::{
         Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication,
         StoreError, publish, tests::stage_catalog_for_test,
@@ -365,11 +365,11 @@ fn project(read: Option<CurrentPublication>, app: &Binding, now: u64) -> Option<
     let view = read?;
     assert!(
         view.snapshot
-            .project(app.wechat_app_id(), &view.hub_url, now)
+            .project(app.wechat_app_id(), &view.hub_url, now, &DownloadPlan::Node)
             .is_err()
     );
     view.snapshot
-        .project_fixture(app.wechat_app_id(), &view.hub_url, now)
+        .project_fixture(app.wechat_app_id(), &view.hub_url, now, &DownloadPlan::Node)
         .ok()
         .map(|value| serde_json::to_value(value).unwrap())
 }

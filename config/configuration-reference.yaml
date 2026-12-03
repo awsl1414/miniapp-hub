@@ -413,9 +413,33 @@
 
 # ── candidates：匿名选站的运行时与来源 ──────────────────────────────────────
 # 这一块与候选运行时共用，同时决定「能否确认可信来源」（公开自查也依赖它）。
-# 全部字段可选；未提供时整块可省略。
+# 除 download_source 外，其余字段可选。
 # 判定 保留
 #       candidates:
+#         # 键 download_source      层 PS   环境变量 PS_DOWNLOAD_SOURCE   必填 是
+#         #   取值 tuna 或 node，二选一。客户端本轮的下行只打这一个来源，没有
+#         #   「优先 + 回退」：镜像挂了这一轮就失败，改配置后下一轮恢复。
+#         #   故意不给缺省值：缺它、写错、或选了 tuna 却没给可用 mirror_url，
+#         #   启动预检一律拒启（src/miniapps/precision_speed/candidates.rs 的
+#         #   `CandidateSettings::download`）。关掉它等于客户端量不到下行，
+#         #   所以必须由运维显式选一个。
+#         #   tuna = 响应级 download.url 取 mirror_url，不随候选变化；
+#         #   node = 响应级 download.url 取本轮唯一候选所属节点的 /download，
+#         #          下行与上行落在同一节点，成绩的下载读数才归属该节点。
+#         download_source: tuna
+#
+#         # 键 mirror_url           层 PS   环境变量 PS_MIRROR_URL        必填 否
+#         #   download_source: tuna 时必填；node 模式下不读它，但填了仍然校验格式，
+#         #   切回 tuna 时不必重新核对。取值必须是 https 绝对地址，且不带 query
+#         #   与 fragment：客户端自己拼 ?size=N，地址里已有的查询参数会让测量目标
+#         #   不可控。
+#         #   地址主机还必须在目标 AppID 的 requestdomain 里（读侧按当前双栏证据
+#         #   逐次核对）；没登记时整条候选响应 503，而不是下发一个客户端取不到的
+#         #   地址。换镜像后要同步改小程序的 requestdomain 并重新发布。
+#         mirror_url:
+#           https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/26.04/
+#           ubuntu-26.04-live-server-amd64.iso
+#
 #         # 键 requests_per_minute   层 PS   环境变量 ─   默认 600
 #         #   每应用、每进程、每 60 秒的候选查询配额（正整数）。
 #         #   配额计入通过参数校验的 GET 与隐式 HEAD；不排队等待，超限返回 429。

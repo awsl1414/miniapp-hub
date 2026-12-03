@@ -70,7 +70,9 @@ fn settings() -> serde_json::Value {
         {"key": "precision-speed", "id": "b0000000-0000-4000-8000-000000000003", "enabled": true,
          "product": "precision-speed",
          "wechat": {"app_id": "wx-precision", "secret_env": "BRUNO_PRECISION_SECRET"}}
-    ]}})
+    ]},
+    // 绑定 precision-speed 就有候选下发的可能性，下行源必须显式给出。
+    "products": {"precision_speed": {"candidates": {"download_source": "node"}}}})
 }
 
 #[tokio::main]

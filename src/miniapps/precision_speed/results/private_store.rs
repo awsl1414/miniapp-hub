@@ -499,11 +499,12 @@ impl LockedSubject<'_> {
                     serde_json::to_value(plan.summary).map_err(|_| StoreError::Invariant)?;
                 let saved: RoundRow = decode(self.tx.query_one_raw(sql!(round_projection!("INSERT INTO precision_speed_private_rounds
                     (origin_id, owner_id, round_id, summary_digest, summary, method_revision,
-                    saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms, deployment_id, app_id)
-                    VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING "), self.id, plan.key.round,
+                    saved_at_ms, retained_until_ms, replay_until_ms, receipt_until_ms, deployment_id, app_id,
+                    download_source)
+                    VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING "), self.id, plan.key.round,
                     plan.digest.bytes().to_vec(), summary, plan.method_revision.as_str(),
                     number(plan.saved_at_ms)?, number(plan.retained_until_ms)?, number(plan.replay_until_ms)?, window(self.now, receipt_ttl_ms)?,
-                    plan.key.origin.deployment, plan.key.origin.app.as_uuid()
+                    plan.key.origin.deployment, plan.key.origin.app.as_uuid(), plan.download_source
                 )).await?.ok_or(StoreError::Invariant)?)?;
                 saved.effect().map(StoredSave::Created)
             }
@@ -612,15 +613,20 @@ static NO_POLICY: ReportingPolicy = ReportingPolicy {
     retention_ms: 1,
     max_future_skew_ms: 0,
     max_readings: [MAX_SAFE; 3],
+    // 哨兵只用于构造 `SaveContext`，回执读取不走 `propose`，这个值不会落库；
+    // 空串也不是合法令牌，万一被写进库会直接触发列上的 CHECK。
+    download_source: "",
 };
 
 pub(crate) fn policy_from_config(
     settings: &crate::miniapps::precision_speed::startup::ResultsSettings,
+    download_source: &'static str,
 ) -> ReportingPolicy {
     ReportingPolicy {
         retention_ms: settings.retention_ms,
         max_future_skew_ms: settings.max_future_skew_ms,
         max_readings: settings.max_readings(),
+        download_source,
     }
 }
 

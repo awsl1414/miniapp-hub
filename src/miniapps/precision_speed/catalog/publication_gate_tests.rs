@@ -8,6 +8,14 @@ pub(crate) const HUB: &str =
 pub(crate) const ADAPTER: &str = "fixture-completion-v1";
 const ROUND: &str = "fixture-round-a";
 
+/// 夹具镜像地址。必须在 `fixture()` 的 requestdomain 里，读侧才认为客户端能取到它。
+pub(crate) const MIRROR: &str = "https://mirror.example.invalid/ubuntu-26.04-live-server-amd64.iso";
+
+/// 镜像模式的下载源夹具。
+pub(crate) fn mirror() -> DownloadPlan {
+    DownloadPlan::mirror(MIRROR).expect("夹具镜像地址合法")
+}
+
 pub(crate) fn fixture() -> Snapshot {
     let endpoints = Endpoints {
         socket_url: "wss://node-a.example.invalid:51090/ws".into(),
@@ -41,6 +49,7 @@ pub(crate) fn fixture() -> Snapshot {
             requestdomain: vec![
                 "https://hub.example.invalid".into(),
                 "https://node-a.example.invalid:51090".into(),
+                "https://mirror.example.invalid".into(),
             ],
             wsrequestdomain: vec!["wss://node-a.example.invalid".into()],
         }),
@@ -99,8 +108,16 @@ pub(crate) fn fixture() -> Snapshot {
     }
 }
 
+fn project_with(
+    snapshot: &Snapshot,
+    now: u64,
+    download: &DownloadPlan,
+) -> Result<CandidatePublication, Unavailable> {
+    snapshot.project_fixture(APP, HUB, now, download)
+}
+
 fn project(snapshot: &Snapshot, now: u64) -> Result<CandidatePublication, Unavailable> {
-    snapshot.project_fixture(APP, HUB, now)
+    project_with(snapshot, now, &mirror())
 }
 
 fn rejects(snapshot: &Snapshot) {
@@ -121,13 +138,14 @@ fn rebind_endpoint(node: &mut Node) {
 #[test]
 fn n02_fixture_projection_matches_v1_and_default_path_accepts_no_fixture_adapter() {
     let snapshot = fixture();
-    assert_eq!(snapshot.project(APP, HUB, NOW), Err(Unavailable));
+    assert_eq!(snapshot.project(APP, HUB, NOW, &mirror()), Err(Unavailable));
     let actual = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
     let expected = json!({
         "version": 1,
         "snapshotVersion": "fixture-release-1",
         "asOfMs": NOW,
         "expiresAtMs": NOW + 60_000,
+        "download": {"url": MIRROR},
         "candidates": [{
             "id": "fixture-site-a",
             "label": "合成站 A",
@@ -137,7 +155,6 @@ fn n02_fixture_projection_matches_v1_and_default_path_accepts_no_fixture_adapter
             "adapterId": "fixture-completion-v1",
             "expiresAtMs": NOW + 60_000,
             "socketUrl": "wss://node-a.example.invalid:51090/ws",
-            "downloadUrl": "https://node-a.example.invalid:51090/download",
             "uploadUrl": "https://node-a.example.invalid:51090/upload",
             "control": {"kind": "https-request", "url": "https://node-a.example.invalid:51090/hello"},
             "budget": {"selectionMaxMs": 1200, "selectionMaxRequests": 1,
@@ -345,21 +362,9 @@ fn n02_caps_at_the_bound_and_drops_the_rest_in_catalog_order() {
 }
 
 #[test]
-fn n03_throughput_endpoints_must_share_the_socket_port() {
-    // 客户端 hasSameAuthority 要求 socket/download/upload 三者 effectivePort 相同；
-    // Hub 放行不同端口会让候选表面 200、客户端整条丢弃。
-    let mut snapshot = fixture();
-    let node = &mut snapshot.ranked_nodes[0];
-    node.endpoints.download_url = "https://node-a.example.invalid:443/download".into();
-    rebind_endpoint(node);
-    snapshot
-        .domains
-        .as_mut()
-        .unwrap()
-        .requestdomain
-        .push("https://node-a.example.invalid:443".into());
-    rejects(&snapshot);
-
+fn n03_upload_endpoint_must_share_the_socket_authority() {
+    // 客户端要求 socket 与 upload 同主机同端口；Hub 放行不同端口会让候选表面 200、
+    // 客户端整条丢弃。
     let mut snapshot = fixture();
     let node = &mut snapshot.ranked_nodes[0];
     node.endpoints.upload_url = "https://node-a.example.invalid:443/upload".into();
@@ -372,11 +377,10 @@ fn n03_throughput_endpoints_must_share_the_socket_port() {
         .push("https://node-a.example.invalid:443".into());
     rejects(&snapshot);
 
-    // 省略端口等价于 :443；socket 在 :443 时，隐式与显式端口的吞吐端点都应放行。
+    // 省略端口等价于 :443；socket 在 :443 时，隐式与显式端口的端点都应放行。
     let mut same_default_port = fixture();
     let node = &mut same_default_port.ranked_nodes[0];
     node.endpoints.socket_url = "wss://node-a.example.invalid/ws".into();
-    node.endpoints.download_url = "https://node-a.example.invalid/download".into();
     node.endpoints.upload_url = "https://node-a.example.invalid:443/upload".into();
     node.endpoints.control = Control::Socket;
     rebind_endpoint(node);
@@ -385,8 +389,79 @@ fn n03_throughput_endpoints_must_share_the_socket_port() {
         "https://hub.example.invalid".into(),
         "https://node-a.example.invalid".into(),
         "https://node-a.example.invalid:443".into(),
+        "https://mirror.example.invalid".into(),
     ];
     assert!(project(&same_default_port, NOW).is_ok());
+}
+
+#[test]
+fn n03_node_download_is_not_a_candidate_endpoint() {
+    // 下行源已提升到响应级：节点自带的 `/download` 不参与同主机同端口校验，
+    // 也不进入端点指纹，否则换镜像源会让既有健康证据整体失效。
+    let mut snapshot = fixture();
+    let node = &mut snapshot.ranked_nodes[0];
+    let before = node.endpoints.fingerprint();
+    node.endpoints.download_url = "https://unrelated.example.invalid/download".into();
+    assert_eq!(before, node.endpoints.fingerprint());
+    let output = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
+    assert_eq!(output["download"]["url"], MIRROR);
+    assert!(output["candidates"][0].get("downloadUrl").is_none());
+}
+
+#[test]
+fn n03_node_plan_publishes_one_candidate_and_its_own_download() {
+    // 节点模式下下行取自节点：成绩按 `(nodeId, methodId)` 归档，下载与上传必须
+    // 落在同一节点，所以一条响应只下发一条候选，`download.url` 就是它的 `/download`。
+    let publication = project_with(&catalog_with(5), NOW, &DownloadPlan::Node).unwrap();
+    assert_eq!(publication.candidates.len(), 1);
+    let output = serde_json::to_value(&publication).unwrap();
+    assert_eq!(output["candidates"][0]["id"], "fixture-site-01");
+    assert_eq!(
+        output["download"]["url"],
+        "https://node-01.example.invalid:51090/download"
+    );
+    // 镜模式下同一目录仍按目录顺序出满前 6 条。
+    assert_eq!(project(&catalog_with(5), NOW).unwrap().candidates.len(), 5);
+}
+
+#[test]
+fn n03_node_download_must_be_permitted_by_the_request_column() {
+    let mut snapshot = fixture();
+    snapshot.domains.as_mut().unwrap().requestdomain = vec![
+        "https://hub.example.invalid".into(),
+        "https://node-a.example.invalid:443".into(),
+    ];
+    assert_eq!(
+        project_with(&snapshot, NOW, &DownloadPlan::Node),
+        Err(Unavailable)
+    );
+    snapshot
+        .domains
+        .as_mut()
+        .unwrap()
+        .requestdomain
+        .push("https://node-a.example.invalid:51090".into());
+    assert!(project_with(&snapshot, NOW, &DownloadPlan::Node).is_ok());
+}
+
+#[test]
+fn n03_mirror_address_is_an_https_absolute_url_without_query_or_fragment() {
+    assert_eq!(
+        DownloadPlan::mirror(MIRROR),
+        Some(DownloadPlan::Mirror(MIRROR.to_owned()))
+    );
+    for raw in [
+        "",
+        "mirror.example.invalid/ubuntu.iso",
+        "/ubuntu.iso",
+        "http://mirror.example.invalid/ubuntu.iso",
+        "https://mirror.example.invalid/ubuntu.iso?size=1",
+        "https://mirror.example.invalid/ubuntu.iso#fragment",
+        "https://127.0.0.1/ubuntu.iso",
+        "https://mirror.example.invalid.:443/ubuntu.iso",
+    ] {
+        assert!(DownloadPlan::mirror(raw).is_none(), "{raw:?}");
+    }
 }
 
 #[test]
@@ -399,10 +474,11 @@ fn n03_request_port_form_and_socket_port_are_independent() {
     let old_fingerprint = node.endpoint_facts.as_ref().unwrap().endpoint_fingerprint;
     rebind_endpoint(node);
     assert_ne!(old_fingerprint, node.endpoints.fingerprint());
-    // 控制入口用显式 :443，下载/上传在 :51090：两条 request 栏各自精确匹配，
-    // 省略端口与显式 :443 不互认。
+    // 控制入口用显式 :443，上传在 :51090：两条 request 栏各自精确匹配，
+    // 省略端口与显式 :443 不互认；镜像源是响应级下行，也必须在同一栏登记。
     snapshot.domains.as_mut().unwrap().requestdomain = vec![
         "https://hub.example.invalid".into(),
+        "https://mirror.example.invalid".into(),
         "https://node-a.example.invalid:443".into(),
     ];
     rejects(&snapshot);
@@ -413,10 +489,19 @@ fn n03_request_port_form_and_socket_port_are_independent() {
         .requestdomain
         .push("https://node-a.example.invalid:51090".into());
     assert!(project(&snapshot, NOW).is_ok());
-    snapshot.domains.as_mut().unwrap().requestdomain[2] = "https://node-a.example.invalid".into();
+    snapshot.domains.as_mut().unwrap().requestdomain[3] = "https://node-a.example.invalid".into();
     rejects(&snapshot);
-    snapshot.domains.as_mut().unwrap().requestdomain[2] =
+    snapshot.domains.as_mut().unwrap().requestdomain[3] =
         "https://node-a.example.invalid:51090".into();
+    // 镜像源未登记时整条响应不可用：不下发一个客户端取不到的地址。
+    let mut no_mirror = snapshot.clone();
+    no_mirror
+        .domains
+        .as_mut()
+        .unwrap()
+        .requestdomain
+        .retain(|entry| entry != "https://mirror.example.invalid");
+    rejects(&no_mirror);
     let mut swapped = snapshot.clone();
     let domains = swapped.domains.as_mut().unwrap();
     std::mem::swap(&mut domains.requestdomain, &mut domains.wsrequestdomain);
@@ -427,7 +512,7 @@ fn n03_request_port_form_and_socket_port_are_independent() {
     let mut no_hub = snapshot.clone();
     no_hub.domains.as_mut().unwrap().requestdomain.remove(0);
     rejects(&no_hub);
-    // 下载或上传端点缺栏同样拒绝：候选必须能真正执行吞吐测量。
+    // 上传端点缺栏同样拒绝：候选必须能真正执行上行测量。
     for missing in [":51090", ":443"] {
         let mut missing_column = snapshot.clone();
         missing_column
@@ -453,17 +538,14 @@ fn n03_socket_control_does_not_require_node_in_request_and_query_is_exactly_boun
     node.endpoints.control = Control::Socket;
     node.endpoints.socket_url.push_str("?fixture=one");
     rebind_endpoint(node);
-    // 控制入口走 WS，不需要额外 request 栏；下载/上传仍须登记 :51090。
+    // 控制入口走 WS，不需要额外 request 栏；上传仍须登记 :51090。
     let output = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
     assert_eq!(output["candidates"][0]["control"], json!({"kind":"socket"}));
     assert_eq!(
         output["candidates"][0]["socketUrl"],
         "wss://node-a.example.invalid:51090/ws?fixture=one"
     );
-    assert_eq!(
-        output["candidates"][0]["downloadUrl"],
-        "https://node-a.example.invalid:51090/download"
-    );
+    assert_eq!(output["download"]["url"], MIRROR);
     assert_eq!(
         output["candidates"][0]["uploadUrl"],
         "https://node-a.example.invalid:51090/upload"
@@ -514,7 +596,7 @@ fn n04_min_of_all_deadlines_and_equal_is_expired() {
 fn n04_current_scope_revocation_empty_directory_and_capacity_are_closed() {
     let snapshot = fixture();
     assert_eq!(
-        snapshot.project_with("wx0000000000000002", HUB, NOW, |_| true),
+        snapshot.project_with("wx0000000000000002", HUB, NOW, &mirror(), |_| true),
         Err(Unavailable)
     );
     let changes: [fn(&mut Snapshot); 8] = [
@@ -690,7 +772,6 @@ fn n06_healthy_node_publishes_without_any_permit_or_approval_record() {
             "budget",
             "city",
             "control",
-            "downloadUrl",
             "expiresAtMs",
             "id",
             "label",

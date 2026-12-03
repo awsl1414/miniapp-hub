@@ -197,7 +197,7 @@ curl -4 --noproxy '*' -sS https://ifconfig.me; echo
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
 ```
 
-有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs` 和最多 6 条 `candidates`——按目录成员顺序列出当前通过白名单与健康校验的节点，合格节点更多时只取前 6 个；Hub 不排序也不按名次挑选，选站排序由客户端完成。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 与 `budget`；客户端按 T5 实测协议直连同一站：延迟走 `wss://…/ws` 的 `PING <ts>` 文本回显，下载走 `GET /download?size=N`，上传走 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
+有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（`{"url": "https://…"}`）和 `candidates`——按目录成员顺序列出当前通过白名单与健康校验的节点，`tuna` 模式最多 6 个、`node` 模式只有 1 个；Hub 不排序也不按名次挑选，选站排序由客户端完成。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control` 与 `budget`。客户端按 T5 实测协议工作：延迟走该候选 `wss://…/ws` 的 `PING <ts>` 文本回显，下行只按响应级 `download.url` 取字节（镜像或节点，由部署配置决定），上传走该候选 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
 
 `budget` 是客户端的测速上限，来自 `settings.products.precision_speed.budget`，默认每个方向「10 秒或流量上限，先到先停」：`downloadMaxMs`、`uploadMaxMs` 默认 `10000`，`downloadMaxBytes` 默认 `10000000000`（10 GB），`uploadMaxBytes` 默认 `1000000000`（1 GB），`totalMaxBytes` 是两个方向之和 `11000000000`。时间先到或流量先到都算正常结束，两种结束都应产出该方向的读数；只有该方向一个有效字节都没拿到才算失败。达到流量上限提前结束时，客户端把该方向标成 `limited`（时间到不算 `limited`，也不算超时）。`selectionMaxMs`（默认 `1200`，上限 `2000`）只覆盖延迟段的 `PING` 回显往返，`selectionMaxRequests` 固定为 `1`，两者都不随 `budget` 配置变化。
 
@@ -403,6 +403,40 @@ settings:
 
 停止时先停定时触发，再把 `health_enabled` 改回 `false`，结束在途作业并确认无子进程后才移动锁文件、切主机或回退迁移。systemd 示例用 `systemctl stop miniapp-precision-health.timer miniapp-precision-health.service`（名称按部署替换）。撤销单节点请同时撤销当前准入；已开始的探测可以结束，迟到结果不能复活该节点。恢复前复核许可、当前批准、入口、时钟与独占槽位，保留预算历史，等下一个调度点，不补跑。真实调度、出口、Linux 进程监管和真机仍须独立验收。
 
+## 下行来源（镜像或节点）
+
+客户端本轮的下行只打一个地址，由部署配置二选一，不存在「优先镜像、失败回退节点」这类运行期列表：镜像挂了这一轮就失败，改配置重启后下一轮恢复。
+
+**要改的文件和字段。** `settings.products.precision_speed.candidates.download_source`（`tuna` 或 `node`）与同层的 `mirror_url`。`config/development.yaml` 与 `config/production.yaml` 已经由环境变量 `PS_DOWNLOAD_SOURCE`（默认 `tuna`）和 `PS_MIRROR_URL`（默认清华 Ubuntu 镜像的 ISO）提供这两个键；也可以在本机 `.local.yaml` 里写死：
+
+```yaml
+settings:
+  products:
+    precision_speed:
+      candidates:
+        download_source: tuna
+        mirror_url: https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/26.04/ubuntu-26.04-live-server-amd64.iso
+```
+
+- `download_source` 没有缺省值：启用 precision-speed 应用或配置了成绩部署却没有它，启动预检直接拒启（`精准测速候选缺少 download_source`），逼运维显式选一个。既没启用候选、也没配成绩的部署不受影响。
+- `tuna` 时 `mirror_url` 必填，且必须是 `https` 绝对地址、不带 query 与 fragment：客户端会自己拼 `?size=N`，地址里已有的查询参数会让测量目标不可控。
+- `node` 模式下不读 `mirror_url`，但填了仍然校验，切回 `tuna` 时不必重新核对。
+
+**预期结果。** 请求[匿名选站](#匿名选站)后，正文顶层出现 `download.url`：`tuna` 模式它就是 `mirror_url`；`node` 模式它是本轮唯一候选所属节点的 `https://…/download`，此时 `candidates` 只有 1 条（下行与上行必须落在同一节点，否则成绩会把一个节点的下行记到另一个节点名下）。上传始终打候选的 `uploadUrl`，与下载源无关。
+
+**失败判断。** 候选整体 `503` 而节点健康正常时，先查 `download.url` 的主机是否登记在目标 AppID 的 `requestdomain` 里——读侧按当前微信双栏证据逐次核对，没登记就不下发（否则客户端一定取不到字节）。改微信后台的服务器域名并重新发布小程序后恢复。`node` 模式下镜像配置写错也会拒启，即使当前不读它。
+
+**停用与恢复。** 换源只需要改 `PS_DOWNLOAD_SOURCE`（`tuna` ⇄ `node`）后重启：同一部署同一时间只有一种源，响应里不会混用。换源会让「同一节点的下行样本」前后不可比，因此每条成绩行都记下当时的来源（`precision_speed_private_rounds.download_source`，取值 `tuna` 或 `node`，本变更之前写入的行为 `NULL`）；按它核对：
+
+```sql
+SELECT result_id, download_source, saved_at_ms
+FROM precision_speed_private_rounds
+WHERE deleted_at_ms IS NULL
+ORDER BY saved_at_ms DESC;
+```
+
+[榜单](#成绩与榜单接口) 仍只按下行速率排名，不按来源分组；`methodId` 保持 `speedtest-cn-v3`（延迟三次取最小、下行分片合计、上传定长分段都没变，变的只是下行打到哪个主机）。
+
 ## 离线 IP 归属
 
 用于粗选站，默认不查。取得获准使用的完整双栈 XDB，按[数据准备与校验](../miniapps/precision-speed/ip-region.md#准备加载和回退)核对文件名和 SHA-256，给运行账号读取和临时目录写入权限。以下合进所选配置；目录换成实际挂载的绝对路径，直连示例只适用于无反代的拓扑：
@@ -416,7 +450,7 @@ settings:
         xdb_directory: /opt/miniapp/data/ip-example
 ```
 
-`candidates` 块与候选运行时共用同一组配置（`requests_per_minute`、`query_timeout_ms`、`adapters` 也在其中）；旧的 `settings.platform.speed_test_candidates` 已删除，写回会被 `deny_unknown_fields` 的配置预检拒绝。
+`candidates` 块与候选运行时共用同一组配置（`download_source`、`mirror_url`、`requests_per_minute`、`query_timeout_ms`、`adapters` 也在其中），下行来源的取值与切换见[下行来源（镜像或节点）](#下行来源镜像或节点)；旧的 `settings.platform.speed_test_candidates` 已删除，写回会被 `deny_unknown_fields` 的配置预检拒绝。
 
 有反代才选 `proxy` 并配 `trusted_proxies` 为实际直接对端精确地址；入口删除用户传来的 `X-Precision-Speed-Client-IP`，只用核实的公网地址覆盖，隔离绕过入口的通路。入口不能保证可信来源则保持 `unknown`，不猜 IP。重启后，仅在获得用户同意且未明确开系统代理时随选站传 `use_ip_hint=true`；如果已知开启系统代理，可传 `has_system_proxy=true`，不传客户端 IP。无可信来源、坏/缺文件或查不到时用通用排序，不影响准入。响应不显示原始 IP；不要从回环请求的候选列表推断真实归属。
 
