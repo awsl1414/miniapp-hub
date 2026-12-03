@@ -40,6 +40,9 @@ struct Cli {
     db_url: reqwest::Url,
     environment: &'static str,
     redis_uri: Option<String>,
+    /// 交付配置（development/production）都开着 stdout 日志；测试配置默认关闭，
+    /// 要断言 CLI 输出的用例必须显式打开，否则日志根本没进 subprocess 的 stdout。
+    logging: bool,
 }
 
 impl Cli {
@@ -56,6 +59,7 @@ impl Cli {
             db_url,
             environment: "r1",
             redis_uri: None,
+            logging: false,
         })
     }
 
@@ -89,6 +93,12 @@ impl Cli {
                 "\nstorage:\n  kind: Local\n  path: {}\n",
                 json!(root)
             ));
+        }
+        if self.logging {
+            config = config.replace(
+                "logger:\n  enable: false\n  level: info",
+                "logger:\n  enable: true\n  level: info",
+            );
         }
         if self.redis_uri.is_some() {
             config = config.replace(
@@ -277,6 +287,18 @@ async fn counts(db: &sea_orm::DatabaseConnection) -> (i64, i64, i64) {
         row.try_get("", "notices").unwrap(),
         row.try_get("", "sessions").unwrap(),
     )
+}
+
+/// 从 JSON 行日志里取出指定事件名的字段集合。
+///
+/// 任务输出走日志而不是 stdout 打印，断言因此必须按事件和字段核对，
+/// 不能依赖某一种格式渲染出来的文本。
+fn task_event(stdout: &[u8], event: &str) -> Option<serde_json::Value> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|entry| entry["fields"]["message"] == json!(event))
+        .map(|entry| entry["fields"].clone())
 }
 
 #[tokio::test]
@@ -493,7 +515,8 @@ async fn redis_start_requires_authentication_before_registration() {
 #[tokio::test]
 async fn real_reap_is_storage_only_and_keeps_neighbor_files() {
     common::db::Scope::run(async |scope| {
-        let cli = Cli::new(scope)?;
+        let mut cli = Cli::new(scope)?;
+        cli.logging = true;
         let fixture = wire::Fixture::new(scope)?;
         let boot = fixture.start(true, 5000).await?;
         let db = &boot.app_context.db;
@@ -529,13 +552,25 @@ async fn real_reap_is_storage_only_and_keeps_neighbor_files() {
             let settings = json!({"platform":{"apps":[unused.clone()],"private_files":{"enabled":enabled},"redis":{"enabled":true,"uri_env":"REDIS_NOT_SET"}}});
             cli.configure(&settings.to_string(), false, Some(path))?;
             let result = cli.run(&["task", "miniapp_private_file_reap"]).await;
+
             assert_eq!(result.status.success(), ok);
             assert_eq!(target.exists(), !ok);
-            if ok { assert!(String::from_utf8_lossy(&result.stdout).contains("confirmed=1 needs_recheck=0 failed=0")); }
+            if ok {
+                // 任务的可见性来自结构化事件：事件名、域与计数都要在 CLI 输出里。
+                let reaped = task_event(&result.stdout, "private_files_reaped")
+                    .expect("任务完成必须落结构化事件");
+                assert_eq!(reaped["confirmed"], json!(1));
+                assert_eq!(reaped["needs_recheck"], json!(0));
+                assert_eq!(reaped["failed"], json!(0));
+                assert_eq!(reaped["domain"], json!("task::miniapp_private_file_reap"));
+            }
         }
         let again = cli.run(&["task", "miniapp_private_file_reap"]).await;
+
         assert!(again.status.success());
-        assert!(String::from_utf8_lossy(&again.stdout).contains("confirmed=0 needs_recheck=0 failed=0"));
+        let reaped = task_event(&again.stdout, "private_files_reaped").expect("空批次也要落事件");
+        assert_eq!(reaped["confirmed"], json!(0));
+        assert_eq!(reaped["failed"], json!(0));
         assert_eq!(std::fs::read(sibling_target)?, b"sibling");
         assert_eq!(std::fs::read(sentinel)?, b"same root");
         assert_eq!(counts(db).await, before);

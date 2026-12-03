@@ -14,6 +14,7 @@ use crate::{
         publication_gate::publication_facts::StoreError,
     },
     platform::{applications::Product, runtime::PlatformRuntime},
+    telemetry::LogDomain,
 };
 
 /// 适配器键由候选设置显式登记。默认空集合表示没有可测协议，桥接只登记目录。
@@ -38,58 +39,78 @@ impl Task for PrecisionSpeedCatalogBridge {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        if !vars.args().is_empty() {
-            return Err(Error::string("此任务不接受参数"));
-        }
-        // 任务进程与 HTTP 进程分开启动：独立调度进程需要自己完成平台登记。
-        if PlatformRuntime::get(ctx).is_none() {
-            PlatformRuntime::assemble(ctx).await?;
-        }
-        let runtime = PlatformRuntime::get(ctx).ok_or_else(|| Error::string("平台运行时不可用"))?;
-        let startup = crate::app::precision_speed_settings(&ctx.config)?;
-        let adapter = adapter(&startup);
-        let budget = startup.budget;
-        let now = || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis() as u64)
-        };
-        let bindings = crate::platform::settings::PlatformSettings::parse(&ctx.config)?
-            .bindings
-            .into_iter()
-            .filter(|binding| {
-                runtime.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
-            })
-            .collect::<Vec<_>>();
-        for binding in bindings {
-            let binding = &binding;
-            match publish_catalog(&ctx.db, binding, &adapter, budget, now).await {
-                Ok(Bridged::NotReady) => {
-                    println!("app={} bridged=not-ready", binding.key());
-                }
-                Ok(Bridged::Unchanged) => {
-                    println!("app={} bridged=unchanged", binding.key());
-                }
-                Ok(Bridged::Applied {
-                    generation,
-                    members,
-                }) => {
-                    println!(
-                        "app={} bridged=applied generation={generation} members={members}",
-                        binding.key()
-                    );
-                }
-                Err(StoreError::InvalidInput) => {
-                    println!("app={} bridged=rejected", binding.key());
-                }
-                Err(error) => {
-                    return Err(Error::string(&format!(
-                        "应用 {} 的候选目录桥接失败：{error}",
-                        binding.key()
-                    )));
+        crate::tasks::logged!(LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE, async {
+            if !vars.args().is_empty() {
+                return Err(Error::string("此任务不接受参数"));
+            }
+            // 任务进程与 HTTP 进程分开启动：独立调度进程需要自己完成平台登记。
+            if PlatformRuntime::get(ctx).is_none() {
+                PlatformRuntime::assemble(ctx).await?;
+            }
+            let runtime =
+                PlatformRuntime::get(ctx).ok_or_else(|| Error::string("平台运行时不可用"))?;
+            let startup = crate::app::precision_speed_settings(&ctx.config)?;
+            let adapter = adapter(&startup);
+            let budget = startup.budget;
+            let now = || {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_millis() as u64)
+            };
+            let bindings = crate::platform::settings::PlatformSettings::parse(&ctx.config)?
+                .bindings
+                .into_iter()
+                .filter(|binding| {
+                    runtime.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
+                })
+                .collect::<Vec<_>>();
+            for binding in bindings {
+                let binding = &binding;
+                match publish_catalog(&ctx.db, binding, &adapter, budget, now).await {
+                    Ok(Bridged::NotReady) => {
+                        crate::log_info!(
+                            LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE,
+                            app = binding.key(),
+                            "catalog_bridge_not_ready"
+                        );
+                    }
+                    Ok(Bridged::Unchanged) => {
+                        crate::log_info!(
+                            LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE,
+                            app = binding.key(),
+                            "catalog_bridge_unchanged"
+                        );
+                    }
+                    Ok(Bridged::Applied {
+                        generation,
+                        members,
+                    }) => {
+                        crate::log_info!(
+                            LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE,
+                            app = binding.key(),
+                            generation,
+                            members,
+                            "catalog_bridge_applied"
+                        );
+                    }
+                    Err(StoreError::InvalidInput) => {
+                        // 候选目录的入参不合规属于上游数据问题，需要有人看。
+                        crate::log_warn!(
+                            LogDomain::TASK_PRECISION_SPEED_CATALOG_BRIDGE,
+                            app = binding.key(),
+                            "catalog_bridge_rejected"
+                        );
+                    }
+                    Err(error) => {
+                        return Err(Error::string(&format!(
+                            "应用 {} 的候选目录桥接失败：{error}",
+                            binding.key()
+                        )));
+                    }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 }

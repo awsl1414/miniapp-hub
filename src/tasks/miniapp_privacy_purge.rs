@@ -1,6 +1,6 @@
 use loco_rs::prelude::*;
 
-use crate::models::miniapp_privacy::purge_expired_fences;
+use crate::{models::miniapp_privacy::purge_expired_fences, telemetry::LogDomain};
 
 pub struct MiniappPrivacyPurge;
 
@@ -14,13 +14,20 @@ impl Task for MiniappPrivacyPurge {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        if !vars.args().is_empty() {
-            return Err(Error::string("此任务不接受参数"));
-        }
-        let removed = purge_expired_fences(&ctx.db)
-            .await
-            .map_err(|_| Error::string("无法清理小程序资料擦除栅栏"))?;
-        tracing::info!(removed, "小程序资料擦除栅栏清理完成");
-        Ok(())
+        crate::tasks::logged!(LogDomain::TASK_MINIAPP_PRIVACY_PURGE, async {
+            if !vars.args().is_empty() {
+                return Err(Error::string("此任务不接受参数"));
+            }
+            let removed = purge_expired_fences(&ctx.db)
+                .await
+                .map_err(|_| Error::string("无法清理小程序资料擦除栅栏"))?;
+            crate::log_info!(
+                LogDomain::TASK_MINIAPP_PRIVACY_PURGE,
+                removed,
+                "miniapp_privacy_purged"
+            );
+            Ok(())
+        })
+        .await
     }
 }
