@@ -1,0 +1,31 @@
+meta {
+  name: post-login-demo-b-other
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/demo-b-other/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-login-other
+}
+
+body:json {
+  {"code":"demo-b-other-login"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("另一应用使用独立会话", function () {
+    const body = res.getBody();
+    expect(body.token).to.not.equal(bru.getVar("demoBToken"));
+    bru.setVar("demoBOtherToken", body.token);
+  });
+}

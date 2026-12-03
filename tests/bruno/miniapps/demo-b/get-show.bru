@@ -1,0 +1,29 @@
+meta {
+  name: get-show
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b/demo-b/items/{{demoBItemId}}
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-show
+  Authorization: Bearer {{demoBToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("单条与本应用列表一致", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["done", "id", "title"]);
+    expect(body.id).to.equal(bru.getVar("demoBItemId"));
+    expect(body.done).to.equal(true);
+  });
+}

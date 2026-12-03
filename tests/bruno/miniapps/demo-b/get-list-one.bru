@@ -1,0 +1,29 @@
+meta {
+  name: get-list-one
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b/demo-b/items
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-list-one
+  Authorization: Bearer {{demoBToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("列表只含刚创建的条目", function () {
+    const body = res.getBody();
+    expect(body.items.length).to.equal(1);
+    expect(body.items[0].id).to.equal(bru.getVar("demoBItemId"));
+    expect(body.items[0].title).to.equal("第一条");
+  });
+}

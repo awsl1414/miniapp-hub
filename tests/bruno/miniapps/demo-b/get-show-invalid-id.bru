@@ -1,0 +1,28 @@
+meta {
+  name: get-show-invalid-id
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b/demo-b/items/not-a-uuid
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-show-invalid-id
+  Authorization: Bearer {{demoBToken}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("格式错误与不存在不可区分", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("not_found");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+  });
+}

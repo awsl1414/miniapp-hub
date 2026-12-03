@@ -21,6 +21,7 @@ SUITES = {
     'moderation': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/moderation'], 22),
     'candidates': ('bruno_precision_speed_candidates', ['miniapps/precision-speed/candidates'], 13),
     'public-egress': ('bruno_precision_speed_public_egress', ['miniapps/precision-speed/network-info'], 6),
+    'demo-b': ('bruno_demo_b', ['miniapps/demo-b'], 24),
 }
 
 

@@ -1,0 +1,28 @@
+meta {
+  name: get-list-other-product
+  type: http
+  seq: 22
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/demo-b/items
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-list-other-product
+  Authorization: Bearer {{demoBToken}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("未声明本产品的应用键按不存在处理", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("not_found");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+  });
+}

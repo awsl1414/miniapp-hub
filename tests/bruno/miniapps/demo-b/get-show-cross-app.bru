@@ -1,0 +1,26 @@
+meta {
+  name: get-show-cross-app
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b-other/demo-b/items/{{demoBItemId}}
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-show-cross-app
+  Authorization: Bearer {{demoBOtherToken}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("另一应用读不到本应用条目", function () {
+    expect(res.getBody().code).to.equal("not_found");
+  });
+}

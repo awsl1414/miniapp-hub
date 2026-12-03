@@ -1,0 +1,32 @@
+meta {
+  name: patch-invalid-title
+  type: http
+  seq: 11
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/apps/demo-b/demo-b/items/{{demoBItemId}}
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-patch-invalid-title
+  Authorization: Bearer {{demoBToken}}
+}
+
+body:json {
+  {"title":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("超长标题拒绝且不改写原条目", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("invalid_input");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}
