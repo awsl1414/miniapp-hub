@@ -11,4 +11,5 @@
 | 接入微信能力 | [稳定凭证、回调和客服](wechat.md) · [私有文件与文本审核](content.md) · [图片异步审核（内部，默认关闭）](content.md#图片异步审核) |
 | 运行维护与接口验证 | [Redis](local.md#可选-redis) · [接口范围与 OpenAPI 预览](../api/README.md#接口范围) · [隔离 Bruno 演练](local.md#api-契约与-bruno) |
 | 接入 Precision Speed | [匿名选站、健康检查和社区](precision-speed.md) · [自查本次连接的公网出口](precision-speed.md#自查本次连接的公网出口) |
+| 验证 CRUD 链路 | [测试小程序 b：条目 CRUD 靶子](demo-b.md) · [隔离 Bruno 演练](demo-b.md#用-bruno-跑完整闭环) |
 | 排错 | [按症状找原因](local.md#故障速查) · [探针、日志和请求 ID](local.md#探针和日志) |
