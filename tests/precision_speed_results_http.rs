@@ -498,6 +498,48 @@ fn miniapp_hub_app(index: u128) -> miniapp_hub::platform::applications::AppId {
     miniapp_hub::platform::applications::AppId::new(app_uuid(index + 1)).unwrap()
 }
 
+/// 榜单游标形状随排序口径变过。旧令牌是当时合法的请求，现在必须整条判无效：
+/// 补默认值会让客户端拿旧位置在新排序里静静错页。
+#[tokio::test]
+async fn leaderboard_rejects_cursor_from_the_previous_ordering() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let now = current_ms(&db).await;
+        let router = router(db).await?;
+        let token = |after: Value| {
+            BASE64.encode(json!({ "scope": "leaderboard", "after": after }).to_string())
+        };
+        let legacy = token(json!({
+            "completedAtMs": now - 1_000, "publishedAtMs": now - 500, "publicationId": Uuid::new_v4()
+        }));
+        let current = token(json!({
+            "downloadBps": 900_000_000u64, "completedAtMs": now - 1_000,
+            "publishedAtMs": now - 500, "publicationId": Uuid::new_v4()
+        }));
+        let leaderboard = |cursor: String| {
+            router.clone().oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/leaderboard?cursor={cursor}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        let rejected = leaderboard(legacy).await.unwrap();
+        assert_eq!(rejected.status(), 422);
+        let body = body_json(rejected).await;
+        assert_eq!(body["code"], json!("invalid_input"));
+        assert_eq!(body["details"], json!({"kind": "cursor_invalid"}));
+        // 同形状加上下行速率就能用：拒绝的是旧键位，不是这类令牌本身。
+        assert_eq!(leaderboard(current).await.unwrap().status(), 200);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
 async fn insert_round(
     db: &DatabaseConnection,
     deployment: Uuid,

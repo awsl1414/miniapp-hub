@@ -84,6 +84,40 @@ fn compare_at(
 }
 
 #[test]
+fn s08_download_bps_leads_then_completion_then_publication() {
+    let order = |rows: &[PublicationFact<'_>]| {
+        ordered_items(app(APP_A), Ok(snapshot(NOW, rows)))
+            .unwrap()
+            .iter()
+            .map(|item| item.order_key().3)
+            .collect::<Vec<_>>()
+    };
+    // 下行速率定序：完成得早但下行快的那行先出现，上行高的慢行不因为上行而靠前。
+    let faster_older = summary(NODE, METHOD, COMPLETED, 900_000_000, 1_000_000);
+    let slower_newer = summary(NODE, METHOD, COMPLETED + 500, 100_000_000, 900_000_000);
+    let mut rows = [publication(1, &slower_newer), publication(2, &faster_older)];
+    assert_eq!(order(&rows), [id(2), id(1)]);
+    rows.reverse();
+    assert_eq!(order(&rows), [id(2), id(1)]);
+
+    // 下行相同时才退回完成时间倒序，再同才比公开时间，最后用公开 ID 兜底。
+    let same_speed = summary(NODE, METHOD, COMPLETED, 900_000_000, 1_000_000);
+    let newer_completion = summary(NODE, METHOD, COMPLETED + 1, 900_000_000, 1_000_000);
+    let mut earlier_publish = publication(5, &same_speed);
+    let PublicationState::Confirmed(ref mut confirmed) = earlier_publish.state else {
+        unreachable!()
+    };
+    confirmed.published_at_ms -= 1;
+    let rows = [
+        publication(4, &same_speed),
+        publication(3, &newer_completion),
+        earlier_publish,
+        publication(6, &same_speed),
+    ];
+    assert_eq!(order(&rows), [id(3), id(6), id(4), id(5)]);
+}
+
+#[test]
 fn s04_public_item_is_minimal_and_order_is_deterministic() {
     let target = target();
     let recent = summary(NODE, METHOD, COMPLETED + 1, 10_000_000, 4_000_000);
@@ -105,7 +139,7 @@ fn s04_public_item_is_minimal_and_order_is_deterministic() {
         ordered_items(app(APP_A), Ok(snapshot(NOW, rows)))
             .unwrap()
             .iter()
-            .map(|item| item.order_key().2)
+            .map(|item| item.order_key().3)
             .collect::<Vec<_>>()
     };
     assert_eq!(order(&rows), [id(1), id(3), id(2), id(9)]);

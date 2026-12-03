@@ -70,7 +70,11 @@ impl Setup {
         }
     }
 
-    async fn visible(&self, db: &DatabaseConnection, at: u64) -> Result<Vec<(u64, u64, Uuid)>> {
+    async fn visible(
+        &self,
+        db: &DatabaseConnection,
+        at: u64,
+    ) -> Result<Vec<(u64, u64, u64, Uuid)>> {
         let tx = db
             .begin_with_config(
                 Some(IsolationLevel::RepeatableRead),
@@ -171,7 +175,7 @@ async fn postgres_public_store_lifecycle_and_original_effect() {
         let first = operate(&a, t + 2, Action::Publish, key, &p.effect.revision).await.unwrap();
         let first_sample = s.visible(db, t + 2).await.unwrap();
         assert_eq!(first_sample.len(), 1);
-        assert_ne!(first_sample[0].2, id);
+        assert_ne!(first_sample[0].3, id);
         let current = preview(&s, &a, db, t + 3).await;
         operate(&a, t + 3, Action::Publish, Uuid::new_v4(), &current.effect.revision).await.unwrap();
         assert_eq!(s.visible(db, t + 3).await.unwrap(), first_sample);
@@ -202,7 +206,7 @@ async fn postgres_public_store_lifecycle_and_original_effect() {
         let Receipt::Applied { effect: Some(effect), .. } = again else { panic!("未再发") };
         assert_eq!(effect.expires_at_ms, Some(s.f.summary.completed_at_ms() + PUBLIC_WINDOW_MS));
         let second_sample = s.visible(db, t + 5).await.unwrap();
-        assert_ne!(second_sample[0].2, first_sample[0].2);
+        assert_ne!(second_sample[0].3, first_sample[0].3);
         assert!(matches!(operate(&a, t + 5, Action::Withdraw, Uuid::new_v4(), &current.effect.revision).await, Err(StoreError::Denied(Denial::RevisionConflict))));
         assert_eq!(lookup(&a, t + 5, Action::Publish, key).await.unwrap(), first);
         let owned = s.f.run(db, t + 5, Target::OwnerResult(id), async |l| l.own(id).await).await.unwrap().unwrap();

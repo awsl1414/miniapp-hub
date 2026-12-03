@@ -52,9 +52,11 @@ mount_migration!(m20261201_024618_store_precision_speed_public_results);
 mount_migration!(m20261201_110000_scope_precision_speed_public_cohorts);
 mount_migration!(m20261202_030000_precision_speed_result_reporting_prefs);
 mount_migration!(m20261202_040000_drop_precision_speed_result_reporting_prefs);
+mount_migration!(m20261203_010000_precision_speed_public_results_download_order);
 
 pub(super) struct PrivateSchema;
 pub(super) struct WithPublicationSchema;
+pub(super) struct WithDownloadOrderSchema;
 pub(super) struct WithCohortSchema;
 
 impl MigratorTrait for PrivateSchema {
@@ -78,9 +80,20 @@ impl MigratorTrait for WithPublicationSchema {
     }
 }
 
-impl MigratorTrait for WithCohortSchema {
+// 榜单排序键的生成列是追加迁移；单开一层，迁移用例才能在已有行的表上验证它。
+impl MigratorTrait for WithDownloadOrderSchema {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         let mut migrations = WithPublicationSchema::migrations();
+        migrations.push(Box::new(
+            m20261203_010000_precision_speed_public_results_download_order::Migration,
+        ));
+        migrations
+    }
+}
+
+impl MigratorTrait for WithCohortSchema {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        let mut migrations = WithDownloadOrderSchema::migrations();
         migrations.push(Box::new(
             m20261201_110000_scope_precision_speed_public_cohorts::Migration,
         ));

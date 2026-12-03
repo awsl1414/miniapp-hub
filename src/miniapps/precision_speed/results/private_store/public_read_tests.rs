@@ -1,6 +1,6 @@
 use super::*;
 use crate::miniapps::precision_speed::results::private_store::tests::{
-    WithCohortSchema, WithPublicationSchema, db,
+    WithCohortSchema, WithDownloadOrderSchema, WithPublicationSchema, db,
 };
 use migration::MigratorTrait;
 use serde_json::{Value, json};
@@ -430,6 +430,134 @@ async fn postgres_page_revalidates_keyset_and_terminal_states() {
 }
 
 #[tokio::test]
+async fn postgres_leaderboard_orders_by_download_before_time() {
+    db::Scope::run_with::<WithCohortSchema, _>(async |scope| {
+        let conn = scope.db();
+        let domain = setup(conn).await;
+        // 上行高、完成时间晚都不能把下行慢的一行推到前面：排序只看下行。
+        let faster_older = sample(
+            conn,
+            domain,
+            &summary("n", "m", COMPLETED - 2, 900, 1),
+            NOW,
+            NOW + 100,
+        )
+        .await;
+        let slower_newer = sample(
+            conn,
+            domain,
+            &summary("n", "m", COMPLETED, 100, 900),
+            NOW,
+            NOW + 100,
+        )
+        .await;
+        let publication_ids = |page: &Page| {
+            page.items
+                .iter()
+                .map(|row| row["publicationId"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            publication_ids(
+                &leaderboard(conn, &Authority, domain, None, 50)
+                    .await
+                    .unwrap()
+            ),
+            [
+                json!(faster_older.publication),
+                json!(slower_newer.publication)
+            ]
+        );
+        // 下行相同才退回完成时间倒序：完成得更晚的 tied_older 排在 faster_older 之前。
+        let tied_older = sample(
+            conn,
+            domain,
+            &summary("n", "m", COMPLETED - 1, 900, 1),
+            NOW,
+            NOW + 100,
+        )
+        .await;
+        let expected = [
+            json!(tied_older.publication),
+            json!(faster_older.publication),
+            json!(slower_newer.publication),
+        ];
+        assert_eq!(
+            publication_ids(
+                &leaderboard(conn, &Authority, domain, None, 50)
+                    .await
+                    .unwrap()
+            ),
+            expected
+        );
+        // 每页一行逐条翻完：SQL 游标与内存排序键必须给出同一个顺序，不能重复或漏行。
+        let mut seen = Vec::new();
+        let mut next = None;
+        loop {
+            let page = leaderboard(conn, &Authority, domain, next, 1)
+                .await
+                .unwrap();
+            seen.extend(publication_ids(&page));
+            match page.next {
+                Some(boundary) => next = Some(boundary),
+                None => break,
+            }
+        }
+        assert_eq!(seen, expected);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn postgres_download_order_migration_backfills_existing_rows() {
+    db::Scope::run_with::<WithPublicationSchema, _>(async |scope| {
+        let conn = scope.db();
+        let domain = setup(conn).await;
+        let live = sample(conn, domain, &summary("n", "m", COMPLETED, 512, 1), NOW, NOW + 100).await;
+        let retired = sample(conn, domain, &summary("n", "m", COMPLETED, 1, 1), NOW, NOW + 100).await;
+        withdraw(conn, domain, &retired).await;
+        // 追加迁移在已有行上补算生成列；已撕回行的 material 为 NULL，结果必须是 NULL 而不是报错。
+        WithDownloadOrderSchema::up(conn, None).await?;
+        let row = conn
+            .query_one_raw(sql!(
+                "SELECT
+                    (SELECT download_bps FROM precision_speed_public_results WHERE result_id=$1) AS live,
+                    (SELECT download_bps FROM precision_speed_public_results WHERE result_id=$2) AS retired,
+                    (SELECT download_bps IS NULL FROM precision_speed_public_results WHERE result_id=$2) AS retired_null,
+                    to_regclass('precision_speed_public_results_download_order') IS NOT NULL AS indexed,
+                    to_regclass('precision_speed_public_results_order') IS NULL AS legacy_dropped",
+                live.result,
+                retired.result
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(row.try_get::<i64>("", "live")?, 512);
+        assert!(row.try_get::<bool>("", "retired_null")?);
+        assert!(row.try_get::<bool>("", "indexed")?);
+        assert!(row.try_get::<bool>("", "legacy_dropped")?);
+        // 回退后列和索引一起消失，旧索引回来，可以重跑。
+        WithDownloadOrderSchema::down(conn, Some(1)).await?;
+        let rolled = conn
+            .query_one_raw(sql!(
+                "SELECT
+                    (SELECT count(*)::bigint FROM information_schema.columns
+                        WHERE table_schema=current_schema() AND table_name='precision_speed_public_results'
+                        AND column_name='download_bps') AS columns,
+                    to_regclass('precision_speed_public_results_order') IS NOT NULL AS legacy_back"
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(rolled.try_get::<i64>("", "columns")?, 0);
+        assert!(rolled.try_get::<bool>("", "legacy_back")?);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn postgres_budget_fails_closed_without_using_a_page_for_statistics() {
     db::Scope::run_with::<WithCohortSchema, _>(async |scope| {
         let conn = scope.db();
@@ -487,7 +615,8 @@ async fn copy_samples(
 
 #[tokio::test]
 async fn postgres_comparison_cohort_isolates_budget_without_skipping_bad_rows() {
-    db::Scope::run_with::<WithPublicationSchema, _>(async |scope| {
+    // 这个用例要读榜单，公开结果表必须已带排序键的生成列。
+    db::Scope::run_with::<WithDownloadOrderSchema, _>(async |scope| {
         let conn = scope.db();
         let migrator = scope.reconnect().await?;
         let domain = setup(conn).await;
@@ -541,7 +670,7 @@ async fn postgres_comparison_cohort_isolates_budget_without_skipping_bad_rows() 
 
 #[tokio::test]
 async fn postgres_cohort_migration_rejects_dirty_legacy_rows_and_rolls_back() {
-    db::Scope::run_with::<WithPublicationSchema, _>(async |scope| {
+    db::Scope::run_with::<WithDownloadOrderSchema, _>(async |scope| {
         let conn = scope.db();
         let domain = setup(conn).await;
         let target = summary("n", "m", COMPLETED, 100, 100);
@@ -623,13 +752,14 @@ async fn assert_cohort_schema(
         .iter()
         .map(|row| row.try_get_by_index::<String>(0))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    // 账本顺序与 WithPublicationSchema 的追加顺序一致；分组迁移只在最后。
+    // 账本顺序与 WithDownloadOrderSchema 的追加顺序一致；分组迁移只在最后。
     let mut expected = [
         "m20261201_014642_create_precision_speed_private_results",
         "m20261201_021151_scope_precision_speed_private_claims",
         "m20261201_024618_store_precision_speed_public_results",
         "m20261202_030000_precision_speed_result_reporting_prefs",
         "m20261202_040000_drop_precision_speed_result_reporting_prefs",
+        "m20261203_010000_precision_speed_public_results_download_order",
     ]
     .to_vec();
     if applied {
