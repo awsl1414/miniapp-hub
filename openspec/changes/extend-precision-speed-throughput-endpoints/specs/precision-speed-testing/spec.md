@@ -16,15 +16,20 @@ GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；�
 - **WHEN** downloadUrl 或 uploadUrl 与 socketUrl 不同主机或不同端口（省略端口按 :443 计），或其 HTTPS 主机/端口未在目标 AppID 的 requestdomain 精确登记
 - **THEN** 整节点排除；wsrequestdomain 与 requestdomain 不互相替代。
 
-#### Scenario: 排序信号与上限无关
+#### Scenario: 已知同城同运营商
 
-- **WHEN** 同城同运营商、邻省或实测延迟更低的候选同时存在，或当前目录的合格节点多于 6 个
-- **THEN** Hub 返回的顺序只是目录成员顺序，不按这些信号重排，超 6 条的部分按成员顺序截断；客户端据此自行选站，备选名额由客户端分配
+- **WHEN** 同城同运营商的节点与邻省或跨运营商的节点同时合格
+- **THEN** Hub 返回的顺序仍只是目录成员顺序，不把它排到前面；选站排序与备选名额由客户端完成
 
-#### Scenario: 仅有一个健康节点
+#### Scenario: 仅有一个健康节点或同分
 
-- **WHEN** 仅一个合格节点
-- **THEN** 只返回实际存在的合格节点，不复制节点或构造默认 URL
+- **WHEN** 仅一个合格节点，或多个节点在客户端的排序信号上同分
+- **THEN** 只返回实际存在的合格节点，不复制节点或构造默认 URL；同分如何打破由客户端决定
+
+#### Scenario: 合格节点多于上限
+
+- **WHEN** 当前目录有 7 个及以上通过域名与健康校验的节点
+- **THEN** 按目录成员顺序返回前 6 条，其余不返回；不重排、不按地域或运营商挑选
 
 #### Scenario: 默认关闭与严格查询
 
