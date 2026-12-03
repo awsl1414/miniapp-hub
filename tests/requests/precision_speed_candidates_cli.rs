@@ -95,6 +95,18 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                     .find(|line| line.contains("precision_speed_domain_sync"))
                     .expect("双栏同步作业应登记在调度里");
                 assert!(domain_line.contains("false"), "{domain_line}");
+                // 启动预热只能落在一个有序链作业上。四个单环节作业一旦重新打开
+                // `run_on_start`，调度器会并发起四个子进程，把采集 → 桥接 → 双栏 → 健康的顺序打乱。
+                let startup_jobs = listed
+                    .lines()
+                    .filter_map(|line| {
+                        let mut fields = line.split_whitespace();
+                        fields.next()?;
+                        let name = fields.next()?;
+                        (fields.next() == Some("true")).then_some(name)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(startup_jobs, ["precision_speed_evidence_chain"]);
                 for name in [
                     "precision_speed_import",
                     "precision_speed_sync",

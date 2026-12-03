@@ -14,5 +14,6 @@ pub mod reconcile_profile_avatars;
 
 pub mod precision_speed_catalog_bridge;
 pub mod precision_speed_domain_sync;
+pub mod precision_speed_evidence_chain;
 pub mod precision_speed_health_measure;
 pub mod precision_speed_web_job;

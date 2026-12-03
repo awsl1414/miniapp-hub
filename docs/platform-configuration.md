@@ -1,6 +1,6 @@
 # 平台配置与切换
 
-开发、测试和生产模板默认没有启用的小程序。配置文件的选择、覆盖及环境变量注入见[配置生效顺序](wiki/configuration.md#生效顺序)。普通 Loco `start` 从 `settings.platform` 装配平台能力；同层的 `telemetry` 配置遥测。网页采集作业参数位于 `settings.products.precision_speed.catalog`（`timeout_ms`、`concurrency`），不是顶层 `precision_speed_catalog`，也不再有 `sync_enabled`；顶层 `Settings` 只接受 `products`、`platform` 与 `telemetry`，写入旧顶层键会被预检拒绝。旧的固定源导入、同步、回退与健康任务已退役，见[目录说明](miniapps/precision-speed/catalog.md#现行采集与桥接)；[仓库调度配置](../config/scheduler.yaml)登记了默认不随启动运行的四个作业（采集、桥接、健康测量、微信双栏同步）。D5 的同步槽、定时同步和目录发现通知不在现行配置中，见[能力状态](wiki/status.md#precision-speed-小程序)。未知键、重复 YAML 键、显式 `null` 能力块、重复应用和无效能力依赖都会阻止启动。`routes` 与任务清单只表示入口已注册。
+开发、测试和生产模板默认没有启用的小程序。配置文件的选择、覆盖及环境变量注入见[配置生效顺序](wiki/configuration.md#生效顺序)。普通 Loco `start` 从 `settings.platform` 装配平台能力；同层的 `telemetry` 配置遥测。网页采集作业参数位于 `settings.products.precision_speed.catalog`（`timeout_ms`、`concurrency`），不是顶层 `precision_speed_catalog`，也不再有 `sync_enabled`；顶层 `Settings` 只接受 `products`、`platform` 与 `telemetry`，写入旧顶层键会被预检拒绝。旧的固定源导入、同步、回退与健康任务已退役，见[目录说明](miniapps/precision-speed/catalog.md#现行采集与桥接)；[仓库调度配置](../config/scheduler.yaml)登记了默认不随启动运行的四条单环节作业（采集、桥接、健康测量、微信双栏同步），再加一个只在调度进程启动时按序预热一轮的证据链作业。D5 的同步槽、定时同步和目录发现通知不在现行配置中，见[能力状态](wiki/status.md#precision-speed-小程序)。未知键、重复 YAML 键、显式 `null` 能力块、重复应用和无效能力依赖都会阻止启动。`routes` 与任务清单只表示入口已注册。
 
 下面是虚构的单应用配置。不要将示例的标识和声明用于现有应用。
 
