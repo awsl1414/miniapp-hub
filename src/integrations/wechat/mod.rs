@@ -123,6 +123,8 @@ impl fmt::Display for ExchangeError {
 
 impl Error for ExchangeError {}
 
+impl crate::telemetry::DependencyFailure for ExchangeError {}
+
 #[async_trait]
 pub trait CodeSessionExchange: Send + Sync {
     async fn exchange(
@@ -192,7 +194,6 @@ impl WechatClient {
         if !status.is_success() {
             return Err(ExchangeError::UnexpectedUpstream);
         }
-
         let body = http::read_bounded(response, MAX_RESPONSE_BYTES)
             .await
             .map_err(|err| match err {

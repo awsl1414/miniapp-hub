@@ -8,8 +8,9 @@ use tokio::time::{Instant, timeout_at};
 
 use super::ClientBuildError;
 use crate::{
+    observe_dependency,
     platform::auth::{AuthError, Authenticated, EnabledApp},
-    telemetry::observe_dependency,
+    telemetry::LogDomain,
 };
 
 mod transport;
@@ -93,6 +94,8 @@ pub enum PhoneRejection {
     Credential,
 }
 
+impl crate::telemetry::DependencyFailure for PhoneFailure {}
+
 impl PhoneFailure {
     fn identity_failure(error: AuthError) -> Self {
         match error {
@@ -159,7 +162,8 @@ impl WechatPhone {
     ) -> Result<VerifiedPhone, PhoneFailure> {
         let started_at = (self.now)();
         let deadline = deadline.min(Instant::now() + MAX_BUDGET);
-        observe_dependency(
+        observe_dependency!(
+            LogDomain::INTEGRATION_WECHAT,
             "wechat.get_user_phone_number",
             async {
                 if app.id() != actor.app_id()

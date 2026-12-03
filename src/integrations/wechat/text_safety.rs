@@ -6,12 +6,13 @@ use tokio::time::{Instant, timeout_at};
 
 use super::ClientBuildError;
 use crate::{
+    observe_dependency,
     platform::{
         applications::AppId,
         auth::{Authenticated, EnabledApp},
         content_safety::text::{TextSafety, TextScene, TextVerdict},
     },
-    telemetry::observe_dependency,
+    telemetry::LogDomain,
 };
 
 mod transport;
@@ -107,12 +108,14 @@ impl TextSafety for WechatTextSafety {
         deadline: Instant,
     ) -> TextVerdict {
         let deadline = deadline.min(Instant::now() + MAX_BUDGET);
-        observe_dependency(
-            match scene {
-                TextScene::Profile => "wechat.msg_sec_check.profile",
-                TextScene::Reply => "wechat.msg_sec_check.reply",
-                TextScene::PostOrTopic => "wechat.msg_sec_check.post_or_topic",
-            },
+        let operation = match scene {
+            TextScene::Profile => "wechat.msg_sec_check.profile",
+            TextScene::Reply => "wechat.msg_sec_check.reply",
+            TextScene::PostOrTopic => "wechat.msg_sec_check.post_or_topic",
+        };
+        let verdict = observe_dependency!(
+            LogDomain::INTEGRATION_WECHAT,
+            operation,
             async {
                 if Instant::now() >= deadline {
                     return Err(Failure::Timeout);
@@ -135,7 +138,16 @@ impl TextSafety for WechatTextSafety {
             },
         )
         .await
-        .unwrap_or(TextVerdict::Unavailable)
+        .unwrap_or(TextVerdict::Unavailable);
+        if verdict == TextVerdict::Rejected {
+            // 拒绝是业务结论而不是故障：记录场景和被拒事实，不记录文本内容。
+            crate::log_info!(
+                LogDomain::INTEGRATION_WECHAT,
+                operation,
+                "wechat_text_check_rejected"
+            );
+        }
+        verdict
     }
 }
 
@@ -147,9 +159,30 @@ enum Failure {
     Token,
     Timeout,
     Transport,
-    Upstream,
+    /// 上游明确返回的错误或非成功 HTTP 响应。errcode 与状态码必须保留：
+    /// 只报「上游不可用」时，配置错、限流和上游故障在日志里长得一模一样。
+    Upstream {
+        errcode: Option<i64>,
+        http_status: Option<u16>,
+    },
     RecentVisit,
     Protocol,
+}
+
+impl crate::telemetry::DependencyFailure for Failure {
+    fn errcode(&self) -> Option<i64> {
+        match self {
+            Self::Upstream { errcode, .. } => *errcode,
+            _ => None,
+        }
+    }
+
+    fn http_status(&self) -> Option<u16> {
+        match self {
+            Self::Upstream { http_status, .. } => *http_status,
+            _ => None,
+        }
+    }
 }
 
 impl Failure {
@@ -161,7 +194,7 @@ impl Failure {
             Self::Token => "token_unavailable",
             Self::Timeout => "timeout",
             Self::Transport => "transport_failure",
-            Self::Upstream => "upstream_unavailable",
+            Self::Upstream { .. } => "upstream_unavailable",
             Self::RecentVisit => "recent_visit_required",
             Self::Protocol => "invalid_response",
         }

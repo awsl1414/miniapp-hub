@@ -74,7 +74,10 @@ impl TextClient {
             .map_err(transport_failure)?;
 
         if response.status() != StatusCode::OK {
-            return Err(Failure::Upstream);
+            return Err(Failure::Upstream {
+                errcode: None,
+                http_status: Some(response.status().as_u16()),
+            });
         }
         let body = http::read_bounded(response, MAX_RESPONSE_BYTES)
             .await
@@ -132,6 +135,9 @@ fn decode(body: &[u8]) -> Result<Reply, Failure> {
         (0, _) | (_, Some(_)) => Err(Failure::Protocol),
         (40001 | 40014 | 42001, None) => Ok(Reply::InvalidToken),
         (61010, None) => Err(Failure::RecentVisit),
-        _ => Err(Failure::Upstream),
+        (errcode, _) => Err(Failure::Upstream {
+            errcode: Some(errcode),
+            http_status: Some(200),
+        }),
     }
 }
