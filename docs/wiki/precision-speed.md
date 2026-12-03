@@ -419,7 +419,7 @@ settings:
 ```
 
 - `download_source` 没有缺省值：启用 precision-speed 应用或配置了成绩部署却没有它，启动预检直接拒启（`精准测速候选缺少 download_source`），逼运维显式选一个。既没启用候选、也没配成绩的部署不受影响。
-- `tuna` 时 `mirror_url` 必填，且必须是 `https` 绝对地址、不带 query 与 fragment：客户端会自己拼 `?size=N`，地址里已有的查询参数会让测量目标不可控。
+- `tuna` 时 `mirror_url` 必填，且必须是 `https` 绝对地址、**必须有路径**、不带 query 与 fragment：客户端会自己拼 `?size=N`，地址里已有的查询参数会让测量目标不可控；而裸 origin（`https://mirrors.example.invalid`）或根路径（`https://mirrors.example.invalid/`）不构成一次下载，小程序的候选 DTO 要求斜杠后至少一个字符，会整批拒掉这种 `download.url`，所以启动预检就不同意。
 - `node` 模式下不读 `mirror_url`，但填了仍然校验，切回 `tuna` 时不必重新核对。
 
 **预期结果。** 请求[匿名选站](#匿名选站)后，正文顶层出现 `download.url`：`tuna` 模式它就是 `mirror_url`；`node` 模式它是本轮唯一候选所属节点的 `https://…/download`，此时 `candidates` 只有 1 条（下行与上行必须落在同一节点，否则成绩会把一个节点的下行记到另一个节点名下）。上传始终打候选的 `uploadUrl`，与下载源无关。

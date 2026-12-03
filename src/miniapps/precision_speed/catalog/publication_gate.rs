@@ -79,11 +79,15 @@ pub(crate) enum DownloadPlan {
 }
 
 impl DownloadPlan {
-    /// 镜像地址必须是 https 绝对地址，且不带查询与片段：客户端会自己拼
+    /// 镜像地址必须是 https 绝对地址、必须有路径，且不带查询与片段：客户端会自己拼
     /// `?size=N`，地址里已有查询参数会让测量目标不可控。
+    ///
+    /// 路径这一条与前端 DTO 同口径（`candidate-dto-v1.ts` 的 `downloadSource` 要求
+    /// `https://<host>/<至少一个字符>`）：裸 origin 或根路径不构成一次下载，前端会整批
+    /// 拒掉这个响应，所以启动预检就不同意——不能 Hub 放行、客户端必拒。
     pub(crate) fn mirror(raw: &str) -> Option<Self> {
-        Endpoint::parse(raw, "https")?;
-        (!raw.contains('?')).then(|| Self::Mirror(raw.to_owned()))
+        let endpoint = Endpoint::parse(raw, "https")?;
+        (endpoint.has_path() && !raw.contains('?')).then(|| Self::Mirror(raw.to_owned()))
     }
 
     /// 落库用的稳定令牌。成绩行只记这两个值，不记完整镜像地址：换镜像后同一类下行
@@ -270,6 +274,15 @@ impl Endpoint {
 
     pub(crate) fn effective_port(&self) -> u16 {
         self.explicit_port.unwrap_or(443)
+    }
+
+    /// 是否指向一个具体资源，而不是裸 origin 或根路径。
+    ///
+    /// 判据取自规范化后的路径：`https://host` 与 `https://host/` 都是 `/`，`/` 之后
+    /// 至少一个字符才算一次下载。规范化只会让结果更严（`/%2e` 归一成根路径），方向是
+    /// 安全的：Hub 绝不放行一个客户端会拒的地址。
+    fn has_path(&self) -> bool {
+        self.url.path().len() > 1
     }
 
     fn domain_origin(raw: &str, scheme: &str) -> Option<Self> {

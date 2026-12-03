@@ -445,7 +445,7 @@ fn n03_node_download_must_be_permitted_by_the_request_column() {
 }
 
 #[test]
-fn n03_mirror_address_is_an_https_absolute_url_without_query_or_fragment() {
+fn n03_mirror_address_is_an_https_absolute_url_with_a_path_and_no_query_or_fragment() {
     assert_eq!(
         DownloadPlan::mirror(MIRROR),
         Some(DownloadPlan::Mirror(MIRROR.to_owned()))
@@ -455,6 +455,10 @@ fn n03_mirror_address_is_an_https_absolute_url_without_query_or_fragment() {
         "mirror.example.invalid/ubuntu.iso",
         "/ubuntu.iso",
         "http://mirror.example.invalid/ubuntu.iso",
+        // 裸 origin 与根路径不构成一次下载：前端 DTO 要求斜杠后至少一个字符，
+        // 会整批拒掉这种 `download.url`，所以启动预检就不同意。
+        "https://mirror.example.invalid",
+        "https://mirror.example.invalid/",
         "https://mirror.example.invalid/ubuntu.iso?size=1",
         "https://mirror.example.invalid/ubuntu.iso#fragment",
         "https://127.0.0.1/ubuntu.iso",

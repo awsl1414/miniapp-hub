@@ -272,6 +272,9 @@ fn candidate_settings_require_an_explicit_and_valid_download_source() {
         r#"{"download_source":"tuna","mirror_url":"http://mirror.example.invalid/ubuntu.iso"}"#,
         r#"{"download_source":"tuna","mirror_url":"https://mirror.example.invalid/ubuntu.iso?size=1"}"#,
         r#"{"download_source":"tuna","mirror_url":"/ubuntu.iso"}"#,
+        // 必须有路径：裸 origin 与根路径不构成一次下载，前端 DTO 会整批拒绝。
+        r#"{"download_source":"tuna","mirror_url":"https://mirror.example.invalid"}"#,
+        r#"{"download_source":"tuna","mirror_url":"https://mirror.example.invalid/"}"#,
         // `node` 模式不读镜像地址，但填了仍然校验，写错同样拒启。
         r#"{"download_source":"node","mirror_url":"https://mirror.example.invalid/a#b"}"#,
     ] {
