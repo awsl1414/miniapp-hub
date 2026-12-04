@@ -75,7 +75,7 @@ impl Fixture {
                 max_future_skew_ms: ms("maxFutureSkewMs"),
                 max_readings: ["maxDownloadBps", "maxUploadBps", "maxLatencyMs"]
                     .map(|k| policy[k].as_u64().unwrap()),
-                download_source: "tuna",
+                download_source: "direct",
             },
             // 没有登记表后，方法口径版本直接取摘要中的 methodId。
             method_revision: rev(score["summary"]["methodId"].as_str().unwrap()),

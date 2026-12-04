@@ -14,7 +14,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::{
     catalog::publication_gate::{
-        CandidatePublication, DownloadPlan, MirrorSource, Unavailable,
+        CandidatePublication, DownloadPlan, Unavailable,
         publication_snapshot::{self, CurrentPublication, EvidenceReader, TrustedSource},
     },
     ingress::{Ingress, IngressMode},
@@ -41,20 +41,16 @@ pub(crate) struct CandidateSettings {
     /// 即使登记，节点仍须具备当前健康与计量证据才会进入候选。
     #[serde(default = "default_adapters")]
     adapters: Vec<String>,
-    /// 客户端的下行来源：`tuna` / `apple` 走镜像，`node` 走节点。
+    /// 客户端的下行方式：`direct` 用部署配置的直链，`node` 用本轮节点的 `/download`。
     ///
     /// 故意不给缺省值：它决定客户端本轮能否量到下行，缺少或写错会让测速
     /// 完全不可用，所以启动预检就拒绝，逼运维显式选一个。
     download_source: Option<DownloadSource>,
-    /// 镜像地址，`download_source: tuna` 时必填。
+    /// 直链地址，`download_source: direct` 时必填。
     ///
-    /// `node` 模式下不读它，但填了仍然校验。
-    mirror_url: Option<String>,
-    /// Apple 公开固件 CDN 上的 IPSW 地址，`download_source: apple` 时必填。
-    ///
-    /// 与 `mirror_url` 分开是因为两者是不同站点的不同文件；校验与下载路径完全共用，
-    /// 只有地址本身不同。
-    apple_mirror_url: Option<String>,
+    /// 地址指向哪个 CDN 是部署方的事：换 CDN 只改这个值，代码不改。`node` 模式下
+    /// 不读它，但填了仍然校验。
+    download_url: Option<String>,
 }
 
 impl Default for CandidateSettings {
@@ -67,23 +63,21 @@ impl Default for CandidateSettings {
             xdb_directory: None,
             adapters: default_adapters(),
             download_source: None,
-            mirror_url: None,
-            apple_mirror_url: None,
+            download_url: None,
         }
     }
 }
 
-/// `settings.products.precision_speed.candidates.download_source` 的三个取值。
+/// `settings.products.precision_speed.candidates.download_source` 的两个取值。
 ///
-/// 只允许三选一，不存在「优先镜像、镜像挂了再走节点」这类运行期列表：
-/// 同一部署同一时间只有一种下行来源，换了配置下一轮才生效。`tuna` 与 `apple`
-/// 的客户端协议相同（`Range` 分段），在 `DownloadPlan` 里共用镜像分支。
+/// 只允许二选一，不存在「优先直链、直链挂了再走节点」这类运行期列表：
+/// 同一部署同一时间只有一种下行方式，换了配置下一轮才生效。取值描述下载方式而非
+/// 供应商，换 CDN 不改代码。
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DownloadSource {
-    Tuna,
+    Direct,
     Node,
-    Apple,
 }
 
 /// `speedtest-cn-v3` 是 T5 实测的 ver=2 节点协议族：延迟走 WS 回显，
@@ -116,68 +110,29 @@ impl CandidateSettings {
     /// 调用方只在真的下发候选时才要求它（见 `startup::Settings::validate` 与
     /// `prepare_with_ingress`），没启用 precision-speed 的部署不受影响。
     ///
-    /// `tuna` 与 `apple` 只差地址与标签：两者都经 `DownloadPlan::mirror` 校验、都落到
-    /// `DownloadPlan::Mirror`，不另写一份测量或校验实现。两份地址都填了也只校验、不合成
-    /// 优先级：同一部署同一时间只有一种下行源。
+    /// `direct` 与 `node` 只差地址：`direct` 用部署配置的直链，`node` 用本轮节点的
+    /// `/download`，两者都落到同一个 `DownloadPlan`，不另写一份测量或校验实现。
     pub(crate) fn download(&self) -> Result<DownloadPlan> {
         let source = self
             .download_source
             .ok_or_else(|| Error::string("精准测速候选缺少 download_source"))?;
-        // 填了的地址都要合法，不只是当前来源那一份：切来源时不该才发现地址写错了。
-        let tuna = self
-            .mirror_url
+        // 填了的地址都要合法，不只是当前方式那一份：切方式时不该才发现地址写错了。
+        let direct = self
+            .download_url
             .as_deref()
-            .map(|raw| Self::planned(raw, MirrorSource::Tuna))
-            .transpose()?;
-        let apple = self
-            .apple_mirror_url
-            .as_deref()
-            .map(|raw| Self::planned(raw, MirrorSource::Apple))
+            .map(Self::planned)
             .transpose()?;
         match source {
             DownloadSource::Node => Ok(DownloadPlan::Node),
-            DownloadSource::Tuna => {
-                tuna.ok_or_else(|| Error::string("精准测速镜像下载源需要 mirror_url"))
-            }
-            DownloadSource::Apple => {
-                apple.ok_or_else(|| Error::string("精准测速 Apple CDN 下载源需要 apple_mirror_url"))
+            DownloadSource::Direct => {
+                direct.ok_or_else(|| Error::string("精准测速直链下载源需要 download_url"))
             }
         }
     }
 
-    /// 镜像地址校验的唯一入口。`tuna` 与 `apple` 的地址要求相同（https 绝对地址、
-    /// 必须有路径、不带 query 与 fragment），所以不因为多了一个来源就拷一份判据：
-    /// 两份判据迟早会分叉，而客户端只认一套口径。
-    fn planned(raw: &str, source: MirrorSource) -> Result<DownloadPlan> {
-        DownloadPlan::mirror(raw, source).ok_or_else(|| Error::string("精准测速镜像地址无效"))
-    }
-
-    /// 启用 TUNA 时点名它的已知风险。
-    ///
-    /// 公共镜像站服务 apt 下载，带宽成本敏感；测速每轮要拉几百 MB，对它们等于滥用。
-    /// 实测 TUNA 按 `Referer` 封 `servicewechat.com`（微信客户端自动附加，代码去不掉），
-    /// 华为云 WAF 连发几段后封 IP、阿里云跳到已不可达的主机、南大依赖小程序带不上的
-    /// cookie。因此镜像源保留协议实现但默认关闭（`node`），这里不拒绝启动——开关要能
-    /// 开——只在启动日志里留下证据，提醒运维先拿真实小程序验证目标镜像是否可用。
-    ///
-    /// Apple CDN 实测不按 `Referer` 封（2026-12-04，真实微信头连续 60 秒单连接
-    /// 915.5 MB、无 429），上面那条风险在它身上不存在，所以不为它打 warn：固件路径随
-    /// Apple 发版失效属于配置维护，变 404 会直接体现为测速失败，不需要一条每次启动都
-    /// 刷的警告来提醒。只为真实存在的运行期风险告警。
-    fn warn_mirror_risk(download: &DownloadPlan) {
-        let DownloadPlan::Mirror { url, source } = download else {
-            return;
-        };
-        if *source != MirrorSource::Tuna {
-            return;
-        }
-        crate::log_warn!(
-            LogDomain::MINIAPP_PRECISION_SPEED,
-            source = source.channel().token(),
-            mirror = %url,
-            risk = "公共镜像站可能按 Referer 或频率封禁微信小程序流量，启用前请先用真实小程序验证",
-            "precision_speed_mirror_download_source_enabled"
-        );
+    /// 直链地址校验的唯一入口：https 绝对地址、必须有路径、不带 query 与 fragment。
+    fn planned(raw: &str) -> Result<DownloadPlan> {
+        DownloadPlan::direct(raw).ok_or_else(|| Error::string("精准测速直链下载地址无效"))
     }
 
     pub(crate) fn validate(&self) -> Result<Ingress> {
@@ -339,7 +294,6 @@ impl CandidateRuntime {
     ) -> Result<Self> {
         let budget = settings.budget()?;
         let download = settings.download()?;
-        CandidateSettings::warn_mirror_risk(&download);
         let apps: HashMap<_, _> = apps
             .map(|app| (app.id(), (app.clone(), Quota::default())))
             .collect();

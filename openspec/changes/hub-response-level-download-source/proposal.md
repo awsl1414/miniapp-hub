@@ -1,5 +1,11 @@
 # Proposal
 
+> **已被取代**：`openspec/changes/hub-direct-download-source/` 把 `download_source` 的取值
+> 从 `tuna` / `node` 改为按下载方式命名的 `direct` / `node`，并把 `mirror_url` 合并为
+> `download_url`。本文是响应级 `download`（删除候选级 `downloadUrl`）、端点指纹不含下载地址、
+> 成绩行记录下行来源这几项决策的来源，这些结论仍然成立；只有取值名与地址键名被取代。
+> 本目录只作为当时判断的历史记录保留。
+
 ## Why
 
 下行来源此前挂在每个候选上（`candidates[].downloadUrl`），既能按候选变化，也能在同一响应里混用。用户裁定（T114）把它提升到响应级：客户端本轮只拿到一个下载地址，镜像挂了这一轮就失败，运维改配置后下一轮恢复；不存在「优先 + 回退」两层，也不留旧的候选级字段。

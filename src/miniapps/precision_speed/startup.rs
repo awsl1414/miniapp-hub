@@ -208,7 +208,7 @@ pub(crate) struct Startup {
 pub(crate) struct ResultsStartup {
     deployment: Option<SecretRef>,
     settings: ResultsSettings,
-    /// 下行来源；成绩行记下每条读数的下行是从镜像还是节点量的。
+    /// 下行方式；成绩行记下每条读数的下行是从直链还是节点量的。
     download: Option<DownloadPlan>,
 }
 

@@ -26,8 +26,8 @@ tests {
     expect(body.download).to.be.an("object");
     expect(Object.keys(body.download).sort()).to.deep.equal(["source", "url"]);
     expect(body.download.url).to.match(/^https:\/\//);
-    // 来源显式下发（tuna、apple 或 node），客户端按它分派下行协议。
-    expect(["tuna", "apple", "node"]).to.include(body.download.source);
+    // 下载方式显式下发（direct 或 node），客户端按它分派下行协议。
+    expect(["direct", "node"]).to.include(body.download.source);
     expect(body.version).to.be.a("number");
     expect(body.asOfMs).to.be.a("number");
     expect(body.expiresAtMs).to.be.a("number").and.above(body.asOfMs - 1);
@@ -35,7 +35,7 @@ tests {
     expect(body.candidates).to.be.an("array");
     // 上限由客户端选站阶段的探测预算给定（每条候选各一次延迟交换），与目录成员数无关：
     // 目录里合格节点更多时也只下发前 6 条。
-    // 镜像模式（tuna、apple）最多 6 条；node 模式只下发 1 条（下行与上行落在同一节点）。
+    // 直链模式（direct）最多 6 条；node 模式只下发 1 条（下行与上行落在同一节点）。
     expect(body.candidates.length).to.be.at.most(6);
     if (body.candidates.length > 0) {
       const first = body.candidates[0];

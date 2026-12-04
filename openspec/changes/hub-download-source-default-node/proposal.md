@@ -1,5 +1,10 @@
 # Proposal
 
+> **已被取代**：`openspec/changes/hub-direct-download-source/` 把 `download_source` 的取值
+> 从 `tuna` / `node` 改为 `direct` / `node`，并删除 `warn_mirror_risk` 与
+> `precision_speed_mirror_download_source_enabled` 事件。模板默认 `node` 这一结论仍成立；
+> 本文所述的 `tuna` 取值、`mirror_url` 键与启动告警已被取代。本目录只作为当时判断的历史记录保留。
+
 ## Why
 
 下行来源目前由 `candidates.download_source` 二选一（`tuna` 镜像 / `node` 节点），仓库配置模板把它默认成 `tuna`。实测表明公共镜像站在微信小程序的真实请求条件下没有一家能稳定当测速靶。

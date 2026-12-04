@@ -55,6 +55,7 @@ mod m20261203_000000_demo_b_items;
 mod m20261203_010000_precision_speed_public_results_download_order;
 mod m20261203_020000_precision_speed_round_download_source;
 mod m20261204_010000_precision_speed_apple_download_source;
+mod m20261204_020000_precision_speed_download_source_kind;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -123,6 +124,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261203_020000_precision_speed_round_download_source::Migration),
             // 下行来源多出 Apple CDN：只放宽已有的 CHECK 取值，可回退。
             Box::new(m20261204_010000_precision_speed_apple_download_source::Migration),
+            // 下行来源按下载方式命名：tuna/apple 两个供应商名归为 direct，可回退。
+            Box::new(m20261204_020000_precision_speed_download_source_kind::Migration),
             // inject-above：Loco 生成器在此注册迁移。
         ]
     }

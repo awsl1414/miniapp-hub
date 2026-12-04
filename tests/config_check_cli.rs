@@ -242,25 +242,30 @@ fn candidate_config_accepts_only_the_product_namespace() {
             ),
             "平台设置格式无效",
         ),
-        // 下行源没有缺省值：绑定了产品却没选、或选了镜像却没给可用地址，都拒启。
+        // 下行方式没有缺省值：绑定了产品却没选、或选了直链却没给可用地址，都拒启。
         (
             bound.replace("        download_source: node\n", ""),
             "精准测速候选缺少 download_source",
         ),
         (
-            bound.replace("download_source: node", "download_source: tuna"),
-            "精准测速镜像下载源需要 mirror_url",
+            bound.replace("download_source: node", "download_source: direct"),
+            "精准测速直链下载源需要 download_url",
         ),
         (
             bound.replace("download_source: node", "download_source: mirror"),
             "平台设置格式无效",
         ),
+        // 旧供应商取值不是别名：改名后写回旧值同样是未知枚举。
+        (
+            bound.replace("download_source: node", "download_source: tuna"),
+            "平台设置格式无效",
+        ),
         (
             bound.replace(
                 "download_source: node",
-                "download_source: tuna\n        mirror_url: 'http://mirror.example.invalid/ubuntu.iso'",
+                "download_source: direct\n        download_url: 'http://direct.example.invalid/ubuntu.iso'",
             ),
-            "精准测速镜像地址无效",
+            "精准测速直链下载地址无效",
         ),
         (VALID.replace("        xdb_directory:", "        ingress: proxy\n        xdb_directory:"), "精准测速候选设置无效"),
         (VALID.replace("        xdb_directory:", "        ingress: direct\n        trusted_proxies: [127.0.0.1]\n        xdb_directory:"), "精准测速候选设置无效"),
@@ -270,10 +275,10 @@ fn candidate_config_accepts_only_the_product_namespace() {
         fixture.assert_failure(&["config-check", "--target", "start"], error);
         fixture.assert_failure(&["start"], error);
     }
-    // 绑定产品后镜像源补齐即预检通过，不需要任何运行依赖。
+    // 绑定产品后直链地址补齐即预检通过，不需要任何运行依赖。
     fixture.configure(&bound.replace(
         "download_source: node",
-        "download_source: tuna\n        mirror_url: 'https://mirror.example.invalid/ubuntu.iso'",
+        "download_source: direct\n        download_url: 'https://direct.example.invalid/ubuntu.iso'",
     ));
     assert!(
         fixture

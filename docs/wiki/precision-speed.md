@@ -197,7 +197,7 @@ curl -4 --noproxy '*' -sS https://ifconfig.me; echo
 curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
 ```
 
-有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（默认 `node` 时形如 `{"url": "https://…", "source": "node"}`）和 `candidates`——按目录成员顺序列出当前通过白名单与健康校验的节点，`node` 模式（默认）只有 1 个、镜像模式（`tuna`、`apple`）最多 6 个；Hub 不排序也不按名次挑选，选站排序由客户端完成。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control` 与 `budget`。客户端按 T5 实测协议工作：延迟走该候选 `wss://…/ws` 的 `PING <ts>` 文本回显，下行按响应级 `download.url` 取字节、按 `download.source` 分派协议（镜像走 `Range` 分段，节点走 `?size=`；由部署配置决定），上传走该候选 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。两条下行路径都只用一条连接：实测两端单连接已打满线路，多连接不提高读数、只会把流量成倍放大。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
+有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（默认 `node` 时形如 `{"url": "https://…", "source": "node"}`）和 `candidates`——按目录成员顺序列出当前通过白名单与健康校验的节点，`node` 模式（默认）只有 1 个、`direct` 模式最多 6 个；Hub 不排序也不按名次挑选，选站排序由客户端完成。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control` 与 `budget`。客户端按 T5 实测协议工作：延迟走该候选 `wss://…/ws` 的 `PING <ts>` 文本回显，下行按响应级 `download.url` 取字节、按 `download.source` 分派协议（`direct` 走 `Range` 分段，`node` 走 `?size=`；由部署配置决定），上传走该候选 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。两条下行路径都只用一条连接：实测两端单连接已打满线路，多连接不提高读数、只会把流量成倍放大。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
 
 `budget` 是客户端的测速上限，来自 `settings.products.precision_speed.budget`，默认每个方向「10 秒或流量上限，先到先停」：`downloadMaxMs`、`uploadMaxMs` 默认 `10000`，`downloadMaxBytes` 默认 `10000000000`（10 GB），`uploadMaxBytes` 默认 `1000000000`（1 GB），`totalMaxBytes` 是两个方向之和 `11000000000`。时间先到或流量先到都算正常结束，两种结束都应产出该方向的读数；只有该方向一个有效字节都没拿到才算失败。达到流量上限提前结束时，客户端把该方向标成 `limited`（时间到不算 `limited`，也不算超时）。`selectionMaxMs`（默认 `1200`，上限 `2000`）只覆盖延迟段的 `PING` 回显往返，`selectionMaxRequests` 固定为 `1`，两者都不随 `budget` 配置变化。
 
@@ -403,61 +403,37 @@ settings:
 
 停止时先停定时触发，再把 `health_enabled` 改回 `false`，结束在途作业并确认无子进程后才移动锁文件、切主机或回退迁移。systemd 示例用 `systemctl stop miniapp-precision-health.timer miniapp-precision-health.service`（名称按部署替换）。撤销单节点请同时撤销当前准入；已开始的探测可以结束，迟到结果不能复活该节点。恢复前复核许可、当前批准、入口、时钟与独占槽位，保留预算历史，等下一个调度点，不补跑。真实调度、出口、Linux 进程监管和真机仍须独立验收。
 
-## 下行来源（镜像、节点或 Apple CDN）
+## 下行来源（直链或节点）
 
-默认走节点（`node`）。镜像协议（`Range` 分段、只接受 `206`）有两个可选来源：`tuna` 指向公共镜像站，`apple` 指向 Apple 公开固件 CDN。`tuna` 保留代码路径，但当前没有可用的公共站点，因此保留实现、默认关闭；`apple` 是第三种，2026-12-04 实测可用。三种源仍是同一部署三选一，不存在「优先镜像、失败回退节点」这类运行期列表：选中的源这一轮失败就失败，改配置重启后下一轮恢复。响应里的 `download.source` 把选中的源显式告诉客户端，客户端按它分派协议（镜像 `Range` 分段、节点 `?size=`），不靠比对主机名或 URL 形状猜。
+部署级二选一，两个取值描述**下载方式**（客户端协议），不绑定某个 CDN：`direct`（直链）与 `node`（节点）。同一部署同一时间只有一种方式，不存在「优先直链、失败回退节点」这类运行期列表：这一轮失败就失败，改配置重启后下一轮恢复。响应里的 `download.source` 把这个取值显式告诉客户端，客户端按它分派协议，不靠比对主机名或 URL 形状猜。换 CDN 只改配置里的地址，代码、取值和成绩口径都不动。
 
-**镜像源为什么曾默认关闭。** 微信客户端会自己附加 `Referer: https://servicewechat.com/<appid>/devtools/page-frame.html`，代码去不掉；`Range` 头由客户端发送。在这个条件下实测国内公共镜像站，没有一家能稳定做测速靶：
+| 取值 | 含义 | 客户端协议 | 部署要配什么 |
+| --- | --- | --- | --- |
+| `direct` | 直链：部署方配置的一个固定 https 地址 | `Range` 分段读，只接受 `206` | `download_url`（`PS_DOWNLOAD_URL`）必填 |
+| `node` | 节点：本轮唯一候选所属节点的 `/download` | `?size=`，只接受 `200` | 不用配地址，取自候选节点端点 |
 
-| 站点 | 结果 |
-| --- | --- |
-| TUNA `mirrors.tuna.tsinghua.edu.cn` | `403`，按 `Referer` 封 `servicewechat.com`，页面明说「反复请求大文件」 |
-| `mirrors.huaweicloud.com` | `418` CloudWAF，连发几段后封 IP |
-| `repo.huaweicloud.com` | 前 2 段 `206`，第 3 段起 `403` |
-| `mirrors.aliyun.com` | `302` 到 `iso-osm.mirrors.aliyuncs.com`，该主机已不可达 |
-| `mirrors.nju.edu.cn` | `302` 循环，依赖 `bcheck` cookie，小程序带不上 |
-| `mirrors.cloud.tencent.com` | `404` |
-| `mirrors.ustc.edu.cn`、`mirrors.bfsu.edu.cn`、`mirrors.sjtug.sjtu.edu.cn` | 错误页或 `403` |
-
-成因在成本模型：公共镜像站服务 `apt` 下载，带宽成本敏感；测速每轮拉几百 MB，对它们等于滥用，而反爬（`Referer` 检查、频率限制、cookie 挑战）恰好命中微信小程序的请求特征。改请求头绕不过去。等出现可用的公共镜像或自建源，改配置就能启用，不需要动代码。
-
-**Apple CDN 实测（2026-12-04）。** 请求头按微信 DevTools 抓包原样复刻（`accept`、`accept-language`、`cache-control`、`content-type`、`pragma`、`priority`、`range`、`referer`、`sec-ch-ua*`、`sec-fetch-*`、`user-agent` 含 `wechatdevtools/2.02.2609250 MicroMessenger/8.0.5`、`x-chunk-request-id`）。主机名为 `updates.cdn-apple.com`：
-
-| 测试 | 结果 |
-| --- | --- |
-| 微信 `Referer` + `Range` 1KB | `206`，**不按 `Referer` 封禁** |
-| 域名解析 | 16 个国内边缘 IP 全部可达 |
-| 连续 60 秒单连接 | 915.5 MB / 15.26 MB/s，无 `429`、无断流 |
-| 10 个连续 8MB 分段（不 sleep） | 全部 `206`，41–70 MB/s，无节流 |
-| 单连接逐个打 14 个边缘 | 中位 27.4 MB/s（13.2–40.8） |
-| 4 并发同一边缘 | 合计 7.5 MB/s（互相抢占） |
-| 4 并发不同边缘 | 合计 38.2 MB/s |
-
-结论：它与 TUNA 不同，不会因为微信特征被拒；分段 8MB 比长连接更快（40–70 对 27 MB/s），但客户端当前的单连接分段长仍是 32MB，本轮不改——段长由后续真机复测决定，改动前先确认请求数增加对客户端预算和候选超时的影响；并发到同一主机名会互相抢占，现有实现只用一条连接，因此不受影响。
-
-**要改的文件和字段。** `settings.products.precision_speed.candidates.download_source`（`tuna`、`apple` 或 `node`）、`mirror_url`（`tuna` 用）与 `apple_mirror_url`（`apple` 用）。`config/development.yaml` 与 `config/production.yaml` 已经由环境变量 `PS_DOWNLOAD_SOURCE`（模板默认 `node`）、`PS_MIRROR_URL`（模板默认清华 Ubuntu 镜像的 ISO）与 `PS_APPLE_MIRROR_URL`（模板默认一条 26.2.1 的 IPSW）提供这三个键；也可以在本机 `.local.yaml` 里写死。默认配置不必写它们，要启用 Apple 源时写：
+**要改的文件和字段。** `settings.products.precision_speed.candidates.download_source`（`direct` 或 `node`）与 `download_url`（`direct` 用）。`config/development.yaml` 与 `config/production.yaml` 已经由环境变量 `PS_DOWNLOAD_SOURCE`（模板默认 `node`）与 `PS_DOWNLOAD_URL`（模板默认空）提供这两个键；也可以在本机 `.local.yaml` 里写死。模板故意不给默认地址：该指向哪个文件由部署方定，写死一个站点正是这次要避免的事。改用直链时写：
 
 ```yaml
 settings:
   products:
     precision_speed:
       candidates:
-        download_source: apple
-        apple_mirror_url: https://updates.cdn-apple.com/2026FallFCS/f1cb4dfc-33bd-4c76-a4b2-c97b22339085/iPhone17,3_27.2.1_24B156_Restore.ipsw
+        download_source: direct
+        download_url: https://your-cdn.example.com/path/to/fixed-file.iso
 ```
 
 - `download_source` 这个配置键没有缺省值：启用 precision-speed 应用或配置了成绩部署却没有它，启动预检直接拒启（`精准测速候选缺少 download_source`），逼运维显式选一个。既没启用候选、也没配成绩的部署不受影响。仓库模板把环境变量的默认值给成 `node`。
-- 启用 `tuna` 时不拒启，但启动日志会打一条 `precision_speed_mirror_download_source_enabled` 的 warn，带字段 `source="tuna"` 与 `risk`：「公共镜像站可能按 Referer 或频率封禁微信小程序流量，启用前请先用真实小程序验证」。看到它就先拿真实小程序跑一轮，再决定这个部署能不能用镜像。
-- 启用 `apple` 不打 warn：实测不按 `Referer` 封，没有需要先验证的运行期风险。固件 URL 会随 Apple 发版失效，失效后测速直接失败，按配置维护处理（见下面的失败判断）。
-- 镜像地址必须是 `https` 绝对地址、**必须有路径**、不带 query 与 fragment：镜像模式按该地址直接发 `Range` 请求（不追加查询串），节点模式会在其后追加 `?size=`，地址里已有的查询参数都会让测量目标不可控；而裸 origin（`https://mirrors.example.invalid`）或根路径（`https://mirrors.example.invalid/`）不构成一次下载，小程序的候选 DTO 要求斜杠后至少一个字符，会整批拒掉这种 `download.url`，所以启动预检就不同意。`mirror_url` 与 `apple_mirror_url` 走同一个校验函数，判据不分叉。
-- `download_source: tuna` 时 `mirror_url` 必填，`download_source: apple` 时 `apple_mirror_url` 必填；其它模式下不读对应地址，但填了仍然校验，切换来源时不必重新核对。两份地址互不顶替：选了 `apple` 只给 `mirror_url` 一样拒启。
-- 地址主机必须在目标 AppID 的 `requestdomain` 里；`updates.cdn-apple.com` 已登记在这个小程序的 requestdomain 中。
+- `download_source: direct` 而 `download_url` 缺或为空时拒启，报「精准测速直链下载源需要 download_url」。模板的默认空值就是靠这条拦住：`direct` 部署必须自己填地址。
+- 直链地址必须是 `https` 绝对地址、**必须有路径**、不带 query 与 fragment：直链模式按该地址直接发 `Range` 请求（不追加查询串），地址里已有的查询参数会让测量目标不可控；而裸 origin（`https://cdn.example.com`）或根路径（`https://cdn.example.com/`）不构成一次下载，小程序的候选 DTO 要求斜杠后至少一个字符，会整批拒掉这种 `download.url`，所以启动预检就不同意（报「精准测速直链下载地址无效」）。`node` 模式下不读这个地址，但填了仍然校验，切换方式时不必重新核对。
+- 地址主机必须在目标 AppID 的 `requestdomain` 里。读侧按当前微信双栏证据逐次核对，没登记时整条候选响应 `503`，而不是下发一个客户端取不到的地址。换 CDN 要同步改微信后台的服务器域名并重新发布小程序。
+- 旧版的 `mirror_url` / `apple_mirror_url` 两个键已删除，合并成 `download_url`；写回旧键会被配置预检拒绝（`deny_unknown_fields`）。启动日志里那条 `precision_speed_mirror_download_source_enabled` 的 warn 也随整段删除：直链是部署方自己选的地址，没有需要在启动时先验证的运行期风险。
 
-**预期结果。** 默认配置（`node`）下启动日志没有那条镜像 warn；请求[匿名选站](#匿名选站)后，正文顶层出现 `download`：`url` 在 `node` 模式下是本轮唯一候选所属节点的 `https://…/download`（此时 `candidates` 只有 1 条，因为下行与上行必须落在同一节点，否则成绩会把一个节点的下行记到另一个节点名下），在 `tuna` 模式下就是 `mirror_url`，在 `apple` 模式下就是 `apple_mirror_url`；`source` 显式标出 `tuna`、`apple` 或 `node`，客户端按它分派协议，不靠比对主机名。镜像模式（`tuna` 与 `apple`）候选照旧按目录顺序出满上限 6 条，下载与候选端点无关。上传始终打候选的 `uploadUrl`，与下载源无关。
+**预期结果。** 请求[匿名选站](#匿名选站)后，正文顶层出现 `download`：`node` 模式下 `url` 是本轮唯一候选所属节点的 `https://…/download`（此时 `candidates` 只有 1 条，因为下行与上行必须落在同一节点，否则成绩会把一个节点的下行记到另一个节点名下），`direct` 模式下就是配置的 `download_url`，`candidates` 按目录顺序出满上限 6 条，下载地址与候选端点无关。`source` 显式标出 `direct` 或 `node`，客户端按它分派协议。上传始终打候选的 `uploadUrl`，与下行方式无关。
 
-**失败判断。** 候选整体 `503` 而节点健康正常时，先查 `download.url` 的主机是否登记在目标 AppID 的 `requestdomain` 里——读侧按当前微信双栏证据逐次核对，没登记就不下发（否则客户端一定取不到字节）。改微信后台的服务器域名并重新发布小程序后恢复。`node` 模式下镜像地址写错也会拒启，即使当前不读它。若开了 `tuna` 而客户端拿不到字节（`403`、`418`、`302` 循环或半途 `403`），对照上面的实测表——这是镜像站的反爬，不是 Hub 的配置错，改回 `node` 即可恢复。`apple` 拿到的是 `404` 时，是配置里那条固件 URL 已经随 Apple 发版失效：换成当前存在的 IPSW 地址后重启，不需要改代码。
+**失败判断。** 候选整体 `503` 而节点健康正常时，先查 `download.url` 的主机是否登记在目标 AppID 的 `requestdomain` 里——没登记就不下发（否则客户端一定取不到字节）。改微信后台的服务器域名并重新发布小程序后恢复。`node` 模式下直链地址写错也会拒启，即使当前不读它。`direct` 模式下客户端拿不到字节时，先看上游对 `Range` 的回应：返回 `200` 而不是 `206`、返回 `403`/`302` 或半途断流，都是那个地址（或它所在站点）不接受分段读取，换一个能稳定回 `206` 的地址即可恢复，不需要改代码；返回 `404` 则是配置里的文件已被上游删掉或改版，换地址后重启。
 
-**停用与恢复。** 换源只需要改 `PS_DOWNLOAD_SOURCE`（`node`、`tuna`、`apple` 三选一）后重启：同一部署同一时间只有一种源，响应里不会混用。默认就是 `node`，无需任何配置。换源会让「同一节点的下行样本」前后不可比，因此每条成绩行都记下当时的来源（`precision_speed_private_rounds.download_source`，取值 `tuna`、`node` 或 `apple`，本变更之前写入的行为 `NULL`）；按它核对：
+**停用与恢复。** 换方式或换地址只需要改 `PS_DOWNLOAD_SOURCE`（`direct` 或 `node`）与 `PS_DOWNLOAD_URL` 后重启：同一部署同一时间只有一种方式，响应里不会混用。默认就是 `node`，无需任何配置。换方式会让「同一节点的下行样本」前后不可比，因此每条成绩行都记下当时的取值（`precision_speed_private_rounds.download_source`，`direct` 或 `node`；T124 之前的行按迁移改写：`tuna`、`apple` 两个供应商名统一归为 `direct`；更早写入的行仍是 `NULL`）；按它核对：
 
 ```sql
 SELECT result_id, download_source, saved_at_ms
@@ -467,6 +443,38 @@ ORDER BY saved_at_ms DESC;
 ```
 
 [榜单](#成绩与榜单接口) 仍只按下行速率排名，不按来源分组；`methodId` 保持 `speedtest-cn-v3`（延迟三次取最小、下行分片合计、上传定长分段都没变，变的只是下行打到哪个主机）。
+
+### 历史调研：为什么不硬编码某个站点
+
+这两张表是「下行地址必须可配置」的依据，留在这里避免后来者重新踩一遍。取值改成按下载方式命名之后，这些结论仍然成立：换地址是运维动作，代码里不出现任何具体 CDN 域名。
+
+**公共镜像站不能当测速靶。** 微信客户端会自己附加 `Referer: https://servicewechat.com/<appid>/devtools/page-frame.html`，代码去不掉；`Range` 头由客户端发送。在这个条件下实测国内公共镜像站，没有一家能稳定做测速靶：
+
+| 站点 | 结果 |
+| --- | --- |
+| `mirrors.tuna.tsinghua.edu.cn` | `403`，按 `Referer` 封 `servicewechat.com`，页面明说「反复请求大文件」 |
+| `mirrors.huaweicloud.com` | `418` CloudWAF，连发几段后封 IP |
+| `repo.huaweicloud.com` | 前 2 段 `206`，第 3 段起 `403` |
+| `mirrors.aliyun.com` | `302` 到 `iso-osm.mirrors.aliyuncs.com`，该主机已不可达 |
+| `mirrors.nju.edu.cn` | `302` 循环，依赖 `bcheck` cookie，小程序带不上 |
+| `mirrors.cloud.tencent.com` | `404` |
+| `mirrors.ustc.edu.cn`、`mirrors.bfsu.edu.cn`、`mirrors.sjtug.sjtu.edu.cn` | 错误页或 `403` |
+
+成因在成本模型：公共镜像站服务 `apt` 下载，带宽成本敏感；测速每轮拉几百 MB，对它们等于滥用，而反爬（`Referer` 检查、频率限制、cookie 挑战）恰好命中微信小程序的请求特征。改请求头绕不过去。所以代码里不点名任何站点，只接受部署方配置的地址。
+
+**直链可达性实测（2026-12-04）。** 请求头按微信 DevTools 抓包原样复刻（`accept`、`accept-language`、`cache-control`、`content-type`、`pragma`、`priority`、`range`、`referer`、`sec-ch-ua*`、`sec-fetch-*`、`user-agent` 含 `wechatdevtools/2.02.2609250 MicroMessenger/8.0.5`、`x-chunk-request-id`）。测试对象是当时可用的一条公开静态大文件（Apple 固件 CDN，主机 `updates.cdn-apple.com`）：
+
+| 测试 | 结果 |
+| --- | --- |
+| 微信 `Referer` + `Range` 1KB | `206`，不按 `Referer` 封禁 |
+| 域名解析 | 16 个国内边缘 IP 全部可达 |
+| 连续 60 秒单连接 | 915.5 MB / 15.26 MB/s，无 `429`、无断流 |
+| 10 个连续 8MB 分段（不 sleep） | 全部 `206`，41–70 MB/s，无节流 |
+| 单连接逐个打 14 个边缘 | 中位 27.4 MB/s（13.2–40.8） |
+| 4 并发同一边缘 | 合计 7.5 MB/s（互相抢占） |
+| 4 并发不同边缘 | 合计 38.2 MB/s |
+
+结论：它不会因为微信特征被拒，所以「直链」这条路走得通；分段 8MB 比长连接更快（40–70 对 27 MB/s），但客户端当前的单连接分段长仍是 32MB，本轮不改——段长由后续真机复测决定，改动前先确认请求数增加对客户端预算和候选超时的影响；并发到同一主机名会互相抢占，现有实现只用一条连接，因此不受影响。这条文件会随上游发版失效，正说明地址必须由配置提供而不是写进代码。
 
 ## 离线 IP 归属
 
@@ -481,7 +489,7 @@ settings:
         xdb_directory: /opt/miniapp/data/ip-example
 ```
 
-`candidates` 块与候选运行时共用同一组配置（`download_source`、`mirror_url`、`apple_mirror_url`、`requests_per_minute`、`query_timeout_ms`、`adapters` 也在其中），下行来源的取值与切换见[下行来源（镜像、节点或 Apple CDN）](#下行来源镜像节点或-apple-cdn)；旧的 `settings.platform.speed_test_candidates` 已删除，写回会被 `deny_unknown_fields` 的配置预检拒绝。
+`candidates` 块与候选运行时共用同一组配置（`download_source`、`download_url`、`requests_per_minute`、`query_timeout_ms`、`adapters` 也在其中），下行来源的取值与切换见[下行来源（直链或节点）](#下行来源直链或节点)；旧的 `settings.platform.speed_test_candidates` 已删除，写回会被 `deny_unknown_fields` 的配置预检拒绝。
 
 有反代才选 `proxy` 并配 `trusted_proxies` 为实际直接对端精确地址；入口删除用户传来的 `X-Precision-Speed-Client-IP`，只用核实的公网地址覆盖，隔离绕过入口的通路。入口不能保证可信来源则保持 `unknown`，不猜 IP。重启后，仅在获得用户同意且未明确开系统代理时随选站传 `use_ip_hint=true`；如果已知开启系统代理，可传 `has_system_proxy=true`，不传客户端 IP。无可信来源、坏/缺文件或查不到时用通用排序，不影响准入。响应不显示原始 IP；不要从回环请求的候选列表推断真实归属。
 

@@ -761,6 +761,7 @@ async fn assert_cohort_schema(
         "m20261202_040000_drop_precision_speed_result_reporting_prefs",
         "m20261203_010000_precision_speed_public_results_download_order",
         "m20261203_020000_precision_speed_round_download_source",
+        "m20261204_020000_precision_speed_download_source_kind",
     ]
     .to_vec();
     if applied {
