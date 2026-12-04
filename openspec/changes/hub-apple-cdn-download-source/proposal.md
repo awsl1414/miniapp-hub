@@ -1,5 +1,12 @@
 # Proposal
 
+> **已被取代**：`openspec/changes/hub-direct-download-source/` 把下行来源改为按下载方式命名，
+> `download_source` 只剩 `direct` 与 `node`。本文所述的 `apple` 取值、`apple_mirror_url`
+> 与 `PS_APPLE_MIRROR_URL`、`MirrorSource`，以及 `warn_mirror_risk` 与
+> `precision_speed_mirror_download_source_enabled` 事件均已删除；两条地址键合并为
+> `download_url`。Apple CDN 的实测数据作为「直链可达」的历史证据留在
+> `docs/wiki/precision-speed.md` 的「历史调研」小节。本目录只作为当时判断的历史记录保留。
+
 ## Why
 
 下行来源目前只有 `tuna`（镜像）与 `node`（节点）两个值；`tuna` 因公共镜像站按 `Referer` 或频率封禁微信小程序流量而默认关闭，实际能用的只有节点。节点测量把下行记在节点自己的出口上，与「客户端到固定 CDN 的下行带宽」不是同一个量，所以需要一个稳定可用的第三方下行源。

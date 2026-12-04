@@ -153,11 +153,11 @@ make docs
 
 候选响应已随 `377594e` 切换为目标契约，并在 T2 按 T5 实测补齐吞吐端点，**不在「未合入」之列**：
 
-`version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（默认 `node` 时形如 `{"url": "https://…", "source": "node"}`）与 `candidates[]`，每项含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control`、`budget`。下行源只有响应级一个：由部署配置 `settings.products.precision_speed.candidates.download_source` 决定取镜像（`tuna` 或 `apple`）还是节点（`node`），模板默认 `node`；`tuna` 保留实现但默认关闭，因为公共镜像站实测会按 `Referer` 或频率封禁微信小程序流量，启用时启动日志会打一条 warn；`apple` 指向 Apple 公开固件 CDN（`updates.cdn-apple.com`），实测不按 `Referer` 封禁、不告警，地址取自 `apple_mirror_url`。响应级 `download.source` 显式标出该值，客户端按它分派测量协议（镜像走 `Range` 分段、节点走 `?size=`），不靠比对主机名或 URL 形状；换源要改配置重启，不存在按候选回退或混合。节点端点只剩两个：延迟走 `wss://…/ws`，上传走同主机同端口的 `https://…/upload`；缺 upload 端点或与 socket 跨主机跨端口即整节点不下发，`download.url` 则必须落在该应用的 `requestdomain` 里。查询参数只有 `has_system_proxy`、`use_ip_hint`；`network_type` 已移除，携带即 `422`。
+`version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download`（默认 `node` 时形如 `{"url": "https://…", "source": "node"}`）与 `candidates[]`，每项含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`uploadUrl`、`control`、`budget`。下行源只有响应级一个：由部署配置 `settings.products.precision_speed.candidates.download_source` 决定取直链（`direct`）还是节点（`node`），模板默认 `node`。两个取值描述的是下载方式而非供应商：`direct` 用部署方配置的固定地址（`download_url`，`Range` 分段读、只接受 `206`），该地址必须由部署方显式给出，模板不给默认值；`node` 用本轮唯一候选所属节点的 `/download`。响应级 `download.source` 显式标出该值，客户端按它分派测量协议（直链走 `Range` 分段、节点走 `?size=`），不靠比对主机名或 URL 形状；换方式或换 CDN 都只改配置并重启，不存在按候选回退或混合。节点端点只剩两个：延迟走 `wss://…/ws`，上传走同主机同端口的 `https://…/upload`；缺 upload 端点或与 socket 跨主机跨端口即整节点不下发，`download.url` 则必须落在该应用的 `requestdomain` 里。查询参数只有 `has_system_proxy`、`use_ip_hint`；`network_type` 已移除，携带即 `422`。
 
 `candidates` 一次返回当前目录里通过白名单与健康校验的节点，按目录成员原始顺序排列、按实际 WSS 目的地去重，最多 6 条。6 是客户端选站阶段的探测预算口径（客户端对每条候选各做一次延迟交换），不是目录规模或择优名额：上限与目录里有几个合格节点无关，Hub 只过滤不排序，超上限时按成员顺序截断，少于上限时全出；省份邻近、运营商与实测延迟的排序由客户端完成。
 
-`download_source: node` 时一条响应只下发 1 条候选：下行必须与上行落在同一节点，否则成绩按 `(nodeId, methodId)` 归档时会把一个节点的下行记到另一个节点名下。镜像模式（`tuna` 与 `apple`）没有这个约束，候选照旧出满上限，下载与候选端点无关。
+`download_source: node` 时一条响应只下发 1 条候选：下行必须与上行落在同一节点，否则成绩按 `(nodeId, methodId)` 归档时会把一个节点的下行记到另一个节点名下。直链模式（`direct`）没有这个约束，候选照旧出满上限，下载地址与候选端点无关。
 
 `budget` 的上限由 `settings.products.precision_speed.budget` 配置，默认每方向「10 秒或流量上限，先到先停」：`downloadMaxMs`／`uploadMaxMs` 为 `10000`，`downloadMaxBytes` 为 `10000000000`（10 GB），`uploadMaxBytes` 为 `1000000000`（1 GB），`totalMaxBytes` 为两者之和 `11000000000`；`selectionMaxMs`（默认 `1200`）与 `selectionMaxRequests`（固定 `1`）不随该配置变化。OpenAPI 里的 `maximum` 就是配置预检使用的上界。
 

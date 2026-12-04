@@ -411,55 +411,33 @@
 # 判定 保留
 #       candidates:
 #         # 键 download_source      层 PS   环境变量 PS_DOWNLOAD_SOURCE   必填 是
-#         #   取值 tuna、apple 或 node，三选一。客户端本轮的下行只打这一个来源，没有
-#         #   「优先 + 回退」：镜像源这一轮失败就失败，改配置后下一轮恢复。
-#         #   故意不给缺省值：缺它、写错、或选了镜像却没给可用地址，
-#         #   启动预检一律拒启（src/miniapps/precision_speed/candidates.rs 的
-#         #   `CandidateSettings::download`）。关掉它等于客户端量不到下行，
-#         #   所以必须由运维显式选一个。仓库模板（config/*.yaml 的 get_env
-#         #   default）给的是 node。
-#         #   tuna  = 响应级 download.url 取 mirror_url，不随候选变化；协议是
-#         #           Range 分段，客户端只接受 206；
-#         #   apple = 同上，只是地址取 apple_mirror_url、响应里的 source 标 apple；
-#         #   node  = 响应级 download.url 取本轮唯一候选所属节点的 /download，
-#         #           下行与上行落在同一节点，成绩的下载读数才归属该节点。
-#         #   tuna 保留实现但默认关闭：公共镜像站服务 apt 下载、带宽成本敏感，
-#         #   测速每轮拉几百 MB 对它们等于滥用，实测 TUNA 按 Referer 封
-#         #   servicewechat.com（微信客户端自动附加，代码去不掉），华为云 WAF
-#         #   连发几段后封 IP，目前无可用站点。选 tuna 不拒启，但启动日志会打
-#         #   precision_speed_mirror_download_source_enabled 的 warn（字段 risk
-#         #   说明必须先拿真实小程序验证）。
-#         #   apple 指向 Apple 公开固件 CDN（updates.cdn-apple.com）。2026-12-04 用
-#         #   真实微信头实测：Referer 为 servicewechat.com 时照样 206、连续 60 秒
-#         #   单连接 915.5 MB 无 429、10 个连续 8MB 分段全部 206。所以它不触发上面
-#         #   那条 warn——没有需要先验证的封禁风险。固件 URL 会随 Apple 发版失效，
-#         #   失效后测速失败，按配置维护处理。
+#         #   取值 direct 或 node，二选一。两个值描述下载方式（协议），不是供应商：
+#         #   换 CDN 只改 download_url，不改代码、不改取值。客户端本轮的下行只打这
+#         #   一种方式，没有「优先 + 回退」：这一轮失败就失败，改配置后下一轮恢复。
+#         #   故意不给缺省值：缺它、写错、或选了 direct 却没给可用地址，启动预检一律
+#         #   拒启（src/miniapps/precision_speed/candidates.rs 的
+#         #   `CandidateSettings::download`）。关掉它等于客户端量不到下行，所以必须
+#         #   由运维显式选一个。仓库模板（config/*.yaml 的 get_env default）给的是
+#         #   node：直链要先由部署方选定一个可达地址，模板不替它猜。
+#         #   direct = 响应级 download.url 取 download_url，不随候选变化；协议是
+#         #            Range 分段，客户端只接受 206；
+#         #   node   = 响应级 download.url 取本轮唯一候选所属节点的 /download，
+#         #            下行与上行落在同一节点，成绩的下载读数才归属该节点。
 #         download_source: node
 #
-#         # 键 mirror_url           层 PS   环境变量 PS_MIRROR_URL        必填 否
-#         #   download_source: tuna 时必填；其它模式下不读它，但填了仍然校验格式，
-#         #   切换来源时不必重新核对。取值必须是 https 绝对地址、必须有路径，且不带
+#         # 键 download_url         层 PS   环境变量 PS_DOWNLOAD_URL        必填 否
+#         #   download_source: direct 时必填；node 模式下不读它，但填了仍然校验格式，
+#         #   切换方式时不必重新核对。取值必须是 https 绝对地址、必须有路径，且不带
 #         #   query 与 fragment：客户端自己拼 Range 区间，地址里已有的查询参数会让测量
 #         #   目标不可控；而裸 origin（https://host）或根路径（https://host/）不构成
 #         #   一次下载，前端 DTO 会整批拒掉这种 download.url，所以启动预检就不同意。
 #         #   地址主机还必须在目标 AppID 的 requestdomain 里（读侧按当前双栏证据
 #         #   逐次核对）；没登记时整条候选响应 503，而不是下发一个客户端取不到的
-#         #   地址。换镜像后要同步改小程序的 requestdomain 并重新发布。
-#         mirror_url:
-#           https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/26.04/
-#           ubuntu-26.04-live-server-amd64.iso
-#
-#         # 键 apple_mirror_url     层 PS   环境变量 PS_APPLE_MIRROR_URL  必填 否
-#         #   download_source: apple 时必填；其它模式下不读它，但填了仍然校验。
-#         #   取值要求与 mirror_url 完全相同，两份地址走同一个校验函数
-#         #   （`DownloadPlan::mirror`），不各写一套。主机须登记在 requestdomain：
-#         #   updates.cdn-apple.com 已登记在目标小程序的 requestdomain 里。
-#         #   仓库模板的默认值是一条 26.2.1 的 IPSW；Apple 下一次发版后它会失效，
-#         #   届时换成新的 IPSW 地址即可。
-#         apple_mirror_url:
-#           https://updates.cdn-apple.com/2026FallFCS/
-#           f1cb4dfc-33bd-4c76-a4b2-c97b22339085/
-#           iPhone17,3_27.2.1_24B156_Restore.ipsw
+#         #   地址。换 CDN 时同步改小程序的 requestdomain 并重新发布。
+#         #   仓库模板默认空：direct 模式下空值会在启动预检被拒，这是有意的——不要
+#         #   把某个具体站点的地址写进模板。地址失效（例如上游发版换了固件或镜像轮
+#         #   换）时测速直接失败，换地址重启即可，按配置维护处理。
+#         download_url: https://your-cdn.example.invalid/path/to/fixed-file.iso
 #
 #         # 键 requests_per_minute   层 PS   环境变量 ─   默认 600
 #         #   每应用、每进程、每 60 秒的候选查询配额（正整数）。

@@ -77,6 +77,8 @@ const DOWNLOAD_ORDER: &[&str] = &["m20261203_010000_precision_speed_public_resul
 const DOWNLOAD_SOURCE: &[&str] = &["m20261203_020000_precision_speed_round_download_source"];
 // 下行来源多出 Apple：只放宽已登记的 CHECK 取值，可回退。
 const APPLE_SOURCE: &[&str] = &["m20261204_010000_precision_speed_apple_download_source"];
+// 下行来源按下载方式命名：旧供应商取值归为 direct 并收窄 CHECK，可回退。
+const DOWNLOAD_SOURCE_KIND: &[&str] = &["m20261204_020000_precision_speed_download_source_kind"];
 
 /// 已应用与待应用的迁移名必须与实际写入顺序一致。
 async fn assert_ledger(db: &DatabaseConnection, applied_tail: &[&str], pending_tail: &[&str]) {
@@ -122,6 +124,7 @@ fn full_tail() -> Vec<&'static str> {
         DOWNLOAD_ORDER,
         DOWNLOAD_SOURCE,
         APPLE_SOURCE,
+        DOWNLOAD_SOURCE_KIND,
     ]
     .concat()
 }
@@ -233,6 +236,7 @@ async fn standard_migrator_preserves_b2_through_score_upgrade_down_and_reapply()
                 DOWNLOAD_ORDER,
                 DOWNLOAD_SOURCE,
                 APPLE_SOURCE,
+                DOWNLOAD_SOURCE_KIND,
             ]
             .concat(),
         )
@@ -329,6 +333,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                 DOWNLOAD_ORDER,
                 DOWNLOAD_SOURCE,
                 APPLE_SOURCE,
+                DOWNLOAD_SOURCE_KIND,
             ]
             .concat(),
         )
@@ -383,6 +388,7 @@ async fn standard_cohort_migration_rejects_dirty_old_rows_atomically() {
                     DOWNLOAD_ORDER,
                     DOWNLOAD_SOURCE,
                     APPLE_SOURCE,
+                    DOWNLOAD_SOURCE_KIND,
                 ]
                 .concat(),
             )
@@ -447,11 +453,12 @@ fn assert_check_violation(err: &DbErr, constraint: &str) {
     assert_eq!(error.constraint(), Some(constraint));
 }
 
-/// Apple 是第三种下行来源：约束放宽之前 `apple` 写不进去，放宽之后能写，未知取值仍
-/// 被拒；回退把约束收回窄集合，并把 apple 读数退回 NULL 而不是伪记成 tuna。
+/// 010000 把 `download_source` 的允许集合放宽到三个取值：放宽之前 `apple` 写不进去，
+/// 放宽之后能写，未知取值仍被拒；回退把 apple 读数退回 NULL 而不是伪记成另一个来源。
 ///
-/// 这条回归盯的是数据库约束本身：只改 Rust 枚举而忘改 CHECK，会让 Apple 部署在保存
-/// 成绩时才失败，而那时客户端已经测完了一整轮。
+/// 这条回归盯的是数据库约束本身：只改 Rust 枚举而忘改 CHECK，会让部署在保存成绩时才
+/// 失败，而那时客户端已经测完了一整轮。T124 的收窄迁移叠在它之上，所以这里停在收窄
+/// 之前。
 #[tokio::test]
 async fn download_source_check_accepts_apple_only_after_the_widening_migration() {
     const CONSTRAINT: &str = "precision_speed_private_rounds_download_source_check";
@@ -466,15 +473,8 @@ async fn download_source_check_accepts_apple_only_after_the_widening_migration()
         seed_b2(db).await;
         Migrator::up(db, Some(3)).await?;
         seed_old_score(db).await;
+        // 停在收窄迁移之前：此时已放宽过一次，三个取值都能写。
         Migrator::up(db, Some((full_tail().len() - 4).try_into().unwrap())).await?;
-        // 迁移前：Apple 还不在允许集合里，tuna/node 维持原状。
-        let rejected = db.execute_unprepared(&set("apple")).await.unwrap_err();
-        assert_check_violation(&rejected, CONSTRAINT);
-        for accepted in ["tuna", "node"] {
-            db.execute_unprepared(&set(accepted)).await?;
-        }
-
-        Migrator::up(db, None).await?;
         for accepted in ["tuna", "node", "apple"] {
             db.execute_unprepared(&set(accepted)).await?;
         }
@@ -482,6 +482,8 @@ async fn download_source_check_accepts_apple_only_after_the_widening_migration()
         let unknown = db.execute_unprepared(&set("mirror")).await.unwrap_err();
         assert_check_violation(&unknown, CONSTRAINT);
 
+        // 回退这一步放宽：apple 读数退回 NULL，约束收回 tuna/node。
+        db.execute_unprepared(&set("apple")).await?;
         Migrator::down(db, Some(1)).await?;
         db.execute_unprepared(&set("apple")).await.unwrap_err();
         let recorded: Option<String> = scalar(
@@ -491,8 +493,70 @@ async fn download_source_check_accepts_apple_only_after_the_widening_migration()
         .await;
         assert_eq!(
             recorded, None,
-            "回退后 apple 读数应退回 NULL，而不是被改写成 tuna"
+            "回退后 apple 读数应退回 NULL，而不是被改写成别的来源"
         );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// T124：下行来源按下载方式命名，旧供应商取值在迁移里归并为 `direct`，约束同时收窄到
+/// 两个取值；回退把 `direct` 退回 NULL 并恢复旧取值集合。
+///
+/// 回退不给 `direct` 猜一个供应商名：回退本身就丢掉「当时用的是哪个地址」这个事实，
+/// NULL 表示「没有可信的来源记录」，比伪记一个来源准确。
+#[tokio::test]
+async fn download_source_kind_migration_renames_supplier_values_and_narrows_the_check() {
+    const CONSTRAINT: &str = "precision_speed_private_rounds_download_source_check";
+    let set = |value: &str| {
+        format!("UPDATE precision_speed_private_rounds SET download_source='{value}'")
+    };
+    async fn recorded(db: &DatabaseConnection) -> Option<String> {
+        scalar(
+            db,
+            "SELECT download_source FROM precision_speed_private_rounds",
+        )
+        .await
+    }
+    Scope::run_with::<Empty, _>(async |scope| {
+        let db = scope.db();
+        Migrator::up(db, Some(B2.len().try_into().unwrap())).await?;
+        seed_b2(db).await;
+        Migrator::up(db, Some(3)).await?;
+        seed_old_score(db).await;
+        // 停在收窄迁移之前：010000 已放宽过一次，两个旧供应商取值都能写进历史行。
+        Migrator::up(db, Some((full_tail().len() - 4).try_into().unwrap())).await?;
+        for supplier in ["tuna", "apple"] {
+            db.execute_unprepared(&set(supplier)).await?;
+            Migrator::up(db, Some(1)).await?;
+            assert_eq!(
+                recorded(db).await.as_deref(),
+                Some("direct"),
+                "{supplier} 历史行应改写成 direct"
+            );
+            // 收窄取值不等于放开校验：旧值不再被接受，新值都能写。
+            for accepted in ["direct", "node"] {
+                db.execute_unprepared(&set(accepted)).await?;
+            }
+            for rejected in ["tuna", "apple"] {
+                let error = db.execute_unprepared(&set(rejected)).await.unwrap_err();
+                assert_check_violation(&error, CONSTRAINT);
+            }
+
+            db.execute_unprepared(&set("direct")).await?;
+            Migrator::down(db, Some(1)).await?;
+            assert_eq!(
+                recorded(db).await,
+                None,
+                "回退后 direct 读数应退回 NULL，而不是伪记一个供应商"
+            );
+            let error = db.execute_unprepared(&set("direct")).await.unwrap_err();
+            assert_check_violation(&error, CONSTRAINT);
+            for restored in ["tuna", "apple", "node"] {
+                db.execute_unprepared(&set(restored)).await?;
+            }
+        }
         Ok(())
     })
     .await

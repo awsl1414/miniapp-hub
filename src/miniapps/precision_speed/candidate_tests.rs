@@ -246,16 +246,18 @@ fn candidate_settings_keep_the_existing_ingress_and_budget_contract() {
     );
 }
 
-/// 下行源只接受三个字面值，写错即解析失败，不会被当成未知键悄悄忽略。
+/// 下行方式只接受两个字面值，写错即解析失败，不会被当成未知键悄悄忽略。
+///
+/// 供应商名（`tuna`、`apple`）也是未知值：改名后的取值描述下载方式，不留旧值别名。
 #[test]
 fn candidate_settings_reject_other_download_source_spellings() {
     for raw in [
         r#"{"download_source":"mirror"}"#,
-        r#"{"download_source":"Tuna"}"#,
-        r#"{"download_source":"TUNA"}"#,
-        r#"{"download_source":"tuna "}"#,
-        r#"{"download_source":"Apple"}"#,
-        r#"{"download_source":"applecdn"}"#,
+        r#"{"download_source":"Direct"}"#,
+        r#"{"download_source":"DIRECT"}"#,
+        r#"{"download_source":"direct "}"#,
+        r#"{"download_source":"tuna"}"#,
+        r#"{"download_source":"apple"}"#,
     ] {
         assert!(
             serde_json::from_str::<CandidateSettings>(raw).is_err(),
@@ -264,52 +266,40 @@ fn candidate_settings_reject_other_download_source_spellings() {
     }
 }
 
-/// 下行源没有缺省值：缺它、选了镜像却没给可用地址、填了坏地址，都在启动预检拒启。
+/// 下行方式没有缺省值：缺它、选了直链却没给可用地址、填了坏地址，都在启动预检拒启。
 /// 这个校验只在真的要下发候选时执行，见 `startup::Settings::validate`。
-///
-/// `tuna` 与 `apple` 各有一份地址键，但共用同一份判据：同一组坏地址对两个来源都必须
-/// 被拒，只要有一边放行，就说明有人复制出了第二套校验。
 #[test]
 fn candidate_settings_require_an_explicit_and_valid_download_source() {
-    for (source, key) in [("tuna", "mirror_url"), ("apple", "apple_mirror_url")] {
+    assert!(
+        serde_json::from_str::<CandidateSettings>(r#"{"download_source":"direct"}"#)
+            .unwrap()
+            .download()
+            .is_err(),
+        "direct 缺地址应拒启"
+    );
+    for raw in [
+        "http://direct.example.invalid/ubuntu.iso",
+        "https://direct.example.invalid/ubuntu.iso?size=1",
+        "/ubuntu.iso",
+        // 必须有路径：裸 origin 与根路径不构成一次下载，前端 DTO 会整批拒绝。
+        "https://direct.example.invalid",
+        "https://direct.example.invalid/",
+        "https://direct.example.invalid/ubuntu.iso#fragment",
+    ] {
         assert!(
             serde_json::from_str::<CandidateSettings>(&format!(
-                r#"{{"download_source":"{source}"}}"#
+                r#"{{"download_source":"direct","download_url":"{raw}"}}"#
             ))
             .unwrap()
             .download()
             .is_err(),
-            "{source} 缺地址应拒启"
+            "direct 应拒绝 {raw}"
         );
-        for mirror in [
-            "http://mirror.example.invalid/ubuntu.iso",
-            "https://mirror.example.invalid/ubuntu.iso?size=1",
-            "/ubuntu.iso",
-            // 必须有路径：裸 origin 与根路径不构成一次下载，前端 DTO 会整批拒绝。
-            "https://mirror.example.invalid",
-            "https://mirror.example.invalid/",
-            "https://updates.cdn-apple.com",
-            "https://updates.cdn-apple.com/",
-            "https://updates.cdn-apple.com/2026FallFCS/a.ipsw?x=1",
-        ] {
-            assert!(
-                serde_json::from_str::<CandidateSettings>(&format!(
-                    r#"{{"download_source":"{source}","{key}":"{mirror}"}}"#
-                ))
-                .unwrap()
-                .download()
-                .is_err(),
-                "{source} 应拒绝 {mirror}"
-            );
-        }
     }
     for raw in [
         r#"{}"#,
-        // 选了 apple 却只给了 TUNA 的地址：两份地址不互相顶替。
-        r#"{"download_source":"apple","mirror_url":"https://mirror.example.invalid/ubuntu.iso"}"#,
-        // `node` 模式不读镜像地址，但填了仍然校验，写错同样拒启（两份都算）。
-        r#"{"download_source":"node","mirror_url":"https://mirror.example.invalid/a#b"}"#,
-        r#"{"download_source":"node","apple_mirror_url":"https://updates.cdn-apple.com"}"#,
+        // `node` 模式不读直链地址，但填了仍然校验，写错同样拒启。
+        r#"{"download_source":"node","download_url":"https://direct.example.invalid/a#b"}"#,
     ] {
         assert!(
             serde_json::from_str::<CandidateSettings>(raw)
@@ -321,9 +311,8 @@ fn candidate_settings_require_an_explicit_and_valid_download_source() {
     }
     for raw in [
         r#"{"download_source":"node"}"#,
-        r#"{"download_source":"node","mirror_url":"https://mirror.example.invalid/ubuntu.iso"}"#,
-        r#"{"download_source":"tuna","mirror_url":"https://mirror.example.invalid/ubuntu.iso"}"#,
-        r#"{"download_source":"apple","apple_mirror_url":"https://updates.cdn-apple.com/2026FallFCS/f1cb4dfc/iPhone17,3_27.2.1_24B156_Restore.ipsw"}"#,
+        r#"{"download_source":"node","download_url":"https://direct.example.invalid/ubuntu.iso"}"#,
+        r#"{"download_source":"direct","download_url":"https://direct.example.invalid/ubuntu.iso"}"#,
     ] {
         assert!(
             serde_json::from_str::<CandidateSettings>(raw)
@@ -335,83 +324,25 @@ fn candidate_settings_require_an_explicit_and_valid_download_source() {
     }
 }
 
-/// `apple` 与 `tuna` 解析出来的是同一条镜像路径，只差标签与地址：`DownloadPlan` 只有
-/// `Mirror` / `Node` 两个分支，加来源不得长出第二个测量实现。
+/// 直链解析出来的是 `DownloadPlan::Direct`，令牌与响应标签同为 `direct`：成绩行的
+/// `download_source` 与响应里的 `download.source` 因此永远同值，换 CDN 不改其中任何一处。
 #[test]
-fn apple_source_resolves_to_the_mirror_plan_with_its_own_label() {
-    const APPLE: &str =
-        "https://updates.cdn-apple.com/2026FallFCS/f1cb4dfc/iPhone17,3_27.2.1_24B156_Restore.ipsw";
-    let apple = serde_json::from_value::<CandidateSettings>(serde_json::json!({
-        "download_source": "apple",
-        "apple_mirror_url": APPLE,
+fn direct_source_resolves_to_the_direct_plan_with_its_configured_url() {
+    const DIRECT: &str = "https://direct.example.invalid/ubuntu.iso";
+    let direct = serde_json::from_value::<CandidateSettings>(serde_json::json!({
+        "download_source": "direct",
+        "download_url": DIRECT,
     }))
     .unwrap()
     .download()
     .unwrap();
     assert_eq!(
-        apple,
-        DownloadPlan::Mirror {
-            url: APPLE.to_owned(),
-            source: MirrorSource::Apple,
+        direct,
+        DownloadPlan::Direct {
+            url: DIRECT.to_owned(),
         }
     );
-    assert_eq!(apple.token(), "apple");
-}
-
-/// 镜像源默认关闭，但开关要能开：启用时必须在启动日志里点名已知风险，否则运维会
-/// 以为公共镜像站仍能当测速靶，把失败当成自己的网络问题。
-///
-/// Apple CDN 的实测结论与 TUNA 相反（不按 Referer 封），所以两条警告必须分开：
-/// 拿封禁文案吓 Apple 部署会让运维去查一个不存在的现象。
-#[test]
-fn mirror_source_warns_about_the_known_public_mirror_bans() {
-    let filter = tracing_subscriber::EnvFilter::try_new("miniapp_hub=warn").expect("过滤指令合法");
-    let quiet = crate::telemetry::capture(&filter, || {
-        CandidateSettings::warn_mirror_risk(&DownloadPlan::Node);
-    });
-    assert!(quiet.is_empty(), "节点模式不该告警：{quiet}");
-    let mirror = DownloadPlan::mirror(
-        "https://mirror.example.invalid/ubuntu.iso",
-        MirrorSource::Tuna,
-    )
-    .expect("夹具镜像地址合法");
-    let logs = crate::telemetry::capture(&filter, || {
-        CandidateSettings::warn_mirror_risk(&mirror);
-    });
-    assert!(
-        logs.contains("precision_speed_mirror_download_source_enabled"),
-        "启用镜像源应有稳定事件名：{logs}"
-    );
-    assert!(
-        logs.contains("source=\"tuna\""),
-        "事件必须用字段区分是哪个镜像源：{logs}"
-    );
-    assert!(
-        logs.contains(
-            "公共镜像站可能按 Referer 或频率封禁微信小程序流量，启用前请先用真实小程序验证"
-        ),
-        "启动日志必须点名镜像源的封禁风险：{logs}"
-    );
-}
-
-/// Apple CDN 走同一条镜像路径，但不打 warn：实测不按 Referer 封，上面那条“先拿真实
-/// 小程序验证”的风险在它身上不存在；固件路径失效属于配置维护，变 404 会直接体现为
-/// 测速失败，不值得每条启动都刷一条警告。
-#[test]
-fn apple_source_does_not_warn_because_it_does_not_ban_referer() {
-    let filter = tracing_subscriber::EnvFilter::try_new("miniapp_hub=warn").expect("过滤指令合法");
-    let apple = DownloadPlan::mirror(
-        "https://updates.cdn-apple.com/2026FallFCS/f1cb4dfc/iPhone17,3_27.2.1_24B156_Restore.ipsw",
-        MirrorSource::Apple,
-    )
-    .expect("夹具 Apple 地址合法");
-    let logs = crate::telemetry::capture(&filter, || {
-        CandidateSettings::warn_mirror_risk(&apple);
-    });
-    assert!(
-        logs.is_empty(),
-        "Apple 源没有需要运维先验证的运行期风险，不该告警：{logs}"
-    );
+    assert_eq!(direct.token(), "direct");
 }
 
 #[tokio::test]
@@ -483,8 +414,8 @@ async fn n01_synthetic_publication_only_through_real_route_and_bound_app() {
         .unwrap();
     let mut runtime = CandidateRuntime::prepare(
         serde_json::from_value(json!({
-            "download_source": "tuna",
-            "mirror_url": fixture::MIRROR,
+            "download_source": "direct",
+            "download_url": fixture::DIRECT,
         }))
         .unwrap(),
         bindings[..2].iter(),
@@ -523,7 +454,7 @@ async fn n01_synthetic_publication_only_through_real_route_and_bound_app() {
         let actual: serde_json::Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap();
         let expected = fixture::fixture()
-            .project_fixture(fixture::APP, fixture::HUB, fixture::NOW, &fixture::mirror())
+            .project_fixture(fixture::APP, fixture::HUB, fixture::NOW, &fixture::direct())
             .unwrap();
         assert_eq!(actual, serde_json::to_value(expected).unwrap());
         if let Some(previous) = previous.replace(actual.clone()) {

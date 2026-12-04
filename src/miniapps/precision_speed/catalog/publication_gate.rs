@@ -47,8 +47,8 @@ pub(crate) struct CandidatePublication {
 
 /// 客户端下行测量的来源。部署级单一取值，整条响应只有这一个，不由候选携带。
 ///
-/// `source` 是显式的来源标签，客户端按它分派各自的测量协议：镜像走 `Range` 分段读，
-/// 节点走自己的 `?size=`，两源不共用请求形状。客户端不靠比对主机名或 URL 形状猜来源。
+/// `source` 是显式的下载方式标签，客户端按它分派各自的测量协议：直链走 `Range` 分段读，
+/// 节点走自己的 `?size=`，两者不共用请求形状。客户端不靠比对主机名或 URL 形状猜下载方式。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DownloadSource {
@@ -58,46 +58,29 @@ pub(crate) struct DownloadSource {
 }
 
 /// 下行来源的稳定标签，取值与成绩行保存的 `download_source` 令牌相同。
+///
+/// 两个取值描述的是**下载方式**而不是供应商：换 CDN 只改 `download_url`，
+/// 不必改代码、令牌或成绩行的口径。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum DownloadChannel {
-    Tuna,
+    Direct,
     Node,
-    Apple,
 }
 
 impl DownloadChannel {
     /// 落库与响应共用同一组字符串，避免两处各写一套映射后漂移。
     pub(crate) fn token(self) -> &'static str {
         match self {
-            Self::Tuna => "tuna",
+            Self::Direct => "direct",
             Self::Node => "node",
-            Self::Apple => "apple",
-        }
-    }
-}
-
-/// 镜像来源。TUNA 与 Apple 的分发协议相同（`Range` 分段、只接受 `206`），所以共用
-/// `DownloadPlan::Mirror` 这一条测量路径；区别只在响应标签与启动时点名的风险。
-/// 单独成型是为了让 `Mirror` 不可能配上 `node` 标签：镜像与节点不是同一类来源。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MirrorSource {
-    Tuna,
-    Apple,
-}
-
-impl MirrorSource {
-    pub(crate) fn channel(self) -> DownloadChannel {
-        match self {
-            Self::Tuna => DownloadChannel::Tuna,
-            Self::Apple => DownloadChannel::Apple,
         }
     }
 }
 
 impl DownloadSource {
     /// 客户端要能真正请求到该地址：下行与上行共用同一条 requestdomain 证据。
-    /// 镜像源没在微信请求域名里登记时整条响应不可用（503），而不是下发一个
+    /// 直链没在微信请求域名里登记时整条响应不可用（503），而不是下发一个
     /// 客户端一定会失败的地址。
     fn permitted(
         url: String,
@@ -115,36 +98,32 @@ impl DownloadSource {
     }
 }
 
-/// 启动时由配置解析出的下行来源。读侧只按它取一个值，既不按候选回退，
-/// 也不在同一响应里混用两种来源。
+/// 启动时由配置解析出的下行方式。读侧只按它取一个值，既不按候选回退，
+/// 也不在同一响应里混用两种方式。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DownloadPlan {
-    /// 镜像：整条响应用同一个固定地址。`tuna` 与 `apple` 走同一条协议，只有 `source`
-    /// 不同——它决定响应标签与（仅 `tuna` 有的）启动风险提示，不改变任何测量逻辑。
-    Mirror { url: String, source: MirrorSource },
+    /// 直链：整条响应用部署方配置的同一个固定地址。地址指向哪个 CDN 由配置决定，
+    /// 代码只认「直链」这种下载方式。
+    Direct { url: String },
     /// 节点：用本轮唯一候选所属节点的 `/download`。
     Node,
 }
 
 impl DownloadPlan {
-    /// 镜像地址必须是 https 绝对地址、必须有路径，且不带查询与片段：客户端会自己拼
-    /// `?size=N`，地址里已有查询参数会让测量目标不可控。
+    /// 直链地址必须是 https 绝对地址、必须有路径，且不带查询与片段：客户端自己按
+    /// `Range` 分段读取（不追加 `?size=`），地址里已有查询参数会让测量目标不可控。
     ///
     /// 路径这一条与前端 DTO 同口径（`candidate-dto-v1.ts` 的 `downloadSource` 要求
     /// `https://<host>/<至少一个字符>`）：裸 origin 或根路径不构成一次下载，前端会整批
     /// 拒掉这个响应，所以启动预检就不同意——不能 Hub 放行、客户端必拒。
-    ///
-    /// 两个镜像来源共用这一个入口，不各写一份校验：Apple CDN 与 TUNA 对客户端的要求
-    /// 一样，分开校验只会让其中一份悄悄放宽。
-    pub(crate) fn mirror(raw: &str, source: MirrorSource) -> Option<Self> {
+    pub(crate) fn direct(raw: &str) -> Option<Self> {
         let endpoint = Endpoint::parse(raw, "https")?;
-        (endpoint.has_path() && !raw.contains('?')).then(|| Self::Mirror {
+        (endpoint.has_path() && !raw.contains('?')).then(|| Self::Direct {
             url: raw.to_owned(),
-            source,
         })
     }
 
-    /// 落库用的稳定令牌。成绩行只记这个令牌，不记完整镜像地址：换镜像或换来源后同一类
+    /// 落库用的稳定令牌。成绩行只记这个令牌，不记完整直链地址：换 CDN 后同一类
     /// 下行仍可对得上，而具体 URL 已在部署配置里逐份保留。
     #[allow(dead_code, reason = "只由成绩保存路径取用；只读测试装配不需要")]
     pub(crate) fn token(&self) -> &'static str {
@@ -154,7 +133,7 @@ impl DownloadPlan {
     /// 响应级 `download.source` 的取值，与 `token()` 同源。
     fn channel(&self) -> DownloadChannel {
         match self {
-            Self::Mirror { source, .. } => source.channel(),
+            Self::Direct { .. } => DownloadChannel::Direct,
             Self::Node => DownloadChannel::Node,
         }
     }
@@ -163,11 +142,11 @@ impl DownloadPlan {
     ///
     /// 节点模式下只能下发一条：下载与上传必须落在同一节点。成绩按
     /// `(nodeId, methodId)` 归档，若下载取自甲节点而客户端选中的是乙节点，
-    /// 榜单会把甲节点（或镜像）的下行速率记在乙节点名下。镜像模式没有这个
-    /// 约束，候选的下载来源与节点无关，仍按目录顺序下发前 `MAX_PUBLISHED_CANDIDATES` 条。
+    /// 榜单会把甲节点的下行速率记在乙节点名下。直链模式没有这个约束，候选的
+    /// 下载地址与节点无关，仍按目录顺序下发前 `MAX_PUBLISHED_CANDIDATES` 条。
     fn candidate_limit(&self) -> usize {
         match self {
-            Self::Mirror { .. } => MAX_PUBLISHED_CANDIDATES,
+            Self::Direct { .. } => MAX_PUBLISHED_CANDIDATES,
             Self::Node => 1,
         }
     }
@@ -238,9 +217,9 @@ pub(crate) struct Budget {
 /// 候选契约只剩 socket 与 upload，二者必须存在、同属一个完整主机名且端口一致；
 /// 缺任一端点时节点不可下发，否则客户端即使拿到候选也无处执行上行测量。
 ///
-/// `download_url` 不再是候选字段，只是节点自身的 `/download` 事实：下行来源由部署
+/// `download_url` 不再是候选字段，只是节点自身的 `/download` 事实：下行方式由部署
 /// 配置决定（`DownloadPlan`），节点模式下才用它填响应级 `download.url`。它因此不进
-/// 端点指纹、也不参与同主机同端口校验——否则换镜像源会让既有健康证据整体失效。
+/// 端点指纹、也不参与同主机同端口校验——否则换直链地址会让既有健康证据整体失效。
 #[derive(Clone)]
 pub(crate) struct Endpoints {
     pub socket_url: String,
@@ -640,7 +619,7 @@ impl Snapshot {
             return Err(Unavailable);
         }
         let mut destinations = HashSet::new();
-        // 节点模式下响应级下行取自唯一入选节点的 `/download`；镜像模式下不用它。
+        // 节点模式下响应级下行取自唯一入选节点的 `/download`；直链模式下不用它。
         let mut node_download_url = None;
         let candidates: Vec<_> = self
             .ranked_nodes
@@ -672,7 +651,7 @@ impl Snapshot {
             .min()
             .ok_or(Unavailable)?;
         let url = match download {
-            DownloadPlan::Mirror { url, .. } => url.clone(),
+            DownloadPlan::Direct { url } => url.clone(),
             DownloadPlan::Node => node_download_url.ok_or(Unavailable)?,
         };
         let download = DownloadSource::permitted(url, download.channel(), &domains)?;

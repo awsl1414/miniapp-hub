@@ -8,21 +8,12 @@ pub(crate) const HUB: &str =
 pub(crate) const ADAPTER: &str = "fixture-completion-v1";
 const ROUND: &str = "fixture-round-a";
 
-/// 夹具镜像地址。必须在 `fixture()` 的 requestdomain 里，读侧才认为客户端能取到它。
-pub(crate) const MIRROR: &str = "https://mirror.example.invalid/ubuntu-26.04-live-server-amd64.iso";
+/// 夹具直链地址。必须在 `fixture()` 的 requestdomain 里，读侧才认为客户端能取到它。
+pub(crate) const DIRECT: &str = "https://direct.example.invalid/ubuntu-26.04-live-server-amd64.iso";
 
-/// 夹具 Apple CDN 地址，主机同样登记在 `fixture()` 的 requestdomain 里。
-pub(crate) const APPLE_MIRROR: &str =
-    "https://updates.cdn-apple.com/2026FallFCS/f1cb4dfc/iPhone17,3_27.2.1_24B156_Restore.ipsw";
-
-/// 镜像模式的下载源夹具。
-pub(crate) fn mirror() -> DownloadPlan {
-    DownloadPlan::mirror(MIRROR, MirrorSource::Tuna).expect("夹具镜像地址合法")
-}
-
-/// Apple CDN 的下载源夹具：与 TUNA 同属 `Mirror`，只换来源标签。
-pub(crate) fn apple() -> DownloadPlan {
-    DownloadPlan::mirror(APPLE_MIRROR, MirrorSource::Apple).expect("夹具 Apple 地址合法")
+/// 直链模式的下载源夹具。
+pub(crate) fn direct() -> DownloadPlan {
+    DownloadPlan::direct(DIRECT).expect("夹具直链地址合法")
 }
 
 pub(crate) fn fixture() -> Snapshot {
@@ -58,10 +49,7 @@ pub(crate) fn fixture() -> Snapshot {
             requestdomain: vec![
                 "https://hub.example.invalid".into(),
                 "https://node-a.example.invalid:51090".into(),
-                "https://mirror.example.invalid".into(),
-                // 微信后台已登记 updates.cdn-apple.com；读侧核对的是双栏证据，
-                // 不是代码里的常量。
-                "https://updates.cdn-apple.com".into(),
+                "https://direct.example.invalid".into(),
             ],
             wsrequestdomain: vec!["wss://node-a.example.invalid".into()],
         }),
@@ -129,7 +117,7 @@ fn project_with(
 }
 
 fn project(snapshot: &Snapshot, now: u64) -> Result<CandidatePublication, Unavailable> {
-    project_with(snapshot, now, &mirror())
+    project_with(snapshot, now, &direct())
 }
 
 fn rejects(snapshot: &Snapshot) {
@@ -150,14 +138,14 @@ fn rebind_endpoint(node: &mut Node) {
 #[test]
 fn n02_fixture_projection_matches_v1_and_default_path_accepts_no_fixture_adapter() {
     let snapshot = fixture();
-    assert_eq!(snapshot.project(APP, HUB, NOW, &mirror()), Err(Unavailable));
+    assert_eq!(snapshot.project(APP, HUB, NOW, &direct()), Err(Unavailable));
     let actual = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
     let expected = json!({
         "version": 1,
         "snapshotVersion": "fixture-release-1",
         "asOfMs": NOW,
         "expiresAtMs": NOW + 60_000,
-        "download": {"url": MIRROR, "source": "tuna"},
+        "download": {"url": DIRECT, "source": "direct"},
         "candidates": [{
             "id": "fixture-site-a",
             "label": "合成站 A",
@@ -401,24 +389,24 @@ fn n03_upload_endpoint_must_share_the_socket_authority() {
         "https://hub.example.invalid".into(),
         "https://node-a.example.invalid".into(),
         "https://node-a.example.invalid:443".into(),
-        "https://mirror.example.invalid".into(),
+        "https://direct.example.invalid".into(),
     ];
     assert!(project(&same_default_port, NOW).is_ok());
 }
 
 #[test]
 fn n03_node_download_is_not_a_candidate_endpoint() {
-    // 下行源已提升到响应级：节点自带的 `/download` 不参与同主机同端口校验，
-    // 也不进入端点指纹，否则换镜像源会让既有健康证据整体失效。
+    // 下行方式已提升到响应级：节点自带的 `/download` 不参与同主机同端口校验，
+    // 也不进入端点指纹，否则换直链地址会让既有健康证据整体失效。
     let mut snapshot = fixture();
     let node = &mut snapshot.ranked_nodes[0];
     let before = node.endpoints.fingerprint();
     node.endpoints.download_url = "https://unrelated.example.invalid/download".into();
     assert_eq!(before, node.endpoints.fingerprint());
     let output = serde_json::to_value(project(&snapshot, NOW).unwrap()).unwrap();
-    assert_eq!(output["download"]["url"], MIRROR);
-    // 镜像来源显式标出，客户端按它走 Range 分段而不是节点的大小参数。
-    assert_eq!(output["download"]["source"], "tuna");
+    assert_eq!(output["download"]["url"], DIRECT);
+    // 下载方式显式标出，客户端按它走 Range 分段而不是节点的大小参数。
+    assert_eq!(output["download"]["source"], "direct");
     assert!(output["candidates"][0].get("downloadUrl").is_none());
 }
 
@@ -436,7 +424,7 @@ fn n03_node_plan_publishes_one_candidate_and_its_own_download() {
     );
     // 节点来源显式标出，客户端按它走节点自己的大小参数而不是 Range。
     assert_eq!(output["download"]["source"], "node");
-    // 镜模式下同一目录仍按目录顺序出满前 6 条。
+    // 直链模式下同一目录仍按目录顺序出满前 6 条。
     assert_eq!(project(&catalog_with(5), NOW).unwrap().candidates.len(), 5);
 }
 
@@ -461,48 +449,39 @@ fn n03_node_download_must_be_permitted_by_the_request_column() {
 }
 
 #[test]
-fn n03_mirror_address_is_an_https_absolute_url_with_a_path_and_no_query_or_fragment() {
-    // 两个镜像来源共用同一个校验入口：同一组坏地址必须对两个来源全部拒绝，
-    // 只要有一边放行，就说明有人复制出了第二套判据。
-    for source in [MirrorSource::Tuna, MirrorSource::Apple] {
-        assert_eq!(
-            DownloadPlan::mirror(MIRROR, source),
-            Some(DownloadPlan::Mirror {
-                url: MIRROR.to_owned(),
-                source,
-            })
-        );
-        for raw in [
-            "",
-            "mirror.example.invalid/ubuntu.iso",
-            "/ubuntu.iso",
-            "http://mirror.example.invalid/ubuntu.iso",
-            // 裸 origin 与根路径不构成一次下载：前端 DTO 要求斜杠后至少一个字符，
-            // 会整批拒掉这种 `download.url`，所以启动预检就不同意。
-            "https://mirror.example.invalid",
-            "https://mirror.example.invalid/",
-            "https://updates.cdn-apple.com",
-            "https://updates.cdn-apple.com/",
-            "https://updates.cdn-apple.com/2026FallFCS/a.ipsw?x=1",
-            "https://mirror.example.invalid/ubuntu.iso?size=1",
-            "https://mirror.example.invalid/ubuntu.iso#fragment",
-            "https://127.0.0.1/ubuntu.iso",
-            "https://mirror.example.invalid.:443/ubuntu.iso",
-        ] {
-            assert!(DownloadPlan::mirror(raw, source).is_none(), "{raw:?}");
-        }
+fn n03_direct_address_is_an_https_absolute_url_with_a_path_and_no_query_or_fragment() {
+    assert_eq!(
+        DownloadPlan::direct(DIRECT),
+        Some(DownloadPlan::Direct {
+            url: DIRECT.to_owned(),
+        })
+    );
+    for raw in [
+        "",
+        "direct.example.invalid/ubuntu.iso",
+        "/ubuntu.iso",
+        "http://direct.example.invalid/ubuntu.iso",
+        // 裸 origin 与根路径不构成一次下载：前端 DTO 要求斜杠后至少一个字符，
+        // 会整批拒掉这种 `download.url`，所以启动预检就不同意。
+        "https://direct.example.invalid",
+        "https://direct.example.invalid/",
+        "https://direct.example.invalid/ubuntu.iso?size=1",
+        "https://direct.example.invalid/ubuntu.iso#fragment",
+        "https://127.0.0.1/ubuntu.iso",
+        "https://direct.example.invalid.:443/ubuntu.iso",
+    ] {
+        assert!(DownloadPlan::direct(raw).is_none(), "{raw:?}");
     }
 }
 
-/// Apple 是第三种下行来源，但走的仍是镜像协议：响应级 `download.source` 为 `apple`
-/// 让客户端分派到 `Range` 分段，候选条数限制与 TUNA 一致（都是 6）。
+/// 直链模式：响应级 `download.url` 就是部署配置的那一个地址，`download.source` 为
+/// `direct`；直链与候选端点无关，候选仍按目录顺序出满上限。
 #[test]
-fn n03_apple_plan_publishes_apple_source_over_the_mirror_path() {
-    let publication = project_with(&catalog_with(5), NOW, &apple()).unwrap();
+fn n03_direct_plan_publishes_the_configured_url_and_the_full_candidate_list() {
+    let publication = project_with(&catalog_with(5), NOW, &direct()).unwrap();
     let output = serde_json::to_value(&publication).unwrap();
-    assert_eq!(output["download"]["url"], APPLE_MIRROR);
-    assert_eq!(output["download"]["source"], "apple");
-    // 与 TUNA 同属 `Mirror`：候选不受节点约束，按目录顺序出满。
+    assert_eq!(output["download"]["url"], DIRECT);
+    assert_eq!(output["download"]["source"], "direct");
     assert_eq!(publication.candidates.len(), 5);
 }
 
@@ -517,10 +496,10 @@ fn n03_request_port_form_and_socket_port_are_independent() {
     rebind_endpoint(node);
     assert_ne!(old_fingerprint, node.endpoints.fingerprint());
     // 控制入口用显式 :443，上传在 :51090：两条 request 栏各自精确匹配，
-    // 省略端口与显式 :443 不互认；镜像源是响应级下行，也必须在同一栏登记。
+    // 省略端口与显式 :443 不互认；直链是响应级下行，也必须在同一栏登记。
     snapshot.domains.as_mut().unwrap().requestdomain = vec![
         "https://hub.example.invalid".into(),
-        "https://mirror.example.invalid".into(),
+        "https://direct.example.invalid".into(),
         "https://node-a.example.invalid:443".into(),
     ];
     rejects(&snapshot);
@@ -535,15 +514,15 @@ fn n03_request_port_form_and_socket_port_are_independent() {
     rejects(&snapshot);
     snapshot.domains.as_mut().unwrap().requestdomain[3] =
         "https://node-a.example.invalid:51090".into();
-    // 镜像源未登记时整条响应不可用：不下发一个客户端取不到的地址。
-    let mut no_mirror = snapshot.clone();
-    no_mirror
+    // 直链主机未登记时整条响应不可用：不下发一个客户端取不到的地址。
+    let mut no_direct = snapshot.clone();
+    no_direct
         .domains
         .as_mut()
         .unwrap()
         .requestdomain
-        .retain(|entry| entry != "https://mirror.example.invalid");
-    rejects(&no_mirror);
+        .retain(|entry| entry != "https://direct.example.invalid");
+    rejects(&no_direct);
     let mut swapped = snapshot.clone();
     let domains = swapped.domains.as_mut().unwrap();
     std::mem::swap(&mut domains.requestdomain, &mut domains.wsrequestdomain);
@@ -587,8 +566,8 @@ fn n03_socket_control_does_not_require_node_in_request_and_query_is_exactly_boun
         output["candidates"][0]["socketUrl"],
         "wss://node-a.example.invalid:51090/ws?fixture=one"
     );
-    assert_eq!(output["download"]["url"], MIRROR);
-    assert_eq!(output["download"]["source"], "tuna");
+    assert_eq!(output["download"]["url"], DIRECT);
+    assert_eq!(output["download"]["source"], "direct");
     assert_eq!(
         output["candidates"][0]["uploadUrl"],
         "https://node-a.example.invalid:51090/upload"
@@ -639,7 +618,7 @@ fn n04_min_of_all_deadlines_and_equal_is_expired() {
 fn n04_current_scope_revocation_empty_directory_and_capacity_are_closed() {
     let snapshot = fixture();
     assert_eq!(
-        snapshot.project_with("wx0000000000000002", HUB, NOW, &mirror(), |_| true),
+        snapshot.project_with("wx0000000000000002", HUB, NOW, &direct(), |_| true),
         Err(Unavailable)
     );
     let changes: [fn(&mut Snapshot); 8] = [
