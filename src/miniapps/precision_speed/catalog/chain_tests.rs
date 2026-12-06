@@ -1618,3 +1618,116 @@ async fn republishing_identical_rounds_keeps_candidates_available() {
     .await
     .unwrap();
 }
+
+/// 目录内容真的换了（新增一个从未测过的成员）时，端点没变的成员仍可下发。
+///
+/// 线上事故的形状：`catalog` 换版（17 → 15 个成员）后，全部健康证据的归属因
+/// 修订号变化一起失效，候选立刻 `missing=health` 返回 503，要等下一个错峰相位
+/// 的 `:02` 健康测量重写才恢复（实测空窗约 90 秒）。端点没变的节点上一轮测的
+/// 就是现在要下发的端点，换版不得让它们下线；新增成员没有证据，按设计不进候选。
+#[tokio::test]
+async fn catalog_content_change_keeps_measured_members_available() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog_members(scope.db(), &app, &["node-a"])
+            .await
+            .map_err(|_| fixture_error())?;
+        let before = revisions(scope.db(), &app).await;
+        seed_evidence(
+            scope.db(),
+            &app,
+            NOW + 240_000,
+            NOW + 240_000,
+            Capacity::Available,
+            before.fingerprint,
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        assert!(
+            project(
+                publication(scope.db(), &app)
+                    .await
+                    .map_err(|_| fixture_error())?
+            )
+            .is_some(),
+            "换版前的证据应可下发"
+        );
+
+        // 新一代目录：node-a 原样保留，另加一个本轮才出现、还没测过的 node-b。
+        let a = authority(&app);
+        let second = NOW + 1_000;
+        let members = vec![member("node-a"), member("node-b")];
+        assert_eq!(
+            publish(
+                scope.db(),
+                &a,
+                Some(1),
+                &Batch {
+                    generation: 2,
+                    batch_id: "chain-catalog-2".into(),
+                    observed_at_ms: second,
+                    expires_at_ms: Some(NOW + 300_000),
+                },
+                ConfirmedInput::Catalog(&members),
+                || Ok(second),
+            )
+            .await
+            .map_err(|_| fixture_error())?,
+            Publication::Applied
+        );
+        let after = with_current(scope.db(), &a, second, async |_, facts| {
+            Ok(facts.catalog.revision())
+        })
+        .await
+        .map_err(|_| fixture_error())?
+        .ok_or_else(fixture_error)?;
+        assert_ne!(before.catalog, after, "成员变了，修订号必须变");
+        // 桥接为新一代补写端点事实：同一端点，端点代次因此不变。
+        write_endpoint_fact(
+            scope.db(),
+            app.id(),
+            &after,
+            &EndpointFactRecord {
+                node_id: "node-a".into(),
+                endpoint_revision: "endpoint-1".into(),
+                adapter_id: ADAPTER.into(),
+                endpoint_fingerprint: before.fingerprint,
+                socket_port: 8443,
+                payload_limits: BUDGET,
+                expires_at_ms: second + 240_000,
+            },
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+
+        // 健康与计量证据仍是换版前写的那份（归属里的修订号还是旧的）。
+        let reread = current(scope.db(), &source(), &DatabaseEvidence, &app, None, second)
+            .await
+            .map_err(|_| fixture_error())?;
+        let publication = reread.ok_or_else(fixture_error)?;
+        let projected = publication
+            .snapshot
+            .project_fixture(
+                &publication.snapshot.app_id,
+                &publication.hub_url,
+                second,
+                &DownloadPlan::Node,
+            )
+            .map_err(|_| fixture_error())?;
+        let output = serde_json::to_value(projected).map_err(|_| fixture_error())?;
+        let ids = output["candidates"]
+            .as_array()
+            .ok_or_else(fixture_error)?
+            .iter()
+            .map(|candidate| candidate["id"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            vec!["node-a".to_owned()],
+            "端点没变的成员换版后仍可下发，没测过的新成员不进候选"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
