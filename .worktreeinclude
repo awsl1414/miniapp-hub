@@ -2,3 +2,7 @@
 .agents/skills
 .claude/skills
 .rulesync/skills/.curated
+# 本机联调秘密。作业需要真实的微信凭证（domain_sync 读 getDomainInfo 双栏、图片审核、
+# 客服收件、手机号），缺它时这些作业报「已启用小程序缺少可用的微信秘密」直接停摆。
+# 只在本机工作树之间复制，不进版本库（.env 已在 .gitignore）。
+.env
