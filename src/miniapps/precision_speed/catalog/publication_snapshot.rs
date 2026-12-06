@@ -3,11 +3,12 @@ use std::collections::{HashMap, HashSet};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement};
 
 use super::{
-    Budget, Capacity, Completion, Domains, EndpointFacts, Health, MAX_SAFE_INTEGER,
+    Budget, Capacity, Domains, EndpointFacts, Health, HealthEvidence, HealthTier, MAX_SAFE_INTEGER,
     MeasurementBinding, Node, Snapshot, Unavailable, VERSION, active_deadline,
     publication_facts::{Authority, CurrentFacts, StoreError, with_current},
     token,
 };
+use crate::miniapps::precision_speed::ip_region::RegionHint;
 use crate::platform::applications::{AppId, Binding};
 
 pub(crate) struct CurrentPublication {
@@ -77,6 +78,7 @@ pub(crate) async fn current(
     source: &TrustedSource,
     evidence: &dyn EvidenceReader,
     app: &Binding,
+    region: Option<&RegionHint>,
     now_ms: u64,
 ) -> Result<Option<CurrentPublication>, Unavailable> {
     let authority = Authority {
@@ -110,7 +112,7 @@ pub(crate) async fn current(
         if view.scope != scope {
             return Err(StoreError::Inconsistent);
         }
-        Ok(assemble(source, facts, view, now_ms))
+        Ok(assemble(source, facts, view, region, now_ms))
     })
     .await
     .map(Option::flatten)
@@ -121,6 +123,7 @@ fn assemble(
     source: &TrustedSource,
     facts: CurrentFacts,
     mut view: CertifiedView,
+    region: Option<&RegionHint>,
     now_ms: u64,
 ) -> Option<CurrentPublication> {
     let catalog_deadline = facts.catalog.batch.expires_at_ms?;
@@ -149,6 +152,10 @@ fn assemble(
             let endpoint_facts = endpoint_facts.record;
             let mut health = health.record;
             let capacity = capacity.record;
+            // 退场标记只是保留连续失败轮数的账本，永远不会成为候选。
+            if health.tier() == HealthTier::Dead {
+                return None;
+            }
             let endpoints = member.endpoints();
             let measurement = MeasurementBinding {
                 app_id: view.scope.wechat_app.clone(),
@@ -163,7 +170,7 @@ fn assemble(
             if capacity.binding != measurement
                 || capacity.budget != endpoint_facts.payload_limits
                 || capacity.state != Capacity::Available
-                || health.completion.completed_at_ms > now_ms
+                || health.completed_at_ms > now_ms
             {
                 return None;
             }
@@ -176,6 +183,8 @@ fn assemble(
                 operator: member.operator,
                 province: member.province,
                 city: member.city,
+                lat: member.lat,
+                lon: member.lon,
                 adapter_id: member.adapter_id,
                 endpoints,
                 endpoint_facts: Some(endpoint_facts),
@@ -196,6 +205,7 @@ fn assemble(
             catalog_expires_at_ms: catalog_deadline,
             publication_expires_at_ms: view.expires_at_ms,
             domains: Some(facts.domain_evidence),
+            region: region.cloned(),
             ranked_nodes,
         },
         hub_url: source.hub_url.clone(),
@@ -218,21 +228,29 @@ pub(crate) struct EndpointFactRecord {
 }
 
 /// 健康记录。`binding` 必须与投影时的当前绑定完全相等，旧代证据不得继承。
+/// `failureStreak` 是连续未达 healthy 的轮数：降档证据靠它升级为退场，
+/// 健康作业也靠它把上一轮的计数接着算下去。
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HealthRecord {
     pub binding: MeasurementBinding,
+    pub completed_at_ms: u64,
     pub expires_at_ms: u64,
     pub current_round: String,
-    pub completion: Completion,
+    #[serde(default)]
+    pub failure_streak: u32,
+    pub evidence: HealthEvidence,
 }
 
 impl HealthRecord {
     pub(crate) fn into_health(self) -> Health {
         Health {
+            binding: self.binding,
+            completed_at_ms: self.completed_at_ms,
             expires_at_ms: self.expires_at_ms,
             current_round: self.current_round,
-            completion: self.completion,
+            failure_streak: self.failure_streak,
+            evidence: self.evidence,
         }
     }
 }
@@ -240,10 +258,12 @@ impl HealthRecord {
 impl From<&Health> for HealthRecord {
     fn from(health: &Health) -> Self {
         Self {
-            binding: health.completion.binding.clone(),
+            binding: health.binding.clone(),
+            completed_at_ms: health.completed_at_ms,
             expires_at_ms: health.expires_at_ms,
             current_round: health.current_round.clone(),
-            completion: health.completion.clone(),
+            failure_streak: health.failure_streak,
+            evidence: health.evidence.clone(),
         }
     }
 }

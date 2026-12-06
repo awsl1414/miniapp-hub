@@ -166,6 +166,9 @@ pub(crate) trait PublicationReader: Send + Sync {
 ///
 /// 装配只给绑定到 Precision Speed 的应用登记来源；没有来源、微信双栏未写入、
 /// 目录过期或缺少健康/计量证据时，`current` 返回 `Ok(None)`，路由按设计 503。
+///
+/// 地域提示进同一读视图：候选排序需要它，投影拿到的是「这次请求看到的节点 + 这次
+/// 请求的地域」这一份快照，而不是全局预排序结果。
 pub(crate) struct SnapshotReader {
     pub(crate) db: DatabaseConnection,
     pub(crate) sources: HashMap<AppId, TrustedSource>,
@@ -177,13 +180,14 @@ impl PublicationReader for SnapshotReader {
     async fn current(
         &self,
         app: &Binding,
-        _hint: Option<&RegionHint>,
+        hint: Option<&RegionHint>,
         now_ms: u64,
     ) -> std::result::Result<Option<CurrentPublication>, Unavailable> {
         let Some(source) = self.sources.get(&app.id()) else {
             return Ok(None);
         };
-        publication_snapshot::current(&self.db, source, self.evidence.as_ref(), app, now_ms).await
+        publication_snapshot::current(&self.db, source, self.evidence.as_ref(), app, hint, now_ms)
+            .await
     }
 }
 

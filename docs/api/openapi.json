@@ -16581,6 +16581,15 @@
           "control": {
             "$ref": "#/components/schemas/Control"
           },
+          "downloadUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "节点模式下本候选自己的下行地址（该节点的 `/download`）；直链模式不发这个字段。\n\n两种方式各只有一条路径：直链的地址在响应级 `download.url`，节点看这里。\n客户端拿到的下行与上行因此永远属于同一个节点，不会把甲节点的下行记到乙节点名下。",
+            "maxLength": 2048,
+            "pattern": "^https://"
+          },
           "expiresAtMs": {
             "type": "integer",
             "format": "int64",
@@ -17209,9 +17218,8 @@
       },
       "DownloadSource": {
         "type": "object",
-        "description": "客户端下行测量的来源。部署级单一取值，整条响应只有这一个，不由候选携带。\n\n`source` 是显式的下载方式标签，客户端按它分派各自的测量协议：直链走 `Range` 分段读，\n节点走自己的 `?size=`，两者不共用请求形状。客户端不靠比对主机名或 URL 形状猜下载方式。",
+        "description": "客户端下行测量的来源。部署级单一取值，整条响应只有 `source` 这一个标签。\n\n`source` 是显式的下载方式标签，客户端按它分派各自的测量协议：直链走 `Range` 分段读，\n节点走自己的 `?size=`，两者不共用请求形状。客户端不靠比对主机名或 URL 形状猜下载方式。\n\n两种方式的地址位置不同，各自只有一条路径，没有「候选有就用候选」的回退：\n\n- `direct`：地址在响应级 `url`，候选不带 `downloadUrl`。整轮都量同一个部署方配置的地址。\n- `node`：地址在每条候选的 `downloadUrl`（该节点自己的 `/download`），响应级没有 `url`。\n  成绩按 `(nodeId, methodId)` 归档，下行必须与上行落在同一节点，所以地址跟着候选走。",
         "required": [
-          "url",
           "source"
         ],
         "properties": {
@@ -17219,7 +17227,11 @@
             "$ref": "#/components/schemas/DownloadChannel"
           },
           "url": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只有直链模式有值；节点模式下整条响应没有响应级地址。",
             "maxLength": 2048,
             "pattern": "^https://"
           }

@@ -24,13 +24,16 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-use super::{Attempt, Counts, Plan, Prober, Settings, TlsProber, execute, payload_targets, plan};
+use super::{
+    Attempt, Counts, MAX_FAILED_ROUNDS, Plan, Prober, Settings, TlsProber, execute,
+    payload_targets, plan,
+};
 use crate::miniapps::precision_speed::catalog::{
     CATALOG_SOURCE, DOMAIN_SOURCE,
     bridge::WEB_JOB_ADAPTER,
     publication_gate::{
-        Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan,
-        MeasurementBinding, UploadReceipt,
+        Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan, Health,
+        HealthEvidence, HealthTier, MeasurementBinding, UploadReceipt,
         publication_facts::{
             Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication,
             publish, with_current,
@@ -95,6 +98,8 @@ fn member_named(id: &str, port: u16) -> Member {
         operator: None,
         province: None,
         city: None,
+        lat: None,
+        lon: None,
         adapter_id: WEB_JOB_ADAPTER.into(),
         socket_url: format!("wss://{host}/ws"),
         download_url: format!("https://{host}/download"),
@@ -562,7 +567,7 @@ fn plan_nodes(plan: &Plan) -> usize {
     plan.nodes.len()
 }
 
-async fn read_evidence(scope: &db::Scope, app: &Binding) -> (Completion, Capacity, u64) {
+async fn read_evidence(scope: &db::Scope, app: &Binding) -> (Health, Capacity, u64) {
     let row = scope
         .db()
         .query_one_raw(sea_orm::Statement::from_sql_and_values(
@@ -587,7 +592,24 @@ async fn read_evidence(scope: &db::Scope, app: &Binding) -> (Completion, Capacit
         .expect("计量记录应存在");
     let evidence: serde_json::Value = row.try_get("", "evidence").unwrap();
     let metering: super::MeteringRecord = serde_json::from_value(evidence).unwrap();
-    (health.completion, metering.state, metering.expires_at_ms)
+    (health.into_health(), metering.state, metering.expires_at_ms)
+}
+
+/// 只读健康行：退场时计量行会被清掉，这时不能要求计量记录存在。
+async fn read_health(scope: &db::Scope, app: &Binding) -> Health {
+    let row = scope
+        .db()
+        .query_one_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            "SELECT evidence FROM precision_speed_node_health WHERE app_id = $1",
+            [app.id().as_uuid().into()],
+        ))
+        .await
+        .unwrap()
+        .expect("健康记录应存在");
+    let evidence: serde_json::Value = row.try_get("", "evidence").unwrap();
+    let health: super::HealthRecord = serde_json::from_value(evidence).unwrap();
+    health.into_health()
 }
 
 async fn evidence_rows(scope: &db::Scope, app: &Binding) -> i64 {
@@ -644,9 +666,14 @@ async fn measured_node_becomes_readable_evidence_and_a_200_candidate() {
         );
         assert_eq!(observed.upload_bytes.load(Ordering::Relaxed), upload_target);
 
-        let (completion, capacity, expires_at_ms) = read_evidence(scope, &app).await;
+        let (health, capacity, expires_at_ms) = read_evidence(scope, &app).await;
         assert_eq!(capacity, Capacity::Available);
         assert_eq!(expires_at_ms, NOW + 240_000);
+        assert_eq!(health.tier(), HealthTier::Healthy);
+        assert_eq!(health.failure_streak, 0);
+        let HealthEvidence::Healthy { completion } = &health.evidence else {
+            panic!("全段通过应写入 healthy 证据")
+        };
         assert_eq!(
             completion.download_end.as_ref().unwrap().effective_bytes,
             1_024
@@ -665,7 +692,7 @@ async fn measured_node_becomes_readable_evidence_and_a_200_candidate() {
         );
 
         // 读侧用真实 `DatabaseEvidence` 读回同一份证据，投影到候选并放行已登记适配器。
-        let publication = current(scope.db(), &source(), &DatabaseEvidence, &app, NOW)
+        let publication = current(scope.db(), &source(), &DatabaseEvidence, &app, None, NOW)
             .await
             .map_err(|_| loco_rs::Error::string("证据读取失败"))?
             .expect("应读到当前发布");
@@ -687,8 +714,10 @@ async fn measured_node_becomes_readable_evidence_and_a_200_candidate() {
     .unwrap();
 }
 
+/// 下行取不到有效字节只是「业务段不通」：TLS 已经通，因此保留降档证据并降权下发，
+/// 同时覆盖同一端点代次的旧证据。Hub 从一个出口测不到不等于本地用户也用不了。
 #[tokio::test]
-async fn download_marker_failure_writes_no_health_and_clears_stale_rows() {
+async fn download_failure_keeps_degraded_evidence_and_replaces_stale_rows() {
     db::Scope::run(async |scope| {
         let app = binding();
         let service = Service {
@@ -707,17 +736,24 @@ async fn download_marker_failure_writes_no_health_and_clears_stale_rows() {
         let counts = execute(scope.db(), &fixture_prober(port), &plan, &clock())
             .await
             .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
-        assert_eq!(counts.measured, 0);
-        assert_eq!(counts.failed, 1);
+        // 降档也写入可发布证据，因此计入 `measured`；`failed` 只记退场。
+        assert_eq!(counts.measured, 1);
+        assert_eq!(counts.failed, 0);
         // 8 字节标记不可能是有效下载，客户端在读完前就失败，不会发出上传。
         assert_eq!(observed.upload_bytes.load(Ordering::Relaxed), 0);
-        assert_eq!(evidence_rows(scope, &app).await, 0);
+        let (health, capacity, _) = read_evidence(scope, &app).await;
+        assert_eq!(health.tier(), HealthTier::Degraded);
+        assert_eq!(health.failure_streak, 1);
+        assert_eq!(capacity, Capacity::Available);
+        assert_eq!(evidence_rows(scope, &app).await, 2);
         Ok(())
     })
     .await
     .unwrap();
 }
 
+/// 上传回执与发送字节不一致同样只是业务段不通：不构造 `Completion`，
+/// 写入降档证据而不是删光证据。
 #[tokio::test]
 async fn upload_receipt_mismatch_never_constructs_completion() {
     for upload in [Upload::MinusOne, Upload::Short] {
@@ -735,9 +771,15 @@ async fn upload_receipt_mismatch_never_constructs_completion() {
             let counts = execute(scope.db(), &fixture_prober(port), &plan, &clock())
                 .await
                 .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
-            assert_eq!(counts.measured, 0);
-            assert_eq!(counts.failed, 1);
-            assert_eq!(evidence_rows(scope, &app).await, 0);
+            assert_eq!(counts.measured, 1);
+            assert_eq!(counts.failed, 0);
+            let (health, capacity, _) = read_evidence(scope, &app).await;
+            assert_eq!(health.tier(), HealthTier::Degraded);
+            assert_eq!(capacity, Capacity::Available);
+            assert!(
+                !matches!(health.evidence, HealthEvidence::Healthy { .. }),
+                "回执不一致不得构造双向完成证据"
+            );
             Ok(())
         })
         .await
@@ -829,7 +871,8 @@ async fn failing_nodes_yield_their_slots_to_unattempted_nodes() {
         let counts = execute(scope.db(), &AlwaysFails, &first, &clock())
             .await
             .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
-        assert_eq!((counts.measured, counts.failed), (0, 2));
+        // 软失败（`synthetic` 不在硬失败集合里）写成降档证据，因此计入 `measured`。
+        assert_eq!((counts.measured, counts.failed), (2, 0));
 
         let second = plan(scope.db(), &app, &settings, NOW)
             .await
@@ -926,9 +969,7 @@ async fn seed_stale_health(scope: &db::Scope, app: &Binding) -> Result<(), loco_
         adapter_id: WEB_JOB_ADAPTER.into(),
     };
     let completion = Completion {
-        binding: binding.clone(),
         round: "stale-round".into(),
-        completed_at_ms: NOW - 10,
         download_end: Some(DownloadEnd {
             round: "stale-round".into(),
             effective_bytes: 8,
@@ -949,9 +990,11 @@ async fn seed_stale_health(scope: &db::Scope, app: &Binding) -> Result<(), loco_
         app.id(),
         &super::HealthRecord {
             binding: binding.clone(),
+            completed_at_ms: NOW - 10,
             expires_at_ms: NOW + 240_000,
             current_round: "stale-round".into(),
-            completion,
+            failure_streak: 0,
+            evidence: HealthEvidence::Healthy { completion },
         },
     )
     .await
@@ -1052,9 +1095,12 @@ async fn oversized_download_chunk_still_counts_only_the_requested_bytes() {
         assert_eq!(counts.measured, 1);
         assert_eq!(counts.failed, 0);
 
-        let (completion, capacity, _) = read_evidence(scope, &app).await;
+        let (health, capacity, _) = read_evidence(scope, &app).await;
         assert_eq!(capacity, Capacity::Available);
         let (download_target, _) = payload_targets(BUDGET).unwrap();
+        let HealthEvidence::Healthy { completion } = &health.evidence else {
+            panic!("超额下载应判失败而不是写入健康证据")
+        };
         assert_eq!(
             completion.download_end.as_ref().unwrap().effective_bytes,
             download_target
@@ -1180,4 +1226,185 @@ fn plan_for(port: u16) -> super::Target {
         download_url: url::Url::parse(&format!("https://{HOST}:{port}/download")).unwrap(),
         upload_url: url::Url::parse(&format!("https://{HOST}:{port}/upload")).unwrap(),
     }
+}
+
+/// 写一份降档证据，用来构造「上一轮已经降档」的起点。
+async fn seed_degraded(
+    scope: &db::Scope,
+    app: &Binding,
+    streak: u32,
+) -> Result<(), loco_rs::Error> {
+    let a = authority(app);
+    let (catalog, domains) = with_current(scope.db(), &a, NOW, async |_, facts| {
+        Ok((facts.catalog.revision(), facts.domains.revision()))
+    })
+    .await
+    .map_err(|_| loco_rs::Error::string("读取当前目录失败"))?
+    .expect("目录应存在");
+    let binding = MeasurementBinding {
+        app_id: app.wechat_app_id().to_owned(),
+        node_id: "node-health".into(),
+        snapshot_version: catalog.clone(),
+        catalog_revision: catalog,
+        endpoint_revision: "endpoint-node-health".into(),
+        domain_revision: domains,
+        endpoint_fingerprint: member(1).endpoints().fingerprint(),
+        adapter_id: WEB_JOB_ADAPTER.into(),
+    };
+    super::write_health(
+        scope.db(),
+        app.id(),
+        &super::HealthRecord {
+            binding: binding.clone(),
+            completed_at_ms: NOW - 10,
+            expires_at_ms: NOW + 240_000,
+            current_round: "previous-round".into(),
+            failure_streak: streak,
+            evidence: HealthEvidence::Degraded,
+        },
+    )
+    .await
+    .map_err(|_| loco_rs::Error::string("写入降档证据失败"))?;
+    super::write_metering(
+        scope.db(),
+        app.id(),
+        &super::MeteringRecord {
+            binding,
+            budget: BUDGET,
+            state: Capacity::Available,
+            expires_at_ms: NOW + 240_000,
+        },
+    )
+    .await
+    .map_err(|_| loco_rs::Error::string("写入计量失败"))?;
+    Ok(())
+}
+
+/// 连 TLS 都建立不起来是硬失败：删掉证据，只留退场标记，节点不进候选。
+#[tokio::test]
+async fn tls_failure_retires_the_node() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let service = Service::ok();
+        let port = spawn(service).await;
+        seed(scope, &app, port).await?;
+        seed_degraded(scope, &app, 1).await?;
+        // 回环上没有监听的端口：连接被拒，归因 `latency-tls`。
+        let plan = plan(scope.db(), &app, &settings(), NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        let counts = execute(scope.db(), &fixture_prober(1), &plan, &clock())
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        assert_eq!((counts.measured, counts.failed), (0, 1));
+        let health = read_health(scope, &app).await;
+        assert_eq!(health.tier(), HealthTier::Dead);
+        // 计量证据被清掉：额度声明只属于还能测的节点。
+        assert_eq!(evidence_rows(scope, &app).await, 1);
+        // 读侧不会把退场标记当证据放行。
+        assert!(
+            current(scope.db(), &source(), &DatabaseEvidence, &app, None, NOW)
+                .await
+                .map_err(|_| loco_rs::Error::string("证据读取失败"))?
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 连续 `MAX_FAILED_ROUNDS` 轮只到降档即退场：否则永久只到降档的节点会一直占着
+/// 候选名额，而删除证据又把计数清零，节点会无限反弹回候选。
+#[tokio::test]
+async fn repeated_degradation_retires_the_node() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let members = [member_named("node-health", 1)];
+        seed_members(scope, &app, &members, 1).await?;
+        // 上一轮已经是第 2 次降档，本轮再失败一次就到顶。
+        seed_degraded(scope, &app, 2).await?;
+
+        let plan = plan(scope.db(), &app, &settings(), NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        assert_eq!(plan.nodes[0].failure_streak, 2);
+        let counts = execute(scope.db(), &AlwaysFails, &plan, &clock())
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        assert_eq!((counts.measured, counts.failed), (0, 1));
+        let health = read_health(scope, &app).await;
+        assert_eq!(health.tier(), HealthTier::Dead);
+        assert_eq!(health.failure_streak, MAX_FAILED_ROUNDS);
+
+        // 退场标记保留连续轮数：下一轮再失败就仍在候选之外，不会反弹回候选。
+        let next = super::plan(scope.db(), &app, &settings(), NOW + 1)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        assert_eq!(next.nodes[0].failure_streak, MAX_FAILED_ROUNDS);
+        execute(scope.db(), &AlwaysFails, &next, &|| NOW + 1)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        let health = read_health(scope, &app).await;
+        assert_eq!(health.tier(), HealthTier::Dead);
+        assert!(
+            current(
+                scope.db(),
+                &source(),
+                &DatabaseEvidence,
+                &app,
+                None,
+                NOW + 1
+            )
+            .await
+            .map_err(|_| loco_rs::Error::string("证据读取失败"))?
+            .is_none()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 一次降档不会退场：节点仍在候选里，只是排在全段通过之后。
+#[tokio::test]
+async fn a_single_degraded_round_stays_publishable() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let members = [member_named("node-health", 1)];
+        seed_members(scope, &app, &members, 1).await?;
+        let plan = plan(scope.db(), &app, &settings(), NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        execute(scope.db(), &AlwaysFails, &plan, &clock())
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        let (health, _, _) = read_evidence(scope, &app).await;
+        assert_eq!(health.tier(), HealthTier::Degraded);
+        assert_eq!(health.failure_streak, 1);
+        let publication = current(scope.db(), &source(), &DatabaseEvidence, &app, None, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("证据读取失败"))?
+            .expect("降档节点仍应读到当前发布");
+        let projected = publication
+            .snapshot
+            .project_supported(
+                &publication.snapshot.app_id.clone(),
+                &publication.hub_url,
+                NOW,
+                &DownloadPlan::Node,
+                |key| key == WEB_JOB_ADAPTER,
+            )
+            .map_err(|_| loco_rs::Error::string("候选投影未通过"))?;
+        let value = serde_json::to_value(projected).unwrap();
+        assert_eq!(value["candidates"][0]["id"], "node-health");
+        assert_eq!(
+            value["candidates"][0]["downloadUrl"],
+            "https://health-node.test:1/download"
+        );
+        assert_eq!(value["download"]["source"], "node");
+        Ok(())
+    })
+    .await
+    .unwrap();
 }

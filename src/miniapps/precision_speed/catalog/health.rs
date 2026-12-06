@@ -4,17 +4,32 @@
 //! 名额按「最久未尝试优先」轮换：尝试账本记下每次测量或失败的时间，下一轮让位给
 //! 更久没有尝试过的节点，因此同一批已知失败节点不会反复霸占全部名额。单方向时长
 //! 和总字节取自端点事实的额度，并用产品上限收窄；测量端不会超发。
-//! 只有延迟回显成功、下载读满本轮目标字节、上传回执与发送字节一致，且三项
-//! 都在额度内时才写健康与计量。任一失败都删除该端点代次的旧证据（失败关闭），
-//! 不构造 `Completion`，避免旧健康继续放行已失效节点。失败原因按阶段分开记录：
-//! 延迟段的 `latency-tls`/`latency-upgrade`/`latency-accept`/`latency-echo`
-//! 让日志能区分节点停摆与本机链路慢，也是排查时唯一需要看的字段。
+//!
+//! 测量结论分三档，而不再是「任一阶段失败即删证据」的二元判定：
+//!
+//! - `healthy`：延迟、下行、上行三段全部通过，写双向完成证据与计量。
+//! - `degraded`：TLS 能通但业务段没通过（WS 升级/回显、下行、上行）。保留证据、
+//!   降权下发，因为「Hub 这一个出口测不到」不等于「用户也用不了」；实测里
+//!   `active=2` 的省网白名单节点就属于这一类，ICMP 通而 51090 拒连。
+//! - `dead`：DNS/TCP/TLS 都不通、本地自检不过，或连续 `MAX_FAILED_ROUNDS` 轮仍
+//!   只到降档。删掉健康与计量证据，只留一条 `dead` 标记：它永不进候选，但保住
+//!   连续失败轮数，否则下一轮删除证据又把计数清零，节点会无限反弹回候选。
+//!
+//! 失败关闭仍然成立：任一节点失败只影响它自己，不留任何能继续放行的旧证据。
+//! 失败原因按阶段分开记录：延迟段的 `latency-tls`/`latency-upgrade`/
+//! `latency-accept`/`latency-echo` 让日志能区分节点停摆与本机链路慢，也是排查时
+//! 唯一需要看的字段；同一段里只有 `latency-tls` 算硬失败（连 TLS 都没建立）。
+//!
+//! 节点之间互不依赖（各自测量、各自写自己的行），因此一条计划内的节点并行测量，
+//! 并发上限 `PROBE_CONCURRENCY`：单节点最长可耗三个超时，`max_nodes` 提到 16 后
+//! 串行一轮会超过 30 分钟的排程周期。
 //!
 //! 外部请求只在任务显式运行时发生：没有当前目录、没有域名栏或没有端点事实时，
 //! 调用方在建立网络客户端之前就返回。
 
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 
+use futures_util::stream::{self, StreamExt as _};
 use loco_rs::{Error, Result, config::Config};
 use reqwest::{Certificate, StatusCode, Url, header};
 use rustls::{RootCertStore, pki_types::ServerName};
@@ -30,8 +45,8 @@ use tokio_rustls::TlsConnector;
 use super::{
     CATALOG_SOURCE, DOMAIN_SOURCE,
     publication_gate::{
-        Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, MAX_SAFE_INTEGER,
-        MeasurementBinding, UploadReceipt,
+        Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, Health, HealthEvidence,
+        HealthTier, MAX_SAFE_INTEGER, MeasurementBinding, UploadReceipt,
         publication_facts::{Authority, Member, StoreError, with_current},
         publication_snapshot::{
             EndpointFactRecord, HealthRecord, MeteringRecord, clear_node_evidence, write_health,
@@ -51,6 +66,12 @@ const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /// 健康作业参数。默认值面向很低频的目录维护，可由部署在
 /// `settings.products.precision_speed.health` 覆盖。
+///
+/// `ttl_ms` 的约束是「≥ 2 × 覆盖周期」：一圈轮换的时长 = ⌈目录可测节点数 / `max_nodes`⌉
+/// × 排程周期。当前目录只有十几个 HTTPS 池节点，`max_nodes: 16` 让一轮就测完全部，
+/// 覆盖周期等于 30 分钟的排程周期，因此 `ttl_ms` 取 60 分钟：上一轮证据到下一轮
+/// 写新证据时仍然有效，任意时刻都有全部节点的可用证据。两者相等（旧默认 30 分钟）
+/// 时，恰好上一轮证据到期与下一轮开始同时发生，轮换窗口内候选会掉光。
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -63,8 +84,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             timeout_ms: 4_000,
-            max_nodes: 6,
-            ttl_ms: 30 * 60 * 1000,
+            // 配置上界 16：目录可测节点数不超过它时，一轮就能覆盖全部。
+            max_nodes: 16,
+            ttl_ms: 2 * 30 * 60 * 1000,
         }
     }
 }
@@ -78,7 +100,7 @@ impl Settings {
     pub(crate) fn validated(self) -> Result<Self> {
         if !(1_000..=15_000).contains(&self.timeout_ms)
             || !(1..=16).contains(&self.max_nodes)
-            || !(60_000..=1_800_000).contains(&self.ttl_ms)
+            || !(60_000..=7_200_000).contains(&self.ttl_ms)
         {
             return Err(Error::string("精准测速健康作业配置超出允许范围"));
         }
@@ -114,6 +136,8 @@ pub(crate) struct NodePlan {
     pub(crate) binding: MeasurementBinding,
     pub(crate) budget: Budget,
     pub(crate) expires_at_ms: u64,
+    /// 上一轮证据里的连续失败轮数；本轮据它决定降档是否到顶。
+    pub(crate) failure_streak: u32,
     pub(crate) target: Target,
 }
 
@@ -187,6 +211,7 @@ pub(crate) async fn plan(
                 .ok_or(StoreError::Inconsistent)?;
             let facts_by_node = endpoint_facts(txn, app.id().as_uuid(), &catalog_revision).await?;
             let attempts = health_attempts(txn, app.id().as_uuid()).await?;
+            let streaks = health_streaks(txn, app.id().as_uuid()).await?;
             let mut members = facts.members;
             members.sort_by(|left, right| left.id.cmp(&right.id));
             let mut nodes = Vec::new();
@@ -195,6 +220,7 @@ pub(crate) async fn plan(
                 match node_plan(
                     member,
                     &facts_by_node,
+                    &streaks,
                     &Draft {
                         wechat_app: app.wechat_app_id(),
                         catalog_revision: &catalog_revision,
@@ -248,6 +274,7 @@ struct Draft<'a> {
 fn node_plan(
     member: &Member,
     facts: &HashMap<String, EndpointFactRecord>,
+    streaks: &HashMap<String, u32>,
     draft: &Draft<'_>,
 ) -> Option<NodePlan> {
     let endpoints = member.endpoints();
@@ -287,6 +314,7 @@ fn node_plan(
         },
         budget,
         expires_at_ms: deadline,
+        failure_streak: streaks.get(&member.id).copied().unwrap_or(0),
         target: Target {
             host: socket.host,
             port,
@@ -322,6 +350,32 @@ pub(crate) async fn endpoint_facts(
         Ok((key, record))
     })
     .collect()
+}
+
+/// 读取上一轮健康证据里的连续失败轮数。
+///
+/// 它只是本轮判定降档是否到顶的输入：缺失或无法解码一律当作 0（等于「重新给一轮
+/// 机会」），不让一条损坏的调度辅助记录阻断整轮测量；节点本轮结束时会被重写。
+pub(crate) async fn health_streaks(
+    txn: &DatabaseTransaction,
+    app: sea_orm::prelude::Uuid,
+) -> std::result::Result<HashMap<String, u32>, StoreError> {
+    Ok(txn
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT member_key, evidence FROM precision_speed_node_health WHERE app_id = $1",
+            [app.into()],
+        ))
+        .await
+        .map_err(StoreError::Database)?
+        .into_iter()
+        .filter_map(|row| {
+            let key: String = row.try_get("", "member_key").ok()?;
+            let evidence: serde_json::Value = row.try_get("", "evidence").ok()?;
+            let record: HealthRecord = serde_json::from_value(evidence).ok()?;
+            Some((key, record.failure_streak))
+        })
+        .collect())
 }
 
 /// 读取尝试账本：节点键映射到最近一次尝试时间。
@@ -383,7 +437,29 @@ async fn record_attempt(
     Ok(())
 }
 
-/// 执行计划：逐节点真实测量并写证据。任一测量失败都删除该端点代次的旧证据。
+/// 每轮最多同时测几个节点。
+///
+/// 单个节点最长可耗三个超时（TCP+TLS、WS 升级、回显各一份 `timeout_ms`），
+/// `max_nodes` 提到 16 后串行一轮会超过 30 分钟的排程周期，所以整轮必须并行。
+/// 取 4 而不是全开：每路各占一个独立 TLS 连接，4 路既能在一轮内跑完，又不会让
+/// 一个出口同时向 16 个节点发起测量。不做配置项——没有第二个真实场景需要它。
+const PROBE_CONCURRENCY: usize = 4;
+
+/// 连续多少轮仍未达到 `healthy` 就把节点判为退场。
+///
+/// 只对降档计数：`healthy` 归零，硬失败直接退场不必等满三轮。3 轮 × 30 分钟
+/// 约 90 分钟，足够区分「一次抖动」与「这个方向一直不可用」。
+const MAX_FAILED_ROUNDS: u32 = 3;
+
+/// 一个节点的测量结论，与 `HealthTier` 一一对应。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Verdict {
+    Healthy,
+    Degraded,
+    Dead,
+}
+
+/// 执行计划：并行测量并逐节点写证据，每个节点独立成败。
 ///
 /// 每个节点无论成功或失败都写一次尝试时间，供下一轮的轮换排序使用；
 /// 重新测量成功时会覆盖同节点的旧尝试记录，因此恢复的节点会排回队尾。
@@ -393,117 +469,190 @@ pub(crate) async fn execute(
     plan: &Plan,
     now: &(dyn Fn() -> u64 + Sync),
 ) -> std::result::Result<Counts, StoreError> {
+    // 先把每个节点的一轮测量各自建成一个 future：它们只借用本轮计划，节点之间
+    // 没有共享可变状态，`buffer_unordered` 只是给它们套一个有界并发窗口。
+    let probes = plan
+        .nodes
+        .iter()
+        .map(|node| measure_node(db, prober, plan.app, node, now))
+        .collect::<Vec<_>>();
+    let verdicts = stream::iter(probes)
+        .buffer_unordered(PROBE_CONCURRENCY)
+        .collect::<Vec<std::result::Result<Verdict, StoreError>>>()
+        .await;
     let mut counts = Counts {
         measured: 0,
         failed: 0,
         skipped: plan.skipped,
     };
-    for node in &plan.nodes {
-        let round = round_id();
-        let attempted_at_ms = now();
-        match prober.measure(&node.target, node.budget, &round).await {
-            Attempt::Measured(evidence) => {
-                let completed_at_ms = now();
-                let completion = Completion {
-                    binding: node.binding.clone(),
-                    round: round.clone(),
-                    completed_at_ms,
-                    download_end: Some(evidence.download),
-                    upload_end_receipt: Some(evidence.upload),
-                    consumed_payload: evidence.consumed,
-                };
-                // 写前用读侧同一套规则自检；不满足就按失败关闭，不留下半份证据。
-                if !completion.is_valid(
-                    &node.binding,
-                    &round,
-                    node.budget,
-                    completed_at_ms,
-                    node.expires_at_ms,
-                ) {
-                    clear_node_evidence(
-                        db,
-                        plan.app,
-                        &node.binding.node_id,
-                        &node.binding.endpoint_revision,
-                    )
-                    .await?;
-                    record_attempt(
-                        db,
-                        plan.app,
-                        &node.binding.node_id,
-                        attempted_at_ms,
-                        "failed",
-                    )
-                    .await?;
-                    counts.failed += 1;
-                    continue;
-                }
-                let latency_ms = evidence.latency_ms;
-                write_health(
-                    db,
-                    plan.app,
-                    &HealthRecord {
-                        binding: node.binding.clone(),
-                        expires_at_ms: node.expires_at_ms,
-                        current_round: round,
-                        completion,
-                    },
-                )
-                .await?;
-                write_metering(
-                    db,
-                    plan.app,
-                    &MeteringRecord {
-                        binding: node.binding.clone(),
-                        budget: node.budget,
-                        state: Capacity::Available,
-                        expires_at_ms: node.expires_at_ms,
-                    },
-                )
-                .await?;
-                record_attempt(
-                    db,
-                    plan.app,
-                    &node.binding.node_id,
-                    attempted_at_ms,
-                    "measured",
-                )
-                .await?;
-                crate::log_info!(
-                    LogDomain::MINIAPP_PRECISION_SPEED,
-                    node = %node.binding.node_id,
-                    latency_ms,
-                    "precision_speed_health_measured"
-                );
-                counts.measured += 1;
-            }
-            Attempt::Failed(reason) => {
-                clear_node_evidence(
-                    db,
-                    plan.app,
-                    &node.binding.node_id,
-                    &node.binding.endpoint_revision,
-                )
-                .await?;
-                record_attempt(
-                    db,
-                    plan.app,
-                    &node.binding.node_id,
-                    attempted_at_ms,
-                    "failed",
-                )
-                .await?;
-                crate::log_info!(
-                    LogDomain::MINIAPP_PRECISION_SPEED,
-                    node = %node.binding.node_id,
-                    reason,
-                    "precision_speed_health_failed"
-                );
-                counts.failed += 1;
-            }
+    for verdict in verdicts {
+        match verdict? {
+            // 降档证据同样可下发，因此与健康一起计入「写入了可发布证据」。
+            Verdict::Healthy | Verdict::Degraded => counts.measured += 1,
+            Verdict::Dead => counts.failed += 1,
         }
     }
     Ok(counts)
+}
+
+/// 单个节点的一轮测量与写库。任何路径都不碰其它节点的证据。
+async fn measure_node(
+    db: &DatabaseConnection,
+    prober: &dyn Prober,
+    app: AppId,
+    node: &NodePlan,
+    now: &(dyn Fn() -> u64 + Sync),
+) -> std::result::Result<Verdict, StoreError> {
+    let round = round_id();
+    let attempted_at_ms = now();
+    let verdict = match prober.measure(&node.target, node.budget, &round).await {
+        Attempt::Measured(evidence) => {
+            let completed_at_ms = now();
+            let health = Health {
+                binding: node.binding.clone(),
+                completed_at_ms,
+                expires_at_ms: node.expires_at_ms,
+                current_round: round.clone(),
+                failure_streak: 0,
+                evidence: HealthEvidence::Healthy {
+                    completion: Completion {
+                        round: round.clone(),
+                        download_end: Some(evidence.download),
+                        upload_end_receipt: Some(evidence.upload),
+                        consumed_payload: evidence.consumed,
+                    },
+                },
+            };
+            // 写前用读侧同一套规则自检；不满足就按失败关闭，不留下半份证据。
+            if !health.valid_for(
+                &node.binding,
+                node.budget,
+                completed_at_ms,
+                node.expires_at_ms,
+            ) {
+                retire(db, app, node, &health, "evidence-invalid").await?;
+                Verdict::Dead
+            } else {
+                publish(db, app, node, &health).await?;
+                crate::log_info!(
+                    LogDomain::MINIAPP_PRECISION_SPEED,
+                    node = %node.binding.node_id,
+                    tier = HealthTier::Healthy.token(),
+                    latency_ms = evidence.latency_ms,
+                    "precision_speed_health_measured"
+                );
+                Verdict::Healthy
+            }
+        }
+        Attempt::Failed(reason) => {
+            let streak = node.failure_streak.saturating_add(1);
+            // 硬失败与「降档到顶」都退场；其余失败保留降档证据并降权下发。
+            if is_hard_failure(reason) || streak >= MAX_FAILED_ROUNDS {
+                let dead = Health {
+                    binding: node.binding.clone(),
+                    completed_at_ms: now(),
+                    expires_at_ms: node.expires_at_ms,
+                    current_round: round.clone(),
+                    failure_streak: streak,
+                    evidence: HealthEvidence::Dead,
+                };
+                retire(db, app, node, &dead, reason).await?;
+                Verdict::Dead
+            } else {
+                let degraded = Health {
+                    binding: node.binding.clone(),
+                    completed_at_ms: now(),
+                    expires_at_ms: node.expires_at_ms,
+                    current_round: round.clone(),
+                    failure_streak: streak,
+                    evidence: HealthEvidence::Degraded,
+                };
+                publish(db, app, node, &degraded).await?;
+                crate::log_info!(
+                    LogDomain::MINIAPP_PRECISION_SPEED,
+                    node = %node.binding.node_id,
+                    tier = HealthTier::Degraded.token(),
+                    reason,
+                    failure_streak = streak,
+                    "precision_speed_health_degraded"
+                );
+                Verdict::Degraded
+            }
+        }
+    };
+    // 尝试账本的 `outcome` 只有 `measured` / `failed` 两个取值（表的 CHECK 约束），
+    // 它回答的是「这一轮有没有全段通过」：降档也算 failed，档位本身写在健康证据里。
+    record_attempt(
+        db,
+        app,
+        &node.binding.node_id,
+        attempted_at_ms,
+        match verdict {
+            Verdict::Healthy => "measured",
+            Verdict::Degraded | Verdict::Dead => "failed",
+        },
+    )
+    .await?;
+    Ok(verdict)
+}
+
+/// 写一份可下发的证据（健康或降档）：健康行 + 计量行。
+async fn publish(
+    db: &DatabaseConnection,
+    app: AppId,
+    node: &NodePlan,
+    health: &Health,
+) -> std::result::Result<(), StoreError> {
+    write_health(db, app, &HealthRecord::from(health)).await?;
+    write_metering(
+        db,
+        app,
+        &MeteringRecord {
+            binding: node.binding.clone(),
+            budget: node.budget,
+            state: Capacity::Available,
+            expires_at_ms: node.expires_at_ms,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// 退场：删掉该端点代次的旧证据（失败关闭），只留一条 `dead` 标记。
+///
+/// 标记不是可发布证据（读侧硬过滤），它保住连续失败轮数——否则删证据同时清零
+/// 计数，下一轮又会把同一个只到降档的节点放回候选。计量行不补写：额度声明只属于
+/// 还能测的节点。
+async fn retire(
+    db: &DatabaseConnection,
+    app: AppId,
+    node: &NodePlan,
+    health: &Health,
+    reason: &'static str,
+) -> std::result::Result<(), StoreError> {
+    clear_node_evidence(
+        db,
+        app,
+        &node.binding.node_id,
+        &node.binding.endpoint_revision,
+    )
+    .await?;
+    write_health(db, app, &HealthRecord::from(health)).await?;
+    crate::log_info!(
+        LogDomain::MINIAPP_PRECISION_SPEED,
+        node = %node.binding.node_id,
+        tier = HealthTier::Dead.token(),
+        reason,
+        failure_streak = health.failure_streak,
+        "precision_speed_health_dead"
+    );
+    Ok(())
+}
+
+/// 只有「连节点都碰不到」与本地预算不自洽才算硬失败；其余失败都可能是本机出口
+/// 或跨网策略造成的，不能据此断言用户也用不了。
+fn is_hard_failure(reason: Failure) -> bool {
+    matches!(reason, "latency-tls" | "budget")
 }
 
 /// 健康测量的单方向验证载荷。

@@ -21,27 +21,35 @@ assert {
 tests {
   test("返回可下发的候选快照和不可缓存约束", function () {
     const body = res.getBody();
-    // 下行源是响应级单一取值：候选不再各带 downloadUrl。
     expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "candidates", "download", "expiresAtMs", "snapshotVersion", "version"]);
     expect(body.download).to.be.an("object");
-    expect(Object.keys(body.download).sort()).to.deep.equal(["source", "url"]);
-    expect(body.download.url).to.match(/^https:\/\//);
     // 下载方式显式下发（direct 或 node），客户端按它分派下行协议。
     expect(["direct", "node"]).to.include(body.download.source);
+    // 两种方式各只有一条地址路径：direct 在响应级，node 在每条候选。
+    if (body.download.source === "direct") {
+      expect(Object.keys(body.download).sort()).to.deep.equal(["source", "url"]);
+      expect(body.download.url).to.match(/^https:\/\//);
+    } else {
+      expect(Object.keys(body.download)).to.deep.equal(["source"]);
+    }
     expect(body.version).to.be.a("number");
     expect(body.asOfMs).to.be.a("number");
     expect(body.expiresAtMs).to.be.a("number").and.above(body.asOfMs - 1);
     expect(body.snapshotVersion).to.be.a("string").and.not.be.empty;
     expect(body.candidates).to.be.an("array");
     // 上限由客户端选站阶段的探测预算给定（每条候选各一次延迟交换），与目录成员数无关：
-    // 目录里合格节点更多时也只下发前 6 条。
-    // 直链模式（direct）最多 6 条；node 模式只下发 1 条（下行与上行落在同一节点）。
+    // 两种方式都最多 6 条。
     expect(body.candidates.length).to.be.at.most(6);
     if (body.candidates.length > 0) {
       const first = body.candidates[0];
       expect(first.id).to.be.a("string").and.not.be.empty;
       expect(first.socketUrl).to.match(/^wss?:\/\//);
-      expect(first.downloadUrl).to.equal(undefined);
+      // 节点模式下每条候选自带自己的 /download，下行与上行因此永远同一个节点。
+      if (body.download.source === "node") {
+        expect(first.downloadUrl).to.match(/^https:\/\/.*\/download/);
+      } else {
+        expect(first.downloadUrl).to.equal(undefined);
+      }
       expect(first.adapterId).to.be.a("string").and.not.be.empty;
       expect(first.expiresAtMs).to.be.a("number");
     }

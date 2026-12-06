@@ -45,6 +45,8 @@ fn fact_member(member: &WebMember, adapter_id: &str) -> FactMember {
         operator: member.operator.clone(),
         province: member.province.clone(),
         city: member.city.clone(),
+        lat: member.lat,
+        lon: member.lon,
         adapter_id: adapter_id.to_owned(),
         socket_url: member.socket_url.clone(),
         download_url: member.download_url.clone(),

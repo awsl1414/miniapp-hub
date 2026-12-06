@@ -53,12 +53,15 @@ pub(crate) fn fixture() -> Snapshot {
             ],
             wsrequestdomain: vec!["wss://node-a.example.invalid".into()],
         }),
+        region: None,
         ranked_nodes: vec![Node {
             id: "fixture-site-a".into(),
             label: "合成站 A".into(),
             operator: None,
             province: None,
             city: None,
+            lat: None,
+            lon: None,
             adapter_id: ADAPTER.into(),
             endpoints,
             endpoint_facts: Some(EndpointFacts {
@@ -73,34 +76,37 @@ pub(crate) fn fixture() -> Snapshot {
             }),
             capacity: Capacity::Available,
             health: Some(Health {
+                binding: MeasurementBinding {
+                    app_id: APP.into(),
+                    node_id: "fixture-site-a".into(),
+                    snapshot_version: "fixture-release-1".into(),
+                    catalog_revision: "fixture-catalog".into(),
+                    endpoint_revision: "fixture-endpoint-1".into(),
+                    domain_revision: "fixture-domains".into(),
+                    endpoint_fingerprint: fingerprint,
+                    adapter_id: ADAPTER.into(),
+                },
+                completed_at_ms: NOW - 10,
                 expires_at_ms: NOW + 60_000,
                 current_round: ROUND.into(),
-                completion: Completion {
-                    binding: MeasurementBinding {
-                        app_id: APP.into(),
-                        node_id: "fixture-site-a".into(),
-                        snapshot_version: "fixture-release-1".into(),
-                        catalog_revision: "fixture-catalog".into(),
-                        endpoint_revision: "fixture-endpoint-1".into(),
-                        domain_revision: "fixture-domains".into(),
-                        endpoint_fingerprint: fingerprint,
-                        adapter_id: ADAPTER.into(),
-                    },
-                    round: ROUND.into(),
-                    completed_at_ms: NOW - 10,
-                    download_end: Some(DownloadEnd {
+                failure_streak: 0,
+                evidence: HealthEvidence::Healthy {
+                    completion: Completion {
                         round: ROUND.into(),
-                        effective_bytes: 65536,
-                        elapsed_ms: 1024,
-                    }),
-                    upload_end_receipt: Some(UploadReceipt {
-                        ack_round: ROUND.into(),
-                        server_received_bytes: 65536,
-                        elapsed_ms: 512,
-                    }),
-                    consumed_payload: ConsumedPayload {
-                        download_bytes: 65536,
-                        upload_bytes: 65536,
+                        download_end: Some(DownloadEnd {
+                            round: ROUND.into(),
+                            effective_bytes: 65536,
+                            elapsed_ms: 1024,
+                        }),
+                        upload_end_receipt: Some(UploadReceipt {
+                            ack_round: ROUND.into(),
+                            server_received_bytes: 65536,
+                            elapsed_ms: 512,
+                        }),
+                        consumed_payload: ConsumedPayload {
+                            download_bytes: 65536,
+                            upload_bytes: 65536,
+                        },
                     },
                 },
             }),
@@ -127,12 +133,7 @@ fn rejects(snapshot: &Snapshot) {
 fn rebind_endpoint(node: &mut Node) {
     let fingerprint = node.endpoints.fingerprint();
     node.endpoint_facts.as_mut().unwrap().endpoint_fingerprint = fingerprint;
-    node.health
-        .as_mut()
-        .unwrap()
-        .completion
-        .binding
-        .endpoint_fingerprint = fingerprint;
+    node.health.as_mut().unwrap().binding.endpoint_fingerprint = fingerprint;
 }
 
 #[test]
@@ -183,7 +184,6 @@ fn n02_rejects_wrong_version_identity_endpoint_shape_and_unknown_adapter() {
             .health
             .as_mut()
             .unwrap()
-            .completion
             .binding
             .node_id = id.into();
         rejects(&snapshot);
@@ -199,7 +199,6 @@ fn n02_rejects_wrong_version_identity_endpoint_shape_and_unknown_adapter() {
         .health
         .as_mut()
         .unwrap()
-        .completion
         .binding
         .adapter_id = "fixture-unrecognized".into();
     rejects(&snapshot);
@@ -263,23 +262,26 @@ fn n02_filters_in_order_deduplicates_wss_and_rejects_identity_conflict() {
         node.endpoint_facts.as_mut().unwrap().node_id = id.into();
         let health = node.health.as_mut().unwrap();
         health.expires_at_ms = NOW + expires_offset;
-        health.completion.binding.node_id = id.into();
+        health.binding.node_id = id.into();
         snapshot.ranked_nodes.push(node);
     }
     let publication = project(&snapshot, NOW).unwrap();
     // 截止取全部入选节点的最早一到：`fixture-four` 最短，不再被条数上限截掉。
     assert_eq!(publication.expires_at_ms, NOW + 1_000);
+    // 去重与身份冲突只看「留下哪些节点」；具体先后由打分决定，这里按 ID 对照集合。
+    let mut ids = publication
+        .candidates
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
     assert_eq!(
-        publication
-            .candidates
-            .iter()
-            .map(|c| c.id.as_str())
-            .collect::<Vec<_>>(),
+        ids,
         [
+            "fixture-four",
             "fixture-site-a",
-            "fixture-two",
             "fixture-three",
-            "fixture-four"
+            "fixture-two"
         ]
     );
 }
@@ -298,7 +300,7 @@ fn site(index: usize) -> Node {
     };
     rebind_endpoint(&mut node);
     let health = node.health.as_mut().unwrap();
-    health.completion.binding.node_id = id;
+    health.binding.node_id = id;
     node
 }
 
@@ -395,9 +397,10 @@ fn n03_upload_endpoint_must_share_the_socket_authority() {
 }
 
 #[test]
-fn n03_node_download_is_not_a_candidate_endpoint() {
-    // 下行方式已提升到响应级：节点自带的 `/download` 不参与同主机同端口校验，
-    // 也不进入端点指纹，否则换直链地址会让既有健康证据整体失效。
+fn n03_node_download_is_not_an_endpoint_fact_but_is_a_candidate_field() {
+    // 节点自带的 `/download` 不参与同主机同端口校验，也不进入端点指纹：换下行地址
+    // 只是换测速目标，不该让既有健康证据整体失效。直链模式下它完全不出现，
+    // 候选不带 `downloadUrl`，下行只由响应级 `download.url` 指定。
     let mut snapshot = fixture();
     let node = &mut snapshot.ranked_nodes[0];
     let before = node.endpoints.fingerprint();
@@ -411,41 +414,64 @@ fn n03_node_download_is_not_a_candidate_endpoint() {
 }
 
 #[test]
-fn n03_node_plan_publishes_one_candidate_and_its_own_download() {
-    // 节点模式下下行取自节点：成绩按 `(nodeId, methodId)` 归档，下载与上传必须
-    // 落在同一节点，所以一条响应只下发一条候选，`download.url` 就是它的 `/download`。
-    let publication = project_with(&catalog_with(5), NOW, &DownloadPlan::Node).unwrap();
-    assert_eq!(publication.candidates.len(), 1);
+fn n03_node_plan_publishes_every_candidate_with_its_own_download() {
+    // 节点模式下每条候选自带自己节点的 `/download`：行下与上行因此永远落在同一个
+    // 节点上，榜单不会把一个节点的下行记到另一个节点名下。候选照旧出满上限，
+    // 客户端才对多条候选探测选优。
+    let publication = project_with(&catalog_with(6), NOW, &DownloadPlan::Node).unwrap();
+    assert_eq!(publication.candidates.len(), MAX_PUBLISHED_CANDIDATES);
     let output = serde_json::to_value(&publication).unwrap();
-    assert_eq!(output["candidates"][0]["id"], "fixture-site-01");
-    assert_eq!(
-        output["download"]["url"],
-        "https://node-01.example.invalid:51090/download"
-    );
-    // 节点来源显式标出，客户端按它走节点自己的大小参数而不是 Range。
+    // 响应级只有来源标签，没有地址：地址跟着候选走。
     assert_eq!(output["download"]["source"], "node");
-    // 直链模式下同一目录仍按目录顺序出满前 6 条。
-    assert_eq!(project(&catalog_with(5), NOW).unwrap().candidates.len(), 5);
+    assert!(output["download"].get("url").is_none());
+    for index in 1..=MAX_PUBLISHED_CANDIDATES {
+        let candidate = &output["candidates"][index - 1];
+        assert_eq!(candidate["id"], format!("fixture-site-{index:02}"));
+        assert_eq!(
+            candidate["downloadUrl"],
+            format!("https://node-{index:02}.example.invalid:51090/download")
+        );
+    }
+    // 直链模式下同一目录也出满 6 条，但候选不带下载地址，地址只有响应级一个。
+    let direct_publication = project(&catalog_with(6), NOW).unwrap();
+    assert_eq!(
+        direct_publication.candidates.len(),
+        MAX_PUBLISHED_CANDIDATES
+    );
+    let direct_output = serde_json::to_value(&direct_publication).unwrap();
+    assert_eq!(direct_output["download"]["url"], DIRECT);
+    assert_eq!(direct_output["download"]["source"], "direct");
+    for candidate in direct_output["candidates"].as_array().unwrap() {
+        assert!(candidate.get("downloadUrl").is_none());
+    }
 }
 
 #[test]
 fn n03_node_download_must_be_permitted_by_the_request_column() {
-    let mut snapshot = fixture();
-    snapshot.domains.as_mut().unwrap().requestdomain = vec![
-        "https://hub.example.invalid".into(),
-        "https://node-a.example.invalid:443".into(),
-    ];
+    // 节点模式的下载地址逐条核对 requestdomain：没登记的那条不下发（客户端一定取不到），
+    // 而不是让整条响应 503 或下发一个必然失败的地址。
+    let mut snapshot = catalog_with(2);
+    snapshot.ranked_nodes[1].endpoints.download_url =
+        "https://unregistered.example.invalid:51090/download".into();
+    let publication = project_with(&snapshot, NOW, &DownloadPlan::Node).unwrap();
     assert_eq!(
-        project_with(&snapshot, NOW, &DownloadPlan::Node),
+        publication
+            .candidates
+            .iter()
+            .map(|candidate| candidate.id.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture-site-01"]
+    );
+    // 没有任何候选的下载地址登记时整条响应不可用：没有可下发的下行来源。
+    let mut none_registered = catalog_with(1);
+    none_registered.ranked_nodes[0].endpoints.download_url =
+        "https://unregistered.example.invalid:51090/download".into();
+    assert_eq!(
+        project_with(&none_registered, NOW, &DownloadPlan::Node),
         Err(Unavailable)
     );
-    snapshot
-        .domains
-        .as_mut()
-        .unwrap()
-        .requestdomain
-        .push("https://node-a.example.invalid:51090".into());
-    assert!(project_with(&snapshot, NOW, &DownloadPlan::Node).is_ok());
+    // 直链模式不看节点的 `/download`：那个地址不是客户端的下载目标。
+    assert!(project_with(&none_registered, NOW, &direct()).is_ok());
 }
 
 #[test]
@@ -709,7 +735,7 @@ fn n02_schema_candidate_count_bound_matches_the_catalog_bound() {
 
 #[test]
 fn n05_same_round_requires_both_effective_ends_and_stays_within_budget() {
-    let changes: [fn(&mut Completion); 11] = [
+    let changes: [fn(&mut Completion); 10] = [
         |c| c.download_end = None,
         |c| c.upload_end_receipt = None,
         |c| c.download_end.as_mut().unwrap().effective_bytes = 0,
@@ -720,24 +746,35 @@ fn n05_same_round_requires_both_effective_ends_and_stays_within_budget() {
         |c| c.download_end.as_mut().unwrap().elapsed_ms = 0,
         |c| c.upload_end_receipt.as_mut().unwrap().elapsed_ms = 10_001,
         |c| c.consumed_payload.upload_bytes = UPLOAD_MAX_BYTES + 1,
-        |c| c.completed_at_ms = NOW + 1,
     ];
     for change in changes {
         let mut snapshot = fixture();
-        change(&mut snapshot.ranked_nodes[0].health.as_mut().unwrap().completion);
+        let HealthEvidence::Healthy { completion } =
+            &mut snapshot.ranked_nodes[0].health.as_mut().unwrap().evidence
+        else {
+            panic!("夹具证据应为 healthy")
+        };
+        change(completion);
         rejects(&snapshot);
     }
+    // 证据声明晚于当前时刻（本地时钟回拨）同样不可用。
+    let mut snapshot = fixture();
+    snapshot.ranked_nodes[0]
+        .health
+        .as_mut()
+        .unwrap()
+        .completed_at_ms = NOW + 1;
+    rejects(&snapshot);
+    // 截止正好等于当前时刻即视为过期；轮次换成新一轮则双向证据不再对应当前轮。
     let mut snapshot = fixture();
     let node = &mut snapshot.ranked_nodes[0];
     let health = node.health.as_mut().unwrap();
-    assert!(!health.completion.is_valid(
-        &health.completion.binding,
-        ROUND,
-        node.endpoint_facts.as_ref().unwrap().payload_limits,
-        NOW,
-        NOW,
-    ));
+    let binding = health.binding.clone();
+    let budget = node.endpoint_facts.as_ref().unwrap().payload_limits;
+    assert!(!health.valid_for(&binding, budget, NOW, NOW));
+    assert!(health.valid_for(&binding, budget, NOW, NOW + 1));
     health.current_round = "new-round".into();
+    assert!(!health.valid_for(&binding, budget, NOW, NOW + 1));
     rejects(&snapshot);
 }
 
@@ -754,15 +791,7 @@ fn n05_old_binding_cannot_publish_and_endpoint_changes_need_new_evidence() {
                 .unwrap()
                 .endpoint_revision = "fixture-endpoint-2".into()
         },
-        |s| {
-            s.ranked_nodes[0]
-                .health
-                .as_mut()
-                .unwrap()
-                .completion
-                .binding
-                .app_id = "other-app".into()
-        },
+        |s| s.ranked_nodes[0].health.as_mut().unwrap().binding.app_id = "other-app".into(),
         |s| {
             let node = &mut s.ranked_nodes[0];
             node.endpoints.socket_url.push_str("-changed");
@@ -828,4 +857,131 @@ fn n06_healthy_node_publishes_without_any_permit_or_approval_record() {
         .unwrap()
         .expires_at_ms = NOW;
     rejects(&snapshot);
+}
+
+/// 把节点放到指定省市，并把健康证据改成指定档位。
+fn place(node: &mut Node, province: &str, city: &str, tier: HealthTier) {
+    node.province = Some(province.into());
+    node.city = Some(city.into());
+    let health = node.health.as_mut().unwrap();
+    match tier {
+        HealthTier::Healthy => {}
+        HealthTier::Degraded => {
+            health.evidence = HealthEvidence::Degraded;
+            health.failure_streak = 1;
+        }
+        HealthTier::Dead => {
+            health.evidence = HealthEvidence::Dead;
+            health.failure_streak = 3;
+        }
+    }
+}
+
+fn candidate_ids(publication: &CandidatePublication) -> Vec<&str> {
+    publication
+        .candidates
+        .iter()
+        .map(|candidate| candidate.id.as_str())
+        .collect()
+}
+
+#[test]
+fn n07_candidates_are_ordered_by_region_and_the_order_is_reproducible() {
+    // 用户提示查出来是广东深圳：同城节点在前，同省次之，外省最后；同分按 ID 字典序。
+    let mut snapshot = catalog_with(4);
+    snapshot.region = Some(RegionHint {
+        province: Some("广东省".into()),
+        city: Some("深圳市".into()),
+        operator: None,
+    });
+    place(
+        &mut snapshot.ranked_nodes[0],
+        "新疆",
+        "乌鲁木齐",
+        HealthTier::Healthy,
+    );
+    place(
+        &mut snapshot.ranked_nodes[1],
+        "广东",
+        "广州市",
+        HealthTier::Healthy,
+    );
+    place(
+        &mut snapshot.ranked_nodes[2],
+        "广东省",
+        "深圳",
+        HealthTier::Healthy,
+    );
+    place(
+        &mut snapshot.ranked_nodes[3],
+        "新疆",
+        "乌鲁木齐",
+        HealthTier::Healthy,
+    );
+    let publication = project_with(&snapshot, NOW, &direct()).unwrap();
+    assert_eq!(
+        candidate_ids(&publication),
+        [
+            "fixture-site-03",
+            "fixture-site-02",
+            "fixture-site-01",
+            "fixture-site-04"
+        ]
+    );
+    // 同一输入重复投影得到同一顺序：排序稳定，不依赖目录顺序或哈希序。
+    for _ in 0..4 {
+        assert_eq!(
+            candidate_ids(&project_with(&snapshot, NOW, &direct()).unwrap()),
+            candidate_ids(&publication)
+        );
+    }
+    // 没有地域提示时只剩健康档位与新鲜度，同分按 ID 字典序：顺序依旧可复现。
+    let mut blind = snapshot.clone();
+    blind.region = None;
+    assert_eq!(
+        candidate_ids(&project_with(&blind, NOW, &direct()).unwrap()),
+        [
+            "fixture-site-01",
+            "fixture-site-02",
+            "fixture-site-03",
+            "fixture-site-04"
+        ]
+    );
+}
+
+#[test]
+fn n07_degraded_candidates_stay_published_and_dead_ones_never_do() {
+    // 降档节点（TLS 通、业务段没通）仍要下发：Hub 单一出口测不到不等于用户用不了。
+    // 退场节点连证据都只留标记，任何输入下都不能成为候选。
+    let mut snapshot = catalog_with(3);
+    place(
+        &mut snapshot.ranked_nodes[0],
+        "广东",
+        "深圳",
+        HealthTier::Degraded,
+    );
+    place(
+        &mut snapshot.ranked_nodes[1],
+        "广东",
+        "深圳",
+        HealthTier::Dead,
+    );
+    place(
+        &mut snapshot.ranked_nodes[2],
+        "广东",
+        "深圳",
+        HealthTier::Healthy,
+    );
+    let publication = project_with(&snapshot, NOW, &DownloadPlan::Node).unwrap();
+    // 健康档位优先：healthy 在降档之前，退场节点完全不在候选里。
+    assert_eq!(
+        candidate_ids(&publication),
+        ["fixture-site-03", "fixture-site-01"]
+    );
+    let output = serde_json::to_value(&publication).unwrap();
+    // 降档候选同样带自己的下载地址：客户端能对它有完整的一条测量路径。
+    assert_eq!(
+        output["candidates"][1]["downloadUrl"],
+        "https://node-01.example.invalid:51090/download"
+    );
 }

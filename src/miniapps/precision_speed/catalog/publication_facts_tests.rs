@@ -9,6 +9,8 @@ fn member(path: &str) -> Member {
         operator: None,
         province: None,
         city: None,
+        lat: None,
+        lon: None,
         adapter_id: "fixture-adapter".into(),
         socket_url: format!("wss://node.example.invalid:8443/{path}"),
         download_url: "https://node.example.invalid:8443/download".into(),

@@ -27,8 +27,8 @@ use super::publication_gate::publication_snapshot::{
 };
 use super::publication_gate::tests::ADAPTER;
 use super::publication_gate::{
-    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan, MeasurementBinding,
-    UploadReceipt,
+    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan, HealthEvidence,
+    MeasurementBinding, UploadReceipt,
 };
 use super::{CATALOG_SOURCE, DOMAIN_SOURCE};
 use crate::miniapps::precision_speed::candidates::{CandidateRuntime, SnapshotReader};
@@ -66,6 +66,8 @@ fn member(id: &str) -> Member {
         operator: None,
         province: None,
         city: None,
+        lat: None,
+        lon: None,
         adapter_id: ADAPTER.into(),
         socket_url: "wss://node-a.example.invalid:8443/ws".into(),
         download_url: "https://node-a.example.invalid:8443/download".into(),
@@ -168,11 +170,9 @@ fn measurement(app: &Binding, revisions: &Revisions) -> MeasurementBinding {
     }
 }
 
-fn completion(binding: MeasurementBinding) -> Completion {
+fn completion() -> Completion {
     Completion {
-        binding,
         round: "round-1".into(),
-        completed_at_ms: NOW - 10,
         download_end: Some(DownloadEnd {
             round: "round-1".into(),
             effective_bytes: 65_536,
@@ -220,9 +220,13 @@ async fn seed_evidence(
         app.id(),
         &HealthRecord {
             binding: measurement(app, &revisions),
+            completed_at_ms: NOW - 10,
             expires_at_ms: health_expires,
             current_round: "round-1".into(),
-            completion: completion(measurement(app, &revisions)),
+            failure_streak: 0,
+            evidence: HealthEvidence::Healthy {
+                completion: completion(),
+            },
         },
     )
     .await?;
@@ -252,7 +256,7 @@ async fn publication(
     db: &DatabaseConnection,
     app: &Binding,
 ) -> Result<Option<CurrentPublication>, StoreError> {
-    current(db, &source(), &DatabaseEvidence, app, NOW)
+    current(db, &source(), &DatabaseEvidence, app, None, NOW)
         .await
         .map_err(|_| StoreError::Inconsistent)
 }
@@ -430,25 +434,27 @@ async fn candidate_runtime_reaches_200_through_the_production_reader() {
             app.id(),
             &HealthRecord {
                 binding: measurement.clone(),
+                completed_at_ms: now - 10,
                 expires_at_ms: now + 240_000,
                 current_round: "round-1".into(),
-                completion: Completion {
-                    binding: measurement.clone(),
-                    round: "round-1".into(),
-                    completed_at_ms: now - 10,
-                    download_end: Some(DownloadEnd {
+                failure_streak: 0,
+                evidence: HealthEvidence::Healthy {
+                    completion: Completion {
                         round: "round-1".into(),
-                        effective_bytes: 65_536,
-                        elapsed_ms: 1_024,
-                    }),
-                    upload_end_receipt: Some(UploadReceipt {
-                        ack_round: "round-1".into(),
-                        server_received_bytes: 65_536,
-                        elapsed_ms: 512,
-                    }),
-                    consumed_payload: ConsumedPayload {
-                        download_bytes: 65_536,
-                        upload_bytes: 65_536,
+                        download_end: Some(DownloadEnd {
+                            round: "round-1".into(),
+                            effective_bytes: 65_536,
+                            elapsed_ms: 1_024,
+                        }),
+                        upload_end_receipt: Some(UploadReceipt {
+                            ack_round: "round-1".into(),
+                            server_received_bytes: 65_536,
+                            elapsed_ms: 512,
+                        }),
+                        consumed_payload: ConsumedPayload {
+                            download_bytes: 65_536,
+                            upload_bytes: 65_536,
+                        },
                     },
                 },
             },
@@ -538,9 +544,13 @@ async fn expired_or_invalid_evidence_is_excluded() {
                 app.id(),
                 &HealthRecord {
                     binding: measurement(&app, &revisions),
+                    completed_at_ms: NOW - 10,
                     expires_at_ms: health_expires,
                     current_round: "round-1".into(),
-                    completion: completion(measurement(&app, &revisions)),
+                    failure_streak: 0,
+                    evidence: HealthEvidence::Healthy {
+                        completion: completion(),
+                    },
                 },
             )
             .await
@@ -594,16 +604,20 @@ async fn one_way_completion_never_publishes() {
         )
         .await
         .map_err(|_| fixture_error())?;
-        let mut one_way = completion(measurement.clone());
+        let mut one_way = completion();
         one_way.upload_end_receipt = None;
         write_health(
             scope.db(),
             app.id(),
             &HealthRecord {
                 binding: measurement.clone(),
+                completed_at_ms: NOW - 10,
                 expires_at_ms: NOW + 240_000,
                 current_round: "round-1".into(),
-                completion: one_way,
+                failure_streak: 0,
+                evidence: HealthEvidence::Healthy {
+                    completion: one_way,
+                },
             },
         )
         .await
@@ -970,6 +984,8 @@ fn web_member() -> super::web_job::node::Member {
         province: None,
         city: None,
         operator: None,
+        lat: None,
+        lon: None,
         ver: Some("2".into()),
         ping_url: "https://node-a.example.invalid:8443/hello".into(),
         download_url: "https://node-a.example.invalid:8443/download".into(),
