@@ -30,10 +30,10 @@ use super::{
     publication_gate::{
         EndpointFacts, MAX_SAFE_INTEGER,
         publication_facts::{
-            Authority, Batch, CurrentFacts, DomainColumns, Publication, StoreError, Stream,
-            current_catalog,
+            Authority, Batch, ConfirmedInput, CurrentFacts, DomainColumns, Publication, StoreError,
+            Stream, current_catalog,
             domain_missing::{ExpectedHeads, publish_confirmed_domains},
-            observed_generation,
+            stream_snapshot,
         },
     },
 };
@@ -43,9 +43,16 @@ use crate::{
     platform::auth::EnabledApp,
 };
 
-/// 双栏事实的有效期。微信未承诺配置传播时间，这里与目录采集同频：每轮成功
-/// 读取都推进新代次；失败不续期，读侧据此自然回落到 503。
-pub(crate) const DOMAIN_TTL_MS: u64 = 30 * 60 * 1000;
+/// 双栏事实的有效期。
+///
+/// 推导（与目录、健康同口径）：有效期必须大于「覆盖全部成员的轮数 × 作业周期 +
+/// 续期余量」。双栏一次读取就是全量，周期 30 分钟；余量 10 分钟要能盖住一轮四段
+/// 作业的最坏耗时（实测约 40 秒，单段最慢是健康测量）加调度抖动。下限因此是 40
+/// 分钟，取 60 与目录、健康同值：一轮凭证或读取失败时，下一轮成功写入前双栏仍然
+/// 有效，等于允许连续漏掉一轮。
+///
+/// 续期不改修订号：内容完全相同时只推进有效期，因此不会作废已写下的健康证据。
+pub(crate) const DOMAIN_TTL_MS: u64 = 60 * 60 * 1000;
 
 const TOKEN_BUDGET: Duration = Duration::from_secs(2);
 const FETCH_BUDGET: Duration = Duration::from_secs(4);
@@ -53,9 +60,10 @@ const FETCH_BUDGET: Duration = Duration::from_secs(4);
 /// 单轮同步的结论。错误只描述本应用本轮未能推进 domains，不改变既有事实。
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Synced {
-    /// 读到完整双栏并推进了发布事实。
+    /// 读到完整双栏，内容与已发布的不同，推进了修订号。
     Applied { generation: i64 },
-    /// 同批内容或更新的代次已存在，当前双栏未被改写。
+    /// 内容与已发布的双栏相同（或更新的代次已存在）：本轮只续期有效期，
+    /// 修订号不变，已写下的健康证据继续有效。
     Unchanged,
     /// 当前没有目录发布事实，缺少对账基准，本轮不写双栏。
     NoCatalog,
@@ -109,8 +117,8 @@ pub(crate) async fn sync_app(
         return Ok(Synced::NoCatalog);
     };
     // 先取域名头再外呼：外呼期间的并发推进由发布事务的期望代次兜底，
-    // 这里读到的是「本轮开始时」的当前代次。
-    let domains_head = observed_generation(db, &authority, Stream::Domains).await?;
+    // 这里读到的是「本轮开始时」的当前代次与修订号。
+    let domains_head = stream_snapshot(db, &authority, Stream::Domains, now_ms()).await?;
     // 凭证由平台缓存统一获取：优先稳定端点，该 AppID 明确不支持时在同一
     // 缓存内回退普通端点。没有缓存或两条路径都拿不到才算 `NoToken`。
     let lease = match app.access_token(Instant::now() + TOKEN_BUDGET).await {
@@ -135,8 +143,9 @@ pub(crate) async fn sync_app(
         &authority,
         ExpectedHeads {
             catalog,
-            domains: domains_head,
+            domains: domains_head.generation,
         },
+        domains_head.revision,
         domains,
         now_ms,
     )
@@ -147,6 +156,7 @@ async fn publish_domains(
     db: &DatabaseConnection,
     authority: &Authority<'_>,
     expected: ExpectedHeads,
+    published_revision: Option<String>,
     domains: DomainInfo,
     now_ms: impl Fn() -> u64 + Sync,
 ) -> Result<Synced, StoreError> {
@@ -154,6 +164,11 @@ async fn publish_domains(
         requestdomain: domains.requestdomain,
         wsrequestdomain: domains.wsrequestdomain,
     };
+    // 本轮内容对应的修订号：与已发布的相同就说明这次写入只是续期，不换身份。
+    // 输入不合法时不预先比较，交给发布层统一拒绝（`Rejected`）。
+    let unchanged = ConfirmedInput::Domains(&columns)
+        .revision()
+        .is_ok_and(|revision| Some(revision) == published_revision);
     let generation = expected
         .domains
         .unwrap_or(0)
@@ -213,6 +228,8 @@ async fn publish_domains(
         Err(error) => return Err(error),
     };
     Ok(match outcome {
+        // 内容没变时这次写只续期：修订号不变，已写下的健康证据继续有效。
+        Publication::Applied if unchanged => Synced::Unchanged,
         Publication::Applied => Synced::Applied { generation },
         Publication::Replay | Publication::Superseded => Synced::Unchanged,
         other => Synced::Publication(other),

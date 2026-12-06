@@ -160,6 +160,11 @@ pub(crate) trait PublicationReader: Send + Sync {
         hint: Option<&RegionHint>,
         now_ms: u64,
     ) -> std::result::Result<Option<CurrentPublication>, Unavailable>;
+
+    /// 不可用时解释「缺哪一步证据」。
+    ///
+    /// 只用于日志：不改变准入结果，也不参与响应。默认不解释，夹具实现直接沿用。
+    async fn report_unavailable(&self, _app: &Binding, _now_ms: u64) {}
 }
 
 /// 生产发布读取器：按应用分派的权威来源与持久证据。
@@ -189,7 +194,42 @@ impl PublicationReader for SnapshotReader {
         publication_snapshot::current(&self.db, source, self.evidence.as_ref(), app, hint, now_ms)
             .await
     }
+
+    /// 503 分因：直接回答缺目录、双栏、端点事实、健康还是计量。
+    ///
+    /// 读视图把各类不可用统一成 `Unavailable`（那是读侧准入的事），排查时则不然：
+    /// 一次 503 不说明原因，只能靠猜。这里用证据台账的只读汇总给出最上游的缺口，
+    /// 不复制准入判据：它回答「台账里缺什么」，不回答「这条节点能不能下发」。
+    async fn report_unavailable(&self, app: &Binding, now_ms: u64) {
+        match crate::miniapps::precision_speed::catalog::health::evidence_state(
+            &self.db, app, now_ms,
+        )
+        .await
+        {
+            Ok(state) => crate::log_warn!(
+                LogDomain::MINIAPP_PRECISION_SPEED,
+                app = app.key(),
+                missing = state.missing().unwrap_or("none"),
+                members = state.members,
+                endpoint_facts = state.endpoint_facts,
+                health = state.health,
+                metering = state.metering,
+                earliest_deadline_ms = state.earliest_deadline_ms.unwrap_or(0),
+                "precision_speed_candidates_unavailable"
+            ),
+            Err(_) => crate::log_warn!(
+                LogDomain::MINIAPP_PRECISION_SPEED,
+                app = app.key(),
+                missing = "evidence_unreadable",
+                "precision_speed_candidates_unavailable"
+            ),
+        }
+    }
 }
+
+/// 不可用诊断的最小间隔。持续 503 时客户端会反复重试，无限频会把日志刷满，
+/// 而排查真正需要的是「是什么原因」，30 秒一条足够跟上状态变化。
+const UNAVAILABLE_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 
 pub(crate) struct CandidateRuntime {
     apps: HashMap<AppId, (Binding, Quota)>,
@@ -201,6 +241,8 @@ pub(crate) struct CandidateRuntime {
     adapters: Vec<String>,
     /// 已校验的下行来源；读侧只按它填响应级 `download`，不再回退到候选端点。
     download: DownloadPlan,
+    /// 不可用诊断的限频：同一应用 30 秒内只打一条，避免持续 503 时刷屏。
+    unavailable_reports: Mutex<HashMap<AppId, Instant>>,
     #[cfg(test)]
     fixture_now: Option<u64>,
 }
@@ -320,6 +362,7 @@ impl CandidateRuntime {
             source,
             adapters: settings.adapters,
             download,
+            unavailable_reports: Mutex::new(HashMap::new()),
             #[cfg(test)]
             fixture_now: None,
         })
@@ -342,6 +385,64 @@ impl CandidateRuntime {
     }
 
     pub(crate) async fn read(
+        &self,
+        app: AppId,
+        raw: Option<&str>,
+        peer: Option<SocketAddr>,
+        headers: &HeaderMap,
+    ) -> std::result::Result<CandidatePublication, CandidateError> {
+        let outcome = self.read_publication(app, raw, peer, headers).await;
+        // 503 时补一条分因告警：读视图把各类不可用统一成同一个结果，排查时不然。
+        if outcome
+            .as_ref()
+            .is_err_and(|error| *error == CandidateError::Unavailable)
+        {
+            self.report_unavailable(app).await;
+        }
+        outcome
+    }
+
+    /// 解释本次不可用缺哪一步证据；按应用限频，且不改变准入结果。
+    async fn report_unavailable(&self, app: AppId) {
+        let Some((binding, _)) = self.apps.get(&app) else {
+            return;
+        };
+        if !self.should_report(app) {
+            return;
+        }
+        let Ok(now_ms) = self.now_ms() else {
+            return;
+        };
+        match self.source.as_ref() {
+            Some(source) => source.report_unavailable(binding, now_ms).await,
+            // 没有装配来源：这个部署根本没登记该应用的权威事实，不是证据过期。
+            None => crate::log_warn!(
+                LogDomain::MINIAPP_PRECISION_SPEED,
+                app = binding.key(),
+                missing = "source",
+                "precision_speed_candidates_unavailable"
+            ),
+        }
+    }
+
+    fn should_report(&self, app: AppId) -> bool {
+        let now = Instant::now();
+        let mut reports = self
+            .unavailable_reports
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match reports.get(&app) {
+            Some(last) if now.saturating_duration_since(*last) < UNAVAILABLE_REPORT_INTERVAL => {
+                false
+            }
+            _ => {
+                reports.insert(app, now);
+                true
+            }
+        }
+    }
+
+    async fn read_publication(
         &self,
         app: AppId,
         raw: Option<&str>,

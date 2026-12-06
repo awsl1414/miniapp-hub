@@ -137,6 +137,16 @@ async fn seed_catalog(db: &sea_orm::DatabaseConnection, binding: &Binding, now: 
     );
 }
 
+/// 当前已发布双栏的修订号：健康证据按它绑定，内容未变时必须保持同一个值。
+async fn published_revision(db: &sea_orm::DatabaseConnection, binding: &Binding) -> String {
+    with_current(db, &authority(binding), now_ms(), async |_, facts| {
+        Ok(facts.domains.revision())
+    })
+    .await
+    .unwrap()
+    .expect("双栏应已发布")
+}
+
 async fn published_domains(
     db: &sea_orm::DatabaseConnection,
     binding: &Binding,
@@ -509,8 +519,12 @@ async fn missing_catalog_skips_without_token_or_network() {
     .unwrap();
 }
 
+/// 连续两轮读到完全相同的内容：第二轮只续期，不换修订号。
+///
+/// 双栏修订号是健康证据的归属之一：换修订号就会把刚测完的健康证据作废，
+/// 而内容一字未改时这属于无谓作废，候选会在每个周期固定空窗一段。
 #[tokio::test]
-async fn consecutive_successes_advance_generation() {
+async fn unchanged_content_renews_without_changing_revision() {
     db::Scope::run(async |scope| {
         let now = now_ms();
         let binding = binding();
@@ -521,6 +535,7 @@ async fn consecutive_successes_advance_generation() {
         // 观察时间必须严格递增：同一毫秒内的两轮会被发布层判为内容冲突。
         let clock = std::sync::atomic::AtomicU64::new(now);
         let next_ms = || clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut first_revision = String::new();
         for generation in 1..=2 {
             let upstream = async {
                 // 第一轮取凭证；第二轮凭证仍在有效期内，可能不再请求稳定凭证。
@@ -548,7 +563,19 @@ async fn consecutive_successes_advance_generation() {
                 upstream,
                 sync_app(scope.db(), &app, &binding, &client, &next_ms)
             );
-            assert_eq!(outcome.unwrap(), Synced::Applied { generation });
+            let revision = published_revision(scope.db(), &binding).await;
+            match generation {
+                // 首次读到完整双栏：内容从无到有，修订号随之建立。
+                1 => {
+                    assert_eq!(outcome.unwrap(), Synced::Applied { generation });
+                    first_revision = revision;
+                }
+                // 第二轮内容完全相同：批次代次继续前进（有效期必须续），但修订号不变。
+                _ => {
+                    assert_eq!(outcome.unwrap(), Synced::Unchanged);
+                    assert_eq!(revision, first_revision, "同内容重发不得换修订号");
+                }
+            }
         }
         let published = published_domains(scope.db(), &binding, now_ms())
             .await
@@ -557,6 +584,55 @@ async fn consecutive_successes_advance_generation() {
             published.requestdomain,
             vec!["https://hub.example.invalid".to_owned()]
         );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 内容变化时必须换修订号：旧健康证据不能继承到新的双栏。
+#[tokio::test]
+async fn changed_content_advances_revision() {
+    db::Scope::run(async |scope| {
+        let now = now_ms();
+        let binding = binding();
+        seed_catalog(scope.db(), &binding, now).await;
+        let mut wire = Wire::start().await;
+        let app = app(&binding, wire.addr, true);
+        let client = wire.client();
+        let clock = std::sync::atomic::AtomicU64::new(now);
+        let next_ms = || clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut revisions = Vec::new();
+        for (generation, request, socket) in [
+            (
+                1,
+                "https://hub.example.invalid",
+                "wss://node.example.invalid",
+            ),
+            (
+                2,
+                "https://hub.example.invalid",
+                "wss://node2.example.invalid",
+            ),
+        ] {
+            let upstream = async {
+                let first = wire.next().await;
+                let body = success_body(&[request], &[socket]);
+                if first.uri.path() == "/cgi-bin/stable_token" {
+                    first.token();
+                    wire.next().await.serve(StatusCode::OK, body);
+                } else {
+                    first.serve(StatusCode::OK, body);
+                }
+            };
+            let ((), outcome) = tokio::join!(
+                upstream,
+                sync_app(scope.db(), &app, &binding, &client, &next_ms)
+            );
+            assert_eq!(outcome.unwrap(), Synced::Applied { generation });
+            revisions.push(published_revision(scope.db(), &binding).await);
+        }
+        assert_ne!(revisions[0], revisions[1], "内容变化必须换修订号");
         Ok(())
     })
     .await

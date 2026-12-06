@@ -69,6 +69,27 @@ pub(crate) async fn measure(ctx: &AppContext) -> Result<()> {
         let plan = health::plan(&ctx.db, binding, &settings, now())
             .await
             .map_err(Error::wrap)?;
+        // 名额不够时拒跑，不静默把多出的节点计入 skipped：目录比名额大是配置错误，
+        // 不是运行时噪声，跳过它就等于「永远有一批节点没有证据」而日志上看不出来。
+        if !plan.excluded.is_empty() {
+            let members = plan.nodes.len() + plan.excluded.len();
+            crate::log_error!(
+                LogDomain::TASK_PRECISION_SPEED_HEALTH_MEASURE,
+                app = binding.key(),
+                members,
+                max_nodes = settings.max_nodes(),
+                overflow = plan.excluded.len(),
+                excluded = ?plan.excluded,
+                "health_measure_refused"
+            );
+            return Err(Error::string(&format!(
+                "应用 {} 的健康测量名额不足：当前目录 {members} 个可测节点，max_nodes={}，本轮有 {} 个节点没有名额（{}）。请提高 health.max_nodes 或减少目录成员；本轮不写入任何证据",
+                binding.key(),
+                settings.max_nodes(),
+                plan.excluded.len(),
+                plan.excluded.join(", "),
+            )));
+        }
         if plan.nodes.is_empty() {
             // 无节点时既不建客户端也不外呼；这才是「默认关闭」以外的第二道静默边界。
             crate::log_info!(

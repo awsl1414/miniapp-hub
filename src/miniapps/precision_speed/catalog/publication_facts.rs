@@ -114,6 +114,16 @@ pub(crate) enum ConfirmedInput<'a> {
 }
 
 impl ConfirmedInput<'_> {
+    /// 这份内容对应的发布修订号，口径与 `RecordedBatch::revision` 相同。
+    ///
+    /// 调用方据此判断「本轮读到的内容与已发布的是否同一身份」，而不必自己编码：
+    /// 编码与修订号必须只在一个地方定义，否则两处字段顺序或字段集一漂就不一致。
+    /// 输入不合法时返回错误，与发布路径的拒绝一致。
+    pub(crate) fn revision(&self) -> Result<String, StoreError> {
+        let (_, payload) = self.encode()?;
+        Ok(revision_hex(fingerprint(&payload)?))
+    }
+
     fn encode(&self) -> Result<(&'static str, Option<serde_json::Value>), StoreError> {
         let (stream, payload) = match self {
             Self::Catalog(members) => {
@@ -163,14 +173,14 @@ pub(crate) struct RecordedBatch {
 }
 
 impl RecordedBatch {
+    /// 发布修订号。它只由内容指纹决定，**不包含批次代次**。
+    ///
+    /// 修订号是健康证据的归属之一（`MeasurementBinding` 的 `catalog_revision` /
+    /// `domain_revision`）：同一份内容换一个批次代次重发时必须仍算同一身份，否则
+    /// 每轮续期都会把刚测完的健康证据整体作废，候选在每个周期固定空窗一段。
+    /// 批次代次继续管推进顺序与回退判定（见 `stage()`），两条职责分开。
     pub(crate) fn revision(&self) -> String {
-        let mut revision = self.batch.generation.to_string();
-        revision.push('-');
-        use std::fmt::Write as _;
-        for byte in self.fingerprint {
-            let _ = write!(revision, "{byte:02x}");
-        }
-        revision
+        revision_hex(self.fingerprint)
     }
 }
 
@@ -250,6 +260,16 @@ fn fingerprint(payload: &Option<serde_json::Value>) -> Result<[u8; 32], StoreErr
     Ok(Sha256::digest(serde_json::to_vec(payload)?).into())
 }
 
+/// 指纹转修订号的唯一实现：十六进制小写，与 `RecordedBatch::revision` 同构。
+fn revision_hex(fingerprint: [u8; 32]) -> String {
+    use std::fmt::Write as _;
+    let mut revision = String::with_capacity(64);
+    for byte in fingerprint {
+        let _ = write!(revision, "{byte:02x}");
+    }
+    revision
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Stream {
     Catalog,
@@ -319,6 +339,77 @@ pub(crate) async fn current_catalog(
     }
     let payload: Option<serde_json::Value> = row.try_get("", "payload")?;
     Ok(payload.map(|_| stored.meta.batch.generation))
+}
+
+/// 单条发布流的当前可用状态。只回答「有没有、新不新鲜」。
+///
+/// 它供作业层的兜底检查与候选的 503 诊断复用，不参与能否下发的判定：
+/// 准入仍由读侧在同一读视图里按端点事实、健康与计量证据决定。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StreamState {
+    /// 没有该流的当前批次，或该流已被撤销（载荷为空）。
+    Missing,
+    /// 有批次但已过有效期。
+    Expired,
+    /// 有批次且仍在有效期内。
+    Fresh,
+}
+
+pub(crate) struct StreamSnapshot {
+    pub(crate) state: StreamState,
+    /// 该批次自己的截止时间；缺失或已撤销时为 `None`。
+    pub(crate) deadline_ms: Option<u64>,
+    /// 该批内容对应的修订号；没有当前批次时为 `None`。已过期但仍在的批次也给出，
+    /// 写口据此把「同内容续期」与「内容变化」分开报。
+    pub(crate) revision: Option<String>,
+    /// 当前批次代次；没有当前批次时为 `None`。推进写入时作为期望代次。
+    pub(crate) generation: Option<i64>,
+}
+
+/// 只读一条流的状态与截止，不展开载荷、不要求另一条流也新鲜。
+pub(crate) async fn stream_snapshot(
+    db: &DatabaseConnection,
+    authority: &Authority<'_>,
+    stream: Stream,
+    now_ms: u64,
+) -> Result<StreamSnapshot, StoreError> {
+    let stream = stream.name();
+    let row = db
+        .query_one_raw(sql(
+            &format!("{HEAD} AND h.stream = $2"),
+            [authority.binding.id().as_uuid().into(), stream.into()],
+        ))
+        .await?;
+    let Some(row) = row else {
+        return Ok(StreamSnapshot {
+            state: StreamState::Missing,
+            deadline_ms: None,
+            revision: None,
+            generation: None,
+        });
+    };
+    let stored = Stored::decode(&row)?;
+    if !stored.matches(authority, stream) {
+        return Err(StoreError::Inconsistent);
+    }
+    let payload: Option<serde_json::Value> = row.try_get("", "payload")?;
+    let deadline = stored.meta.batch.expires_at_ms;
+    // 未来时钟的批次同样视为不可用：与 `current_catalog` / `read_current` 同口径。
+    let state = match (payload, deadline) {
+        (Some(_), Some(end))
+            if stored.meta.recorded_at_ms <= now_ms && active_deadline(now_ms, [end]).is_some() =>
+        {
+            StreamState::Fresh
+        }
+        (Some(_), Some(_)) => StreamState::Expired,
+        _ => StreamState::Missing,
+    };
+    Ok(StreamSnapshot {
+        state,
+        deadline_ms: deadline,
+        revision: Some(stored.meta.revision()),
+        generation: Some(stored.meta.batch.generation),
+    })
 }
 
 /// 只读当前目录批次的修订号，不要求双栏也已发布。

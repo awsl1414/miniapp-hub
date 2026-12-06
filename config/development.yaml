@@ -46,6 +46,10 @@ settings:
         timeout_ms: <%= get_env(name="PS_CATALOG_TIMEOUT_MS", default="4000") %>
         concurrency: <%= get_env(name="PS_CATALOG_CONCURRENCY", default="3") %>
       # 健康测量作业：单次连接超时、每轮最多测量节点数、健康证据有效期。
+      # 有效期必须大于「覆盖轮数 × 周期(30 分钟) + 余量(10 分钟)」：名额盖住整份目录时
+      # 覆盖轮数为 1，下限 40 分钟；默认 60 分钟，等于允许连续漏掉一轮。写小了作业
+      # 直接拒跑并说明下限。max_nodes 必须盖住目录成员数：不够时本轮拒跑并点名被排除的
+      # 节点，不会静默只测一部分。
       health:
         timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
         max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="16") %>

@@ -25,8 +25,8 @@ use tokio::{
 };
 
 use super::{
-    Attempt, Counts, MAX_FAILED_ROUNDS, Plan, Prober, Settings, TlsProber, execute,
-    payload_targets, plan,
+    Attempt, Counts, HEALTH_PERIOD_MS, MAX_FAILED_ROUNDS, Plan, Prober, RENEWAL_MARGIN_MS,
+    Settings, TlsProber, evidence_state, execute, payload_targets, plan,
 };
 use crate::miniapps::precision_speed::catalog::{
     CATALOG_SOURCE, DOMAIN_SOURCE,
@@ -1407,4 +1407,172 @@ async fn a_single_degraded_round_stays_publishable() {
     })
     .await
     .unwrap();
+}
+
+/// 有效期必须大于「一个作业周期 + 续期余量」，否则拒跑而不是静默沿用。
+///
+/// 旧默认 30 分钟恰好等于周期：上一轮证据在下一轮开始时到期，候选每个周期都空窗。
+#[test]
+fn ttl_must_exceed_one_period_plus_margin() {
+    let floor = HEALTH_PERIOD_MS + RENEWAL_MARGIN_MS;
+    let rejected = Settings {
+        ttl_ms: floor,
+        ..settings()
+    };
+    assert!(rejected.validated().is_err(), "等于下限必须拒跑");
+    let accepted = Settings {
+        ttl_ms: floor + 1,
+        ..settings()
+    };
+    assert!(accepted.validated().is_ok());
+    // 默认值必须落在不变量内：默认就是「周期 + 30 分钟余量」。
+    assert!(Settings::default().validated().is_ok());
+    assert!(Settings::default().ttl_ms > floor);
+}
+
+/// 名额不够时计划把被挡下的节点单独列出，任务据此拒跑并点名。
+#[tokio::test]
+async fn plan_reports_nodes_left_out_by_max_nodes() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let members = ["node-a", "node-b", "node-c"].map(|id| member_named(id, 1));
+        let port = spawn(Service::ok()).await;
+        seed_members(scope, &app, &members, port).await?;
+        let settings = Settings {
+            max_nodes: 2,
+            ..settings()
+        };
+        let plan = plan(scope.db(), &app, &settings, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        assert_eq!(plan_nodes(&plan), 2);
+        // `skipped` 只表示「没有当前代端点事实」，名额不足单独记在 `excluded`。
+        assert_eq!(plan.skipped, 0);
+        assert_eq!(plan.excluded, ["node-c"]);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 503 诊断能直接说出缺哪一步：空库缺目录、有目录无健康缺健康、测完一轮就齐全。
+#[tokio::test]
+async fn evidence_state_names_the_first_missing_stage() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        let empty = evidence_state(scope.db(), &app, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("证据诊断失败"))?;
+        assert_eq!(empty.missing(), Some("catalog"));
+
+        let port = spawn(Service::ok()).await;
+        seed(scope, &app, port).await?;
+        let seeded = evidence_state(scope.db(), &app, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("证据诊断失败"))?;
+        assert_eq!(seeded.missing(), Some("health"));
+        assert_eq!(seeded.endpoint_facts, 1);
+
+        let plan = plan(scope.db(), &app, &settings(), NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量计划失败"))?;
+        execute(scope.db(), &fixture_prober(port), &plan, &clock())
+            .await
+            .map_err(|_| loco_rs::Error::string("健康测量执行失败"))?;
+        let measured = evidence_state(scope.db(), &app, NOW)
+            .await
+            .map_err(|_| loco_rs::Error::string("证据诊断失败"))?;
+        assert_eq!(measured.missing(), None);
+        assert_eq!(measured.health, 1);
+        assert_eq!(measured.metering, 1);
+        assert_eq!(measured.earliest_deadline_ms, Some(NOW + 240_000));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 从调度配置里取一条作业的 cron。
+fn schedule_of(scheduler: &str, job: &str) -> String {
+    let header = format!("  {job}:");
+    let lines = scheduler.lines().collect::<Vec<_>>();
+    let start = lines
+        .iter()
+        .position(|line| *line == header)
+        .unwrap_or_else(|| panic!("调度里应登记 {job}"));
+    // 作业块到下一个顶层键（两空格缩进的作业名）为止。
+    lines[start + 1..]
+        .iter()
+        .take_while(|line| !(line.starts_with("  ") && !line.starts_with("   ")))
+        .find_map(|line| line.trim().strip_prefix("schedule:"))
+        .unwrap_or_else(|| panic!("{job} 应有 schedule"))
+        .trim()
+        .trim_matches('\'')
+        .to_owned()
+}
+
+/// 把「秒 0、小时/日/月/周全为 *、分钟为列表」的 cron 解成触发间隔。
+fn period_ms(cron: &str) -> u64 {
+    let fields = cron.split_whitespace().collect::<Vec<_>>();
+    assert_eq!(fields.len(), 6, "六段 cron：秒 分 时 日 月 周");
+    let [second, minutes, hour, day, month, weekday] = fields.as_slice() else {
+        unreachable!("字段数已校验");
+    };
+    // 固定的秒偏移不改变间隔：桥接就排在 :00:30 / :30:30。
+    assert!(
+        second.parse::<u64>().is_ok(),
+        "秒字段应是固定的单个值，实际为 {second}"
+    );
+    assert!(
+        [*hour, *day, *month, *weekday]
+            .iter()
+            .all(|field| *field == "*"),
+        "周期计算只支持每小时、每天、每月、每周都触发的排程"
+    );
+    // `*/N` 表示每 N 分钟触发一次。
+    if let Some(step) = minutes.strip_prefix("*/") {
+        return step.parse::<u64>().expect("步长应是数字") * 60_000;
+    }
+    let mut minutes = minutes
+        .split(',')
+        .map(|minute| minute.parse::<u64>().expect("分钟字段应是数字列表"))
+        .collect::<Vec<_>>();
+    minutes.sort_unstable();
+    assert!(!minutes.is_empty(), "分钟列表非空");
+    // 相邻两次触发的最小间隔就是周期；小时边界的间隔要跨圈：
+    // :57 到下一小时 :07 是 10 分钟，不是 50 分钟。
+    let mut gap = 60 + minutes[0] - minutes[minutes.len() - 1];
+    for pair in minutes.windows(2) {
+        gap = gap.min(pair[1] - pair[0]);
+    }
+    gap * 60_000
+}
+
+/// 健康作业周期是 TTL 不变量的另一半，必须与 `config/scheduler.yaml` 的实际排程一致。
+///
+/// 两处口径漂移时，不变量校验会用一个周期去检查另一个周期的证据，看起来「配置合法」
+/// 而候选仍然空窗；这条用例读真实调度文件，排程改了而常量没改就直接失败。
+#[test]
+fn scheduler_matches_the_health_period_constant() {
+    let scheduler = include_str!("../../../../config/scheduler.yaml");
+    assert_eq!(
+        period_ms(&schedule_of(scheduler, "precision_speed_health_measure")),
+        HEALTH_PERIOD_MS
+    );
+    // 兜底必须周期性触发，年度占位等于长跑进程里永不预热。
+    assert_eq!(
+        period_ms(&schedule_of(scheduler, "precision_speed_evidence_chain")),
+        10 * 60_000
+    );
+    for job in [
+        "precision_speed_web_job",
+        "precision_speed_catalog_bridge",
+        "precision_speed_domain_sync",
+    ] {
+        assert_eq!(
+            period_ms(&schedule_of(scheduler, job)),
+            HEALTH_PERIOD_MS,
+            "{job}"
+        );
+    }
 }

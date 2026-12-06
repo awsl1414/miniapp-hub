@@ -88,3 +88,55 @@ pub(crate) async fn stage_catalog_for_test(
     )
     .await
 }
+
+fn batch(generation: i64, payload: &serde_json::Value) -> RecordedBatch {
+    RecordedBatch {
+        batch: Batch {
+            generation,
+            batch_id: format!("fixture-batch-{generation}"),
+            observed_at_ms: generation.unsigned_abs().max(1) * 1_000,
+            expires_at_ms: Some(DEADLINE),
+        },
+        recorded_at_ms: 1,
+        fingerprint: fingerprint(&Some(payload.clone())).unwrap(),
+    }
+}
+
+/// 修订号只由内容决定：换批次代次不等于换身份。
+///
+/// 它是健康证据的归属之一。若修订号里带 `generation`，每轮例行续期都会把刚写完的
+/// 健康证据整体作废，候选在每个周期固定空窗一段——这正是本次修复要消除的缺陷。
+#[test]
+fn revision_is_content_addressed_across_generations() {
+    let payload = serde_json::to_value(vec![member("ws")]).unwrap();
+    assert_eq!(batch(1, &payload).revision(), batch(2, &payload).revision());
+    assert_eq!(batch(1, &payload).revision().len(), 64);
+    // 写口判断「本轮内容与已发布是否同一身份」用的也是这一个口径。
+    let members = vec![member("ws")];
+    assert_eq!(
+        ConfirmedInput::Catalog(&members).revision().unwrap(),
+        batch(1, &payload).revision()
+    );
+}
+
+/// 内容变化必须换修订号：旧健康证据不能继承到新端点。
+#[test]
+fn revision_changes_with_content() {
+    let before = serde_json::to_value(vec![member("ws")]).unwrap();
+    let after = serde_json::to_value(vec![member("ws-v2")]).unwrap();
+    assert_ne!(batch(3, &before).revision(), batch(3, &after).revision());
+}
+
+/// 双栏与目录共用同一口径：内容相同的续期不换修订号。
+#[test]
+fn domain_revision_is_content_addressed() {
+    let columns = columns();
+    let first = ConfirmedInput::Domains(&columns).revision().unwrap();
+    let again = ConfirmedInput::Domains(&columns).revision().unwrap();
+    assert_eq!(first, again);
+    let changed = DomainColumns {
+        requestdomain: vec!["https://node.example.invalid:8443".into()],
+        wsrequestdomain: vec!["wss://node.example.invalid".into()],
+    };
+    assert_ne!(first, ConfirmedInput::Domains(&changed).revision().unwrap());
+}

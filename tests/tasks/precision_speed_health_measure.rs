@@ -59,7 +59,8 @@ fn settings() -> serde_json::Value {
         },
         "products": {
             "precision_speed": {
-                "health": {"timeout_ms": 2000, "max_nodes": 2, "ttl_ms": 900000}
+                // 有效期必须大于「作业周期 30 分钟 + 续期余量 10 分钟」；这里取 45 分钟。
+                "health": {"timeout_ms": 2000, "max_nodes": 2, "ttl_ms": 2700000}
             }
         }
     })

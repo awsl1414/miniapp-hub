@@ -76,7 +76,7 @@ cargo loco config-check --environment development --target start
 
 ## 目录作业配置
 
-现行模板只保留 `settings.products.precision_speed.catalog` 的采集参数（`timeout_ms`、`concurrency`），旧的 `precision_speed_catalog.sync_enabled`、`sync_slot`、`health_enabled` 与 `health_endpoints` 已随固定 CSV 目录和健康任务退役，不再被接受。`settings.platform.notifications` 整段已随通知子系统退役，写入即被预检拒绝。参见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)与[目录候选用法](precision-speed.md#目录调度与发现通知候选)。
+健康作业的 `settings.products.precision_speed.health` 只接受 `timeout_ms`、`max_nodes`、`ttl_ms`：`ttl_ms` 必须大于「30 分钟周期 + 10 分钟余量」，`max_nodes` 必须盖住整份目录，两者不满足时健康作业拒跑而不是静默降级（见[证据链的相位与有效期](precision-speed.md#证据链的相位与有效期)）。**目录采集**只保留 `settings.products.precision_speed.catalog` 的采集参数（`timeout_ms`、`concurrency`），旧的 `precision_speed_catalog.sync_enabled`、`sync_slot`、`health_enabled` 与 `health_endpoints` 已随固定 CSV 目录和健康任务退役，不再被接受。`settings.platform.notifications` 整段已随通知子系统退役，写入即被预检拒绝。参见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)与[目录候选用法](precision-speed.md#目录调度与发现通知候选)。
 
 ## 精准测速必填秘密
 
@@ -110,7 +110,7 @@ MINIAPP_RESULTS_DEPLOYMENT_SECRET='<部署 UUID>'
 | Redis | 仅在启用后需要。`uri_env` 指向服务进程秘密；不要把它传给所有 HTTP 副本。 |
 | 精准测速秘密 | 启用 `product: precision-speed` 时，社区无需秘密；成绩需 `results_deployment_env`（缺失则成绩路由 `503`）。它必须是独立的大写引用，详见[精准测速必填秘密](#精准测速必填秘密)。 |
 | 验证专库 | `TEST_DATABASE_URL` 只传给 [Rust/Bruno 的隔离验证](local.md#postgresql-与隔离验证)；它不是 `DATABASE_URL`，也不是 Compose 初始化的测试库。普通 `-e test` 不会自动套用护栏。 |
-| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的证据链启动预热作业，以及网页采集、桥接、微信双栏同步与健康测量四个单环节作业；只有证据链随调度进程启动跑一轮，四个单环节作业按错峰排程各自执行，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[健康测量作业](precision-speed.md#健康测量作业)与[微信双栏同步作业](precision-speed.md#微信双栏同步作业)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
+| 编辑器 / 构建 / 调度 | Postgres MCP 的 `DATABASE_URI` 独立，见[根 README](../../README.md#mcp)；`.cargo/config.local.toml` 是本机构建配置；[scheduler.yaml](../../config/scheduler.yaml) 是独立的调度配置，登记了精准测速的证据链作业，以及网页采集、桥接、微信双栏同步与健康测量四个单环节作业；只有证据链带 `run_on_start`，四个单环节作业按错峰排程各自执行，链作业本身每 10 分钟做一次只读预检、有缺口才按序补跑，见[新版选站与采集桥接](precision-speed.md#新版选站与采集桥接)、[健康测量作业](precision-speed.md#健康测量作业)与[微信双栏同步作业](precision-speed.md#微信双栏同步作业)；需要核对时用 `cargo loco --environment development scheduler --config config/scheduler.yaml --list`，不放平台配置或秘密。 |
 
 | 场景 | 从哪里注入值 |
 | --- | --- |
