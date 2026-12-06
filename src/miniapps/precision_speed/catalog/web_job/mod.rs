@@ -45,8 +45,10 @@ impl Default for Settings {
 impl Settings {
     /// 从产品命名空间 `settings.products.precision_speed.catalog` 读取。
     /// 这里不设产品开关：作业缺失或参数非法要能直接诊断，而不是静默跳过。
+    ///
+    /// 只校验采集自己的子块：健康参数不合法不应阻止采集推进目录。
     pub(crate) fn parse(config: &Config) -> Result<Self> {
-        super::settings(config).map(|settings| settings.catalog)
+        super::settings(config)?.catalog.validated()
     }
 
     pub(crate) fn validated(self) -> Result<Self> {

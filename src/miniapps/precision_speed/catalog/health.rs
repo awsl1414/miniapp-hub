@@ -111,8 +111,11 @@ impl Default for Settings {
 
 impl Settings {
     /// 与采集作业共用产品命名空间解析，避免任一作业把另一作业的键判为未知字段。
+    ///
+    /// 只校验健康自己的子块：采集与桥接不依赖健康证据，不能让这里的配置错误
+    /// 把它们一起停摆（`evidence_chain` 会因此连采集都跑不了）。
     pub(crate) fn parse(config: &Config) -> Result<Self> {
-        super::settings(config).map(|settings| settings.health)
+        super::settings(config)?.health.validated()
     }
 
     pub(crate) fn validated(self) -> Result<Self> {

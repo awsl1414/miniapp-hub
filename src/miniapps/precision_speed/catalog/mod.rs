@@ -32,6 +32,10 @@ pub(crate) struct JobSettings {
 }
 
 /// 读取产品块里的作业参数。子块仍严格校验，拼错会直接报错。
+///
+/// 这里**不校验**任何子块：各作业只取自己那一份再 `validated()`。
+/// 早先在本函数里同时校验 catalog 与 health，导致健康参数不合法时连采集与
+/// 桥接一起停摆——它们并不依赖健康证据，却因为共用一个解析入口被牵连。
 pub(crate) fn settings(config: &Config) -> Result<JobSettings> {
     #[derive(Default, Deserialize)]
     #[serde(default)]
@@ -45,13 +49,8 @@ pub(crate) fn settings(config: &Config) -> Result<JobSettings> {
         products: Products,
     }
 
-    let settings = config
+    config
         .settings::<Wrapper>()
-        .map_err(|_| Error::string("精准测速作业配置格式无效"))?
-        .products
-        .precision_speed;
-    Ok(JobSettings {
-        catalog: settings.catalog.validated()?,
-        health: settings.health.validated()?,
-    })
+        .map(|wrapper| wrapper.products.precision_speed)
+        .map_err(|_| Error::string("精准测速作业配置格式无效"))
 }
