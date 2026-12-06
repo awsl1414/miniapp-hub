@@ -1221,6 +1221,10 @@ async fn withdraw_retires_own_publication_from_leaderboard() {
             json!("notPublished"),
             "preview: {preview}"
         );
+        // `eligible` 说的是这次能否公开，不是「已经公开过」：从未公开过的合格成绩
+        // 必须可发布，否则首次上榜永远走不通。`publicItem` 只在已公开时给出当前公开项。
+        assert_eq!(preview["eligible"], json!(true), "preview: {preview}");
+        assert_eq!(preview["publicItem"], Value::Null, "preview: {preview}");
         let preview_revision = preview["publicationRevision"].as_str().unwrap().to_owned();
 
         let published = publish_result(&router, &token, &result_id, &preview_revision).await;
@@ -1232,6 +1236,21 @@ async fn withdraw_retires_own_publication_from_leaderboard() {
             .as_str()
             .unwrap()
             .to_owned();
+
+        // 公开后预览才带当前公开项，且仍可发布（版本未变时确认是幂等的）。
+        let after = body_json(preview_publication(&router, &token, &result_id).await).await;
+        assert_eq!(after["state"], json!("published"), "preview: {after}");
+        assert_eq!(after["eligible"], json!(true), "preview: {after}");
+        assert_eq!(
+            after["publicItem"]["methodId"],
+            json!("fixture-method-a"),
+            "preview: {after}"
+        );
+        assert_eq!(
+            after["publicItem"]["expiresAtMs"],
+            json!(now - 1_000 + 604_800_000),
+            "preview: {after}"
+        );
 
         // 公开后榜单能读到这条，撤回必须让它退出投影。
         let listed = router

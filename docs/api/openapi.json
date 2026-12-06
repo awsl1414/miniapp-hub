@@ -14451,7 +14451,7 @@
           "precision-speed-results"
         ],
         "summary": "预览本人成绩公开版本",
-        "description": "不发布。不可发布时 `publicItem` 为 null，仍可用独立版本识别可撤回的已公开版。",
+        "description": "不发布。`eligible` 是这次能否公开，`publicItem` 是当前已公开项（未公开时为空）；仍可用独立版本识别可撤回的已公开版。",
         "operationId": "precisionSpeedPreviewResultPublication",
         "parameters": [
           {
@@ -18015,7 +18015,7 @@
       },
       "PublicationPreviewView": {
         "type": "object",
-        "description": "公开预览：不可发布时 `publicItem` 为空，`expiresAtMs` 仍是固定截止。",
+        "description": "公开预览：`eligible` 是这次能否公开，`publicItem` 是当前已公开项（未公开时为空），\n`expiresAtMs` 仍是固定截止。",
         "required": [
           "resultId",
           "publicationRevision",

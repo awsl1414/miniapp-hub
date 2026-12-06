@@ -939,7 +939,7 @@ pub(crate) async fn remove(
 
 #[utoipa::path(get, path = PUBLICATION_PREVIEW_PATH, tag = TAG, operation_id = "precisionSpeedPreviewResultPublication",
     summary = "预览本人成绩公开版本",
-    description = "不发布。不可发布时 `publicItem` 为 null，仍可用独立版本识别可撤回的已公开版。",
+    description = "不发布。`eligible` 是这次能否公开，`publicItem` 是当前已公开项（未公开时为空）；仍可用独立版本识别可撤回的已公开版。",
     params(("app" = String, Path), ("resultId" = String, Path)),
     security(("sessionBearer" = [])),
     responses(

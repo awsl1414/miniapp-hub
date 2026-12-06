@@ -261,7 +261,8 @@ pub struct Deleted {
     pub result_id: Uuid,
 }
 
-/// 公开预览：不可发布时 `publicItem` 为空，`expiresAtMs` 仍是固定截止。
+/// 公开预览：`eligible` 是这次能否公开，`publicItem` 是当前已公开项（未公开时为空），
+/// `expiresAtMs` 仍是固定截止。
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicationPreviewView {
@@ -1011,19 +1012,19 @@ impl Results {
             .map_err(Failure::from)?;
         let state = state_name(&preview.effect.state);
         let deadline_ms = preview.fixed_expires_at_ms;
-        let public_item = if preview.material.is_some() {
-            current_fact(db, deployment, app, result_id, at)
-                .await?
-                .as_ref()
-                .map(PublicItemView::of_fact)
-        } else {
-            None
-        };
+        // `publicItem` 是当前已公开项，未公开时为空；`eligible` 是这次能否公开，
+        // 只能取自本次预览算出的待公开材料。用当前公开项推 `eligible` 会让首次上榜
+        // 永远不合格（公开投影还没写，自然没有公开项）。
+        let eligible = preview.material.is_some();
+        let public_item = current_fact(db, deployment, app, result_id, at)
+            .await?
+            .as_ref()
+            .map(PublicItemView::of_fact);
         Ok(PublicationPreviewView {
             result_id,
             publication_revision: preview.effect.revision,
             state,
-            eligible: public_item.is_some(),
+            eligible,
             public_item,
             expires_at_ms: deadline_ms,
         })

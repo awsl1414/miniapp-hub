@@ -389,7 +389,7 @@
   "eligible": true, "expiresAtMs": 1730604800000 }
 ```
 
-- 不可发布时 `publicItem = null`，`eligible = false`；本接口不发布。
+- `eligible` 是这次能否公开；`publicItem` 是当前已公开项，未公开（含首次上榜、已撤回）时为 `null`。不可发布时两者分别为 `false` 与 `null`；本接口不发布。
 - 公开窗口固定为 `completedAtMs + 168h`，不因重发续期。
 - 错误：`401`、`404`、`503`。
 
