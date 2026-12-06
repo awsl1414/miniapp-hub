@@ -42,3 +42,4 @@ Thumbs.db
 /.agents/
 /.rulesync/skills/.curated/
 /.rulesync/*.local.env
+REPORT.md
