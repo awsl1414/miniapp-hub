@@ -47,7 +47,7 @@ use super::{
     publication_gate::{
         Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, Health, HealthEvidence,
         HealthTier, MAX_SAFE_INTEGER, MeasurementBinding, UploadReceipt,
-        publication_facts::{Authority, Member, StoreError, with_current},
+        publication_facts::{Authority, Member, StoreError, Stream, StreamState, stream_snapshot, with_current},
         publication_snapshot::{
             EndpointFactRecord, HealthRecord, MeteringRecord, clear_node_evidence, write_health,
             write_metering,
@@ -64,14 +64,30 @@ const MAX_WS_FRAME_BYTES: u64 = 4 * 1024;
 const MAX_RECEIPT_BYTES: usize = 128;
 const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
+/// 健康作业的排程周期，必须与 `config/scheduler.yaml` 里
+/// `precision_speed_health_measure` 的 cron 触发间隔一致。
+///
+/// 有单测直接读该文件核对：排程改了而这里没改时测试失败，杜绝两处口径漂移。
+pub(crate) const HEALTH_PERIOD_MS: u64 = 30 * 60 * 1000;
+
+/// 续期余量：证据在下一轮写入前必须仍然有效所需的最小富余。
+///
+/// 推导：一轮四段作业实测约 40 秒，单段最慢的是健康测量（十几到十六个节点、
+/// 4 路并发、单节点最多三个 4 秒超时）。余量要盖住「一轮四段最坏耗时 + 调度抖动」，
+/// 并让一次漏跑仍然落在有效期内；取一个周期的三分之一，即 10 分钟。
+///
+/// 因此不变量是 `ttl_ms > 覆盖轮数 × HEALTH_PERIOD_MS + RENEWAL_MARGIN_MS`；
+/// 名额必须盖住目录（见 `plan()` 的 `overflow`），稳态覆盖轮数为 1。
+const RENEWAL_MARGIN_MS: u64 = 10 * 60 * 1000;
+
 /// 健康作业参数。默认值面向很低频的目录维护，可由部署在
 /// `settings.products.precision_speed.health` 覆盖。
 ///
-/// `ttl_ms` 的约束是「≥ 2 × 覆盖周期」：一圈轮换的时长 = ⌈目录可测节点数 / `max_nodes`⌉
-/// × 排程周期。当前目录只有十几个 HTTPS 池节点，`max_nodes: 16` 让一轮就测完全部，
-/// 覆盖周期等于 30 分钟的排程周期，因此 `ttl_ms` 取 60 分钟：上一轮证据到下一轮
-/// 写新证据时仍然有效，任意时刻都有全部节点的可用证据。两者相等（旧默认 30 分钟）
-/// 时，恰好上一轮证据到期与下一轮开始同时发生，轮换窗口内候选会掉光。
+/// `ttl_ms` 必须大于一个调度周期加续期余量（见 `RENEWAL_MARGIN_MS`），
+/// 在 `validated()` 里校验：少于等于该下限时拒跑并说明原因，不静默沿用。
+/// 当前目录只有十几个 HTTPS 池节点，`max_nodes: 16` 让一轮就测完全部，
+/// 覆盖周期等于 30 分钟的排程周期，因此 `ttl_ms` 取 60 分钟：上一轮证据到
+/// 下一轮写新证据时仍然有效，任意时刻都有全部节点的可用证据。
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -104,11 +120,26 @@ impl Settings {
         {
             return Err(Error::string("精准测速健康作业配置超出允许范围"));
         }
+        // 名额必须盖住整份目录，稳态覆盖轮数为 1；因此下限是「一个周期 + 余量」。
+        // 这里拒跑而不是静默沿用：有效期不大于该下限时，上一轮证据会在下一轮写入前
+        // 过期，候选在每个周期都空窗一段，而日志上看不出原因。
+        let floor = HEALTH_PERIOD_MS + RENEWAL_MARGIN_MS;
+        if self.ttl_ms <= floor {
+            return Err(Error::string(&format!(
+                "精准测速健康证据有效期 ttl_ms={} 不大于一个作业周期加续期余量：周期 {HEALTH_PERIOD_MS} + 余量 {RENEWAL_MARGIN_MS} = {floor} 毫秒；请把 ttl_ms 提高到 {floor} 以上",
+                self.ttl_ms
+            )));
+        }
         Ok(self)
     }
 
     fn connect_timeout(&self) -> Duration {
         Duration::from_millis(self.timeout_ms)
+    }
+
+    /// 每轮名额。任务层用它把「名额不够」报成拒跑而不是静默跳过。
+    pub(crate) fn max_nodes(&self) -> usize {
+        self.max_nodes
     }
 
     pub(crate) fn timeout(&self) -> Duration {
@@ -144,7 +175,13 @@ pub(crate) struct NodePlan {
 pub(crate) struct Plan {
     pub(crate) app: AppId,
     pub(crate) nodes: Vec<NodePlan>,
+    /// 成员本身没有当前代端点事实（或端点形状不可用），本轮无法测量。
     pub(crate) skipped: usize,
+    /// 因 `max_nodes` 不足而被挡在本轮之外的节点，按节点 ID 列出。
+    ///
+    /// 它与 `skipped` 是两个不同的缺口：`skipped` 是「没有当前代端点事实」，
+    /// 属上游尚未就绪；`overflow` 是「名额不够」，属配置错误，任务见非空即拒跑。
+    pub(crate) excluded: Vec<String>,
 }
 
 pub(crate) struct RoundEvidence {
@@ -244,12 +281,18 @@ pub(crate) async fn plan(
                     .cmp(&right_seen.copied())
                     .then_with(|| left.binding.node_id.cmp(&right.binding.node_id))
             });
-            let overflow = nodes.len().saturating_sub(settings.max_nodes);
+            // 名额之外的节点单独报告：它们是配置不够，不是上游没就绪。
+            let excluded = nodes
+                .iter()
+                .skip(settings.max_nodes)
+                .map(|node| node.binding.node_id.clone())
+                .collect::<Vec<_>>();
             nodes.truncate(settings.max_nodes);
             Ok(Plan {
                 app: app.id(),
                 nodes,
-                skipped: skipped + overflow,
+                skipped,
+                excluded,
             })
         },
     )
@@ -258,6 +301,7 @@ pub(crate) async fn plan(
         app: app.id(),
         nodes: Vec::new(),
         skipped: 0,
+        excluded: Vec::new(),
     }))
 }
 
@@ -350,6 +394,170 @@ pub(crate) async fn endpoint_facts(
         Ok((key, record))
     })
     .collect()
+}
+
+/// 证据台账的只读汇总：回答「缺哪一步」，不判定能不能下发。
+///
+/// 准入仍由读侧在同一读视图里按端点事实、健康、计量与适配器白名单决定；这里只
+/// 数台账里有多少当前代、未过期的证据，供作业层兜底检查与候选 503 诊断复用。
+/// 它不另立一套判据：`missing()` 只回答「哪一类先缺」，不回答「这条节点能否下发」。
+pub(crate) struct EvidenceState {
+    pub(crate) catalog: StreamState,
+    pub(crate) domains: StreamState,
+    /// 当前目录成员数。
+    pub(crate) members: usize,
+    /// 当前目录代已登记、未过期的端点事实数。
+    pub(crate) endpoint_facts: usize,
+    /// 归属当前目录代与双栏代、未过期、不是退场标记的健康证据数。
+    pub(crate) health: usize,
+    /// 与健康同归属、未过期且额度可用的计量证据数。
+    pub(crate) metering: usize,
+    /// 台账里最早到期的时间（含目录与双栏批次）。
+    pub(crate) earliest_deadline_ms: Option<u64>,
+}
+
+impl EvidenceState {
+    /// 缺失的第一处证据；证据都在时返回 `None`。
+    ///
+    /// 顺序就是证据链顺序：目录 → 双栏 → 端点事实 → 健康 → 计量。先报最上游的缺口：
+    /// 上游没就绪时下游必然也缺，先修下游没意义。
+    pub(crate) fn missing(&self) -> Option<&'static str> {
+        if self.catalog != StreamState::Fresh {
+            return Some("catalog");
+        }
+        if self.domains != StreamState::Fresh {
+            return Some("domains");
+        }
+        if self.endpoint_facts == 0 {
+            return Some("endpoint_facts");
+        }
+        if self.health == 0 {
+            return Some("health");
+        }
+        if self.metering == 0 {
+            return Some("metering");
+        }
+        None
+    }
+}
+
+/// 只读汇总一个应用的证据台账。不建外部客户端、不发请求、不写库。
+pub(crate) async fn evidence_state(
+    db: &DatabaseConnection,
+    app: &Binding,
+    now_ms: u64,
+) -> std::result::Result<EvidenceState, StoreError> {
+    let authority = Authority {
+        binding: app,
+        catalog_source: CATALOG_SOURCE,
+        domain_source: DOMAIN_SOURCE,
+    };
+    // 两条流各自单独读：合并读（`with_current`）在任一缺失时返回空，分不出缺哪一条。
+    let catalog = stream_snapshot(db, &authority, Stream::Catalog, now_ms).await?;
+    let domains = stream_snapshot(db, &authority, Stream::Domains, now_ms).await?;
+    let earliest = |left: Option<u64>, right: Option<u64>| match (left, right) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (left, right) => left.or(right),
+    };
+    let mut state = EvidenceState {
+        catalog: catalog.state,
+        domains: domains.state,
+        members: 0,
+        endpoint_facts: 0,
+        health: 0,
+        metering: 0,
+        earliest_deadline_ms: earliest(catalog.deadline_ms, domains.deadline_ms),
+    };
+    if state.catalog != StreamState::Fresh || state.domains != StreamState::Fresh {
+        return Ok(state);
+    }
+    let app_id = app.id().as_uuid();
+    let counted = with_current(
+        db,
+        &authority,
+        now_ms,
+        async |txn, facts| -> std::result::Result<EvidenceState, StoreError> {
+            let revision = facts.catalog.revision();
+            let domain_revision = facts.domains.revision();
+            let facts_by_node = endpoint_facts(txn, app_id, &revision).await?;
+            let health = evidence_rows::<HealthRecord>(txn, "precision_speed_node_health", app_id)
+                .await?
+                .into_iter()
+                .filter(|record| {
+                    record.binding.catalog_revision == revision
+                        && record.binding.domain_revision == domain_revision
+                        && record.expires_at_ms > now_ms
+                        && !matches!(record.evidence, HealthEvidence::Dead)
+                })
+                .collect::<Vec<_>>();
+            let metering = evidence_rows::<MeteringRecord>(txn, "precision_speed_node_metering", app_id)
+                .await?
+                .into_iter()
+                .filter(|record| {
+                    record.binding.catalog_revision == revision
+                        && record.binding.domain_revision == domain_revision
+                        && record.expires_at_ms > now_ms
+                        && record.state == Capacity::Available
+                })
+                .collect::<Vec<_>>();
+            let earliest_fact = facts_by_node
+                .values()
+                .filter(|fact| fact.expires_at_ms > now_ms)
+                .map(|fact| fact.expires_at_ms)
+                .min();
+            let earliest_health = health.iter().map(|record| record.expires_at_ms).min();
+            let earliest_metering = metering.iter().map(|record| record.expires_at_ms).min();
+            Ok(EvidenceState {
+                catalog: StreamState::Fresh,
+                domains: StreamState::Fresh,
+                members: facts.members.len(),
+                endpoint_facts: facts_by_node
+                    .values()
+                    .filter(|fact| fact.expires_at_ms > now_ms)
+                    .count(),
+                health: health.len(),
+                metering: metering.len(),
+                earliest_deadline_ms: [
+                    earliest(catalog.deadline_ms, domains.deadline_ms),
+                    earliest_fact,
+                    earliest_health,
+                    earliest_metering,
+                ]
+                .into_iter()
+                .flatten()
+                .min(),
+            })
+        },
+    )
+    .await?;
+    // 两条流刚都读到新鲜、而合并读视图为空只会是并发推进：保留流状态，计数留 0，
+    // 由 `missing()` 指向最上游能表达的那个环节。
+    if let Some(counted) = counted {
+        state = counted;
+    }
+    Ok(state)
+}
+
+/// 读一张证据表并逐行解码；解码不了的行当作没有证据（诊断不因一条损坏记录失败）。
+async fn evidence_rows<T: serde::de::DeserializeOwned>(
+    txn: &DatabaseTransaction,
+    table: &'static str,
+    app: sea_orm::prelude::Uuid,
+) -> std::result::Result<Vec<T>, StoreError> {
+    Ok(txn
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!("SELECT evidence FROM {table} WHERE app_id = $1"),
+            [app.into()],
+        ))
+        .await
+        .map_err(StoreError::Database)?
+        .into_iter()
+        .filter_map(|row| {
+            let evidence: serde_json::Value = row.try_get("", "evidence").ok()?;
+            serde_json::from_value::<T>(evidence).ok()
+        })
+        .collect())
 }
 
 /// 读取上一轮健康证据里的连续失败轮数。

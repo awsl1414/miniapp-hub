@@ -24,6 +24,8 @@
 use loco_rs::prelude::*;
 
 use crate::{
+    miniapps::precision_speed::catalog::health,
+    platform::{applications::Product, runtime::PlatformRuntime},
     tasks::{
         precision_speed_catalog_bridge::bridge, precision_speed_domain_sync::sync,
         precision_speed_health_measure::measure, precision_speed_web_job::collect,
@@ -57,12 +59,83 @@ impl Task for PrecisionSpeedEvidenceChain {
 ///
 /// 失败即停可以避免用不完整的上游事实继续推进：例如桥接失败时若仍跑健康测量，
 /// 健康证据会绑定上一代目录，写进去也立即失效。
+///
+/// 本作业是周期性兜底，不是四段作业的替代：它只在「当前证据缺一环或临近到期」时
+/// 才真跑，稳态下每次触发只是两条只读查询。判断依据是证据台账里的齐全度与最早的
+/// 截止时间，不复制读侧准入判据（准入仍由读视图决定）。
 pub(crate) async fn run_chain(ctx: &AppContext) -> Result<()> {
+    // 任务进程与 HTTP 进程分开启动：独立调度进程需要自己完成平台登记。
+    if PlatformRuntime::get(ctx).is_none() {
+        PlatformRuntime::assemble(ctx).await?;
+    }
+    let runtime = PlatformRuntime::get(ctx).ok_or_else(|| Error::string("平台运行时不可用"))?;
+    let bindings = crate::platform::settings::PlatformSettings::parse(&ctx.config)?
+        .bindings
+        .into_iter()
+        .filter(|binding| {
+            runtime.products.product_for(binding.id()) == Some(Product::PrecisionSpeed)
+        })
+        .collect::<Vec<_>>();
+    let mut gaps = Vec::new();
+    for binding in &bindings {
+        let state = health::evidence_state(&ctx.db, binding, now_ms())
+            .await
+            .map_err(Error::wrap)?;
+        let reason = match state.missing() {
+            Some(reason) => reason,
+            None => match state.earliest_deadline_ms {
+                // 证据齐全但最早一条临近到期：提前补跑，不等它真的过期。
+                Some(deadline) if deadline <= now_ms().saturating_add(REFRESH_LEAD_MS) => {
+                    "expiring"
+                }
+                _ => continue,
+            },
+        };
+        crate::log_debug!(
+            LogDomain::TASK_PRECISION_SPEED_EVIDENCE_CHAIN,
+            app = binding.key(),
+            reason,
+            members = state.members,
+            endpoint_facts = state.endpoint_facts,
+            health = state.health,
+            metering = state.metering,
+            earliest_deadline_ms = state.earliest_deadline_ms.unwrap_or(0),
+            "evidence_chain_gap"
+        );
+        gaps.push(format!("{}:{reason}", binding.key()));
+    }
+    if gaps.is_empty() {
+        // 稳态：四段作业都在跑，最早截止在预警窗口之外。不建客户端、不发请求。
+        crate::log_info!(
+            LogDomain::TASK_PRECISION_SPEED_EVIDENCE_CHAIN,
+            apps = bindings.len(),
+            "evidence_chain_skipped"
+        );
+        return Ok(());
+    }
+    crate::log_info!(
+        LogDomain::TASK_PRECISION_SPEED_EVIDENCE_CHAIN,
+        gaps = ?gaps,
+        "evidence_chain_warmup"
+    );
     collect(ctx).await.map_err(stage("采集"))?;
     bridge(ctx).await.map_err(stage("目录桥接"))?;
     sync(ctx).await.map_err(stage("微信双栏同步"))?;
     measure(ctx).await.map_err(stage("健康测量"))?;
     Ok(())
+}
+
+/// 兜底检查的预警窗口：最早一条证据的截止进入该窗口时就补跑一整轮。
+///
+/// 取 15 分钟：不到一个周期（30 分钟）的一半，因此一次漏跑后最迟在到期前 15 分钟
+/// 被发现；又明显大于一轮四段的最坏耗时（实测约 40 秒），不会因为「刚跑完就差一点
+/// 到期」而反复触发。
+const REFRESH_LEAD_MS: u64 = 15 * 60 * 1000;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 fn stage(name: &'static str) -> impl Fn(Error) -> Error {

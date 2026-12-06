@@ -126,8 +126,9 @@ async fn persist(
     db.execute_raw(sql("INSERT INTO fixture_qualification
         SELECT $1, $2, revisions.catalog, revisions.domains, $3, $4, 'valid'
         FROM (SELECT
-          max(b.generation::text || '-' || encode(b.fingerprint, 'hex')) FILTER (WHERE stream='catalog') AS catalog,
-          max(b.generation::text || '-' || encode(b.fingerprint, 'hex')) FILTER (WHERE stream='domains') AS domains
+          -- 修订号只由内容指纹决定（publication_facts 的 revision），不再带代次前缀。
+          max(encode(b.fingerprint, 'hex')) FILTER (WHERE stream='catalog') AS catalog,
+          max(encode(b.fingerprint, 'hex')) FILTER (WHERE stream='domains') AS domains
           FROM precision_speed_fact_heads JOIN precision_speed_fact_batches b USING (app_id, stream, generation)
           WHERE app_id=$1) revisions
         ON CONFLICT (app) DO UPDATE SET catalog=excluded.catalog, domains=excluded.domains,

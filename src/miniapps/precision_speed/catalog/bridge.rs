@@ -13,9 +13,10 @@ use super::{
         Budget,
         publication_facts::{
             Authority, Batch, ConfirmedInput, ControlFact, Member as FactMember, Publication,
-            StoreError, Stream, current_catalog_snapshot, observed_generation, publish,
+            StoreError, Stream, catalog_revision, current_catalog_snapshot, observed_generation,
+            publish,
         },
-        publication_snapshot::{EndpointFactRecord, write_endpoint_fact},
+        publication_snapshot::{EndpointFactRecord, prune_stale_evidence, write_endpoint_fact},
     },
     web_job::{
         node::Member as WebMember,
@@ -26,9 +27,17 @@ use super::{
 use crate::platform::applications::Binding;
 use sea_orm::DatabaseConnection;
 
-/// 目录有效期。网页池本身没有截止时间，发布事实需要一个有限的读取窗口，
-/// 由采集周期与下一轮成功采集共同约束；这里取保守值，过期即要求重新采集。
-pub(crate) const CATALOG_TTL_MS: u64 = 30 * 60 * 1000;
+use crate::telemetry::LogDomain;
+
+/// 目录有效期。
+///
+/// 推导（与健康、双栏同口径）：有效期必须大于「覆盖全部成员的轮数 × 作业周期 +
+/// 续期余量」，否则上一轮证据在下一轮写入前就到期，候选在每个周期空窗一段。
+/// 这里覆盖只需要一轮（采集就是全量），周期 30 分钟；余量 10 分钟要能盖住一轮四段
+/// 作业的最坏耗时（实测约 40 秒，单段最慢是 15 个节点的健康测量）加调度抖动。
+/// 下限因此是 40 分钟，取 60 与健康证据同值：某一轮采集或桥接失败时，下一轮写入前
+/// 目录仍然有效，等于允许连续漏掉一轮。
+pub(crate) const CATALOG_TTL_MS: u64 = 60 * 60 * 1000;
 
 /// 网页池节点的协议族标签，对应 T5 实测的 ver=2 协议：
 /// 延迟走 `wss://…/ws` 文本回显，吞吐走同主机 `GET /download` 与 `POST /upload`。
@@ -115,7 +124,9 @@ pub(crate) async fn advance(
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Bridged {
     NotReady,
+    /// 推进了一个内容不同的新代。
     Applied { generation: i64, members: usize },
+    /// 内容未变：批次与有效期已续上，但修订号不变，已写下的健康证据继续有效。
     Unchanged,
 }
 
@@ -138,13 +149,15 @@ pub(crate) async fn publish_catalog(
     budget: Budget,
     now: impl Fn() -> u64,
 ) -> Result<Bridged, StoreError> {
-    let Some(publication) = advance(db, binding, adapter_id, &now).await? else {
-        return Ok(Bridged::NotReady);
-    };
     let authority = Authority {
         binding,
         catalog_source: CATALOG_SOURCE,
         domain_source: super::DOMAIN_SOURCE,
+    };
+    // 推进前的修订号：修订号只由内容决定，因此推进后相同就说明本轮只是续期。
+    let before = catalog_revision(db, &authority).await?;
+    let Some(publication) = advance(db, binding, adapter_id, &now).await? else {
+        return Ok(Bridged::NotReady);
     };
     // 以当前已提交的目录为唯一依据：`Applied` 刚推进成功，`Unchanged` 表示
     // 该代更早已提交。两条路径读同一份修订号与成员，端点事实因此总是绑定
@@ -181,7 +194,24 @@ pub(crate) async fn publish_catalog(
         )
         .await?;
     }
-    if publication == Publication::Applied {
+    // 证据表按「当前目录成员」对齐：不属于当前目录的旧行（节点下架、目录换代）
+    // 否则会永久残留，既占空间，也会让「有多少有效证据」这类排查结论失真。
+    // 清理实现属于读侧证据模块，桥接只负责在目录推进后调用它。
+    let member_keys = members
+        .iter()
+        .map(|member| member.id.clone())
+        .collect::<Vec<_>>();
+    let removed = prune_stale_evidence(db, binding.id(), &member_keys).await?;
+    if removed > 0 {
+        crate::log_info!(
+            LogDomain::MINIAPP_PRECISION_SPEED,
+            app_id = %binding.id().as_uuid(),
+            removed,
+            catalog_revision = %revision,
+            "precision_speed_stale_evidence_pruned"
+        );
+    }
+    if publication == Publication::Applied && before.as_deref() != Some(revision.as_str()) {
         return Ok(Bridged::Applied {
             generation,
             members: members.len(),
