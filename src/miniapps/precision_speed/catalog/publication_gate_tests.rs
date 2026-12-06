@@ -779,11 +779,10 @@ fn n05_same_round_requires_both_effective_ends_and_stays_within_budget() {
 }
 
 #[test]
-fn n05_old_binding_cannot_publish_and_endpoint_changes_need_new_evidence() {
-    let changes: [fn(&mut Snapshot); 6] = [
-        |s| s.snapshot_version = "fixture-release-2".into(),
-        |s| s.catalog_revision = "fixture-catalog-2".into(),
-        |s| s.domains.as_mut().unwrap().revision = "fixture-domains-2".into(),
+fn n05_endpoint_identity_changes_need_new_evidence() {
+    // 只有测量目标真的变了（端点代次、端点地址、适配器、应用）才作废旧测量：
+    // 这些字段一变，上一轮测的就不是现在要下发的那个端点。
+    let changes: [fn(&mut Snapshot); 3] = [
         |s| {
             s.ranked_nodes[0]
                 .endpoint_facts
@@ -803,6 +802,24 @@ fn n05_old_binding_cannot_publish_and_endpoint_changes_need_new_evidence() {
         let mut snapshot = fixture();
         change(&mut snapshot);
         rejects(&snapshot);
+    }
+}
+
+#[test]
+fn n05_generation_change_keeps_measured_node_available() {
+    // 目录或双栏换了内容时修订号会变，但本节点端点没变：上一轮的测量仍然描述
+    // 现在要下发的端点，候选不得因此空窗。实测真机正是死在这一点上——
+    // `catalog` 换版把全部健康证据一起作废，健康测量要到下一个错峰相位才重写。
+    let changes: [fn(&mut Snapshot); 3] = [
+        |s| s.snapshot_version = "fixture-release-2".into(),
+        |s| s.catalog_revision = "fixture-catalog-2".into(),
+        |s| s.domains.as_mut().unwrap().revision = "fixture-domains-2".into(),
+    ];
+    for change in changes {
+        let mut snapshot = fixture();
+        change(&mut snapshot);
+        let publication = project(&snapshot, NOW).expect("端点没变的证据不得因换版失效");
+        assert_eq!(publication.candidates.len(), 1);
     }
 }
 

@@ -171,7 +171,8 @@ fn assemble(
                 endpoint_fingerprint: endpoints.fingerprint(),
                 adapter_id: member.adapter_id.clone(),
             };
-            if capacity.binding != measurement
+            // 计量同样按测量目标归属：端点没变、额度也没变时，换版不影响这份可用性证据。
+            if !capacity.binding.same_target(&measurement)
                 || capacity.budget != endpoint_facts.payload_limits
                 || capacity.state != Capacity::Available
                 || health.completed_at_ms > now_ms
@@ -231,7 +232,9 @@ pub(crate) struct EndpointFactRecord {
     pub expires_at_ms: u64,
 }
 
-/// 健康记录。`binding` 必须与投影时的当前绑定完全相等，旧代证据不得继承。
+/// 健康记录。`binding` 的测量目标（应用、节点、端点代次与指纹、适配器）必须与投影
+/// 时的当前目标一致：端点变了就是另一份测量，旧代证据不得继承。目录与双栏的修订号
+/// 只作追溯，不参与比较（见 `MeasurementBinding::same_target`）。
 /// `failureStreak` 是连续未达 healthy 的轮数：降档证据靠它升级为退场，
 /// 健康作业也靠它把上一轮的计数接着算下去。
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -335,7 +338,7 @@ fn decode_row<T: serde::de::DeserializeOwned>(
 
 /// 失败原因只记稳定分类，不记 serde 错误原文：分类能聚合告警，原文会随
 /// 结构体字段名漂移，也容易把证据内容带进日志。
-fn decode_failure(error: &serde_json::Error) -> &'static str {
+pub(crate) fn decode_failure(error: &serde_json::Error) -> &'static str {
     match error.classify() {
         serde_json::error::Category::Io => "io",
         serde_json::error::Category::Syntax => "syntax",

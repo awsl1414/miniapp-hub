@@ -436,6 +436,8 @@ pub(crate) enum Capacity {
 pub(crate) struct MeasurementBinding {
     pub app_id: String,
     pub node_id: String,
+    /// 采集时的目录内容修订号。只作证据来源的追溯标识，不参与准入比较
+    /// （见 `same_target`）。
     pub snapshot_version: String,
     pub catalog_revision: String,
     /// 端点/配置代次，与 `EndpointFacts::endpoint_revision` 对应。
@@ -443,6 +445,29 @@ pub(crate) struct MeasurementBinding {
     pub domain_revision: String,
     pub endpoint_fingerprint: [u8; 32],
     pub adapter_id: String,
+}
+
+impl MeasurementBinding {
+    /// 两份证据是否指向同一个测量目标：应用、节点、端点代次、端点指纹与适配器。
+    ///
+    /// 这里刻意不比较三个代次戳（`snapshot_version`、`catalog_revision`、
+    /// `domain_revision`）。准入时读视图已经按**当前**代次重算每个成员的端点指纹、
+    /// 重读当前代的端点事实（`DatabaseEvidence::read`），并逐条拿当前双栏核对
+    /// 候选的 socket 与上下行主机（`Snapshot::eligible_candidate`）。代次戳不一致
+    /// 只说明「同代的别的成员或别的栏目变了」，不能据此否定一个端点与适配器都
+    /// 没变、上一轮测量仍然成立的节点；除非比较这些字段，那种否定会在每次上游
+    /// 内容变化时把整份健康证据一起作废，而健康测量要到下一个错峰相位才重写，
+    /// 候选在这段窗口里恒为 503（实测 `catalog` 换版后约 90 秒）。
+    ///
+    /// 反过来，端点地址、端口、适配器真的变了就必然改变这里比较的字段，旧测量
+    /// 照旧失效，等下一轮重测；截止、额度与档位由调用方另行判定。
+    pub(crate) fn same_target(&self, current: &Self) -> bool {
+        self.app_id == current.app_id
+            && self.node_id == current.node_id
+            && self.endpoint_revision == current.endpoint_revision
+            && self.endpoint_fingerprint == current.endpoint_fingerprint
+            && self.adapter_id == current.adapter_id
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -568,7 +593,9 @@ impl Health {
     }
 
     /// 归属、轮次、截止与双向证据是否都站在当前这一轮上。
-    /// 降档证据只需归属与截止成立；`dead` 永不返回 true —— 它本身就是退场标记。
+    /// 归属按测量目标判定（`MeasurementBinding::same_target`），不要求整代修订号
+    /// 相同：上游换版不会否定端点未变的测量。降档证据只需归属与截止成立；
+    /// `dead` 永不返回 true —— 它本身就是退场标记。
     pub(crate) fn valid_for(
         &self,
         current: &MeasurementBinding,
@@ -576,7 +603,7 @@ impl Health {
         now_ms: u64,
         deadline_ms: u64,
     ) -> bool {
-        if &self.binding != current
+        if !self.binding.same_target(current)
             || now_ms >= deadline_ms
             || deadline_ms > MAX_SAFE_INTEGER
             || self.current_round.is_empty()

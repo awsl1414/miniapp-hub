@@ -175,9 +175,11 @@ pub(crate) struct RecordedBatch {
 impl RecordedBatch {
     /// 发布修订号。它只由内容指纹决定，**不包含批次代次**。
     ///
-    /// 修订号是健康证据的归属之一（`MeasurementBinding` 的 `catalog_revision` /
+    /// 修订号是健康证据来源的追溯标识（`MeasurementBinding` 的 `catalog_revision` /
     /// `domain_revision`）：同一份内容换一个批次代次重发时必须仍算同一身份，否则
     /// 每轮续期都会把刚测完的健康证据整体作废，候选在每个周期固定空窗一段。
+    /// 准入不比较修订号，只看测量目标（见 `MeasurementBinding::same_target`）：
+    /// 内容真的变化时也只有端点变了的节点要重测。
     /// 批次代次继续管推进顺序与回退判定（见 `stage()`），两条职责分开。
     pub(crate) fn revision(&self) -> String {
         revision_hex(self.fingerprint)

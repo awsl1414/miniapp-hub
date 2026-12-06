@@ -388,17 +388,32 @@ pub(crate) async fn endpoint_facts(
     .await
     .map_err(StoreError::Database)?
     .into_iter()
-    .map(|row| {
-        let key: String = row
-            .try_get("", "member_key")
-            .map_err(StoreError::Database)?;
-        let evidence: serde_json::Value =
-            row.try_get("", "evidence").map_err(StoreError::Database)?;
-        let record: EndpointFactRecord =
-            serde_json::from_value(evidence).map_err(|_| StoreError::Inconsistent)?;
-        Ok((key, record))
-    })
-    .collect()
+    .try_fold(
+        HashMap::new(),
+        |mut facts, row| -> std::result::Result<_, StoreError> {
+            let key: String = row
+                .try_get("", "member_key")
+                .map_err(StoreError::Database)?;
+            let evidence: serde_json::Value =
+                row.try_get("", "evidence").map_err(StoreError::Database)?;
+            // 单行解码失败只淘汰该节点并留痕：这一行在计划阶段等价于「没有当前代
+            // 端点事实」，而整表 Err 会让一轮健康测量直接中止、本轮不写任何新证据。
+            // 列读取失败仍上抛，那是表级故障。
+            match serde_json::from_value::<EndpointFactRecord>(evidence) {
+                Ok(record) => {
+                    facts.insert(key, record);
+                }
+                Err(error) => crate::log_warn!(
+                    LogDomain::MINIAPP_PRECISION_SPEED,
+                    table = "precision_speed_endpoint_facts",
+                    member_key = %key,
+                    reason = super::publication_gate::publication_snapshot::decode_failure(&error),
+                    "precision_speed_evidence_row_unreadable"
+                ),
+            }
+            Ok(facts)
+        },
+    )
 }
 
 /// 证据台账的只读汇总：回答「缺哪一步」，不判定能不能下发。
@@ -485,34 +500,60 @@ pub(crate) async fn evidence_state(
             let revision = facts.catalog.revision();
             let domain_revision = facts.domains.revision();
             let facts_by_node = endpoint_facts(txn, app_id, &revision).await?;
-            let health = evidence_rows::<HealthRecord>(txn, "precision_speed_node_health", app_id)
-                .await?
-                .into_iter()
-                .filter(|record| {
-                    record.binding.catalog_revision == revision
-                        && record.binding.domain_revision == domain_revision
-                        && record.expires_at_ms > now_ms
-                        && !matches!(record.evidence, HealthEvidence::Dead)
-                })
-                .collect::<Vec<_>>();
-            let metering =
+            // 健康与计量按「测量目标」归属，与读侧准入同一个函数
+            // （`MeasurementBinding::same_target`）：目录或双栏换了内容，端点没变的
+            // 节点仍算有证据。用整代修订号过滤会在这里报 0，从而把「台账齐全、候选
+            // 可下发」误报成缺口，也让 `evidence_chain` 白白补跑一整轮。
+            let health_rows =
+                evidence_rows::<HealthRecord>(txn, "precision_speed_node_health", app_id)
+                    .await?
+                    .into_iter()
+                    .map(|record| (record.binding.node_id.clone(), record))
+                    .collect::<HashMap<_, _>>();
+            let metering_rows =
                 evidence_rows::<MeteringRecord>(txn, "precision_speed_node_metering", app_id)
                     .await?
                     .into_iter()
-                    .filter(|record| {
-                        record.binding.catalog_revision == revision
-                            && record.binding.domain_revision == domain_revision
-                            && record.expires_at_ms > now_ms
-                            && record.state == Capacity::Available
-                    })
-                    .collect::<Vec<_>>();
+                    .map(|record| (record.binding.node_id.clone(), record))
+                    .collect::<HashMap<_, _>>();
+            let mut counted_health = Vec::new();
+            let mut counted_metering = Vec::new();
+            for member in &facts.members {
+                let Some(fact) = facts_by_node.get(&member.id) else {
+                    continue;
+                };
+                let target = MeasurementBinding {
+                    app_id: app.wechat_app_id().to_owned(),
+                    node_id: member.id.clone(),
+                    snapshot_version: revision.clone(),
+                    catalog_revision: revision.clone(),
+                    endpoint_revision: fact.endpoint_revision.clone(),
+                    domain_revision: domain_revision.clone(),
+                    endpoint_fingerprint: member.endpoints().fingerprint(),
+                    adapter_id: member.adapter_id.clone(),
+                };
+                if let Some(record) = health_rows.get(&member.id)
+                    && record.binding.same_target(&target)
+                    && record.expires_at_ms > now_ms
+                    && !matches!(record.evidence, HealthEvidence::Dead)
+                {
+                    counted_health.push(record.expires_at_ms);
+                }
+                if let Some(record) = metering_rows.get(&member.id)
+                    && record.binding.same_target(&target)
+                    && record.expires_at_ms > now_ms
+                    && record.state == Capacity::Available
+                {
+                    counted_metering.push(record.expires_at_ms);
+                }
+            }
             let earliest_fact = facts_by_node
                 .values()
                 .filter(|fact| fact.expires_at_ms > now_ms)
                 .map(|fact| fact.expires_at_ms)
                 .min();
-            let earliest_health = health.iter().map(|record| record.expires_at_ms).min();
-            let earliest_metering = metering.iter().map(|record| record.expires_at_ms).min();
+            let earliest_health = counted_health.iter().copied().min();
+            let earliest_metering = counted_metering.iter().copied().min();
             Ok(EvidenceState {
                 catalog: StreamState::Fresh,
                 domains: StreamState::Fresh,
@@ -521,8 +562,8 @@ pub(crate) async fn evidence_state(
                     .values()
                     .filter(|fact| fact.expires_at_ms > now_ms)
                     .count(),
-                health: health.len(),
-                metering: metering.len(),
+                health: counted_health.len(),
+                metering: counted_metering.len(),
                 earliest_deadline_ms: [
                     earliest(catalog.deadline_ms, domains.deadline_ms),
                     earliest_fact,
