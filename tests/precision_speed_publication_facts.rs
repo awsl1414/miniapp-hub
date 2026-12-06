@@ -8,7 +8,7 @@ mod migrations;
 mod publication_gate;
 
 use migration::MigratorTrait;
-use miniapp_hub::{miniapps, platform};
+use miniapp_hub::{log_warn, miniapps, platform, telemetry};
 use platform::applications::{AppId, Binding};
 use publication_gate::publication_facts::{tests::stage_catalog_for_test, *};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait, prelude::Uuid};

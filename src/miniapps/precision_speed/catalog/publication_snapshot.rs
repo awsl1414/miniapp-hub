@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryResult, Statement,
+    Value, sea_query::ArrayType,
+};
 
 use super::{
     Budget, Capacity, Domains, EndpointFacts, Health, HealthEvidence, HealthTier, MAX_SAFE_INTEGER,
@@ -10,6 +13,7 @@ use super::{
 };
 use crate::miniapps::precision_speed::ip_region::RegionHint;
 use crate::platform::applications::{AppId, Binding};
+use crate::telemetry::LogDomain;
 
 pub(crate) struct CurrentPublication {
     pub(crate) snapshot: Snapshot,
@@ -280,11 +284,15 @@ pub(crate) struct MeteringRecord {
 
 const EVIDENCE_FAILURE: &str = "精准测速发布证据不可用";
 
+const ENDPOINT_FACT_TABLE: &str = "precision_speed_endpoint_facts";
+const HEALTH_TABLE: &str = "precision_speed_node_health";
+const METERING_TABLE: &str = "precision_speed_node_metering";
+
 fn evidence_sql(text: &str, values: impl IntoIterator<Item = sea_orm::Value>) -> Statement {
     Statement::from_sql_and_values(DbBackend::Postgres, text, values)
 }
 
-/// 读侧不做行级降级：读表失败或证据结构损坏都映射为 `Inconsistent`，
+/// 表级故障映射：查询失败、列缺失、目录载荷本身损坏都让整次读取失败，
 /// 由上层统一转成候选不可用，而不是退回空栏。
 fn evidence_failure() -> StoreError {
     StoreError::Inconsistent
@@ -294,6 +302,46 @@ fn decode_evidence<T: serde::de::DeserializeOwned>(
     value: serde_json::Value,
 ) -> Result<T, StoreError> {
     serde_json::from_value(value).map_err(|_| evidence_failure())
+}
+
+/// 读一行证据并解码，把「单行读不出来」限制在这一行。
+///
+/// 三张证据表按 `member_key` 逐节点写入，历史残留、半写入和 schema 升级遗留
+/// 只会让对应节点失去证据；若在这里把解码失败升级成整表错误，一条旧格式记录
+/// 就会让全部候选一起不可用。跳过必须留痕：`warn` 带表名、节点键和失败分类，
+/// 让运维能定位到具体行，而不是把损坏伪装成「这个节点本来就没证据」。
+///
+/// 列读取失败（`try_get`）说明查询或表结构与代码不符，属于表级故障，仍然上抛。
+fn decode_row<T: serde::de::DeserializeOwned>(
+    row: &QueryResult,
+    table: &'static str,
+    member_key: &str,
+) -> Result<Option<T>, StoreError> {
+    let evidence: serde_json::Value = row.try_get("", "evidence").map_err(StoreError::Database)?;
+    match serde_json::from_value(evidence) {
+        Ok(record) => Ok(Some(record)),
+        Err(error) => {
+            crate::log_warn!(
+                LogDomain::MINIAPP_PRECISION_SPEED,
+                table,
+                member_key,
+                reason = decode_failure(&error),
+                "precision_speed_evidence_row_unreadable"
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// 失败原因只记稳定分类，不记 serde 错误原文：分类能聚合告警，原文会随
+/// 结构体字段名漂移，也容易把证据内容带进日志。
+fn decode_failure(error: &serde_json::Error) -> &'static str {
+    match error.classify() {
+        serde_json::error::Category::Io => "io",
+        serde_json::error::Category::Syntax => "syntax",
+        serde_json::error::Category::Data => "schema",
+        serde_json::error::Category::Eof => "truncated",
+    }
 }
 
 /// 写入端点事实。同一节点重复写入以最后一次为准；目录切版后读侧按代次过滤。
@@ -373,10 +421,7 @@ pub(crate) async fn clear_node_evidence(
     node_id: &str,
     endpoint_revision: &str,
 ) -> Result<(), StoreError> {
-    for table in [
-        "precision_speed_node_health",
-        "precision_speed_node_metering",
-    ] {
+    for table in [HEALTH_TABLE, METERING_TABLE] {
         db.execute_raw(evidence_sql(
             &format!(
                 "DELETE FROM {table}
@@ -395,10 +440,54 @@ pub(crate) async fn clear_node_evidence(
     Ok(())
 }
 
+/// 删除不属于当前目录代的证据行。
+///
+/// 健康、计量与端点事实都按 `(app_id, member_key)` 覆盖写入，只更新同名节点：
+/// 目录里已移除的节点，其证据行既不会被更新，也不会被删除，会一直留在表里。
+/// 一旦这种行是旧 schema（缺字段、结构不同），读侧每次投影都要跳过它，表也
+/// 只增不减。因此清理放在写入侧：桥接拿到当前目录成员后，把成员键之外的证据
+/// 行删掉，残留随代次推进消失，读侧不需要按代次过滤的第二套规则。
+///
+/// 目录为空时不清理：无法区分「目录真的没有成员」与「本代成员没读出来」，
+/// 而删光证据的代价远大于留一行残留。
+///
+/// 返回三张表合计删除的行数，供调用方记录一条 info。
+pub(crate) async fn prune_stale_evidence(
+    db: &DatabaseConnection,
+    app: AppId,
+    member_keys: &[String],
+) -> Result<u64, StoreError> {
+    if member_keys.is_empty() {
+        return Ok(0);
+    }
+    let keys = Value::Array(
+        ArrayType::String,
+        Some(Box::new(
+            member_keys.iter().map(|key| key.clone().into()).collect(),
+        )),
+    );
+    let mut removed = 0;
+    for table in [ENDPOINT_FACT_TABLE, HEALTH_TABLE, METERING_TABLE] {
+        let result = db
+            .execute_raw(evidence_sql(
+                &format!("DELETE FROM {table} WHERE app_id = $1 AND member_key <> ALL($2)"),
+                [app.as_uuid().into(), keys.clone()],
+            ))
+            .await
+            .map_err(StoreError::Database)?;
+        removed += result.rows_affected();
+    }
+    Ok(removed)
+}
+
 /// 生产证据读口：在 `current` 打开的同一只读事务里读端点事实、健康与计量。
 ///
 /// 目录成员在同事务内重读，为每个节点重算端点指纹。事实表里的指纹与当前
 /// 目录不一致时，该节点视为没有当前证据，而不是沿用旧测量结果。
+///
+/// 三张证据表按 `member_key` 逐行解码：单行读不出来只淘汰该节点并记 warn，
+/// 不把整表升级成错误——那会让一条历史残留拖垮全部候选；查询或列缺失仍是
+/// 表级故障，整次读取返回 `Err`。
 pub(crate) struct DatabaseEvidence;
 
 #[async_trait::async_trait]
@@ -446,12 +535,14 @@ impl EvidenceReader for DatabaseEvidence {
         }
         let health = read_records::<HealthRecord>(
             txn,
+            HEALTH_TABLE,
             "SELECT member_key, evidence FROM precision_speed_node_health WHERE app_id = $1",
             app,
         )
         .await?;
         let metering = read_records::<MeteringRecord>(
             txn,
+            METERING_TABLE,
             "SELECT member_key, evidence FROM precision_speed_node_metering WHERE app_id = $1",
             app,
         )
@@ -461,8 +552,10 @@ impl EvidenceReader for DatabaseEvidence {
             let key: String = row
                 .try_get("", "member_key")
                 .map_err(StoreError::Database)?;
-            let fact: EndpointFactRecord =
-                decode_evidence(row.try_get("", "evidence").map_err(StoreError::Database)?)?;
+            let Some(fact) = decode_row::<EndpointFactRecord>(&row, ENDPOINT_FACT_TABLE, &key)?
+            else {
+                continue;
+            };
             let Some(expected) = fingerprints.get(&fact.node_id) else {
                 continue;
             };
@@ -535,20 +628,22 @@ impl EvidenceReader for DatabaseEvidence {
 
 async fn read_records<T: serde::de::DeserializeOwned>(
     txn: &DatabaseTransaction,
+    table: &'static str,
     query: &str,
     app: sea_orm::prelude::Uuid,
 ) -> Result<HashMap<String, T>, StoreError> {
-    txn.query_all_raw(evidence_sql(query, [app.into()]))
+    let rows = txn
+        .query_all_raw(evidence_sql(query, [app.into()]))
         .await
-        .map_err(StoreError::Database)?
-        .into_iter()
-        .map(|row| {
-            let key: String = row
-                .try_get("", "member_key")
-                .map_err(StoreError::Database)?;
-            let record: T =
-                decode_evidence(row.try_get("", "evidence").map_err(StoreError::Database)?)?;
-            Ok((key, record))
-        })
-        .collect()
+        .map_err(StoreError::Database)?;
+    let mut records = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let key: String = row
+            .try_get("", "member_key")
+            .map_err(StoreError::Database)?;
+        if let Some(record) = decode_row::<T>(&row, table, &key)? {
+            records.insert(key, record);
+        }
+    }
+    Ok(records)
 }
