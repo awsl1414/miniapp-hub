@@ -632,6 +632,22 @@ async fn postgres_public_clock_is_sampled_after_last_lock_at_deadline() {
 }
 
 /// 兼容 PostgreSQL 18 的 RESTRICT(23001) 与旧版的 FOREIGN KEY(23503)：都表示外键仍被引用。
+/// CHECK 约束被违反：按 SQLSTATE 判定，不按错误文案。
+///
+/// PostgreSQL 的错误消息随 `lc_messages` 本地化（中文实例报「违反检查约束」），
+/// 用 `contains("check constraint")` 判会在非英文 locale 上恒假——测试红的是实例
+/// 配置，不是约束是否存在。23514 是 `check_violation`，与 locale 无关。
+fn is_check_violation(error: &sea_orm::DbErr) -> bool {
+    use std::ops::Deref;
+    if let sea_orm::DbErr::Exec(sea_orm::RuntimeErr::SqlxError(error))
+    | sea_orm::DbErr::Query(sea_orm::RuntimeErr::SqlxError(error)) = error
+        && let sea_orm::sqlx::Error::Database(database) = error.deref()
+    {
+        return database.code().as_deref() == Some("23514");
+    }
+    false
+}
+
 fn delete_is_restricted(error: &sea_orm::DbErr) -> bool {
     use std::ops::Deref;
     if let sea_orm::DbErr::Exec(sea_orm::RuntimeErr::SqlxError(error))
@@ -662,7 +678,7 @@ async fn postgres_public_migration_reversible_and_rejects_dirty_rows() {
         db.execute_raw(insert.clone()).await?;
         assert!(matches!(db.execute_raw(insert).await.unwrap_err().sql_err(), Some(sea_orm::SqlErr::UniqueConstraintViolation(_))));
         let err = db.execute_raw(sql!("UPDATE precision_speed_public_results SET publication_id=$1 WHERE result_id=$2", Uuid::new_v4(), id)).await.unwrap_err();
-        assert!(err.to_string().contains("check constraint"));
+        assert!(is_check_violation(&err), "更新应被 CHECK 约束拒绝：{err:?}");
         let err = db.execute_raw(sql!("DELETE FROM precision_speed_private_rounds WHERE result_id=$1", id)).await.unwrap_err();
         // ON DELETE RESTRICT 在 PostgreSQL 18 报 restrict_violation(23001)，旧版报
         // foreign_key_violation(23503)；两者都表示同一约束：公开行仍引用私有轮次。

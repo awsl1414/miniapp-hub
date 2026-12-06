@@ -56,7 +56,8 @@
 
 - `src/miniapps/precision_speed/catalog/publication_snapshot.rs` 新增 `DatabaseEvidence`：在 `with_current` 打开的同一只读 RepeatableRead 事务内读取三类证据；目录成员在同事务重读，用于重算端点指纹并核对事实表指纹。
 - `src/app.rs` 装配 `SnapshotReader`，只为已启用且绑定 `precision-speed` 的应用登记 `TrustedSource`；`server.host` 不是 HTTPS 公网入口时不登记来源，读取器返回 `Ok(None)`，路由 503。
-- 证据读口对任何结构损坏返回 `Inconsistent` → 候选 `503`，不退回空栏或旧证据。
+- 证据读口按 `member_key` 逐行解码：**单行**读不出来时只淘汰该节点并记 `precision_speed_evidence_row_unreadable`（表名、节点键、失败分类），不升级为整表错误——一条历史残留不能让全部候选一起不可用。**表级**故障（查询失败、列缺失、目录载荷本身损坏）仍然整次读取失败 → 候选 `503`，不退回空栏或旧证据。
+- 残留行由写入侧清理：桥接拿到当前目录成员后调用 `prune_stale_evidence`，删掉不属于当前成员的证据行；空成员集合不清理，避免把「目录被撤销」误当成「所有节点都该删」。
 
 ### 采集桥接
 
