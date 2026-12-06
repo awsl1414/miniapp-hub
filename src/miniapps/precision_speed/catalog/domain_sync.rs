@@ -31,7 +31,8 @@ use super::{
         EndpointFacts, MAX_SAFE_INTEGER,
         publication_facts::{
             Authority, Batch, ConfirmedInput, CurrentFacts, DomainColumns, Publication, StoreError,
-            Stream, current_catalog, domain_missing::{ExpectedHeads, publish_confirmed_domains},
+            Stream, current_catalog,
+            domain_missing::{ExpectedHeads, publish_confirmed_domains},
             stream_snapshot,
         },
     },

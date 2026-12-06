@@ -4,7 +4,7 @@
 
 **当前开发基线：** Hub `dev@3446889`。目录由网页采集作业维护，候选、社区与成绩共用 `product: precision-speed` 产品门。微信双栏读取的写入口 `precision_speed_domain_sync` 与健康／计量写入口 `precision_speed_health_measure` 均已交付，默认关闭且只在回环替身上验证；真实 AppID、真实节点与生产调度未验收，缺有效证据时候选仍返回 `503`。成绩路由依赖 `settings.products.precision_speed.results_deployment_env` 引用的部署秘密，缺失同样返回 `503`；上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭，也没有数据库用途登记。小程序仓由另一工位维护，基线以该仓当前 `dev` 为准。登录、历史、话题与社区文字已按受信门控接到 Hub（门控默认关闭）；社区媒体前端仍走原微信云开发；举报与维护 Hub 已实现 4 个端点（`/reports`、`/reports/{reportId}`、`/reports/{reportId}/resolution`），前端尚未接入。前端去云是待交付项，不是 Hub 失败后的回退。
 
-- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[本机联调前的证据准备](#本机联调前的证据准备)、[微信双栏同步作业](#微信双栏同步作业)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
+- **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[证据链的相位与有效期](#证据链的相位与有效期)、[本机联调前的证据准备](#本机联调前的证据准备)、[微信双栏同步作业](#微信双栏同步作业)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
 - **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[历史节点健康检查](#历史节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
 - **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由；成绩路由缺部署秘密时返回 `503`，上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭；旧的四张用途登记表与 `consentRevision` 已删除。游客认领尚未实现，返回 `501`。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器已实现；成绩上报与游客认领的页面接线仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
@@ -108,7 +108,7 @@ cargo loco task precision_speed_domain_sync     # 微信双栏：读 getDomainIn
 cargo loco task precision_speed_health_measure  # 健康测量：写健康与计量证据（依赖前三步推进到同一代）
 ```
 
-`precision_speed_domain_sync` 需要目标 AppID 的真实凭证。平台没装配微信凭证时它直接报错，证据链在这一环节停止；已装配但本轮两种发证方式都取不到 `access_token` 时只跳过本轮双栏（`domains=no_token`），既有双栏事实保持到自身 30 分钟截止时间，健康测量仍按当前代事实继续。从来没成功推进过双栏时没有可测节点，健康测量只会打印 `nodes=0` 而不写证据。凭证与错误码口径见[微信双栏同步作业](#微信双栏同步作业)。
+`precision_speed_domain_sync` 需要目标 AppID 的真实凭证。平台没装配微信凭证时它直接报错，证据链在这一环节停止；已装配但本轮两种发证方式都取不到 `access_token` 时只跳过本轮双栏（`domains=no_token`），既有双栏事实保持到自身 60 分钟截止时间，健康测量仍按当前代事实继续。从来没成功推进过双栏时没有可测节点，健康测量只会打印 `nodes=0` 而不写证据。凭证与错误码口径见[微信双栏同步作业](#微信双栏同步作业)。
 
 按本机启动的环境补 `--environment <env>`，与应用启动使用同一套配置和进程变量。
 
@@ -131,9 +131,9 @@ cargo loco task precision_speed_health_measure  # 健康测量：写健康与计
 
 - **为什么必须按顺序**：健康测量只测「具备当前代端点事实」的成员，没有端点事实的节点在计划阶段就被跳过，也不占名额（`src/miniapps/precision_speed/catalog/health.rs` 的 `node_plan`）；端点事实由桥接维护；桥接又需要一整批采集结果。顺序错了，后一步只会打印 `nodes=0` 就退出，不写任何证据。
 - **微信双栏同样是前置**：健康测量的一致性视图同时要求当前代目录与当前代微信双栏事实，缺任一项就直接读到空计划。本机还没推进当前代双栏时，`precision_speed_health_measure` 会跳过全部节点；双栏写入口是 `precision_speed_domain_sync`，需要目标 AppID 的真实凭证（见[微信双栏同步作业](#微信双栏同步作业)）。因此四条作业的固定顺序是采集 → 桥接 → 双栏 → 健康；把 `precision_speed_health_measure` 排在 `precision_speed_domain_sync` 之前，只会打印 `nodes=0` 而不写任何证据。
-- **TTL 与过期表现**：健康证据 TTL 默认 60 分钟（`settings.products.precision_speed.health.ttl_ms`，允许 60000–7200000），`health.max_nodes` 默认 16。约束是「TTL ≥ 2 × 覆盖周期」，覆盖周期 = ⌈可测节点数 / `max_nodes`⌉ × 30 分钟排程周期：当前目录的 HTTPS 池只有十几个成员，一轮就测完全部，TTL 因此取两倍排程周期。TTL 等于周期（旧默认 30 分钟）时，上一轮证据会在下一轮开始时正好过期，任意时刻只有一部分节点有新鲜证据、且每 30 分钟整体换一批——这是「只下发一条候选时随机撞上坏节点」的直接原因。过期后读侧筛不出合格节点（`nodes` 为空），候选如实返回 `503 service_unavailable`，带 `Cache-Control: no-store` 与 `x-request-id`。**这是台账口径正确的表现，不是缺陷**：宁可 `503`，也不下发过期证据或示例节点。
+- **TTL 与过期表现**：健康证据 TTL 默认 60 分钟（`settings.products.precision_speed.health.ttl_ms`，允许 60000–7200000），`health.max_nodes` 默认 16。不变量是 `TTL > 覆盖轮数 × 30 分钟周期 + 10 分钟续期余量`（见[证据链的相位与有效期](#证据链的相位与有效期)）：`max_nodes` 必须盖住整份目录，覆盖轮数因此为 1，下限 40 分钟。写小了不再静默沿用：健康作业读配置时直接拒跑，并打印要求的下限。旧默认 30 分钟等于周期时，上一轮证据恰好在下一轮开始时过期，任意时刻只有一部分节点有新鲜证据、且每 30 分钟整体换一批——这是「只下发一条候选时随机撞上坏节点」的直接原因。过期后读侧筛不出合格节点，候选如实返回 `503 service_unavailable`，带 `Cache-Control: no-store` 与 `x-request-id`，并留一条分因 warn（见[候选 503 的分因日志](#候选不可用时的分因日志)）。**这是台账口径正确的表现，不是缺陷**：宁可 `503`，也不下发过期证据或示例节点。
 - **本机可选做法**：长时间联调不想手工触发时，复制一份 `config/scheduler.local.yaml`（`.gitignore` 已忽略 `**/config/*.local.yaml`），只登记这条链路要跑的作业（排除无关作业），再用 `cargo loco scheduler --config config/scheduler.local.yaml` 启动独立调度进程。改的只是这份本机副本，仓库里的 `config/scheduler.yaml` 不动。作业定义只在 `--config` 指定的那份文件里读；不传 `--config` 时才从环境配置的 `scheduler` 块取，但那里要重复整份作业清单，不如复制文件直白。进程启动后不必再手工补跑：`precision_speed_evidence_chain` 的 `run_on_start` 会按序跑完四段，任一段失败时看它的输出定位。
-- **不要给四个单环节作业加 `run_on_start: true`**：loco 1.3.1 的 scheduler 对每个 `run_on_start` 作业各起一个子进程且不等待完成（`loco-rs` `src/scheduler.rs` 的 `spawn_job`），四个一起起会并发打乱采集 → 桥接 → 双栏 → 健康的依赖顺序，健康证据要么没写，要么写完立刻被下一轮目录或双栏推进作废，候选在启动窗口里恒为 `503`。启动预热只留给 `precision_speed_evidence_chain`，周期刷新交给四个作业的错峰排程（`:00/:30` 采集、`:30s` 桥接、`:01/:31` 双栏、`:02/:32` 健康）。`cargo loco scheduler --config config/scheduler.yaml --list` 里 `run_on_start` 为 `true` 的应当只有这一条。
+- **不要给四个单环节作业加 `run_on_start: true`**：loco 1.3.1 的 scheduler 对每个 `run_on_start` 作业各起一个子进程且不等待完成（`loco-rs` `src/scheduler.rs` 的 `spawn_job`），四个一起起会并发打乱采集 → 桥接 → 双栏 → 健康的依赖顺序，健康证据要么没写，要么写完立刻被下一轮目录或双栏推进作废，候选在启动窗口里恒为 `503`。启动预热只留给 `precision_speed_evidence_chain`，周期刷新交给四个作业的错峰排程（`:00/:30` 采集、`:00:30/:30:30` 桥接、`:01/:31` 双栏、`:02/:32` 健康）。这条链作业同时是周期兜底：`:07`／`:17`／……每 10 分钟触发一次只读预检，证据齐全且都不临近过期时直接跳过，缺口时才按序补跑（见[证据链的相位与有效期](#证据链的相位与有效期)）。`cargo loco scheduler --config config/scheduler.yaml --list` 里 `run_on_start` 为 `true` 的应当只有这一条。
 - **顺序错时的表现是安全的**：作业在没有可测节点时，在建立网络客户端之前就返回，不访问公网（`src/tasks/precision_speed_health_measure.rs` 的 `plan.nodes.is_empty()` 分支），所以错序只会空跑，不会写错证据。
 
 恢复验证：把 origin 与应用键换成部署值后请求候选，期望 `200`。
@@ -203,9 +203,69 @@ curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-te
 
 当前 `dev` 的生产链路需要启用微信双栏读取与健康／计量写入并产生有效证据，否则真实部署拿不到 `200`；合成证据下的 `200` 由隔离 Rust 用例验证。[Bruno 候选套件](../../tests/bruno/README.md)分两条路径：`python3 tests/bruno/run.py candidates` 打合成夹具，需要[隔离专库](local.md#postgresql-与隔离验证)，只断言失败码、响应头和脱敏；`python3 tests/bruno/run.py --target live live-candidates` 打已启动实例，断言真实候选正文（`snapshotVersion`、`asOfMs`、`expiresAtMs` 与候选字段），无合格证据时该套件按 `503` 失败而非跳过。
 
-- `404` 查应用与产品绑定；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 依次查当前目录版本、微信双栏事实、端点事实、健康与计量证据和数据库；不改用硬编码地址、不向旧云补站，也不把缺证据当成空结果。健康作业日志的 `reason` 直接指出失败阶段与档位：`latency-tls` 是握手失败或超过 `health.timeout_ms`（硬失败，判 `dead`），`latency-upgrade` 是非 101 或升级超时，`latency-accept` 是 `Sec-WebSocket-Accept` 不符，`latency-echo` 是回显不符或 PING 往返超过 `selectionMaxMs`，`download`／`upload` 是吞吐段没拿到有效字节与回执（这四类判 `degraded`，保留并降权）。`precision_speed_health_degraded` 带 `failure_streak`，连续 3 轮即转 `precision_speed_health_dead`。
+- `404` 查应用与产品绑定；`422` 查[允许的查询参数](../api/openapi.json)，不传 IP、不重复键。`429` 按 `Retry-After` 等待。`503` 先看一条 `precision_speed_candidates_unavailable` warn 的 `missing` 字段（目录／双栏／端点事实／健康／计量），再看当前目录版本、微信双栏事实、端点事实、健康与计量证据和数据库；不改用硬编码地址、不向旧云补站，也不把缺证据当成空结果。健康作业日志的 `reason` 直接指出失败阶段与档位：`latency-tls` 是握手失败或超过 `health.timeout_ms`（硬失败，判 `dead`），`latency-upgrade` 是非 101 或升级超时，`latency-accept` 是 `Sec-WebSocket-Accept` 不符，`latency-echo` 是回显不符或 PING 往返超过 `selectionMaxMs`，`download`／`upload` 是吞吐段没拿到有效字节与回执（这四类判 `degraded`，保留并降权）。`precision_speed_health_degraded` 带 `failure_streak`，连续 3 轮即转 `precision_speed_health_dead`。
 - 暂停整个应用的选站时去掉该项 `product` 并重启，复查候选与社区路径都返回 `404`。当前没有单独停用某个节点的普通 CLI 或 HTTP 端口：节点随下一轮采集不再返回，或端点变化使旧端点事实和健康证据一并失效。无合格节点时应保留 `503`。
 - Hub 匿名候选（H3）和客户端接入（C1）已合入各自项目。[V0 验收记录](../miniapps/precision-speed/verification.md)区分双端受控联调及真实启用门；本页的候选集合只演练 Hub。真实启用仍要节点当前健康、合法域名、iOS／Android 真机和真实测速回执，不需要运营许可或外部签核。候选 `200` 可只含一条节点，不替代客户端发布所需的至少两条跨运营商或地域的合格节点。[候选启用边界](../miniapps/precision-speed/ingress.md) · [现行实现的实测条件](../miniapps/precision-speed/verification.md#待用户实测)
+
+### 证据链的相位与有效期
+
+标题省掉了「为什么不能只缩短周期」：本节要回答的正是这一个问题。
+
+候选要能下发，四段证据必须同时站在「当前代」上：目录（采集+桥接）、双栏（微信域名）、端点事实、健康与计量。`config/scheduler.yaml` 按 UTC 把它们错开，顺序是业务约束、由代码保证，错开只是为了让下一步有完整的上游事实：
+
+| 时刻 | 作业 | 产出 |
+| --- | --- | --- |
+| `:00` / `:30` | `precision_speed_web_job` | 采集账本里的完整批次 |
+| `:00:30` / `:30:30` | `precision_speed_catalog_bridge` | 当前代目录 + 端点事实，清理不属于当前成员的行 |
+| `:01` / `:31` | `precision_speed_domain_sync` | 当前代微信双栏 |
+| `:02` / `:32` | `precision_speed_health_measure` | 健康 + 计量证据 |
+| `:07` / `:17` / … | `precision_speed_evidence_chain` | 只读预检；有缺口才按序补跑 |
+
+**修订号只由内容决定。** `catalog` 与 `domains` 的修订号是内容指纹，不是「批次代次 + 指纹」。这条决定直接对应一个故障现象：代次进入修订号时，每轮例行续期都算「新版本」，健康证据的归属（`catalog_revision` + `domain_revision`）随之失效——`:00:30` 的桥接与 `:01` 的双栏各作废一次，`:02` 健康重建之前候选恒为 `503`，每个周期固定空窗约 90 秒。把 TTL 调多大都消不掉这一段，因为作废与到期无关。内容真的变化（节点地址或双栏栏目变了）时修订号照旧变化，健康证据按设计作废，由同一轮的 `:02` 重新测量：没测过的新端点不能下发。
+
+**有效期由周期推导，不是拍出来的数字。** 不变量写在 `catalog/health.rs`：`ttl_ms > 覆盖轮数 × 作业周期 + 续期余量`。
+
+- 覆盖轮数 = `ceil(可测节点数 / max_nodes)`。`max_nodes` 必须盖住整份目录，不够时健康作业拒跑并点名被排除的节点，所以稳态轮数恒为 1。
+- 作业周期 = 30 分钟（`HEALTH_PERIOD_MS`，与 `scheduler.yaml` 的 cron 一致，有单测直接读该文件核对，防两处漂移）。
+- 续期余量 = 10 分钟（`RENEWAL_MARGIN_MS`）：一轮四段实测约 40 秒，单段最慢是健康测量（十几个节点、4 路并发、单节点最多三个 4 秒超时），余量要盖住最坏耗时加调度抖动，并让一次漏跑仍落在有效期内。
+- 因此健康 TTL 下限 40 分钟，默认 60 分钟；目录与双栏用同一推导也取 60 分钟。这样任何一轮作业失败一次，证据在下一轮写入前仍然有效，候选不空窗。
+
+**为什么不靠缩短周期。** 空窗的成因是「同一份内容被当成新版本」，不是「跑得不够勤」。周期从 30 分钟缩到 10 分钟，只会让作废次数变成三倍、采集与测量成本翻三倍，空窗比例不变。反过来，修订号内容化之后，周期保持 30 分钟就已经没有空窗，缩短周期只多烧外部请求。
+
+**周期性兜底。** `precision_speed_evidence_chain` 不再是年度占位。它每 10 分钟在 `:07/:17/:27/:37/:47/:57`（避开四个作业相位）触发一次只读预检：目录与双栏是否新鲜、当前代是否有端点事实、是否有未过期的健康与计量证据、最早截止是否进入 15 分钟预警窗口。全部满足就记 `evidence_chain_skipped` 直接返回，不建网络客户端；有缺口才按 采集 → 桥接 → 双栏 → 健康 补跑，并记 `evidence_chain_warmup` 带缺口清单（`应用:原因`）。稳态下四个错峰作业自己续期，兜底永远跳过；某个作业失败时，最迟 10 分钟后被发现，并在证据到期前补齐。
+
+**手工模拟两轮验证空窗。** 本机不便长跑时按固定相位模拟：每轮依次跑四段，两轮之间间隔 30 分钟（或把 TTL 临时改成「周期 + 余量」内的短值以压缩观察时间），全程每 30 秒请求一次候选，记录状态码序列。判定标准是状态码序列里没有 `503`（除第一轮预热开始前）；脚本形状：
+
+```sh
+# 两轮 × 30 分钟；每 30 秒采样一次状态码，结果写入 target/ 下
+for round in 1 2; do
+  for task in precision_speed_web_job precision_speed_catalog_bridge \
+              precision_speed_domain_sync precision_speed_health_measure; do
+    cargo loco --environment development task "$task"
+  done
+  end=$(( $(date +%s) + 1800 ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    date -u +%H:%M:%S | tr -d '\n'
+    curl -s -o /dev/null -w ' %{http_code}\n' \
+      'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
+    sleep 30
+  done
+done
+```
+
+第二轮桥接与双栏会写入新的批次代次，日志里它们的 `catalog_revision`／`domain_revision` 必须与第一轮相同（`catalog_bridge_unchanged`、`domain_sync_unchanged`），这正是空窗消失的证据。
+
+### 候选不可用时的分因日志
+
+候选因证据不可用返回 `503` 时，日志里有一条 `precision_speed_candidates_unavailable`（`warn`，同一应用 30 秒内只打一条）：
+
+```text
+event=precision_speed_candidates_unavailable app=precision-speed missing=health members=15 endpoint_facts=15 health=0 metering=0 earliest_deadline_ms=0
+```
+
+`missing` 取值按证据链顺序取第一个缺口：`catalog`（目录缺失或过期）、`domains`（双栏缺失或过期）、`endpoint_facts`（当前目录代没有端点事实）、`health`（没有未过期的健康证据）、`metering`（没有可用的计量证据）、`none`（证据台账齐全，被拒在别处，例如适配器未登记或地址不在 `requestdomain` 里；此时看 `precision_speed_unavailable` 附近的读侧日志）。`members` 是当前目录成员数，`endpoint_facts`／`health`／`metering` 是仍然有效的行数，`earliest_deadline_ms` 是最早到期时间（0 表示没有）。
+
+这条诊断只读台账、不参与准入判断，也按应用限频：它回答「缺哪一步」，不回答「能不能下发」。逐行准入仍由读侧读视图决定；单行损坏的降级见下节。
 
 ### 单行证据损坏时的降级
 
@@ -389,8 +449,8 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 - **预算**：延迟段分两份额度——连接、TLS 握手与 WS 升级只受 `health.timeout_ms`（默认 4000ms）限制，端点事实的 `selectionMaxMs`（默认 1200ms）只覆盖 `PING` 回显往返；握手或升级慢不把可用节点判成失败。下载与上传的单方向时长取端点事实 `payload_limits` 的 `downloadMaxMs`／`uploadMaxMs`，探测载荷固定为每方向 64 KiB，并再受该方向的 `downloadMaxBytes`／`uploadMaxBytes` 与 `totalMaxBytes` 约束；下载目标先留出一字节余量再给上传，绝不超发。**健康作业不采集速度读数**：候选里的 10 GB／1 GB 是下发给客户端的上限，不是每轮健康探测的传输量，否则每轮每节点都要传 GB 级数据、慢节点还会因 10 秒到点被误判失败。只有三项都在额度内且轮次一致，才构造 `Completion` 并写 `precision_speed_node_health` 与 `precision_speed_node_metering`。
 - **三档结论**：`healthy`（延迟、下行、上行三段全部通过，写双向完成证据）、`degraded`（TLS 能通但业务段没通过——WS 升级／回显、下行、上传任一失败：**保留证据、降权下发**，因为 Hub 一个出口测不到不等于本地用户用不了，实测里 `active=2` 的省网白名单节点正属此类）、`dead`（DNS/TCP/TLS 都不通、写前自检不通过，或连续 3 轮仍只到降档：删该节点同一 `endpoint_revision` 的旧健康与计量，只留一条 `dead` 标记，永不进候选）。退场标记不是可发布证据，它保留连续失败轮数——否则删证据同时清零计数，同一个只到降档的节点下一轮又会回到候选。
 - **失败关闭**：任一节点失败只影响它自己，不留任何能继续放行的旧证据；切版后到达的迟到失败不会清掉新代证据。日志按档位与阶段分开：`precision_speed_health_measured`（`healthy`）、`precision_speed_health_degraded`（带 `failure_streak`）、`precision_speed_health_dead`（带 `reason`）。`reason` 取 `latency-tls`（硬失败）、`latency-upgrade`、`latency-accept`、`latency-echo`、`download`、`upload`、`budget`（`budget` 与 `latency-tls` 判硬失败）、`evidence-invalid`（写前自检不通过，直接退场），据此区分节点停摆与本机链路慢。
-- **有界并发**：整轮按 `PROBE_CONCURRENCY`（4 路）并行测量，每个节点独立测、独立写自己那两行。单节点最长可耗三个超时，`max_nodes` 提到 16 后串行一轮会超过 30 分钟的排程周期，所以必须并行；上限 4 不会让一个出口同时向 16 个节点发起测量。
-- **配置**：`settings.products.precision_speed.health.timeout_ms`（1000–15000，默认 4000）、`max_nodes`（1–16，默认 16）、`ttl_ms`（60000–7200000，默认 3600000，须 ≥ 2 × 覆盖周期）。健康截止同时受目录、双栏与端点事实截止约束，取最早。下发给客户端的测速预算另在同产品块的 `budget`（`download_max_ms`、`upload_max_ms`、`download_max_bytes`、`upload_max_bytes`，环境变量 `PS_BUDGET_*`），越界值在启动预检拒启。
+- **有界并发**：整轮按 `PROBE_CONCURRENCY`（4 路）并行测量，每个节点独立测、独立写自己那两行。单节点最长可耗三个超时，串行测满 16 个节点会超过 30 分钟的排程周期，所以必须并行；上限 4 不会让一个出口同时向 16 个节点发起测量。
+- **配置**：`settings.products.precision_speed.health.timeout_ms`（1000–15000，默认 4000）、`max_nodes`（1–16，默认 16）、`ttl_ms`（60000–7200000，默认 3600000，须大于「30 分钟周期 + 10 分钟余量」）。`max_nodes` 必须盖住整份目录：不够时本轮拒跑，日志给出 `members`、`max_nodes` 与被排除的节点，不会只测一部分。健康截止同时受目录、双栏与端点事实截止约束，取最早。下发给客户端的测速预算另在同产品块的 `budget`（`download_max_ms`、`upload_max_ms`、`download_max_bytes`、`upload_max_bytes`，环境变量 `PS_BUDGET_*`），越界值在启动预检拒启。
 - **名额轮换**：每轮按「最久未尝试优先」在可测节点中取 `max_nodes` 个（默认可覆盖当前全部 HTTPS 池成员），尝试时间记在 `precision_speed_health_attempts`。失败的节点下一轮让位给其它节点，但记录不删除，轮完全部节点后可重新获得名额，不会因一次失败被永久排除。成功与失败都记账，避免少数好节点长期霸占名额。该表只是调度辅助状态，不进入候选投影。
 - **运行**：`miniapp-hub --environment <env> task precision_speed_health_measure`；无参数，无节点时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
 

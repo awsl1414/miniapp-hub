@@ -397,8 +397,7 @@ pub(crate) async fn stream_snapshot(
     // 未来时钟的批次同样视为不可用：与 `current_catalog` / `read_current` 同口径。
     let state = match (payload, deadline) {
         (Some(_), Some(end))
-            if stored.meta.recorded_at_ms <= now_ms
-                && active_deadline(now_ms, [end]).is_some() =>
+            if stored.meta.recorded_at_ms <= now_ms && active_deadline(now_ms, [end]).is_some() =>
         {
             StreamState::Fresh
         }

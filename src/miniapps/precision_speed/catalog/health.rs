@@ -47,7 +47,9 @@ use super::{
     publication_gate::{
         Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, Health, HealthEvidence,
         HealthTier, MAX_SAFE_INTEGER, MeasurementBinding, UploadReceipt,
-        publication_facts::{Authority, Member, StoreError, Stream, StreamState, stream_snapshot, with_current},
+        publication_facts::{
+            Authority, Member, StoreError, Stream, StreamState, stream_snapshot, with_current,
+        },
         publication_snapshot::{
             EndpointFactRecord, HealthRecord, MeteringRecord, clear_node_evidence, write_health,
             write_metering,
@@ -490,16 +492,17 @@ pub(crate) async fn evidence_state(
                         && !matches!(record.evidence, HealthEvidence::Dead)
                 })
                 .collect::<Vec<_>>();
-            let metering = evidence_rows::<MeteringRecord>(txn, "precision_speed_node_metering", app_id)
-                .await?
-                .into_iter()
-                .filter(|record| {
-                    record.binding.catalog_revision == revision
-                        && record.binding.domain_revision == domain_revision
-                        && record.expires_at_ms > now_ms
-                        && record.state == Capacity::Available
-                })
-                .collect::<Vec<_>>();
+            let metering =
+                evidence_rows::<MeteringRecord>(txn, "precision_speed_node_metering", app_id)
+                    .await?
+                    .into_iter()
+                    .filter(|record| {
+                        record.binding.catalog_revision == revision
+                            && record.binding.domain_revision == domain_revision
+                            && record.expires_at_ms > now_ms
+                            && record.state == Capacity::Available
+                    })
+                    .collect::<Vec<_>>();
             let earliest_fact = facts_by_node
                 .values()
                 .filter(|fact| fact.expires_at_ms > now_ms)

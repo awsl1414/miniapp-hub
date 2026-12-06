@@ -1528,3 +1528,93 @@ async fn pruning_removes_evidence_outside_the_current_catalog() {
     .await
     .unwrap();
 }
+
+/// 两轮固定相位模拟：第二轮桥接与双栏只续期，修订号不变，候选没有空窗。
+///
+/// 本机没有真实微信凭证、不便长跑调度时，用固定相位在数据层模拟两轮：目录与双栏
+/// 各再推进一个新的批次代次，内容与第一轮完全一致。健康证据的归属必须继续成立，
+/// 候选从第一轮到第二轮始终可下发——这正是「稳态不出现空窗」要验证的行为。
+#[tokio::test]
+async fn republishing_identical_rounds_keeps_candidates_available() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog_members(scope.db(), &app, &["node-a"])
+            .await
+            .map_err(|_| fixture_error())?;
+        let before = revisions(scope.db(), &app).await;
+        seed_evidence(
+            scope.db(),
+            &app,
+            NOW + 240_000,
+            NOW + 240_000,
+            Capacity::Available,
+            before.fingerprint,
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        assert!(
+            project(
+                publication(scope.db(), &app)
+                    .await
+                    .map_err(|_| fixture_error())?
+            )
+            .is_some(),
+            "第一轮证据齐全时应可下发"
+        );
+
+        // 第二轮：同一份内容、新一代次（桥接与双栏的例行续期）。
+        let a = authority(&app);
+        let members = vec![member("node-a")];
+        let second = NOW + 1_000;
+        for (batch, input) in [
+            (
+                Batch {
+                    generation: 2,
+                    batch_id: "chain-catalog-2".into(),
+                    observed_at_ms: second,
+                    expires_at_ms: Some(NOW + 300_000),
+                },
+                ConfirmedInput::Catalog(&members),
+            ),
+            (
+                Batch {
+                    generation: 2,
+                    batch_id: "chain-domains-2".into(),
+                    observed_at_ms: second,
+                    expires_at_ms: Some(NOW + 300_000),
+                },
+                ConfirmedInput::Domains(&columns()),
+            ),
+        ] {
+            assert_eq!(
+                publish(scope.db(), &a, Some(1), &batch, input, || Ok(second))
+                    .await
+                    .map_err(|_| fixture_error())?,
+                Publication::Applied,
+                "新一代次应能推进有效期"
+            );
+        }
+        // 第二轮写入的观察时刻晚于 NOW，读侧也按那一刻读，避免把「未来批次」当成不可用。
+        let after = with_current(scope.db(), &a, second, async |_, facts| {
+            Ok((facts.catalog.revision(), facts.domains.revision()))
+        })
+        .await
+        .map_err(|_| fixture_error())?
+        .ok_or_else(fixture_error)?;
+        assert_eq!(
+            (before.catalog.as_str(), before.domains.as_str()),
+            (after.0.as_str(), after.1.as_str()),
+            "同内容续期不得换修订号"
+        );
+        let reread = current(scope.db(), &source(), &DatabaseEvidence, &app, None, second)
+            .await
+            .map_err(|_| fixture_error())?;
+        assert!(
+            project(reread).is_some(),
+            "续期之后候选必须仍然可下发，不能出现空窗"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}

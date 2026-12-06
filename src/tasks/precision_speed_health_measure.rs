@@ -98,7 +98,8 @@ pub(crate) async fn measure(ctx: &AppContext) -> Result<()> {
                 skipped = plan.skipped,
                 reason = "no_nodes",
                 "health_measure_skipped"
-            );            total.skipped += plan.skipped;
+            );
+            total.skipped += plan.skipped;
             continue;
         }
         if prober.is_none() {

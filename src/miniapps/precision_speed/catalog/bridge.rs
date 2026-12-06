@@ -125,7 +125,10 @@ pub(crate) async fn advance(
 pub(crate) enum Bridged {
     NotReady,
     /// 推进了一个内容不同的新代。
-    Applied { generation: i64, members: usize },
+    Applied {
+        generation: i64,
+        members: usize,
+    },
     /// 内容未变：批次与有效期已续上，但修订号不变，已写下的健康证据继续有效。
     Unchanged,
 }

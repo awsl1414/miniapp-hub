@@ -25,8 +25,8 @@ use tokio::{
 };
 
 use super::{
-    Attempt, Counts, HEALTH_PERIOD_MS, MAX_FAILED_ROUNDS, Plan, Prober, RENEWAL_MARGIN_MS, Settings,
-    TlsProber, evidence_state, execute, payload_targets, plan,
+    Attempt, Counts, HEALTH_PERIOD_MS, MAX_FAILED_ROUNDS, Plan, Prober, RENEWAL_MARGIN_MS,
+    Settings, TlsProber, evidence_state, execute, payload_targets, plan,
 };
 use crate::miniapps::precision_speed::catalog::{
     CATALOG_SOURCE, DOMAIN_SOURCE,
@@ -1495,12 +1495,17 @@ async fn evidence_state_names_the_first_missing_stage() {
 /// 从调度配置里取一条作业的 cron。
 fn schedule_of(scheduler: &str, job: &str) -> String {
     let header = format!("  {job}:");
-    let mut lines = scheduler.lines().skip_while(|line| line != &header);
-    assert!(lines.next().is_some(), "调度里应登记 {job}");
-    lines
-        .take_while(|line| !line.starts_with("  ") || line.trim().is_empty())
+    let lines = scheduler.lines().collect::<Vec<_>>();
+    let start = lines
+        .iter()
+        .position(|line| *line == header)
+        .unwrap_or_else(|| panic!("调度里应登记 {job}"));
+    // 作业块到下一个顶层键（两空格缩进的作业名）为止。
+    lines[start + 1..]
+        .iter()
+        .take_while(|line| !(line.starts_with("  ") && !line.starts_with("   ")))
         .find_map(|line| line.trim().strip_prefix("schedule:"))
-        .expect("每个作业都应有 schedule")
+        .unwrap_or_else(|| panic!("{job} 应有 schedule"))
         .trim()
         .trim_matches('\'')
         .to_owned()
@@ -1513,23 +1518,34 @@ fn period_ms(cron: &str) -> u64 {
     let [second, minutes, hour, day, month, weekday] = fields.as_slice() else {
         unreachable!("字段数已校验");
     };
-    assert_eq!(*second, "0", "周期计算只支持整分钟触发");
+    // 固定的秒偏移不改变间隔：桥接就排在 :00:30 / :30:30。
+    assert!(
+        second.parse::<u64>().is_ok(),
+        "秒字段应是固定的单个值，实际为 {second}"
+    );
     assert!(
         [*hour, *day, *month, *weekday]
             .iter()
             .all(|field| *field == "*"),
         "周期计算只支持每小时、每天、每月、每周都触发的排程"
     );
-    let minutes = minutes
+    // `*/N` 表示每 N 分钟触发一次。
+    if let Some(step) = minutes.strip_prefix("*/") {
+        return step.parse::<u64>().expect("步长应是数字") * 60_000;
+    }
+    let mut minutes = minutes
         .split(',')
         .map(|minute| minute.parse::<u64>().expect("分钟字段应是数字列表"))
         .collect::<Vec<_>>();
-    let (first, last) = (
-        *minutes.iter().min().expect("分钟列表非空"),
-        *minutes.iter().max().expect("分钟列表非空"),
-    );
-    // 同一小时内等间隔触发：间隔就是首末之差。跨小时的相等间隔见调用点的断言。
-    (last - first) * 60_000
+    minutes.sort_unstable();
+    assert!(!minutes.is_empty(), "分钟列表非空");
+    // 相邻两次触发的最小间隔就是周期；小时边界的间隔要跨圈：
+    // :57 到下一小时 :07 是 10 分钟，不是 50 分钟。
+    let mut gap = 60 + minutes[0] - minutes[minutes.len() - 1];
+    for pair in minutes.windows(2) {
+        gap = gap.min(pair[1] - pair[0]);
+    }
+    gap * 60_000
 }
 
 /// 健康作业周期是 TTL 不变量的另一半，必须与 `config/scheduler.yaml` 的实际排程一致。
@@ -1553,6 +1569,10 @@ fn scheduler_matches_the_health_period_constant() {
         "precision_speed_catalog_bridge",
         "precision_speed_domain_sync",
     ] {
-        assert_eq!(period_ms(&schedule_of(scheduler, job)), HEALTH_PERIOD_MS, "{job}");
+        assert_eq!(
+            period_ms(&schedule_of(scheduler, job)),
+            HEALTH_PERIOD_MS,
+            "{job}"
+        );
     }
 }

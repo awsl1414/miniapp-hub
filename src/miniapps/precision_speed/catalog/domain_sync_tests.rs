@@ -138,10 +138,7 @@ async fn seed_catalog(db: &sea_orm::DatabaseConnection, binding: &Binding, now: 
 }
 
 /// 当前已发布双栏的修订号：健康证据按它绑定，内容未变时必须保持同一个值。
-async fn published_revision(
-    db: &sea_orm::DatabaseConnection,
-    binding: &Binding,
-) -> String {
+async fn published_revision(db: &sea_orm::DatabaseConnection, binding: &Binding) -> String {
     with_current(db, &authority(binding), now_ms(), async |_, facts| {
         Ok(facts.domains.revision())
     })
@@ -607,8 +604,16 @@ async fn changed_content_advances_revision() {
         let next_ms = || clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut revisions = Vec::new();
         for (generation, request, socket) in [
-            (1, "https://hub.example.invalid", "wss://node.example.invalid"),
-            (2, "https://hub.example.invalid", "wss://node2.example.invalid"),
+            (
+                1,
+                "https://hub.example.invalid",
+                "wss://node.example.invalid",
+            ),
+            (
+                2,
+                "https://hub.example.invalid",
+                "wss://node2.example.invalid",
+            ),
         ] {
             let upstream = async {
                 let first = wire.next().await;

@@ -432,10 +432,7 @@ impl CandidateRuntime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match reports.get(&app) {
-            Some(last)
-                if now.saturating_duration_since(*last)
-                    < UNAVAILABLE_REPORT_INTERVAL =>
-            {
+            Some(last) if now.saturating_duration_since(*last) < UNAVAILABLE_REPORT_INTERVAL => {
                 false
             }
             _ => {
