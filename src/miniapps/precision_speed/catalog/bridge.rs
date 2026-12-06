@@ -90,10 +90,12 @@ pub(crate) async fn advance(
     // 采集批次序号本身单调且每个完整批次递增，可以直接作为发布事实的代次：
     // 重放同一批不会推进目录，新一轮采集不会被旧代覆盖。
     let expected = observed_generation(db, &authority, Stream::Catalog).await?;
+    // 采集批次序号从 1 起，非正数只可能是采集端把库写坏了：需要人工看采集账本。
     if generation <= 0 {
-        return Err(StoreError::Inconsistent);
+        return Err(StoreError::Inconsistent("observed_generation_not_positive"));
     }
-    let observed_at_ms = u64::try_from(observed_at_ms).map_err(|_| StoreError::Inconsistent)?;
+    let observed_at_ms = u64::try_from(observed_at_ms)
+        .map_err(|_| StoreError::Inconsistent("observed_batch_timestamp_negative"))?;
     let expires_at_ms = observed_at_ms
         .checked_add(CATALOG_TTL_MS)
         .filter(|deadline| *deadline <= super::publication_gate::MAX_SAFE_INTEGER)

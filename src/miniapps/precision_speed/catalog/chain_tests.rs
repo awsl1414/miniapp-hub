@@ -105,7 +105,7 @@ async fn seed_catalog_members(
     // 端点/健康/计量表对应用外键；真实启动会登记绑定，这里走同一写入口。
     crate::models::miniapp_applications::ensure_bindings(db, std::slice::from_ref(app))
         .await
-        .map_err(|_| StoreError::Inconsistent)?;
+        .map_err(|_| StoreError::Inconsistent("fixture_binding_write"))?;
     let a = authority(app);
     let members = ids.iter().map(|id| member(id)).collect::<Vec<_>>();
     let catalog = Batch {
@@ -402,7 +402,7 @@ async fn publication(
 ) -> Result<Option<CurrentPublication>, StoreError> {
     current(db, &source(), &DatabaseEvidence, app, None, NOW)
         .await
-        .map_err(|_| StoreError::Inconsistent)
+        .map_err(|_| StoreError::Inconsistent("fixture_publication_read"))
 }
 
 /// 投影前先重算目录成员指纹；`DatabaseEvidence` 在事务内做了同样的核对。

@@ -121,6 +121,8 @@ pub(crate) async fn sync_app(
     let domains_head = stream_snapshot(db, &authority, Stream::Domains, now_ms()).await?;
     // 凭证由平台缓存统一获取：优先稳定端点，该 AppID 明确不支持时在同一
     // 缓存内回退普通端点。没有缓存或两条路径都拿不到才算 `NoToken`。
+    // 具体原因不在这里留：令牌层已按端点与代次记过哪一步失败，本作业只表达
+    // 「本轮没有凭据可写双栏」这一个结论，再记一遍只会重复且会带上票据细节。
     let lease = match app.access_token(Instant::now() + TOKEN_BUDGET).await {
         Ok(lease) => lease,
         Err(_) => return Ok(Synced::NoToken),

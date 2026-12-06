@@ -194,12 +194,21 @@ pub(crate) enum Publication {
     Conflict,
 }
 
+/// 目录事实读写的失败。
+///
+/// 只有「存储内容与代码不一致」这一类携带上下文（`Inconsistent`）：它意味着库里有一行
+/// 无法按当前结构解释，必须有人去看是哪一步、哪张表，因此标签是该类错误唯一的定位线索。
+/// 其余变体的起因在错误本身或调用方入参里，加标签只会把同一件事说两遍。
+///
+/// `Inconsistent` 的标签是稳定键：英文 snake_case、不带变量插值，写进日志后可按它
+/// 聚合告警；要定位到具体行时看同一轮的行级 `precision_speed_evidence_row_unreadable`
+/// （那里才有 `member_key`）或直接按键名查表。
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StoreError {
     #[error("目录事实输入无效")]
     InvalidInput,
-    #[error("目录事实存储不一致")]
-    Inconsistent,
+    #[error("目录事实存储不一致：{0}")]
+    Inconsistent(&'static str),
     #[error("目录事实写入时钟不可确认")]
     ClockUnavailable,
     #[error("目录事实提交未确认")]
@@ -208,6 +217,39 @@ pub(crate) enum StoreError {
     Database(#[from] DbErr),
     #[error("目录事实编码失败")]
     Encoding(#[from] serde_json::Error),
+}
+
+impl StoreError {
+    /// 稳定分类，供日志与告警聚合。
+    ///
+    /// 分类不随文案或字段名漂移，也不含变量：`reason()` 才是排查用的那一串。
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::InvalidInput => "invalid_input",
+            Self::Inconsistent(_) => "inconsistent",
+            Self::ClockUnavailable => "clock_unavailable",
+            Self::CommitUnknown(_) => "commit_unknown",
+            Self::Database(_) => "database",
+            Self::Encoding(_) => "encoding",
+        }
+    }
+
+    /// 排查用的原因：分类之外还要带上变体自带的定位信息与底层错误。
+    ///
+    /// 底层错误必须进来：`Inconsistent` 的标签回答「哪一步」，而 `Database` /
+    /// `CommitUnknown` / `Encoding` 的起因只存在于源错误里——只记 `database` 就等于
+    /// 把「连接池耗尽」「cached plan 失效」「语句超时」混成一条。
+    ///
+    /// `Inconsistent` 只拼标签，不再重复中文文案：标签本身就是排查要的那句。
+    pub(crate) fn reason(&self) -> String {
+        match self {
+            Self::Inconsistent(site) => format!("{}: {site}", self.kind()),
+            other => match std::error::Error::source(other) {
+                Some(source) => format!("{}: {other}: {source}", other.kind()),
+                None => format!("{}: {other}", other.kind()),
+            },
+        }
+    }
 }
 
 struct Stored {
@@ -233,7 +275,7 @@ impl Stored {
                 fingerprint: row
                     .try_get::<Vec<u8>>("", "fingerprint")?
                     .try_into()
-                    .map_err(|_| StoreError::Inconsistent)?,
+                    .map_err(|_| StoreError::Inconsistent("fact_batch_fingerprint_length"))?,
             },
             authority: row.try_get("", "authority")?,
             wechat_app_id: row.try_get("", "wechat_app_id")?,
@@ -247,7 +289,9 @@ impl Stored {
 }
 
 fn unsigned(value: i64) -> Result<u64, StoreError> {
-    value.try_into().map_err(|_| StoreError::Inconsistent)
+    value
+        .try_into()
+        .map_err(|_| StoreError::Inconsistent("fact_row_negative_timestamp"))
 }
 
 fn signed(value: u64) -> Result<i64, StoreError> {
@@ -303,7 +347,7 @@ pub(crate) async fn observed_generation(
     row.map(|row| {
         let stored = Stored::decode(&row)?;
         if !stored.matches(authority, stream) {
-            return Err(StoreError::Inconsistent);
+            return Err(StoreError::Inconsistent("head_authority_mismatch"));
         }
         Ok(stored.meta.batch.generation)
     })
@@ -392,7 +436,7 @@ pub(crate) async fn stream_snapshot(
     };
     let stored = Stored::decode(&row)?;
     if !stored.matches(authority, stream) {
-        return Err(StoreError::Inconsistent);
+        return Err(StoreError::Inconsistent("head_authority_mismatch"));
     }
     let payload: Option<serde_json::Value> = row.try_get("", "payload")?;
     let deadline = stored.meta.batch.expires_at_ms;
@@ -431,7 +475,7 @@ pub(crate) async fn catalog_revision(
     row.map(|row| {
         let stored = Stored::decode(&row)?;
         if !stored.matches(authority, CATALOG) {
-            return Err(StoreError::Inconsistent);
+            return Err(StoreError::Inconsistent("head_authority_mismatch"));
         }
         Ok(stored.meta.revision())
     })
@@ -458,7 +502,7 @@ pub(crate) async fn current_catalog_snapshot(
     };
     let stored = Stored::decode(&row)?;
     if !stored.matches(authority, CATALOG) {
-        return Err(StoreError::Inconsistent);
+        return Err(StoreError::Inconsistent("head_authority_mismatch"));
     }
     let payload: Option<serde_json::Value> = row.try_get("", "payload")?;
     let Some(payload) = payload else {
@@ -466,7 +510,9 @@ pub(crate) async fn current_catalog_snapshot(
     };
     let digest: [u8; 32] = Sha256::digest(serde_json::to_vec(&payload)?).into();
     if digest != stored.meta.fingerprint {
-        return Err(StoreError::Inconsistent);
+        return Err(StoreError::Inconsistent(
+            "head_payload_fingerprint_mismatch",
+        ));
     }
     Ok(Some((
         stored.meta.batch.generation,
@@ -587,10 +633,12 @@ async fn stage(
     ))
     .await?;
     // 串行化同一应用同一栏的推进；读者不加锁，只看已提交版本。
+    // 上一句刚给这对 `(app_id, stream)` 插入占位行，这里仍读不到就说明头表被外部
+    // 改过（或者插入与锁行的语句对不上了）：只有人工能解决。
     let head = txn.query_one_raw(sql(
         "SELECT generation FROM precision_speed_fact_heads WHERE app_id = $1 AND stream = $2 FOR UPDATE",
         scope.clone(),
-    )).await?.ok_or(StoreError::Inconsistent)?;
+    )).await?.ok_or(StoreError::Inconsistent("head_row_missing"))?;
     let current: Option<i64> = head.try_get("", "generation")?;
     let identities = txn
         .query_all_raw(sql(
@@ -626,7 +674,8 @@ async fn stage(
         let row = txn.query_one_raw(sql(
             "SELECT * FROM precision_speed_fact_batches WHERE app_id = $1 AND stream = $2 AND generation = $3",
             [app.into(), stream.into(), generation.into()],
-        )).await?.ok_or(StoreError::Inconsistent)?;
+        // 头表指向的代次在批次表里没有对应行：两份存储已经对不上，需要人工重放或清理。
+        )).await?.ok_or(StoreError::Inconsistent("previous_batch_row_missing"))?;
         Some(Stored::decode(&row)?)
     } else {
         None
@@ -730,9 +779,11 @@ async fn read_current(
         }
         let payload: Option<serde_json::Value> = row.try_get("", "payload")?;
         if fingerprint(&payload)? != stored.meta.fingerprint {
-            return Err(StoreError::Inconsistent);
+            return Err(StoreError::Inconsistent(
+                "head_payload_fingerprint_mismatch",
+            ));
         }
-        let payload = payload.ok_or(StoreError::Inconsistent)?;
+        let payload = payload.ok_or(StoreError::Inconsistent("head_payload_missing"))?;
         match stream.as_str() {
             CATALOG => catalog = Some((stored.meta, serde_json::from_value(payload)?)),
             DOMAINS => {
@@ -744,7 +795,7 @@ async fn read_current(
                 );
                 domains = Some((stored.meta, evidence));
             }
-            _ => return Err(StoreError::Inconsistent),
+            _ => return Err(StoreError::Inconsistent("unknown_fact_stream")),
         }
     }
     Ok(catalog.zip(domains).map(

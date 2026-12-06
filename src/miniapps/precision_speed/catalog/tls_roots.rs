@@ -76,6 +76,8 @@ pub(crate) fn root_store_from_pem(pem: &[u8]) -> Result<RootCertStore, SystemRoo
     for item in CertificateDer::pem_slice_iter(pem) {
         match item {
             Ok(cert) => certs.push(cert),
+            // 单个条目解析失败只计数：`Unavailable { errors }` 已经把数量报给断言，
+            // 解析器原文取决于 rustls 内部错误，存下来既不稳定也不帮助定位。
             Err(_) => errors += 1,
         }
     }

@@ -217,13 +217,14 @@ impl PublicationReader for SnapshotReader {
                 earliest_deadline_ms = state.earliest_deadline_ms.unwrap_or(0),
                 "precision_speed_candidates_unavailable"
             ),
-            // 诊断失败时也留下原因分类：只写 `evidence_unreadable` 会把「目录载荷
-            // 指纹不符」与「数据库读失败」混成一条，排查时又只能靠猜。
+            // 诊断失败时也留下原因：只写 `evidence_unreadable` 会把「目录载荷指纹不符」
+            // 与「数据库读失败」混成一条，排查时又只能靠猜。
             Err(error) => crate::log_warn!(
                 LogDomain::MINIAPP_PRECISION_SPEED,
                 app = app.key(),
                 missing = "evidence_unreadable",
-                reason = evidence_error(&error),
+                kind = error.kind(),
+                reason = %error.reason(),
                 "precision_speed_candidates_unavailable"
             ),
         }
@@ -233,22 +234,6 @@ impl PublicationReader for SnapshotReader {
 /// 不可用诊断的最小间隔。持续 503 时客户端会反复重试，无限频会把日志刷满，
 /// 而排查真正需要的是「是什么原因」，30 秒一条足够跟上状态变化。
 const UNAVAILABLE_REPORT_INTERVAL: Duration = Duration::from_secs(30);
-
-/// 诊断读失败的稳定分类，不记错误原文（同 `precision_speed_evidence_row_unreadable`
-/// 的口径：分类能聚合告警，原文会随结构体字段名漂移）。
-fn evidence_error(
-    error: &crate::miniapps::precision_speed::catalog::publication_gate::publication_facts::StoreError,
-) -> &'static str {
-    use crate::miniapps::precision_speed::catalog::publication_gate::publication_facts::StoreError;
-    match error {
-        StoreError::InvalidInput => "invalid_input",
-        StoreError::Inconsistent => "inconsistent",
-        StoreError::ClockUnavailable => "clock_unavailable",
-        StoreError::CommitUnknown(_) => "commit_unknown",
-        StoreError::Database(_) => "database",
-        StoreError::Encoding(_) => "encoding",
-    }
-}
 
 pub(crate) struct CandidateRuntime {
     apps: HashMap<AppId, (Binding, Quota)>,

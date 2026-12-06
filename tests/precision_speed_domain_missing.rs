@@ -287,10 +287,10 @@ async fn pending_write_is_invisible_and_blocks_catalog_then_rolls_back_on_unknow
                 locked.send(()).unwrap();
                 let waiter = lock_order::wait_for_blocker(writer, txn, "SELECT generation FROM precision_speed_fact_heads").await;
                 eprintln!("pg_blocking_pids 确认目录发布阻塞，等待连接 {waiter}");
-                Err(StoreError::Inconsistent)
+                Err(StoreError::Inconsistent("fixture_injected_failure"))
             }), contender,
         );
-        assert!(matches!(failed, Err(StoreError::Inconsistent)));
+        assert!(matches!(failed, Err(StoreError::Inconsistent(_))));
         assert_eq!(switched, Publication::Applied);
         assert_eq!(observed_generation(&reader, &a, Stream::Domains).await.unwrap(), Some(1));
         assert_eq!(count(&reader, "restored_domain_generation IS NULL AND last_domain_generation = 1").await, 2);
