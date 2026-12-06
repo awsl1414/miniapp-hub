@@ -16,6 +16,7 @@ mod db;
 
 use sea_orm::prelude::Uuid;
 use sea_orm::{ConnectionTrait, DatabaseConnection};
+use tracing::instrument::WithSubscriber;
 
 use super::publication_gate::publication_facts::{
     Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication, StoreError,
@@ -23,7 +24,8 @@ use super::publication_gate::publication_facts::{
 };
 use super::publication_gate::publication_snapshot::{
     CurrentPublication, DatabaseEvidence, EndpointFactRecord, HealthRecord, MeteringRecord,
-    TrustedSource, current, write_endpoint_fact, write_health, write_metering,
+    TrustedSource, current, prune_stale_evidence, write_endpoint_fact, write_health,
+    write_metering,
 };
 use super::publication_gate::tests::ADAPTER;
 use super::publication_gate::{
@@ -92,11 +94,20 @@ fn authority(app: &Binding) -> Authority<'_> {
 }
 
 async fn seed_catalog(db: &DatabaseConnection, app: &Binding) -> Result<(), StoreError> {
+    seed_catalog_members(db, app, &["node-a"]).await
+}
+
+async fn seed_catalog_members(
+    db: &DatabaseConnection,
+    app: &Binding,
+    ids: &[&str],
+) -> Result<(), StoreError> {
     // 端点/健康/计量表对应用外键；真实启动会登记绑定，这里走同一写入口。
     crate::models::miniapp_applications::ensure_bindings(db, std::slice::from_ref(app))
         .await
         .map_err(|_| StoreError::Inconsistent)?;
     let a = authority(app);
+    let members = ids.iter().map(|id| member(id)).collect::<Vec<_>>();
     let catalog = Batch {
         generation: 1,
         batch_id: "chain-catalog-1".into(),
@@ -109,7 +120,7 @@ async fn seed_catalog(db: &DatabaseConnection, app: &Binding) -> Result<(), Stor
             &a,
             None,
             &catalog,
-            ConfirmedInput::Catalog(&[member("node-a")]),
+            ConfirmedInput::Catalog(&members),
             || Ok(NOW),
         )
         .await?,
@@ -158,9 +169,13 @@ async fn revisions(db: &DatabaseConnection, app: &Binding) -> Revisions {
 }
 
 fn measurement(app: &Binding, revisions: &Revisions) -> MeasurementBinding {
+    measurement_for(app, "node-a", revisions)
+}
+
+fn measurement_for(app: &Binding, node_id: &str, revisions: &Revisions) -> MeasurementBinding {
     MeasurementBinding {
         app_id: app.wechat_app_id().to_owned(),
-        node_id: "node-a".into(),
+        node_id: node_id.into(),
         snapshot_version: revisions.catalog.clone(),
         catalog_revision: revisions.catalog.clone(),
         endpoint_revision: "endpoint-1".into(),
@@ -199,13 +214,34 @@ async fn seed_evidence(
     capacity: Capacity,
     fingerprint: [u8; 32],
 ) -> Result<(), StoreError> {
+    seed_node_evidence(
+        db,
+        app,
+        "node-a",
+        endpoint_expires,
+        health_expires,
+        capacity,
+        fingerprint,
+    )
+    .await
+}
+
+async fn seed_node_evidence(
+    db: &DatabaseConnection,
+    app: &Binding,
+    node_id: &str,
+    endpoint_expires: u64,
+    health_expires: u64,
+    capacity: Capacity,
+    fingerprint: [u8; 32],
+) -> Result<(), StoreError> {
     let revisions = revisions(db, app).await;
     write_endpoint_fact(
         db,
         app.id(),
         &revisions.catalog,
         &EndpointFactRecord {
-            node_id: "node-a".into(),
+            node_id: node_id.into(),
             endpoint_revision: "endpoint-1".into(),
             adapter_id: ADAPTER.into(),
             endpoint_fingerprint: fingerprint,
@@ -219,7 +255,7 @@ async fn seed_evidence(
         db,
         app.id(),
         &HealthRecord {
-            binding: measurement(app, &revisions),
+            binding: measurement_for(app, node_id, &revisions),
             completed_at_ms: NOW - 10,
             expires_at_ms: health_expires,
             current_round: "round-1".into(),
@@ -234,7 +270,7 @@ async fn seed_evidence(
         db,
         app.id(),
         &MeteringRecord {
-            binding: measurement(app, &revisions),
+            binding: measurement_for(app, node_id, &revisions),
             budget: BUDGET,
             state: capacity,
             expires_at_ms: NOW + 240_000,
@@ -242,6 +278,114 @@ async fn seed_evidence(
     )
     .await?;
     Ok(())
+}
+
+/// 直接写一行证据，绕过写口的强类型编码：用例用它构造读侧必须容错的残留行。
+async fn write_raw_evidence(
+    db: &DatabaseConnection,
+    table: &'static str,
+    app: &Binding,
+    key: &str,
+    evidence: serde_json::Value,
+) -> Result<(), sea_orm::DbErr> {
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        format!(
+            "INSERT INTO {table} (app_id, member_key, evidence) VALUES ($1,$2,$3)
+             ON CONFLICT (app_id, member_key) DO UPDATE SET evidence = excluded.evidence"
+        ),
+        [
+            app.id().as_uuid().into(),
+            key.to_owned().into(),
+            evidence.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn evidence_row_count(
+    db: &DatabaseConnection,
+    table: &'static str,
+    app: &Binding,
+) -> Result<i64, sea_orm::DbErr> {
+    db.query_one_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        format!("SELECT count(*) AS total FROM {table} WHERE app_id = $1"),
+        [app.id().as_uuid().into()],
+    ))
+    .await?
+    .ok_or_else(|| sea_orm::DbErr::RecordNotFound("计数行缺失".into()))?
+    .try_get("", "total")
+}
+
+async fn evidence_keys(
+    db: &DatabaseConnection,
+    table: &'static str,
+    app: &Binding,
+) -> Result<Vec<String>, sea_orm::DbErr> {
+    db.query_all_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        format!("SELECT member_key FROM {table} WHERE app_id = $1 ORDER BY member_key"),
+        [app.id().as_uuid().into()],
+    ))
+    .await?
+    .into_iter()
+    .map(|row| row.try_get("", "member_key"))
+    .collect()
+}
+
+/// 线上那条旧 schema 残留的形状：只有 binding/completion/expiresAtMs/currentRound，
+/// 缺 `evidence`、`completedAtMs`、`failureStreak`，`HealthRecord` 解码必然失败。
+fn legacy_health_row(app: &Binding) -> serde_json::Value {
+    serde_json::json!({
+        "binding": {
+            "appId": app.wechat_app_id(),
+            "nodeId": "node-legacy",
+            "snapshotVersion": "141-legacy",
+            "catalogRevision": "141-legacy",
+            "endpointRevision": "endpoint-legacy",
+            "domainRevision": "141-legacy",
+            "endpointFingerprint": vec![0u8; 32],
+            "adapterId": ADAPTER,
+        },
+        "completion": {"round": "round-legacy"},
+        "expiresAtMs": NOW + 240_000,
+        "currentRound": "round-legacy",
+    })
+}
+
+/// 捕获本轮写出的日志行，用来断言行级降级确实留痕。
+#[derive(Clone, Default)]
+struct LogCapture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCapture {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .expect("日志缓冲可锁")
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl LogCapture {
+    fn text(&self) -> String {
+        let bytes = self.0.lock().expect("日志缓冲可锁").clone();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+fn log_subscriber(capture: &LogCapture) -> impl tracing::Subscriber + Send + Sync {
+    let writer = capture.clone();
+    tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .finish()
 }
 
 fn source() -> TrustedSource {
@@ -1079,4 +1223,308 @@ fn member_endpoints(member: &super::web_job::node::Member) -> super::publication
         upload_url: member.upload_url.clone(),
         control: ControlFact::Socket.into_control(),
     }
+}
+
+/// 直接写一行端点事实，绕过写口的强类型编码。
+async fn write_raw_endpoint_fact(
+    db: &DatabaseConnection,
+    app: &Binding,
+    catalog_revision: &str,
+    key: &str,
+    evidence: serde_json::Value,
+) -> Result<(), sea_orm::DbErr> {
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "INSERT INTO precision_speed_endpoint_facts
+         (app_id, member_key, catalog_revision, evidence) VALUES ($1,$2,$3,$4)
+         ON CONFLICT (app_id, member_key) DO UPDATE
+         SET catalog_revision = excluded.catalog_revision, evidence = excluded.evidence",
+        [
+            app.id().as_uuid().into(),
+            key.to_owned().into(),
+            catalog_revision.to_owned().into(),
+            evidence.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
+/// 线上故障的回归：健康表里有一条旧 schema 残留行（缺 `evidence` 等字段），
+/// 它既不属于当前目录，也永远不会被覆盖写入。修复前 `read_records` 把这一行
+/// 升级成整表 `Inconsistent`，全部候选 503；现在它只淘汰自己并留下 warn。
+#[tokio::test]
+async fn legacy_schema_health_row_never_blocks_the_batch() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?;
+        let revisions = revisions(scope.db(), &app).await;
+        seed_evidence(
+            scope.db(),
+            &app,
+            NOW + 240_000,
+            NOW + 240_000,
+            Capacity::Available,
+            revisions.fingerprint,
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        write_raw_evidence(
+            scope.db(),
+            "precision_speed_node_health",
+            &app,
+            "node-legacy",
+            legacy_health_row(&app),
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+
+        let capture = LogCapture::default();
+        let output = project(
+            publication(scope.db(), &app)
+                .with_subscriber(log_subscriber(&capture))
+                .await
+                .map_err(|_| fixture_error())?,
+        )
+        .expect("一条残留行不得让整批候选不可用");
+        assert_eq!(output["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(output["candidates"][0]["id"], "node-a");
+        let logs = capture.text();
+        assert!(
+            logs.contains("precision_speed_evidence_row_unreadable"),
+            "跳过必须留痕：{logs}"
+        );
+        assert!(logs.contains("precision_speed_node_health"), "{logs}");
+        assert!(logs.contains("\"member_key\":\"node-legacy\""), "{logs}");
+        assert!(logs.contains("\"reason\":\"schema\""), "{logs}");
+
+        // 桥接按当前目录成员清理后，残留行从表里消失，读侧不再需要跳过它。
+        let removed = prune_stale_evidence(scope.db(), app.id(), &["node-a".to_owned()])
+            .await
+            .map_err(|_| fixture_error())?;
+        assert_eq!(removed, 1);
+        let capture = LogCapture::default();
+        let output = project(
+            publication(scope.db(), &app)
+                .with_subscriber(log_subscriber(&capture))
+                .await
+                .map_err(|_| fixture_error())?,
+        )
+        .expect("清理后仍应下发");
+        assert_eq!(output["candidates"][0]["id"], "node-a");
+        assert!(!capture.text().contains("row_unreadable"), "残留行已删除");
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 三张证据表逐行隔离：任一表里某节点的一行读不出来，只淘汰该节点，
+/// 同批其它节点照常下发，且 warn 指向具体表与节点键。
+#[tokio::test]
+async fn unreadable_row_only_evicts_its_own_node() {
+    for table in [
+        "precision_speed_endpoint_facts",
+        "precision_speed_node_health",
+        "precision_speed_node_metering",
+    ] {
+        db::Scope::run(async |scope| {
+            let app = binding();
+            seed_catalog_members(scope.db(), &app, &["node-a", "node-b"])
+                .await
+                .map_err(|_| fixture_error())?;
+            let revisions = revisions(scope.db(), &app).await;
+            for node in ["node-a", "node-b"] {
+                seed_node_evidence(
+                    scope.db(),
+                    &app,
+                    node,
+                    NOW + 240_000,
+                    NOW + 240_000,
+                    Capacity::Available,
+                    revisions.fingerprint,
+                )
+                .await
+                .map_err(|_| fixture_error())?;
+            }
+            // 半写入/旧 schema 的形状：合法 jsonb 对象，但缺必填字段。
+            let broken = serde_json::json!({"binding": {}});
+            if table == "precision_speed_endpoint_facts" {
+                write_raw_endpoint_fact(scope.db(), &app, &revisions.catalog, "node-b", broken)
+                    .await
+                    .map_err(|_| fixture_error())?;
+            } else {
+                write_raw_evidence(scope.db(), table, &app, "node-b", broken)
+                    .await
+                    .map_err(|_| fixture_error())?;
+            }
+
+            let capture = LogCapture::default();
+            let output = project(
+                publication(scope.db(), &app)
+                    .with_subscriber(log_subscriber(&capture))
+                    .await
+                    .map_err(|_| fixture_error())?,
+            )
+            .expect("单个节点证据损坏不得让整批不可用");
+            let candidates = output["candidates"].as_array().unwrap();
+            assert_eq!(candidates.len(), 1, "{table}");
+            assert_eq!(candidates[0]["id"], "node-a", "{table}");
+            let logs = capture.text();
+            assert!(
+                logs.contains("precision_speed_evidence_row_unreadable"),
+                "{table}: {logs}"
+            );
+            assert!(logs.contains(table), "{table}: {logs}");
+            assert!(
+                logs.contains("\"member_key\":\"node-b\""),
+                "{table}: {logs}"
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// 表级故障不做行级降级：查询本身读不出 `evidence` 列时，整次读取仍是
+/// 不可用，而不是把所有行当成「这个节点没证据」后悄悄继续。
+#[tokio::test]
+async fn missing_evidence_column_is_a_table_level_failure() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog(scope.db(), &app)
+            .await
+            .map_err(|_| fixture_error())?;
+        let revisions = revisions(scope.db(), &app).await;
+        seed_evidence(
+            scope.db(),
+            &app,
+            NOW + 240_000,
+            NOW + 240_000,
+            Capacity::Available,
+            revisions.fingerprint,
+        )
+        .await
+        .map_err(|_| fixture_error())?;
+        assert!(
+            publication(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?
+                .is_some()
+        );
+        scope
+            .db()
+            .execute_unprepared(
+                "ALTER TABLE precision_speed_node_health RENAME COLUMN evidence TO evidence_moved",
+            )
+            .await
+            .map_err(|_| fixture_error())?;
+        assert!(
+            publication(scope.db(), &app).await.is_err(),
+            "列缺失属于表级故障，必须让整次读取失败"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 写入侧清理：目录里移除的节点其证据行既不会被覆盖也不会被删除，桥接按当前
+/// 成员键清理后三张表都不再留下它们；空成员集合（目录被撤销）不删任何东西。
+///
+/// 直接调用 `prune_stale_evidence`，不经桥接：调用点在桥接里，但清理规则本身
+/// 要能单独验收。
+#[tokio::test]
+async fn pruning_removes_evidence_outside_the_current_catalog() {
+    db::Scope::run(async |scope| {
+        let app = binding();
+        seed_catalog_members(scope.db(), &app, &["node-a", "node-old"])
+            .await
+            .map_err(|_| fixture_error())?;
+        let revisions = revisions(scope.db(), &app).await;
+        for node in ["node-a", "node-old"] {
+            seed_node_evidence(
+                scope.db(),
+                &app,
+                node,
+                NOW + 240_000,
+                NOW + 240_000,
+                Capacity::Available,
+                revisions.fingerprint,
+            )
+            .await
+            .map_err(|_| fixture_error())?;
+        }
+        let tables = [
+            "precision_speed_endpoint_facts",
+            "precision_speed_node_health",
+            "precision_speed_node_metering",
+        ];
+        let seeded = ["node-a".to_owned(), "node-old".to_owned()];
+        for table in tables {
+            assert_eq!(
+                evidence_keys(scope.db(), table, &app)
+                    .await
+                    .map_err(|_| fixture_error())?,
+                seeded,
+                "{table} 应有三张表各自的证据行"
+            );
+        }
+
+        // 空成员集合不清理：无法区分「目录真的没有成员」与「本代成员没读出来」，
+        // 删光证据的代价远大于留一行残留。
+        assert_eq!(
+            prune_stale_evidence(scope.db(), app.id(), &[])
+                .await
+                .map_err(|_| fixture_error())?,
+            0
+        );
+        for table in tables {
+            assert_eq!(
+                evidence_row_count(scope.db(), table, &app)
+                    .await
+                    .map_err(|_| fixture_error())?,
+                2,
+                "{table} 在空成员集合下不得被删除"
+            );
+        }
+
+        // 当前目录只剩 node-a：三张表各删一行，有效行保留。
+        assert_eq!(
+            prune_stale_evidence(scope.db(), app.id(), &["node-a".to_owned()])
+                .await
+                .map_err(|_| fixture_error())?,
+            3
+        );
+        for table in tables {
+            assert_eq!(
+                evidence_keys(scope.db(), table, &app)
+                    .await
+                    .map_err(|_| fixture_error())?,
+                vec!["node-a".to_owned()],
+                "{table} 只应留下当前目录成员"
+            );
+        }
+        let output = project(
+            publication(scope.db(), &app)
+                .await
+                .map_err(|_| fixture_error())?,
+        )
+        .expect("清理不影响仍属当前目录的节点");
+        assert_eq!(output["candidates"][0]["id"], "node-a");
+
+        // 重跑幂等：没有残留时不再删任何行。
+        assert_eq!(
+            prune_stale_evidence(scope.db(), app.id(), &["node-a".to_owned()])
+                .await
+                .map_err(|_| fixture_error())?,
+            0
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
 }

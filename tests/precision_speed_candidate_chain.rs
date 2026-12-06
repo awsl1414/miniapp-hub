@@ -30,7 +30,7 @@ use miniapp_hub::{
     unused_imports,
     reason = "计入内核的 platform 供被包含的发布模块解析 `crate::platform`"
 )]
-use miniapp_hub::{miniapps, platform};
+use miniapp_hub::{log_warn, miniapps, platform, telemetry};
 use publication_gate::{
     Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, HealthEvidence, MeasurementBinding,
     UploadReceipt,
@@ -349,6 +349,70 @@ async fn standard_route_answers_200_for_a_complete_catalog_and_evidence_chain() 
         assert_eq!(body["download"]["source"], "node");
         assert!(body["download"].get("url").is_none());
         assert_eq!(candidate["downloadUrl"], member().download_url);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 线上故障的 HTTP 回归：健康表里留着一条旧 schema 残留行（缺 `evidence` 等字段）
+/// 时，标准候选路由必须仍是 200，只淘汰那一行对应的节点。
+///
+/// 修复前 `DatabaseEvidence::read` 把单行解码失败升级成整表 `Inconsistent`，
+/// 整批候选 503。读侧的跳过会留下 `precision_speed_evidence_row_unreadable`
+/// warn（断言在 `catalog::chain_tests` 的单元用例里，那里能捕获日志）。
+#[tokio::test]
+async fn legacy_evidence_row_keeps_the_standard_route_at_200() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    db::Scope::run(async |scope| {
+        let now = now_ms();
+        let expected = seed(scope.db(), now).await;
+        // 旧 schema 的形状：只有 binding/completion/expiresAtMs/currentRound。
+        let legacy = json!({
+            "binding": {
+                "appId": WECHAT_APP,
+                "nodeId": "node-legacy",
+                "snapshotVersion": "141-legacy",
+                "catalogRevision": "141-legacy",
+                "endpointRevision": "endpoint-legacy",
+                "domainRevision": "141-legacy",
+                "endpointFingerprint": vec![0u8; 32],
+                "adapterId": ADAPTER,
+            },
+            "completion": {"round": "round-legacy"},
+            "expiresAtMs": now + 300_000,
+            "currentRound": "round-legacy",
+        });
+        scope
+            .db()
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO precision_speed_node_health (app_id, member_key, evidence)
+                 VALUES ($1, 'node-legacy', $2)",
+                [Uuid::from_u128(1).into(), legacy.into()],
+            ))
+            .await
+            .unwrap();
+
+        let router = router(scope.db().clone()).await?;
+        let response = router
+            .oneshot(
+                Request::get(format!(
+                    "/api/v1/apps/{APP_KEY}/precision-speed/speed-tests/candidates"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 32 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(body["snapshotVersion"], expected["catalog"]);
+        let candidates = body["candidates"].as_array().unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0]["id"], "node-a");
         Ok(())
     })
     .await

@@ -207,6 +207,29 @@ curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-te
 - 暂停整个应用的选站时去掉该项 `product` 并重启，复查候选与社区路径都返回 `404`。当前没有单独停用某个节点的普通 CLI 或 HTTP 端口：节点随下一轮采集不再返回，或端点变化使旧端点事实和健康证据一并失效。无合格节点时应保留 `503`。
 - Hub 匿名候选（H3）和客户端接入（C1）已合入各自项目。[V0 验收记录](../miniapps/precision-speed/verification.md)区分双端受控联调及真实启用门；本页的候选集合只演练 Hub。真实启用仍要节点当前健康、合法域名、iOS／Android 真机和真实测速回执，不需要运营许可或外部签核。候选 `200` 可只含一条节点，不替代客户端发布所需的至少两条跨运营商或地域的合格节点。[候选启用边界](../miniapps/precision-speed/ingress.md) · [现行实现的实测条件](../miniapps/precision-speed/verification.md#待用户实测)
 
+### 单行证据损坏时的降级
+
+候选投影读三张证据表（`precision_speed_endpoint_facts`、`precision_speed_node_health`、`precision_speed_node_metering`）时按 `member_key` 逐行解码。**单行读不出来只淘汰该节点**，同批其它节点照常下发 `200`；跳过时留一条 warn，字段是表名、节点键和失败分类：
+
+```text
+event=precision_speed_evidence_row_unreadable table=precision_speed_node_health member_key=433902 reason=schema
+```
+
+`reason` 取值：`schema`（缺字段或类型不符，旧 schema 残留最常见）、`syntax`、`truncated`、`io`。**表级故障仍让整次读取失败**：SQL 查询本身失败、`evidence` 列缺失或目录载荷损坏都返回 `503`，读侧不把整表降级成「这些节点都没证据」。
+
+判断顺序：候选 `503` 时先查 `precision_speed_evidence_row_unreadable`；有 warn 说明读侧已在跳过坏行，`503` 另有原因（目录、双栏、健康缺失）。候选 `200` 但条数少于目录成员时，按 warn 里的 `member_key` 定位是哪一行。
+
+残留行不会长期滞留：桥接每轮推进后按当前目录成员清理三张表里成员键之外的行，日志 `precision_speed_stale_evidence_pruned` 带 `removed` 行数与 `catalog_revision`；目录为空时不清理，避免把「本代成员没读出来」误当成「目录没有成员」。恢复某个节点只需重跑采集与健康作业，不需要手工删行。
+
+隔离专库上验证这条降级：先用合成夹具写入一条可下发的证据并确认 `200`，再手工插一行旧 schema 记录（只含 `binding`、`completion`、`expiresAtMs`、`currentRound`，缺 `evidence`），重读仍应是 `200` 且日志出现上面那条 warn：
+
+```sh
+TEST_DATABASE_URL='postgres://miniapp_hub_test_runner:<密码>@127.0.0.1:<专库端口>/miniapp_hub_test' \
+  cargo test --locked --test precision_speed_candidate_chain legacy_evidence_row
+```
+
+失败判断：该用例断言 `200`、候选 `id` 与 `snapshotVersion`；修复前它在读侧就返回 `503`。对应单元用例 `catalog::chain_tests` 里的 `legacy_schema_health_row_never_blocks_the_batch`、`unreadable_row_only_evicts_its_own_node`、`missing_evidence_column_is_a_table_level_failure` 与 `pruning_removes_evidence_outside_the_current_catalog` 分别覆盖残留行、逐表隔离、表级故障和清理。
+
 ### 小程序发布配置
 
 获准接入的 Precision Speed 客户端，在自己的发布构建环境设置以下两个**公开值**，然后重新构建。origin 必须是 HTTPS DNS 主机，可带端口，不填路径、查询或密钥；不能把本机 HTTP curl 的地址直接填给测速客户端。
