@@ -6,7 +6,7 @@ mod migrations;
 #[path = "../src/miniapps/precision_speed/catalog/publication_gate.rs"]
 mod publication_gate;
 
-use miniapp_hub::{miniapps, platform};
+use miniapp_hub::{log_warn, miniapps, platform, telemetry};
 use platform::applications::{AppId, Binding};
 use publication_gate::{
     Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan, EndpointFacts,
