@@ -100,21 +100,22 @@ pub(crate) async fn current(
         if facts.members.is_empty() {
             return Ok(None);
         }
-        let domains = Domains::parse(&facts.domain_evidence).ok_or(StoreError::Inconsistent)?;
-        let hub =
-            super::Endpoint::parse(&source.hub_url, "https").ok_or(StoreError::Inconsistent)?;
+        let domains = Domains::parse(&facts.domain_evidence)
+            .ok_or(StoreError::Inconsistent("domain_evidence_invalid"))?;
+        let hub = super::Endpoint::parse(&source.hub_url, "https")
+            .ok_or(StoreError::Inconsistent("hub_url_invalid"))?;
         if !domains.allows_request(&hub) {
             return Ok(None);
         }
         let mut ids = HashSet::new();
         if facts.members.iter().any(|member| !ids.insert(&member.id)) {
-            return Err(StoreError::Inconsistent);
+            return Err(StoreError::Inconsistent("catalog_members_duplicated"));
         }
         let Some(view) = evidence.read(txn, &scope, now_ms).await? else {
             return Ok(None);
         };
         if view.scope != scope {
-            return Err(StoreError::Inconsistent);
+            return Err(StoreError::Inconsistent("evidence_view_scope_mismatch"));
         }
         Ok(assemble(source, facts, view, region, now_ms))
     })
@@ -294,8 +295,11 @@ fn evidence_sql(text: &str, values: impl IntoIterator<Item = sea_orm::Value>) ->
 
 /// 表级故障映射：查询失败、列缺失、目录载荷本身损坏都让整次读取失败，
 /// 由上层统一转成候选不可用，而不是退回空栏。
+///
+/// 载荷解不开意味着库里存的成员结构与当前代码对不上，只能由人看库，
+/// 所以标签指向「目录头载荷」。
 fn evidence_failure() -> StoreError {
-    StoreError::Inconsistent
+    StoreError::Inconsistent("catalog_payload_invalid")
 }
 
 fn decode_evidence<T: serde::de::DeserializeOwned>(

@@ -217,10 +217,14 @@ impl PublicationReader for SnapshotReader {
                 earliest_deadline_ms = state.earliest_deadline_ms.unwrap_or(0),
                 "precision_speed_candidates_unavailable"
             ),
-            Err(_) => crate::log_warn!(
+            // 诊断失败时也留下原因：只写 `evidence_unreadable` 会把「目录载荷指纹不符」
+            // 与「数据库读失败」混成一条，排查时又只能靠猜。
+            Err(error) => crate::log_warn!(
                 LogDomain::MINIAPP_PRECISION_SPEED,
                 app = app.key(),
                 missing = "evidence_unreadable",
+                kind = error.kind(),
+                reason = %error.reason(),
                 "precision_speed_candidates_unavailable"
             ),
         }

@@ -31,6 +31,43 @@ fn columns() -> DomainColumns {
     }
 }
 
+/// 诊断日志的契约：`kind()` 供聚合、`reason()` 供排查，两者都不能退化成同一句话。
+///
+/// 这条用例盯的是「候选 503 的日志能不能指出哪一步」：`Inconsistent` 必须带出标签
+/// （表/步骤），数据库类失败必须带出源错误原文，否则日志里只剩一个 `database`，
+/// 又回到「只能靠猜」的状态。
+#[test]
+fn store_error_reason_carries_location_and_underlying_cause() {
+    let inconsistent = StoreError::Inconsistent("head_payload_fingerprint_mismatch");
+    assert_eq!(inconsistent.kind(), "inconsistent");
+    let reason = inconsistent.reason();
+    assert!(reason.starts_with("inconsistent: "), "{reason}");
+    assert!(
+        reason.contains("head_payload_fingerprint_mismatch"),
+        "标签必须指出哪一步：{reason}"
+    );
+
+    // 数据库失败：分类之外还要有源错误，否则分不出连接池、超时与缓存计划失效。
+    let database = StoreError::Database(DbErr::Custom(
+        "cached plan must not change result type".into(),
+    ));
+    assert_eq!(database.kind(), "database");
+    let reason = database.reason();
+    assert!(reason.starts_with("database: "), "{reason}");
+    assert!(
+        reason.contains("cached plan must not change result type"),
+        "源错误原文必须保留：{reason}"
+    );
+
+    // 不带上下文的变体保持原样：它们不需要标签，`reason()` 仍给出分类。
+    assert_eq!(StoreError::InvalidInput.kind(), "invalid_input");
+    assert!(
+        StoreError::InvalidInput
+            .reason()
+            .starts_with("invalid_input: ")
+    );
+}
+
 #[test]
 fn complete_columns_preserve_explicit_port_and_do_not_cross() {
     for bad in [

@@ -204,12 +204,15 @@ async fn slot_state(
         Some(generation) => Ok(
             match fence.unbound_until_ms(files, row.id, generation).await {
                 Ok(deadline) if deadline > reference => SlotState::Ready(deadline),
+                // 同上：读不出截止或已过期都按已关处理，不给客户端额外信息。
                 _ => SlotState::Closed,
             },
         ),
         None if row.expires_at_ms <= reference => Ok(SlotState::Closed),
         None => Ok(match fence.unsealed_until_ms(files, row.id).await {
             Ok(_) => SlotState::Unsealed,
+            // 失败关闭：查不到封存截止就按「窗口已关」处理。原因不外传是故意的——
+            // 调用方只应该知道「现在不能传」，库层故障由同一请求的其它读写与作业日志承担。
             Err(_) => SlotState::Closed,
         }),
     }

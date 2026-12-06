@@ -245,12 +245,12 @@ pub(crate) async fn plan(
                 .catalog
                 .batch
                 .expires_at_ms
-                .ok_or(StoreError::Inconsistent)?;
+                .ok_or(StoreError::Inconsistent("catalog_deadline_missing"))?;
             let domain_deadline = facts
                 .domains
                 .batch
                 .expires_at_ms
-                .ok_or(StoreError::Inconsistent)?;
+                .ok_or(StoreError::Inconsistent("domain_deadline_missing"))?;
             let facts_by_node = endpoint_facts(txn, app.id().as_uuid(), &catalog_revision).await?;
             let attempts = health_attempts(txn, app.id().as_uuid()).await?;
             let streaks = health_streaks(txn, app.id().as_uuid()).await?;
@@ -394,8 +394,8 @@ pub(crate) async fn endpoint_facts(
             .map_err(StoreError::Database)?;
         let evidence: serde_json::Value =
             row.try_get("", "evidence").map_err(StoreError::Database)?;
-        let record: EndpointFactRecord =
-            serde_json::from_value(evidence).map_err(|_| StoreError::Inconsistent)?;
+        let record: EndpointFactRecord = serde_json::from_value(evidence)
+            .map_err(|_| StoreError::Inconsistent("endpoint_fact_row_invalid"))?;
         Ok((key, record))
     })
     .collect()
@@ -616,8 +616,8 @@ pub(crate) async fn health_attempts(
         let attempted_at_ms: i64 = row
             .try_get("", "attempted_at_ms")
             .map_err(StoreError::Database)?;
-        let attempted_at_ms =
-            u64::try_from(attempted_at_ms).map_err(|_| StoreError::Inconsistent)?;
+        let attempted_at_ms = u64::try_from(attempted_at_ms)
+            .map_err(|_| StoreError::Inconsistent("health_attempt_timestamp_negative"))?;
         Ok((key, attempted_at_ms))
     })
     .collect()
@@ -632,7 +632,8 @@ async fn record_attempt(
     attempted_at_ms: u64,
     outcome: &str,
 ) -> std::result::Result<(), StoreError> {
-    let attempted_at_ms = i64::try_from(attempted_at_ms).map_err(|_| StoreError::Inconsistent)?;
+    let attempted_at_ms = i64::try_from(attempted_at_ms)
+        .map_err(|_| StoreError::Inconsistent("health_attempt_timestamp_overflow"))?;
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO precision_speed_health_attempts

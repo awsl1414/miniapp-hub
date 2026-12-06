@@ -191,13 +191,14 @@ impl EvidenceReader for Fixture<'_> {
         else {
             return Ok(None);
         };
-        let app = AppId::new(row.try_get("", "app")?).map_err(|_| StoreError::Inconsistent)?;
+        let app = AppId::new(row.try_get("", "app")?)
+            .map_err(|_| StoreError::Inconsistent("fixture_app_id"))?;
         let mode: String = row.try_get("", "mode")?;
         let version: String = row.try_get("", "release")?;
         let endpoint_fingerprint = row
             .try_get::<Vec<u8>>("", "endpoints")?
             .try_into()
-            .map_err(|_| StoreError::Inconsistent)?;
+            .map_err(|_| StoreError::Inconsistent("fixture_endpoint_fingerprint"))?;
         let binding = MeasurementBinding {
             app_id: row.try_get("", "wechat")?,
             node_id: "node".into(),
@@ -215,12 +216,12 @@ impl EvidenceReader for Fixture<'_> {
             domain_revision: binding.domain_revision.clone(),
         };
         let eligibility = match mode.as_str() {
-            "error" => return Err(StoreError::Inconsistent),
+            "error" => return Err(StoreError::Inconsistent("fixture_injected_failure")),
             "unknown" => Eligibility::Unknown,
             "write" => {
                 txn.execute_unprepared("UPDATE fixture_qualification SET mode='valid'")
                     .await?;
-                return Err(StoreError::Inconsistent);
+                return Err(StoreError::Inconsistent("fixture_write_before_failure"));
             }
             "valid"
             | "wrong-app"
@@ -236,7 +237,7 @@ impl EvidenceReader for Fixture<'_> {
             | "wrong-budget" => {
                 Eligibility::Certified(Box::new(certify(app, binding, &mode, now_ms)))
             }
-            _ => return Err(StoreError::Inconsistent),
+            _ => return Err(StoreError::Inconsistent("fixture_unknown_mode")),
         };
         Ok(Some(CertifiedView {
             scope,

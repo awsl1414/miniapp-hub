@@ -29,7 +29,7 @@ impl Column {
         match value {
             "requestdomain" => Ok(Self::Request),
             "wsrequestdomain" => Ok(Self::Socket),
-            _ => Err(StoreError::Inconsistent),
+            _ => Err(StoreError::Inconsistent("missing_event_column_unknown")),
         }
     }
 }
@@ -84,7 +84,8 @@ fn coverage(
     endpoint_facts: Vec<EndpointFacts>,
     now_ms: u64,
 ) -> Result<Vec<Coverage>, StoreError> {
-    let domains = Domains::parse(&facts.domain_evidence).ok_or(StoreError::Inconsistent)?;
+    let domains = Domains::parse(&facts.domain_evidence)
+        .ok_or(StoreError::Inconsistent("domain_evidence_invalid"))?;
     let mut facts_by_node = BTreeMap::new();
     for endpoint in endpoint_facts {
         if facts_by_node
@@ -103,7 +104,9 @@ fn coverage(
             continue;
         };
         let endpoints = member.endpoints();
-        let (socket, request) = endpoints.validated().ok_or(StoreError::Inconsistent)?;
+        let (socket, request) = endpoints
+            .validated()
+            .ok_or(StoreError::Inconsistent("catalog_member_endpoints_invalid"))?;
         if endpoint.app_id != binding.wechat_app_id()
             || endpoint.adapter_id != member.adapter_id
             || endpoint.endpoint_revision.is_empty()
@@ -306,8 +309,8 @@ async fn read_events(
     .await?
     .into_iter()
     .map(|row| {
-        let port =
-            u16::try_from(row.try_get::<i32>("", "port")?).map_err(|_| StoreError::Inconsistent)?;
+        let port = u16::try_from(row.try_get::<i32>("", "port")?)
+            .map_err(|_| StoreError::Inconsistent("missing_event_port_overflow"))?;
         Ok(MissingEvent {
             id: row.try_get("", "id")?,
             column: match Column::decode(&row.try_get::<String>("", "column_name")?)? {
@@ -317,7 +320,7 @@ async fn read_events(
             host: row.try_get("", "host")?,
             port: (port != 0).then_some(port),
             impact: u16::try_from(row.try_get::<i32>("", "impact")?)
-                .map_err(|_| StoreError::Inconsistent)?,
+                .map_err(|_| StoreError::Inconsistent("missing_event_impact_overflow"))?,
         })
     })
     .collect()
