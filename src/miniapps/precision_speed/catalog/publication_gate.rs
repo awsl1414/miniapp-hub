@@ -4,17 +4,22 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use crate::miniapps::precision_speed::ip_region::RegionHint;
+
 pub(crate) const VERSION: u8 = 1;
-/// 一次响应最多下发多少条候选：合格节点更多时按目录成员顺序截断。
+/// 一次响应最多下发多少条候选：合格节点更多时按读侧打分顺序截断。
 ///
 /// 它是下发条数的契约常量，改它要同步 schema `max_items`、控制器描述、OpenAPI、
 /// 文档和客户端校验；它不是 `health.max_nodes`（可配置 1–16，控制健康作业每轮
 /// 测几个），两者取值相同不意味着可以绑定。也不是目录规模或择优名额，更不是
 /// `MAX_RESPONSE_BYTES` 的反推值：客户端拿到清单后对每条候选各做一次延迟交换
 /// （`selectionMaxRequests` 固定为 1），清单越长，客户端选站阶段的探测次数和总等待
-/// 越长，所以这个数由客户端探测预算的口径给定，与目录里有几个合格节点无关。取舍
-/// 顺序仍由客户端用省份邻近、运营商和实测延迟完成，读侧只按目录成员原始顺序截断，
-/// 不排序也不按地域挑选。
+/// 越长，所以这个数由客户端探测预算的口径给定，与目录里有几个合格节点无关。
+///
+/// 两种下行方式都出满这个上限：`direct` 下候选不带下载地址，`node` 下每条候选
+/// 自带自己节点的 `/download`，因此无论哪一种，客户端都能对多条候选探测选优。
+/// 取舍顺序由读侧按运营商、地域、距离、新鲜度与健康档位打分后截断（见
+/// `region_rank`），客户端再按实测延迟定稿。
 pub(crate) const MAX_PUBLISHED_CANDIDATES: usize = 6;
 pub(crate) const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 pub(crate) const MAX_RESPONSE_BYTES: usize = 32 * 1024;
@@ -45,15 +50,23 @@ pub(crate) struct CandidatePublication {
     candidates: Vec<Candidate>,
 }
 
-/// 客户端下行测量的来源。部署级单一取值，整条响应只有这一个，不由候选携带。
+/// 客户端下行测量的来源。部署级单一取值，整条响应只有 `source` 这一个标签。
 ///
 /// `source` 是显式的下载方式标签，客户端按它分派各自的测量协议：直链走 `Range` 分段读，
 /// 节点走自己的 `?size=`，两者不共用请求形状。客户端不靠比对主机名或 URL 形状猜下载方式。
+///
+/// 两种方式的地址位置不同，各自只有一条路径，没有「候选有就用候选」的回退：
+///
+/// - `direct`：地址在响应级 `url`，候选不带 `downloadUrl`。整轮都量同一个部署方配置的地址。
+/// - `node`：地址在每条候选的 `downloadUrl`（该节点自己的 `/download`），响应级没有 `url`。
+///   成绩按 `(nodeId, methodId)` 归档，下行必须与上行落在同一节点，所以地址跟着候选走。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DownloadSource {
+    /// 只有直链模式有值；节点模式下整条响应没有响应级地址。
     #[schema(pattern = "^https://", max_length = 2048)]
-    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
     source: DownloadChannel,
 }
 
@@ -79,22 +92,27 @@ impl DownloadChannel {
 }
 
 impl DownloadSource {
-    /// 客户端要能真正请求到该地址：下行与上行共用同一条 requestdomain 证据。
-    /// 直链没在微信请求域名里登记时整条响应不可用（503），而不是下发一个
-    /// 客户端一定会失败的地址。
-    fn permitted(
-        url: String,
-        channel: DownloadChannel,
-        domains: &Domains,
-    ) -> Result<Self, Unavailable> {
+    /// 直链模式的响应级地址。客户端要能真正请求到它：下行与上行共用同一条
+    /// requestdomain 证据，直链没在微信请求域名里登记时整条响应不可用（503），
+    /// 而不是下发一个客户端一定会失败的地址。
+    fn direct(url: String, domains: &Domains) -> Result<Self, Unavailable> {
         let endpoint = Endpoint::parse(&url, "https").ok_or(Unavailable)?;
         domains
             .allows_request(&endpoint)
             .then_some(Self {
-                url,
-                source: channel,
+                url: Some(url),
+                source: DownloadChannel::Direct,
             })
             .ok_or(Unavailable)
+    }
+
+    /// 节点模式的响应级来源只有标签：每一条候选各自带自己的 `/download`，
+    /// 逐条在候选准入时按 requestdomain 核对。
+    fn node() -> Self {
+        Self {
+            url: None,
+            source: DownloadChannel::Node,
+        }
     }
 }
 
@@ -105,7 +123,7 @@ pub(crate) enum DownloadPlan {
     /// 直链：整条响应用部署方配置的同一个固定地址。地址指向哪个 CDN 由配置决定，
     /// 代码只认「直链」这种下载方式。
     Direct { url: String },
-    /// 节点：用本轮唯一候选所属节点的 `/download`。
+    /// 节点：每条候选取自己节点的 `/download`，候选与下载地址一一对应。
     Node,
 }
 
@@ -137,19 +155,6 @@ impl DownloadPlan {
             Self::Node => DownloadChannel::Node,
         }
     }
-
-    /// 一条响应最多下发几条候选。
-    ///
-    /// 节点模式下只能下发一条：下载与上传必须落在同一节点。成绩按
-    /// `(nodeId, methodId)` 归档，若下载取自甲节点而客户端选中的是乙节点，
-    /// 榜单会把甲节点的下行速率记在乙节点名下。直链模式没有这个约束，候选的
-    /// 下载地址与节点无关，仍按目录顺序下发前 `MAX_PUBLISHED_CANDIDATES` 条。
-    fn candidate_limit(&self) -> usize {
-        match self {
-            Self::Direct { .. } => MAX_PUBLISHED_CANDIDATES,
-            Self::Node => 1,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
@@ -171,6 +176,13 @@ struct Candidate {
     expires_at_ms: u64,
     #[schema(pattern = "^wss://", max_length = 2048)]
     socket_url: String,
+    /// 节点模式下本候选自己的下行地址（该节点的 `/download`）；直链模式不发这个字段。
+    ///
+    /// 两种方式各只有一条路径：直链的地址在响应级 `download.url`，节点看这里。
+    /// 客户端拿到的下行与上行因此永远属于同一个节点，不会把甲节点的下行记到乙节点名下。
+    #[schema(pattern = "^https://", max_length = 2048)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    download_url: Option<String>,
     #[schema(pattern = "^https://", max_length = 2048)]
     upload_url: String,
     control: Control,
@@ -448,11 +460,12 @@ pub(crate) struct UploadReceipt {
 }
 
 /// 由已登记的适配实现认定结束和实收；升级、发送成功或部分进度不能构造结束证据。
+///
+/// 它只描述「这一轮的双向测量」：归属（目录代、端点代、双栏代、适配器）在
+/// `Health::binding` 上，因为降档证据没有本轮测量，但仍需同一套归属校验。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Completion {
-    pub binding: MeasurementBinding,
     pub round: String,
-    pub completed_at_ms: u64,
     pub download_end: Option<DownloadEnd>,
     pub upload_end_receipt: Option<UploadReceipt>,
     pub consumed_payload: ConsumedPayload,
@@ -476,26 +489,16 @@ impl ConsumedPayload {
 }
 
 impl Completion {
-    pub(crate) fn is_valid(
-        &self,
-        current: &MeasurementBinding,
-        current_round: &str,
-        budget: Budget,
-        now_ms: u64,
-        deadline_ms: u64,
-    ) -> bool {
+    /// 双向证据是否自洽：两端都在本轮完成、都在额度内，且本轮载荷与额度相符。
+    /// 归属与截止不在这里判定，它们属于 `Health::valid_for`。
+    pub(crate) fn is_valid(&self, current_round: &str, budget: Budget) -> bool {
         let (Some(download), Some(upload)) = (&self.download_end, &self.upload_end_receipt) else {
             return false;
         };
         // 双向均在边界内完成时允许恰好用完该轮载荷；当前共享额度另行判断。
-        &self.binding == current
-            && now_ms < deadline_ms
-            && deadline_ms <= MAX_SAFE_INTEGER
-            && !current_round.is_empty()
-            && self.round == current_round
+        self.round == current_round
             && download.round == current_round
             && upload.ack_round == current_round
-            && self.completed_at_ms <= now_ms
             && (1..=budget.download_max_ms).contains(&download.elapsed_ms)
             && (1..=budget.upload_max_ms).contains(&upload.elapsed_ms)
             && (1..=self.consumed_payload.download_bytes).contains(&download.effective_bytes)
@@ -504,11 +507,91 @@ impl Completion {
     }
 }
 
+/// 健康档位。读侧只认这三档，且只有 `Healthy` 能声称双向可用。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum HealthTier {
+    Healthy,
+    Degraded,
+    Dead,
+}
+
+impl HealthTier {
+    #[allow(
+        dead_code,
+        reason = "档位令牌只被健康作业的日志取用；集成测试单独包含本文件时用不到它"
+    )]
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            Self::Healthy => "healthy",
+            Self::Degraded => "degraded",
+            Self::Dead => "dead",
+        }
+    }
+}
+
+/// 一轮健康测量的结论。`Healthy` 带本轮双向完成证据；`Degraded` / `Dead` 不带。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "tier", rename_all = "lowercase")]
+pub(crate) enum HealthEvidence {
+    /// 延迟、下行、上行三段全部通过：唯一能声称双向可用的证据。
+    Healthy { completion: Completion },
+    /// TLS 可达但业务段未通过。Hub 单一出口测不到不等于用户用不了，所以保留候选
+    /// 并降权，而不是按失败关闭删证据。
+    Degraded,
+    /// 硬剔除：DNS/TCP/TLS 不通，或连续多轮只到降档。它只作为「已退场」标记落库，
+    /// 读侧永远不会下发，同时保留连续失败轮数，避免节点在轮换里反弹回候选。
+    Dead,
+}
+
+/// 健康证据。归属、完成时刻与有效期对所有档位都必须成立：降档与退场标记
+/// 同样绑定当前目录代与端点代，旧代证据一律不得继承。
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Health {
+    pub binding: MeasurementBinding,
+    /// 本轮测量的完成时刻；新鲜度打分与「不得晚于当前」都读它。
+    pub completed_at_ms: u64,
     pub expires_at_ms: u64,
     pub current_round: String,
-    pub completion: Completion,
+    /// 连续未达 `healthy` 的轮数；healthy 归零。
+    pub failure_streak: u32,
+    pub evidence: HealthEvidence,
+}
+
+impl Health {
+    pub(crate) fn tier(&self) -> HealthTier {
+        match self.evidence {
+            HealthEvidence::Healthy { .. } => HealthTier::Healthy,
+            HealthEvidence::Degraded => HealthTier::Degraded,
+            HealthEvidence::Dead => HealthTier::Dead,
+        }
+    }
+
+    /// 归属、轮次、截止与双向证据是否都站在当前这一轮上。
+    /// 降档证据只需归属与截止成立；`dead` 永不返回 true —— 它本身就是退场标记。
+    pub(crate) fn valid_for(
+        &self,
+        current: &MeasurementBinding,
+        budget: Budget,
+        now_ms: u64,
+        deadline_ms: u64,
+    ) -> bool {
+        if &self.binding != current
+            || now_ms >= deadline_ms
+            || deadline_ms > MAX_SAFE_INTEGER
+            || self.current_round.is_empty()
+            || self.completed_at_ms > now_ms
+        {
+            return false;
+        }
+        match &self.evidence {
+            HealthEvidence::Healthy { completion } => {
+                completion.is_valid(&self.current_round, budget)
+            }
+            HealthEvidence::Degraded => true,
+            HealthEvidence::Dead => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -518,6 +601,9 @@ pub(crate) struct Node {
     pub operator: Option<String>,
     pub province: Option<String>,
     pub city: Option<String>,
+    /// 节点自报坐标，只用于读侧距离打分。缺坐标只是少一项加分，不影响准入。
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     pub adapter_id: String,
     pub endpoints: Endpoints,
     pub endpoint_facts: Option<EndpointFacts>,
@@ -534,12 +620,34 @@ pub(crate) struct Snapshot {
     pub catalog_expires_at_ms: u64,
     pub publication_expires_at_ms: u64,
     pub domains: Option<DomainEvidence>,
-    // 读侧只筛选当前目录成员。优先顺序由上游在同一读视图中确定。
+    /// 请求侧的地域与运营商提示（XDB 双栈查出来的）。没有提示时只按新鲜度、
+    /// 健康档位与节点 ID 排序，不把「查不到」当成同城。
+    pub region: Option<RegionHint>,
+    // 读侧只筛选当前目录成员；先后顺序由本投影按分数重新决定。
     pub ranked_nodes: Vec<Node>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Unavailable;
+
+/// 一条通过准入的候选及其排序键。
+struct Eligible {
+    rank: region_rank::Rank,
+    /// 规范化后的 WSS 地址，用来按目的地去重：大小写或默认端口写法不同的两条
+    /// 地址打到同一个地方，两条候选等于重复探测。
+    destination: Url,
+    candidate: Candidate,
+}
+
+/// 一次投影的只读输入。候选准入与排序都只读这几项，合成一个借用结构避免
+/// 把同一组参数在多个函数间逐个传下去。
+struct Projection<'a> {
+    download: &'a DownloadPlan,
+    evidence: &'a DomainEvidence,
+    domains: &'a Domains,
+    now_ms: u64,
+    common_deadline: u64,
+}
 
 impl Snapshot {
     #[allow(dead_code, reason = "标准投影在适配器白名单接入前只由测试装配调用")]
@@ -618,43 +726,44 @@ impl Snapshot {
         if self.ranked_nodes.iter().any(|node| !ids.insert(&node.id)) {
             return Err(Unavailable);
         }
+        let projection = Projection {
+            download,
+            evidence,
+            domains: &domains,
+            now_ms,
+            common_deadline,
+        };
         let mut destinations = HashSet::new();
-        // 节点模式下响应级下行取自唯一入选节点的 `/download`；直链模式下不用它。
-        let mut node_download_url = None;
-        let candidates: Vec<_> = self
-            .ranked_nodes
-            .iter()
-            .filter_map(|node| {
-                if !supported(&node.adapter_id) {
-                    return None;
-                }
-                let (socket, https) = node.endpoints.validated()?;
-                if !domains.sockets.contains(&socket.host)
-                    || https
-                        .iter()
-                        .any(|endpoint| !domains.allows_request(endpoint))
-                {
-                    return None;
-                }
-                let candidate = self.qualify(node, evidence, &socket, now_ms, common_deadline)?;
-                if !destinations.insert(socket.url) {
-                    return None;
-                }
-                node_download_url.get_or_insert_with(|| node.endpoints.download_url.clone());
-                Some(candidate)
-            })
-            .take(download.candidate_limit())
+        let mut eligible: Vec<Eligible> = Vec::new();
+        for node in &self.ranked_nodes {
+            let Some(candidate) = self.eligible_candidate(node, &projection, &supported) else {
+                continue;
+            };
+            // 同一 WSS 目的地只留一条：两条候选打到同一个目的地等于重复探测。
+            if !destinations.insert(candidate.destination.clone()) {
+                continue;
+            }
+            eligible.push(candidate);
+        }
+        // 排序必须稳定：同分按候选 ID 字典序，同一 RegionHint 下响应可复现。
+        eligible.sort_by(|left, right| {
+            left.rank
+                .order(&right.rank, &left.candidate.id, &right.candidate.id)
+        });
+        let candidates: Vec<_> = eligible
+            .into_iter()
+            .map(|eligible| eligible.candidate)
+            .take(MAX_PUBLISHED_CANDIDATES)
             .collect();
         let expires_at_ms = candidates
             .iter()
             .map(|c| c.expires_at_ms)
             .min()
             .ok_or(Unavailable)?;
-        let url = match download {
-            DownloadPlan::Direct { url } => url.clone(),
-            DownloadPlan::Node => node_download_url.ok_or(Unavailable)?,
+        let download = match download {
+            DownloadPlan::Direct { url } => DownloadSource::direct(url.clone(), &domains)?,
+            DownloadPlan::Node => DownloadSource::node(),
         };
-        let download = DownloadSource::permitted(url, download.channel(), &domains)?;
         let publication = CandidatePublication {
             version: VERSION,
             snapshot_version: self.snapshot_version.clone(),
@@ -673,6 +782,74 @@ impl Snapshot {
         Ok(publication)
     }
 
+    /// 判断一个目录成员能否成为候选，并算出它的排序键。
+    ///
+    /// 这里集中全部按节点的准入条件：适配器白名单、端点形状、微信双栏、节点模式下的
+    /// 候选级下载地址、端点事实与健康证据。返回 `None` 只表示该节点这一轮不可下发，
+    /// 不影响其它节点。
+    fn eligible_candidate(
+        &self,
+        node: &Node,
+        projection: &Projection<'_>,
+        supported: &impl Fn(&str) -> bool,
+    ) -> Option<Eligible> {
+        if !supported(&node.adapter_id) {
+            return None;
+        }
+        let (socket, https) = node.endpoints.validated()?;
+        if !projection.domains.sockets.contains(&socket.host)
+            || https
+                .iter()
+                .any(|endpoint| !projection.domains.allows_request(endpoint))
+        {
+            return None;
+        }
+        // 节点模式的下载地址跟着候选走，因此也要逐条按 requestdomain 核对：
+        // 下发一个客户端取不到的地址等于让这一轮白跑。
+        let download_url = match projection.download {
+            DownloadPlan::Direct { .. } => None,
+            DownloadPlan::Node => {
+                let endpoint = Endpoint::parse(&node.endpoints.download_url, "https")?;
+                if !projection.domains.allows_request(&endpoint) {
+                    return None;
+                }
+                Some(node.endpoints.download_url.clone())
+            }
+        };
+        let (candidate, tier, completed_at_ms, health_deadline) = self.qualify(
+            node,
+            projection.evidence,
+            &socket,
+            projection.now_ms,
+            projection.common_deadline,
+        )?;
+        let rank = region_rank::rank(
+            self.region.as_ref(),
+            &region_rank::Ranked {
+                province: candidate.province.as_deref(),
+                city: candidate.city.as_deref(),
+                operator: candidate.operator.as_deref(),
+                position: region_rank::Position::new(node.lat, node.lon),
+                tier,
+                age_ms: projection.now_ms.saturating_sub(completed_at_ms),
+                window_ms: health_deadline.saturating_sub(completed_at_ms),
+            },
+        );
+        Some(Eligible {
+            rank,
+            destination: socket.url,
+            candidate: Candidate {
+                download_url,
+                ..candidate
+            },
+        })
+    }
+
+    /// 返回候选本身，以及排序需要的健康档位、完成时刻与证据截止。
+    #[allow(
+        clippy::type_complexity,
+        reason = "四元组就是排序需要的全部信息，拆成结构体会多一层无意义映射"
+    )]
     fn qualify(
         &self,
         node: &Node,
@@ -680,7 +857,7 @@ impl Snapshot {
         socket: &Endpoint,
         now_ms: u64,
         common_deadline: u64,
-    ) -> Option<Candidate> {
+    ) -> Option<(Candidate, HealthTier, u64, u64)> {
         let endpoint_facts = node.endpoint_facts.as_ref()?;
         let health = node.health.as_ref()?;
         let fingerprint = node.endpoints.fingerprint();
@@ -721,26 +898,27 @@ impl Snapshot {
             adapter_id: node.adapter_id.clone(),
         };
         health
-            .completion
-            .is_valid(
-                &binding,
-                &health.current_round,
-                budget,
-                now_ms,
-                expires_at_ms,
-            )
-            .then(|| Candidate {
-                id: node.id.clone(),
-                label: node.label.clone(),
-                operator: node.operator.clone(),
-                province: node.province.clone(),
-                city: node.city.clone(),
-                adapter_id: node.adapter_id.clone(),
-                expires_at_ms,
-                socket_url: node.endpoints.socket_url.clone(),
-                upload_url: node.endpoints.upload_url.clone(),
-                control: node.endpoints.control.clone(),
-                budget,
+            .valid_for(&binding, budget, now_ms, expires_at_ms)
+            .then(|| {
+                (
+                    Candidate {
+                        id: node.id.clone(),
+                        label: node.label.clone(),
+                        operator: node.operator.clone(),
+                        province: node.province.clone(),
+                        city: node.city.clone(),
+                        adapter_id: node.adapter_id.clone(),
+                        expires_at_ms,
+                        socket_url: node.endpoints.socket_url.clone(),
+                        download_url: None,
+                        upload_url: node.endpoints.upload_url.clone(),
+                        control: node.endpoints.control.clone(),
+                        budget,
+                    },
+                    health.tier(),
+                    health.completed_at_ms,
+                    expires_at_ms,
+                )
             })
     }
 }
@@ -778,6 +956,11 @@ pub(crate) mod publication_facts;
 #[allow(dead_code, reason = "只读组装待端点事实、健康与计量权威接线后方可注册")]
 #[path = "publication_snapshot.rs"]
 pub(crate) mod publication_snapshot;
+
+// 同目录模块也在这里声明：集成测试把本文件作为顶层模块包含，`super::` 指向它自己的
+// 模块根，只有声明在文件内的子模块在两种装配下都能解析到。
+#[path = "region_rank.rs"]
+pub(crate) mod region_rank;
 
 #[cfg(test)]
 #[path = "publication_gate_tests.rs"]

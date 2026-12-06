@@ -527,30 +527,31 @@
 #   注意：PING 往返另有端点事实下发的 selectionMaxMs 预算（默认 1200ms，上限 2000ms），
 #   两段分开计时，握手慢不会误判节点不可用。
 # 键 settings.products.precision_speed.health.max_nodes
-#   层 PS   环境变量 PS_HEALTH_MAX_NODES   必填 否   默认 6   范围 1-16
+#   层 PS   环境变量 PS_HEALTH_MAX_NODES   必填 否   默认 16   范围 1-16
 #   每轮最多测量多少个节点。名额按「最久未尝试优先」轮换，
 #   失败节点下一轮让位，但不会被永久排除（尝试账本 precision_speed_health_attempts）。
+#   取配置上界 16：当前目录的 HTTPS 池只有十几个成员，一轮就能覆盖全部。
+#   节点按 `PROBE_CONCURRENCY`（4 路）并行测量，提高上限不会让单轮超出排程周期。
 # 键 settings.products.precision_speed.health.ttl_ms
-#   层 PS   环境变量 PS_HEALTH_TTL_MS   必填 否   默认 1800000   范围 60000-1800000
-#   健康证据有效期（毫秒）。默认与上限都是 30 分钟。
-#   ⚠ 结构约束（T66 报告 R-5）：ttl_ms 必须 ≥ ceil(节点数 / max_nodes) × 调度周期。
-#     调度周期是 30 分钟（scheduler.yaml），ttl 上限也是 30 分钟，因此要让每个节点
-#     的证据都不过期，必须满足 max_nodes ≥ 节点数：
-#       节点数 ≤ max_nodes → 每轮全测，证据常新（剩余名额不产生额外开销）
-#       节点数 > max_nodes → 单节点刷新间隔 = ceil(节点数/max_nodes) × 30 分钟 > TTL，
-#                            一部分节点证据始终过期，候选数量随轮次抖动
-#                            （看起来像节点故障，其实是配置必然结果）
-#     当前目录是 15 个成员、默认 6：单节点刷新 90 分钟 > 30 分钟 TTL，约 1/3 节点
-#     的证据长期有效，其余轮换过期。要全量常新就把 max_nodes 调到 ≥ 目录成员数，
-#     或把健康作业周期缩短到 10 分钟以内（见 scheduler.yaml）。
+#   层 PS   环境变量 PS_HEALTH_TTL_MS   必填 否   默认 3600000   范围 60000-7200000
+#   健康证据有效期（毫秒）。
+#   ⚠ 结构约束：ttl_ms 必须 ≥ 2 × 覆盖周期，覆盖周期 = ceil(节点数 / max_nodes) × 30 分钟。
+#      节点数 ≤ max_nodes → 每轮全测，覆盖周期就是排程周期 30 分钟，ttl 至少要 60 分钟
+#                     （默认值）：上一轮证据到下一轮写新证据时仍有效，任意时刻都有全部
+#                     节点的可用证据。
+#      节点数 > max_nodes → 覆盖周期 = ceil(节点数/max_nodes) × 30 分钟，ttl 要 ≥ 2 倍，
+#                     否则轮换窗口里一部分节点没有新鲜证据，候选数量随轮次抖动
+#                     （看起来像节点故障，其实是配置必然结果）。
+#     TTL 等于覆盖周期（旧默认 30 分钟 × 6 个名额）时，上一轮证据恰好在下一轮开始时
+#     过期，任意时刻只有一部分节点有证据，且每 30 分钟整体换一批——这是「只下发
+#     1 条候选时随机撞上坏节点」的直接原因。
 #     过期即从候选中消失，读侧不做延长（src/miniapps/precision_speed/catalog/
-#     publication_gate.rs:574-585 取 health.expires_at_ms 参与最早截止）。
-#     不要靠调大 TTL 解决——上限等于周期。
+#     publication_gate.rs 取 health.expires_at_ms 参与最早截止）。
 # 判定 保留
 #       health:
 #         timeout_ms: 4000
-#         max_nodes: 6
-#         ttl_ms: 1800000
+#         max_nodes: 16
+#         ttl_ms: 3600000
 
 # ── budget：下发给客户端的测速预算 ───────────────────────────────────────
 # 整块可选；省略即为下面的默认值。桥接作业把它原样写进每个节点的端点事实，

@@ -41,6 +41,12 @@ pub(crate) struct Member {
     pub operator: Option<String>,
     pub province: Option<String>,
     pub city: Option<String>,
+    /// 节点自报坐标，只用于读侧距离打分。缺坐标不阻止准入：距离只是加分项，
+    /// 把缺失当 0 km 会让最远的节点凭空拿到满分。
+    #[serde(default)]
+    pub lat: Option<f64>,
+    #[serde(default)]
+    pub lon: Option<f64>,
     pub adapter_id: String,
     pub socket_url: String,
     pub download_url: String,

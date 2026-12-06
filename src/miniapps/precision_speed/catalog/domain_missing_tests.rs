@@ -28,6 +28,8 @@ fn member(id: &str, port: u16, request: bool) -> Member {
         operator: None,
         province: None,
         city: None,
+        lat: None,
+        lon: None,
         adapter_id: "fixture-adapter".into(),
         socket_url: format!("wss://NODE.example.invalid:{port}/socket"),
         download_url: format!("https://node.example.invalid:{port}/download"),

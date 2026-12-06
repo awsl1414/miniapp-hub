@@ -103,6 +103,8 @@ fn member() -> Member {
         operator: None,
         province: None,
         city: None,
+        lat: None,
+        lon: None,
         adapter_id: "speedtest-cn-v2".into(),
         socket_url: "wss://node.example.invalid:8443/ws".into(),
         download_url: "https://node.example.invalid:8443/download".into(),

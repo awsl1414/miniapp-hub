@@ -16,7 +16,7 @@ use axum::{
     http::{Request, header},
 };
 use migration::{Migrator, MigratorTrait};
-use miniapp_hub::platform;
+use miniapp_hub::{miniapps, platform};
 use platform::applications::{AppId, Binding};
 use publication_gate::{
     publication_facts::StoreError,
@@ -137,7 +137,7 @@ async fn clean_migrator_registers_fact_tables_and_reports_no_publication() {
             domains: "domains-fixture".into(),
             hub_url: "https://hub.example.invalid".into(),
         };
-        let publication = current(db, &source, &NoEvidence, &app, NOW_MS).await;
+        let publication = current(db, &source, &NoEvidence, &app, None, NOW_MS).await;
         assert!(matches!(publication, Ok(None)));
         Ok(())
     })

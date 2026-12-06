@@ -18,11 +18,6 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use loco_rs::app::Hooks;
-#[allow(
-    unused_imports,
-    reason = "计入内核的 platform 供被包含的发布模块解析 `crate::platform`"
-)]
-use miniapp_hub::platform;
 use miniapp_hub::{
     app::App,
     integrations::wechat::{
@@ -31,8 +26,14 @@ use miniapp_hub::{
     },
     platform::{auth::Dependencies, runtime::ControlledDependencies},
 };
+#[allow(
+    unused_imports,
+    reason = "计入内核的 platform 供被包含的发布模块解析 `crate::platform`"
+)]
+use miniapp_hub::{miniapps, platform};
 use publication_gate::{
-    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, MeasurementBinding, UploadReceipt,
+    Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, HealthEvidence, MeasurementBinding,
+    UploadReceipt,
     publication_facts::{
         Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication, publish,
         with_current,
@@ -116,6 +117,8 @@ fn member() -> Member {
         operator: None,
         province: None,
         city: None,
+        lat: None,
+        lon: None,
         adapter_id: ADAPTER.into(),
         socket_url: "wss://node-a.example.invalid:8443/ws".into(),
         download_url: "https://node-a.example.invalid:8443/download".into(),
@@ -225,25 +228,27 @@ async fn seed(db: &sea_orm::DatabaseConnection, now: u64) -> Value {
         app.id(),
         &HealthRecord {
             binding: measurement.clone(),
+            completed_at_ms: now - 10,
             expires_at_ms: now + 300_000,
             current_round: "round-1".into(),
-            completion: Completion {
-                binding: measurement.clone(),
-                round: "round-1".into(),
-                completed_at_ms: now - 10,
-                download_end: Some(DownloadEnd {
+            failure_streak: 0,
+            evidence: HealthEvidence::Healthy {
+                completion: Completion {
                     round: "round-1".into(),
-                    effective_bytes: 65_536,
-                    elapsed_ms: 1_024,
-                }),
-                upload_end_receipt: Some(UploadReceipt {
-                    ack_round: "round-1".into(),
-                    server_received_bytes: 65_536,
-                    elapsed_ms: 512,
-                }),
-                consumed_payload: ConsumedPayload {
-                    download_bytes: 65_536,
-                    upload_bytes: 65_536,
+                    download_end: Some(DownloadEnd {
+                        round: "round-1".into(),
+                        effective_bytes: 65_536,
+                        elapsed_ms: 1_024,
+                    }),
+                    upload_end_receipt: Some(UploadReceipt {
+                        ack_round: "round-1".into(),
+                        server_received_bytes: 65_536,
+                        elapsed_ms: 512,
+                    }),
+                    consumed_payload: ConsumedPayload {
+                        download_bytes: 65_536,
+                        upload_bytes: 65_536,
+                    },
                 },
             },
         },
@@ -339,10 +344,11 @@ async fn standard_route_answers_200_for_a_complete_catalog_and_evidence_chain() 
         assert_eq!(candidate["socketUrl"], expected["socket"]);
         assert_eq!(candidate["control"], expected["control"]);
         assert_eq!(candidate["budget"], expected["budget"]);
-        // 下行源是响应级的单一取值：节点模式下就是这个节点的 `/download`，来源显式标为 node。
-        assert_eq!(body["download"]["url"], member().download_url);
+        // 节点模式下地址跟着候选走：响应级只有来源标签，候选自带自己的 `/download`，
+        // 下行的与上行的因此永远落在同一个节点上。
         assert_eq!(body["download"]["source"], "node");
-        assert!(candidate.get("downloadUrl").is_none());
+        assert!(body["download"].get("url").is_none());
+        assert_eq!(candidate["downloadUrl"], member().download_url);
         Ok(())
     })
     .await

@@ -170,6 +170,48 @@ fn union_of_parameter_sets_dedupes_by_identity() {
 }
 
 #[test]
+fn coordinates_are_kept_for_ranking_and_never_gate_the_directory() {
+    // 接口给的是字符串坐标；丢失坐标只是少一项距离加分，不构成准入失败。
+    let pool = https_pool();
+    let merged = node::merge([pool.as_slice()]);
+    assert!(!merged.members.is_empty());
+    assert!(merged.members.iter().all(|member| member.lat.is_some()
+        && member.lon.is_some()
+        && (-90.0..=90.0).contains(&member.lat.unwrap())
+        && (-180.0..=180.0).contains(&member.lon.unwrap())));
+    // 丢弃服务端算好的 `distance`：那是相对 Hub 出口算的，对用户无意义。
+    assert!(
+        serde_json::to_value(&merged.members[0])
+            .unwrap()
+            .get("distance")
+            .is_none()
+    );
+
+    for (lat, lon) in [
+        (json!("91"), json!("114")),
+        (json!("-181"), json!("39")),
+        (json!("not-a-number"), json!("114")),
+        (Value::Null, json!("114")),
+    ] {
+        let mut node = https_node("429984", "node-a.speedtest.cn:51090");
+        node["lat"] = lat;
+        node["lon"] = lon;
+        let merged = node::merge([std::slice::from_ref(&node)]);
+        assert_eq!(merged.members.len(), 1, "{node}");
+        assert_eq!(merged.members[0].lat, None);
+        assert_eq!(merged.members[0].lon, None);
+    }
+
+    // 数字形式同样接受：接口换编码时不该静默丢掉排序依据。
+    let mut numeric = https_node("429985", "node-b.speedtest.cn:51090");
+    numeric["lat"] = json!(38.02);
+    numeric["lon"] = json!(114.3);
+    let merged = node::merge([std::slice::from_ref(&numeric)]);
+    assert_eq!(merged.members[0].lat, Some(38.02));
+    assert_eq!(merged.members[0].lon, Some(114.3));
+}
+
+#[test]
 fn same_id_with_new_endpoint_is_a_conflict() {
     let merged = node::merge([
         std::slice::from_ref(&https_node("429984", "node-a.speedtest.cn:51090")),
@@ -267,6 +309,8 @@ fn member_for(id: &str, host: &str) -> Member {
         province: None,
         city: None,
         operator: None,
+        lat: None,
+        lon: None,
         ver: Some("2".to_owned()),
         ping_url: format!("https://{host}/hello"),
         download_url: format!("https://{host}/download"),

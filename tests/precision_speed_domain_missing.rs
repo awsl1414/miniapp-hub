@@ -9,7 +9,7 @@ mod migrations;
 mod publication_gate;
 
 use migration::MigratorTrait;
-use miniapp_hub::platform;
+use miniapp_hub::{miniapps, platform};
 use platform::applications::{AppId, Binding};
 use publication_gate::{
     Budget, EndpointFacts,
@@ -55,6 +55,8 @@ fn member(n: usize, port: u16, request: bool, explicit_443: bool) -> Member {
         operator: None,
         province: None,
         city: None,
+        lat: None,
+        lon: None,
         adapter_id: "fixture-adapter".into(),
         socket_url: format!("wss://NODE.example.invalid:{port}/socket?not-for-storage=fixture"),
         download_url: format!("https://node.example.invalid:{port}/download"),

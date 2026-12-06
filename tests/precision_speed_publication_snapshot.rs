@@ -6,11 +6,11 @@ mod migrations;
 #[path = "../src/miniapps/precision_speed/catalog/publication_gate.rs"]
 mod publication_gate;
 
-use miniapp_hub::platform;
+use miniapp_hub::{miniapps, platform};
 use platform::applications::{AppId, Binding};
 use publication_gate::{
     Budget, Capacity, Completion, ConsumedPayload, DownloadEnd, DownloadPlan, EndpointFacts,
-    Health, MeasurementBinding, UploadReceipt,
+    Health, HealthEvidence, MeasurementBinding, UploadReceipt,
     publication_facts::{
         Authority, Batch, ConfirmedInput, ControlFact, DomainColumns, Member, Publication,
         StoreError, publish, tests::stage_catalog_for_test,
@@ -75,6 +75,8 @@ fn member(path: &str) -> Member {
         operator: None,
         province: None,
         city: None,
+        lat: None,
+        lon: None,
         adapter_id: ADAPTER.into(),
         socket_url: format!("wss://node.example.invalid:8443/{path}"),
         download_url: "https://node.example.invalid:8443/download".into(),
@@ -286,30 +288,33 @@ fn certify(app: AppId, mut binding: MeasurementBinding, mode: &str, now_ms: u64)
         health: evidence(
             app,
             Health {
+                binding: if mode == "old-health" {
+                    binding.catalog_revision = "superseded".into();
+                    binding
+                } else {
+                    binding
+                },
+                completed_at_ms: if mode == "late" { now_ms + 1 } else { 120 },
                 expires_at_ms: DEADLINE,
                 current_round: "round".into(),
-                completion: Completion {
-                    binding: if mode == "old-health" {
-                        binding.catalog_revision = "superseded".into();
-                        binding
-                    } else {
-                        binding
-                    },
-                    round: "round".into(),
-                    completed_at_ms: if mode == "late" { now_ms + 1 } else { 120 },
-                    download_end: Some(DownloadEnd {
+                failure_streak: 0,
+                evidence: HealthEvidence::Healthy {
+                    completion: Completion {
                         round: "round".into(),
-                        effective_bytes: 1,
-                        elapsed_ms: 1,
-                    }),
-                    upload_end_receipt: (mode != "one-way").then(|| UploadReceipt {
-                        ack_round: "round".into(),
-                        server_received_bytes: 1,
-                        elapsed_ms: 1,
-                    }),
-                    consumed_payload: ConsumedPayload {
-                        download_bytes: 1,
-                        upload_bytes: 1,
+                        download_end: Some(DownloadEnd {
+                            round: "round".into(),
+                            effective_bytes: 1,
+                            elapsed_ms: 1,
+                        }),
+                        upload_end_receipt: (mode != "one-way").then(|| UploadReceipt {
+                            ack_round: "round".into(),
+                            server_received_bytes: 1,
+                            elapsed_ms: 1,
+                        }),
+                        consumed_payload: ConsumedPayload {
+                            download_bytes: 1,
+                            upload_bytes: 1,
+                        },
                     },
                 },
             },
@@ -383,7 +388,7 @@ async fn fail_closed_without_current_qualified_evidence() {
         let b = bind(2);
         let src = source();
         let fixture = Fixture { between: None, view_pid: None };
-        let read = async |app: &Binding, now| current(&reader, &src, &fixture, app, now).await;
+        let read = async |app: &Binding, now| current(&reader, &src, &fixture, app, None, now).await;
         seed(db).await?;
         assert!(read(&a, NOW).await.unwrap().is_none());
         publish_first(db, &a).await?;
@@ -410,10 +415,10 @@ async fn fail_closed_without_current_qualified_evidence() {
         assert!(read(&a, DEADLINE).await.unwrap().is_none());
         let mut no_hub = source();
         no_hub.hub_url = "https://hub.example.invalid:443".into();
-        assert!(current(&reader, &no_hub, &fixture, &a, NOW).await.unwrap().is_none());
+        assert!(current(&reader, &no_hub, &fixture, &a, None, NOW).await.unwrap().is_none());
         let mut foreign = source();
         foreign.domains = "untrusted-source".into();
-        assert!(current(&reader, &foreign, &fixture, &a, NOW).await.unwrap().is_none());
+        assert!(current(&reader, &foreign, &fixture, &a, None, NOW).await.unwrap().is_none());
         assert_eq!(publish(db, &authority(&a), Some(1), &batch("domains-empty", 2, Some(DEADLINE)), ConfirmedInput::Domains(&DomainColumns { requestdomain: vec![], wsrequestdomain: vec![] }), || Ok(130)).await.unwrap(), Publication::Applied);
         assert!(read(&a, NOW).await.unwrap().is_none());
         db.execute_raw(sql("UPDATE precision_speed_fact_heads SET payload='{}'::jsonb WHERE app_id=$1 AND stream='domains'", [a.id().as_uuid().into()])).await?;
@@ -443,41 +448,42 @@ async fn old_view_never_joins_new_publication_or_revocation() {
                 between: Some((&opened, &resume)),
                 view_pid: Some(&pid),
             };
-            let (old, write) = tokio::join!(current(&reader, &src, &fixture, &a, NOW), async {
-                opened.notified().await;
-                let txn = db.begin().await.unwrap();
-                let row = txn
-                    .query_one_raw(sql("SELECT pg_backend_pid() AS pid", []))
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_ne!(
-                    row.try_get::<i32>("", "pid").unwrap(),
-                    pid.load(std::sync::atomic::Ordering::Relaxed)
-                );
-                if revoke {
-                    set_mode(&txn, &a, "unknown").await.unwrap();
-                } else {
-                    let new = member("new");
-                    assert_eq!(
-                        stage_catalog_for_test(
-                            &txn,
-                            &authority(&a),
-                            Some(1),
-                            &batch("catalog-2", 2, Some(DEADLINE)),
-                            std::slice::from_ref(&new),
-                            130
-                        )
+            let (old, write) =
+                tokio::join!(current(&reader, &src, &fixture, &a, None, NOW), async {
+                    opened.notified().await;
+                    let txn = db.begin().await.unwrap();
+                    let row = txn
+                        .query_one_raw(sql("SELECT pg_backend_pid() AS pid", []))
                         .await
-                        .unwrap(),
-                        Publication::Applied
+                        .unwrap()
+                        .unwrap();
+                    assert_ne!(
+                        row.try_get::<i32>("", "pid").unwrap(),
+                        pid.load(std::sync::atomic::Ordering::Relaxed)
                     );
-                    persist(&txn, &a, "new", &new).await.unwrap();
-                }
-                let result = txn.commit().await;
-                resume.notify_one();
-                result
-            });
+                    if revoke {
+                        set_mode(&txn, &a, "unknown").await.unwrap();
+                    } else {
+                        let new = member("new");
+                        assert_eq!(
+                            stage_catalog_for_test(
+                                &txn,
+                                &authority(&a),
+                                Some(1),
+                                &batch("catalog-2", 2, Some(DEADLINE)),
+                                std::slice::from_ref(&new),
+                                130
+                            )
+                            .await
+                            .unwrap(),
+                            Publication::Applied
+                        );
+                        persist(&txn, &a, "new", &new).await.unwrap();
+                    }
+                    let result = txn.commit().await;
+                    resume.notify_one();
+                    result
+                });
             write?;
             let old = project(old.unwrap(), &a, NOW).unwrap();
             let fresh = Fixture {
@@ -485,7 +491,7 @@ async fn old_view_never_joins_new_publication_or_revocation() {
                 view_pid: None,
             };
             let new = project(
-                current(&reader, &src, &fresh, &a, NOW).await.unwrap(),
+                current(&reader, &src, &fresh, &a, None, NOW).await.unwrap(),
                 &a,
                 NOW,
             );

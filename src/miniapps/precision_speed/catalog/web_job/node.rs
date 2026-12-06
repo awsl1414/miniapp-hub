@@ -9,13 +9,19 @@ const MAX_TEXT: usize = 80;
 const MAX_URL: usize = 2048;
 
 /// 采集层认可的节点。字段与网页接口一一对应，端点保留原文。
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Member {
     pub id: String,
     pub host: String,
     pub province: Option<String>,
     pub city: Option<String>,
     pub operator: Option<String>,
+    /// 节点自报坐标。网页接口给的是字符串（`"38.020000"`），部分节点缺失。
+    ///
+    /// 不用接口同一行里的 `distance`：那是服务端相对**它看到的请求来源**算的距离，
+    /// 对具体用户无意义。读侧用这里的坐标自己算到用户省份的距离。
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     pub ver: Option<String>,
     pub ping_url: String,
     pub download_url: String,
@@ -81,6 +87,8 @@ struct Node {
     province: Option<String>,
     city: Option<String>,
     operator: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
     ver: Option<String>,
     ping: Option<String>,
     download: Option<String>,
@@ -95,12 +103,15 @@ impl Node {
         if id.is_empty() || id.len() > MAX_TEXT || !id.bytes().all(|b| b.is_ascii_graphic()) {
             return None;
         }
+        let (lat, lon) = coordinates(object);
         Some(Self {
             id,
             host: text(object, "host"),
             province: text(object, "province"),
             city: text(object, "city"),
             operator: text(object, "operator"),
+            lat,
+            lon,
             ver: text(object, "ver"),
             ping: text(object, "pingUrl"),
             download: text(object, "downloadUrl"),
@@ -169,6 +180,31 @@ impl Node {
 fn text(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
     let value = object.get(key)?.as_str()?;
     (!value.is_empty() && value.len() <= MAX_TEXT).then(|| value.to_owned())
+}
+
+/// 坐标成对使用：任一缺失、越界或不是数字就整对丢弃。
+///
+/// 拿半个坐标算距离会得到看似合理的错值（例如纬度丢了、经度仍在），
+/// 比没有距离更糟；坐标只是排序的加分项，丢弃不影响准入。
+fn coordinates(object: &serde_json::Map<String, Value>) -> (Option<f64>, Option<f64>) {
+    match (
+        coordinate(object, "lat", 90.0),
+        coordinate(object, "lon", 180.0),
+    ) {
+        (Some(lat), Some(lon)) => (Some(lat), Some(lon)),
+        _ => (None, None),
+    }
+}
+
+/// 坐标：接口现在给字符串，数字同样接受。只接受有限值且在合法范围内，
+/// 其他情况一律当作“没有坐标”。
+fn coordinate(object: &serde_json::Map<String, Value>, key: &str, bound: f64) -> Option<f64> {
+    let value = match object.get(key)? {
+        Value::String(raw) => raw.trim().parse::<f64>().ok()?,
+        Value::Number(raw) => raw.as_f64()?,
+        _ => return None,
+    };
+    (value.is_finite() && (-bound..=bound).contains(&value)).then_some(value)
 }
 
 fn valid_url(raw: &str, scheme: &str) -> bool {
@@ -297,6 +333,8 @@ impl Node {
             province: self.province,
             city: self.city,
             operator: self.operator,
+            lat: self.lat,
+            lon: self.lon,
             ver: self.ver,
             ping_url: self.ping.unwrap_or_default(),
             download_url: self.download.unwrap_or_default(),
