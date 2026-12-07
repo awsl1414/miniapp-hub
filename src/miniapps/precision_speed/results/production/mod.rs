@@ -7,6 +7,8 @@
 
 pub(crate) mod registry;
 
+use std::{collections::HashMap, num::NonZeroU32, sync::Mutex};
+
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, Statement,
     TransactionTrait, prelude::Uuid,
@@ -35,6 +37,7 @@ use super::{
 use crate::{
     miniapps::precision_speed::{
         community::posts::{Cursor, CursorError},
+        quota::QuotaWindow,
         startup::ResultsSettings,
     },
     platform::{applications::AppId, auth::Authenticated},
@@ -496,11 +499,25 @@ pub struct Results {
     deployment: Deployment,
     settings: ResultsSettings,
     download_source: &'static str,
+    /// 匿名签发的应用级配额。
+    ///
+    /// 签发不需要任何凭据，且每次请求都写一行库，不设上限时放大成本几乎为零；
+    /// 这是资源耗尽防护，不是业务限制。键只来自已解析的应用绑定，因此表长有界。
+    issue_quota: Mutex<HashMap<AppId, QuotaWindow>>,
 }
+
+/// 匿名签发的应用级配额（每分钟）。
+///
+/// 真实客户端 24 小时才需要一次（`guest_ttl_ms`），页面重载后重签也远低于每秒一次；
+/// 取 60 只为把无人值守的写入放大压到与公开自查同一量级，不承担业务上的频率判断。
+const ISSUE_PER_MINUTE: NonZeroU32 = match NonZeroU32::new(60) {
+    Some(limit) => limit,
+    None => panic!("签发配额必须是正数"),
+};
 
 impl Results {
     #[must_use]
-    pub const fn new(
+    pub fn new(
         deployment: Deployment,
         settings: ResultsSettings,
         download_source: &'static str,
@@ -509,6 +526,7 @@ impl Results {
             deployment,
             settings,
             download_source,
+            issue_quota: Mutex::default(),
         }
     }
 
@@ -525,6 +543,19 @@ impl Results {
 
     pub(crate) fn in_context(ctx: &loco_rs::app::AppContext) -> Option<std::sync::Arc<Self>> {
         ctx.shared_store.get::<std::sync::Arc<Self>>()
+    }
+
+    /// 取用一次匿名签发配额。
+    ///
+    /// 超限返回距配额窗重置的整秒数，调用方据此回 `429` + `Retry-After`；
+    /// 配额必须在落库前取，否则限流挡不住它本来要防的那次写入。
+    pub(crate) fn admit_issue(&self, app: AppId) -> std::result::Result<(), u64> {
+        self.issue_quota
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(app)
+            .or_default()
+            .take(tokio::time::Instant::now(), ISSUE_PER_MINUTE)
     }
 
     /// 签发游客身份凭证：绑定本部署与本应用，有效期取 `results.guest_ttl_ms`。

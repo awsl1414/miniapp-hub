@@ -329,6 +329,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 - 动作结果未知时用 `GET /me/results/receipts/{action}/{key}` 按原动作键查证：命中原动作返回 `applied`，查不到返回 `unresolved`。`unresolved` 只表示查不到这一条原动作，不能据此判定未写入，也不应重试成新动作键。动作枚举为 `save|delete|claim|publish|unpublish`，其他值（含已作废的 `reporting`）返回 `422 invalid_input`。
 - 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标与列表不匹配、过期或无法解码，以及查询键不合法，均为 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
 - 上榜与匿名比较是产品直接功能，不设部署开关：预览、发布、榜单读取与比较无条件可用，不存在「本部署不提供」的错误码；成绩路由不可用时只会是依赖或配置读取失败（`503`）。查询失败不是空结果，也不能据此推断「没有样本」或「已经写入」。
+- 游客凭证签发：`POST /results/guest-credentials` 是匿名安全动作，不需要认证头，也不需要 `Idempotency-Key`（带动作头按 `422 invalid_input` 拒绝），成功返回 `201 {guestToken, expiresAtMs}`。签发按应用限流：同一应用每 60 秒最多 60 次，超配额返回 `429`，正文 `code` 为 `too_many_requests`，`Retry-After` 是 1–60 的整数秒，按它等待后再试；限流只作用于签发，已持有的 `PrecisionGuest` 令牌照常保存、读取与查回执。小程序 `guest-credential.ts` 已按该秒数退避，未带该头时退回 60 秒。
 - 游客认领（`claim-previews`、`claim`）已实现：游客以 `Authorization: PrecisionGuest <opaque>` 保存后，登录可凭短票认领到账号。首次绑定不可改绑；被他人认领返回 `409 conflict` + `details.kind="claim_conflict"`。短票过期时 `claim` 回执返回 `outcome: "unresolved"`，不断言未提交。放弃认领不影响账号会话。
 
 > **上报开关合同（2026-12-02 定稿）。** 私有上报属于履行服务所必需，默认接收、不逐次同意；只有公开上榜需逐条确认。**上报开关是部署配置，不是用户设置**：由运维在 `settings.products.precision_speed.results.reporting_enabled` 决定是否接收新轮次，客户端无权改写。旧的逐次同意合同（`consent-grant`／`consent-withdraw`、`consentRevision`、四张用途登记表与 `503` 闭锁）与用户级开关（`GET/PUT /me/results/reporting`、`precision_speed_result_reporting_prefs` 表、`receipts/reporting`）均已删除；`PUT /me/results/{resultId}` 的 `SaveBody` 只含 `summary`。设计依据见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)。
@@ -339,7 +340,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 cargo test --locked --test precision_speed_results_http
 ```
 
-十一个用例覆盖匿名榜单空页、缺会话的 `401`、跨应用与未知应用、本人/他人结果隔离、未知字段与重复键、20 条门槛下的空比较、无同意代次保存、旧字段与旧路由拒绝、关闭开关不写入且已存数据可读删、上报开关回执的同键/异键语义，以及公开后榜单可见、撤回后退出投影。真实部署秘密、生产配置值与游客凭证仍需单独交付，不随本页自动放开。
+用例覆盖匿名榜单空页、缺会话的 `401`、跨应用与未知应用、本人/他人结果隔离、未知字段与重复键、20 条门槛下的空比较、无同意代次保存、旧字段与旧路由拒绝、关闭开关不写入且已存数据可读删、上报开关回执的同键/异键语义、签发超配额的 `429`，以及公开后榜单可见、撤回后退出投影。真实部署秘密与生产配置值仍需单独交付，不随本页自动放开。
 
 ## 查询参数被拒绝时
 

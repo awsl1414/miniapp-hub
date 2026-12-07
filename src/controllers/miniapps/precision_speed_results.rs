@@ -20,6 +20,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 
 use crate::{
+    controllers::miniapps::precision_speed::limited,
     dtos::common::{ApiError, RoutePolicy},
     miniapps::precision_speed::results::{
         production::{
@@ -799,6 +800,10 @@ pub(crate) async fn guest_credential(
     }
     let key = path_app(path)?;
     let access = Access::resolve_anonymous(&ctx, &key).await?;
+    // 签发不需要任何凭据，每次请求写一行库：先取应用级配额，再落到库。
+    if let Err(seconds) = access.results.admit_issue(access.app) {
+        return Ok(limited(seconds));
+    }
     let issued = access
         .results
         .issue_guest(&ctx.db, access.app)

@@ -8,7 +8,7 @@ use std::{
 use axum::http::HeaderMap;
 use tokio::time::Instant;
 
-use super::{ingress::Ingress, public_read::QuotaWindow};
+use super::{ingress::Ingress, quota::QuotaWindow};
 use crate::platform::{
     applications::{AppId, Product, ProductBindings},
     query::{KeyIssue, rejected_keys},

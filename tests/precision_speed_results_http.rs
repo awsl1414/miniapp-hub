@@ -2338,3 +2338,100 @@ async fn results_version_is_named_result_revision_everywhere() -> Result<()> {
     })
     .await
 }
+
+/// 用例 11：匿名签发按应用限流。命中后回 `429` + `Retry-After`，其他应用与已持有令牌的
+/// 保存、读取、回执路径都不受影响；校验先于配额，被拒的请求不占用名额。
+#[tokio::test]
+async fn guest_credential_issuance_is_rate_limited_per_app() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db.clone()).await?;
+        let now = current_ms(&db).await;
+
+        // 配额是每应用每分钟 60 次，第 61 次才被挡；前 60 次必须全部照常签发。
+        let (first, _) = issue_guest_credential(&router, APP).await;
+        for _ in 1..60 {
+            issue_guest_credential(&router, APP).await;
+        }
+        let authorization = format!("PrecisionGuest {first}");
+
+        // 已持有的令牌照常可用：限流只挡签发，不追溯保存、读取与回执。
+        let round = Uuid::new_v4();
+        let saved = save_as(&router, &authorization, round, save_body(now - 1_000)).await;
+        let status = saved.status();
+        let body = body_json(saved).await;
+        assert_eq!(status, 200, "body: {body}");
+        assert_eq!(body["outcome"], json!("applied"));
+        assert_eq!(
+            list_as(&router, &authorization).await["items"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+        let receipt = router
+            .clone()
+            .oneshot(authorized(
+                Method::GET,
+                format!("/api/v1/apps/{APP}/precision-speed/me/results/receipts/save/{round}"),
+                &authorization,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(receipt.status(), 200);
+
+        let limited = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/results/guest-credentials"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = limited.status();
+        // 客户端只认正整数秒；HTTP 日期形式会被它当成「没有给出等待时间」。
+        let retry_after = limited
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let body = body_json(limited).await;
+        assert_eq!(status, 429, "body: {body}");
+        let retry_after = retry_after.unwrap();
+        assert!(
+            retry_after
+                .parse::<u64>()
+                .is_ok_and(|seconds| (1..=60).contains(&seconds)),
+            "Retry-After 必须是 1–60 的整秒数，实际 {retry_after}"
+        );
+        assert_eq!(body["code"], json!("too_many_requests"));
+        assert_eq!(body["details"], Value::Null);
+
+        // 校验先于配额：动作头仍在 422 被拒，不因为配额已满而变成 429。
+        let rejected = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/results/guest-credentials"
+                    ))
+                    .header("idempotency-key", Uuid::new_v4().to_string())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), 422);
+
+        // 配额按应用计：另一个应用的应用级配额仍是空的。
+        issue_guest_credential(&router, OTHER).await;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}

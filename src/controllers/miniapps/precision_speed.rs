@@ -146,7 +146,8 @@ pub(crate) async fn public_egress(
     }
 }
 
-fn limited(seconds: u64) -> Response {
+/// `429` + `Retry-After`。值只能是整秒数：客户端只认正整数秒，HTTP 日期形式会被当成没有提示。
+pub(crate) fn limited(seconds: u64) -> Response {
     let mut response = StatusCode::TOO_MANY_REQUESTS.into_response();
     response
         .headers_mut()
