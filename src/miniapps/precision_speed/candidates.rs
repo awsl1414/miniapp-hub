@@ -19,7 +19,7 @@ use super::{
     },
     ingress::{Ingress, IngressMode},
     ip_region::{COMMUNITY_V3_19_0, OfflineRegionLookup, RegionHint, RegionLookup},
-    public_read::QuotaWindow,
+    quota::QuotaWindow,
 };
 use crate::{
     platform::{

@@ -54,9 +54,10 @@ python3 tests/bruno/run.py all
 | `topics` | `bruno_precision_speed_community` | 10 | 话题提交、搜索、聚合、删除、坏凭据与非法查询；聚合仅缺凭据时按游客读取。 |
 | `candidates` | `bruno_precision_speed_candidates` | 13 | 匿名与两应用候选、参数拒绝（含退役键、重复键、坏编码与开发者工具追加键）、无节点、独立应用配额及安全响应头。只断言失败码、响应头和脱敏；`200` 候选正文由 `live-candidates` 在真实环境断言。 |
 | `public-egress` | `bruno_precision_speed_public_egress` | 6 | 合成覆盖反代下的公网出口自查：`200 {"ipAddress":"…"}`、HEAD 无正文、参数拒绝、配额与两应用隔离；无需会话，只保存计数。 |
+| `results` | `bruno_precision_speed_results` | 2 | 游客凭证签发的受控配额：夹具先把 A 应用每分钟 60 次名额用满，用例断言超配额 `429` + 整数秒 `Retry-After` 与公共错误信封，再断言另一应用仍 `201`。 |
 | `demo-b` | `bruno_demo_b` | 24 | 测试靶子的 CRUD 闭环：登录、空列表、创建、列表、单条、逐字段更新、删除与删除后 `404`；以及 `401`、非 UUID 的 `404`、未知字段／空 PATCH／超长标题／多余查询键的 `422`、`415`，和同产品跨应用、其他产品应用键与未登记应用的隔离。 |
 
-夹具套件与 `live/` 分开存放，同一条用例不会在两个目标下用条件分支切换断言：夹具断言受控的失败语义（闭锁 `503`、独立配额、两应用隔离），真实环境断言已部署实例的实际契约（真实候选正文、真实榜单形状、游客成绩全流程）。夹具 `candidates` 的 `200` 与健康／计量链路由隔离 Rust 用例覆盖（`tests/precision_speed_candidate_chain.rs`），不在 Bruno 中断言。
+夹具套件与 `live/` 分开存放，同一条用例不会在两个目标下用条件分支切换断言：夹具断言受控的失败语义（闭锁 `503`、独立配额、两应用隔离），真实环境断言已部署实例的实际契约（真实候选正文、真实榜单形状、游客成绩全流程）。夹具 `candidates` 的 `200` 与健康／计量链路由隔离 Rust 用例覆盖（`tests/precision_speed_candidate_chain.rs`），不在 Bruno 中断言。夹具 `results` 只覆盖签发配额：签发配额是固定常量，没有配置项可以调小，因此由夹具自己先用满名额，超配额边界本身由 `tests/precision_speed_results_http.rs` 逐次签发覆盖。
 
 全量包含一次冒烟；各套件的期望请求数由 [`run.py`](run.py) 校验。运行器保留 `--noproxy`、`--bail`、`--reporter-skip-all-headers` 和 `--reporter-skip-body`。即使 Bruno 返回成功，只要请求重复、漏跑、跳过或断言未通过，运行器仍失败。保留的 `target/bruno/<套件>-summary.json` 只含套件名和计数；原始 stdout/stderr 不转存，原始 JSON 和 F1 临时环境文件只存在于本轮私有临时目录，退出后删除。强杀后不上传临时文件，按 [验证环境](../README.md) 回收一次性实例。真实环境路径写出同样的报告文件、同样只含计数。
 
@@ -72,4 +73,4 @@ python3 tests/bruno/run.py all
 
 ## 契约来源
 
-请求结构按套件查对应的 OpenAPI：`sessions`、`privacy`、`files`、`candidates`、`text`、`moderation`、`live-*`、`demo-b` 查[标准客户端契约](../../docs/api/openapi.json)，`callback` 查[微信服务间回调契约](../../docs/api/openapi-service.json)。`moderation` 打的是 `/precision-speed/community/reports**` 标准路由，旧 `/test-community-cases/**` 夹具前缀已退役。Loco 探针和内部审核取图不在两册中。各套件按 OpenSpec 验收场景断言业务行为；事务、迁移、并发和受控依赖由 Rust 用例覆盖。不会调用真实微信或验证小程序真机。
+请求结构按套件查对应的 OpenAPI：`sessions`、`privacy`、`files`、`candidates`、`results`、`text`、`moderation`、`live-*`、`demo-b` 查[标准客户端契约](../../docs/api/openapi.json)，`callback` 查[微信服务间回调契约](../../docs/api/openapi-service.json)。`moderation` 打的是 `/precision-speed/community/reports**` 标准路由，旧 `/test-community-cases/**` 夹具前缀已退役。Loco 探针和内部审核取图不在两册中。各套件按 OpenSpec 验收场景断言业务行为；事务、迁移、并发和受控依赖由 Rust 用例覆盖。不会调用真实微信或验证小程序真机。
