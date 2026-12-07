@@ -95,6 +95,7 @@ async fn reserve(
             Json(FileReservation {
                 upload_url: format!("/api/v1/apps/{key}/platform/files/{upload_id}"),
                 upload_id,
+                upload_grant: form.upload_grant,
                 expires_at_ms: form.expires_at_ms,
             }),
         ),

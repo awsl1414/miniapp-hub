@@ -74,6 +74,9 @@ pub struct Capabilities {
 pub struct FileReservation {
     pub upload_id: String,
     pub upload_url: String,
+    /// 上传表单凭据：随 `upload_url` 的 multipart 提交，与服务端记录的摘要比对。
+    /// 它只证明「有权写入这个槽」，读取仍要有效的本人会话。
+    pub upload_grant: String,
     #[ts(type = "number")]
     pub expires_at_ms: i64,
 }

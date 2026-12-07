@@ -73,6 +73,17 @@ async fn serve(fixture: &wire::Fixture, listener: bruno::Server, env: &Path) -> 
         .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
         .await
         .map_err(|_| failed())?;
+    // 表单字段校验必须发生在封存判定之前才观察得到 `422`：复用 `valid` 会在
+    // seq 1 封存后先命中 `409`。这条用例要的是「未知字段」这条 422 分支。
+    let form_invalid = files
+        .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
+        .await
+        .map_err(|_| failed())?;
+    // 超限也要在未封存槽上测：封存判定先于字节上限返回 409，掩盖 413。
+    let oversize = files
+        .issue(&ctx, "alpha", &actor, Purpose::Avatar, 1024)
+        .await
+        .map_err(|_| failed())?;
     ctx.db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
         "UPDATE miniapp_private_files SET expires_at=floor(extract(epoch FROM clock_timestamp())*1000)::bigint WHERE id=$1",
         [expired.slot.id.into()])).await.map_err(|_| failed())?;
@@ -83,8 +94,11 @@ async fn serve(fixture: &wire::Fixture, listener: bruno::Server, env: &Path) -> 
     let mut bytes = format!("--f1\r\nContent-Disposition: form-data; name=\"uploadGrant\"\r\n\r\n{}\r\n--f1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n\r\n",sealed.upload_grant).into_bytes();
     bytes.extend_from_slice(JPEG);
     bytes.extend_from_slice(b"\r\n--f1--\r\n");
-    let req = Request::post(&sealed.upload_url)
+    // 字节上传是 `PUT /platform/files/{uploadId}` 的 grant 制 multipart：上传即封存，
+    // 没有独立的完成步骤。旧 `POST /private-file-uploads/{upload}` 已退役。
+    let req = Request::put(&sealed.upload_url)
         .header("content-type", "multipart/form-data; boundary=f1")
+        .header("authorization", format!("Bearer {TOKEN}"))
         .body(Body::from(bytes))
         .map_err(|_| failed())?;
     if router.clone().oneshot(req).await.unwrap().status() != StatusCode::NO_CONTENT {
@@ -97,7 +111,10 @@ async fn serve(fixture: &wire::Fixture, listener: bruno::Server, env: &Path) -> 
     ctx.db.execute_unprepared(&format!("CREATE FUNCTION f1_fixture_unavailable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.slot_id = '{}'::uuid THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER f1_fixture_unavailable BEFORE INSERT ON miniapp_private_file_generations FOR EACH ROW EXECUTE FUNCTION f1_fixture_unavailable()",unavailable.slot.id)).await.map_err(|_|failed())?;
     let data = serde_json::json!({
         "baseUrl":format!("http://{}", listener.addr()?),
+        "f1Token":TOKEN,
         "validUrl":valid.upload_url,"validGrant":valid.upload_grant,
+        "formInvalidUrl":form_invalid.upload_url,"formInvalidGrant":form_invalid.upload_grant,
+        "oversizeUrl":oversize.upload_url,"oversizeGrant":oversize.upload_grant,
         "wrongUrl":valid.upload_url.replace("/alpha/","/beta/"),
         "sealedUrl":sealed.upload_url,"sealedGrant":sealed.upload_grant,
         "expiredUrl":expired.upload_url,"expiredGrant":expired.upload_grant,

@@ -4,10 +4,14 @@ meta {
   seq: 1
 }
 
-post {
+put {
   url: {{baseUrl}}{{validUrl}}
   body: multipartForm
   auth: none
+}
+
+headers {
+  Authorization: Bearer {{f1Token}}
 }
 
 body:multipart-form {

@@ -766,9 +766,10 @@ fn documents_private_files_as_three_session_bound_steps() {
             .is_some()
     );
     let schema = &doc["components"]["schemas"]["FileReservation"];
+    // `uploadGrant` 必须在预留响应里签发：上传端点要求它，客户端没有别的来源。
     assert_eq!(
         schema["required"],
-        json!(["uploadId", "uploadUrl", "expiresAtMs"])
+        json!(["uploadId", "uploadUrl", "uploadGrant", "expiresAtMs"])
     );
 }
 

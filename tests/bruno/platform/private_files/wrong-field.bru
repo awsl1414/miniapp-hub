@@ -4,14 +4,18 @@ meta {
   seq: 3
 }
 
-post {
-  url: {{baseUrl}}{{validUrl}}
+put {
+  url: {{baseUrl}}{{formInvalidUrl}}
   body: multipartForm
   auth: none
 }
 
+headers {
+  Authorization: Bearer {{f1Token}}
+}
+
 body:multipart-form {
-  uploadGrant: {{validGrant}}
+  uploadGrant: {{formInvalidGrant}}
   subject: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
 }
 

@@ -17739,12 +17739,17 @@
         "required": [
           "uploadId",
           "uploadUrl",
+          "uploadGrant",
           "expiresAtMs"
         ],
         "properties": {
           "expiresAtMs": {
             "type": "integer",
             "format": "int64"
+          },
+          "uploadGrant": {
+            "type": "string",
+            "description": "上传表单凭据：随 `upload_url` 的 multipart 提交，与服务端记录的摘要比对。\n它只证明「有权写入这个槽」，读取仍要有效的本人会话。"
           },
           "uploadId": {
             "type": "string"

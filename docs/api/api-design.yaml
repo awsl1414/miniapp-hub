@@ -1515,6 +1515,7 @@ paths:
       - platform-files
       operationId: platform.files.upload
       summary: 按预留上传文件字节
+      description: 会话 Bearer 与预留时的表单凭据都要成立。校验顺序是认证、槽位与授权、表单形状、图片格式；先失败的一步决定状态码，因此未知表单字段在未封存槽上返回 422，而已封存的槽即使表单有误也返回 409。写入即净化封存，没有独立完成步骤，响应只表示暂存完成。
       parameters:
       - name: app
         in: path
@@ -12285,6 +12286,7 @@ components:
       required:
       - uploadId
       - uploadUrl
+      - uploadGrant
       - expiresAtMs
       properties:
         uploadId:
@@ -12292,9 +12294,15 @@ components:
           format: uuid
         uploadUrl:
           type: string
+          description: 同应用相对地址，指向 `PUT /platform/files/{uploadId}`
+        uploadGrant:
+          type: string
+          maxLength: 6144
+          description: 上传表单凭据，随 `uploadUrl` 的 multipart 一并提交；与预留会话绑定，不单独构成读取权限
         expiresAtMs:
           type: integer
           format: int64
+          description: 上传窗截止；过期后凭据与槽位一并失效
   securitySchemes:
     sessionBearer:
       type: http

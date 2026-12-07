@@ -6,7 +6,7 @@ meta {
 
 put {
   url: {{baseUrl}}{{fileUploadUrl}}
-  body: file
+  body: multipartForm
   auth: none
 }
 
@@ -14,9 +14,9 @@ headers {
   Authorization: Bearer {{fileTokenA}}
 }
 
-body:file {
+body:multipart-form {
+  uploadGrant: {{fileUploadGrant}}
   file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
-  contentType: image/jpeg
 }
 
 assert {
