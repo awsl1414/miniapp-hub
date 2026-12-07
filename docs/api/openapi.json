@@ -19949,27 +19949,33 @@
   "tags": [
     {
       "name": "platform-auth",
-      "description": "平台登录、会话与当前身份"
+      "description": "平台登录、会话与当前身份",
+      "x-gate": "app_enabled"
     },
     {
       "name": "platform-profile",
-      "description": "平台本人资料与隐私；共用 profile_privacy 一个门"
+      "description": "平台本人资料与隐私；共用 profile_privacy 一个门",
+      "x-gate": "profile_privacy"
     },
     {
       "name": "platform-phone",
-      "description": "平台本人手机号"
+      "description": "平台本人手机号",
+      "x-gate": "phone_verification"
     },
     {
       "name": "platform-avatar",
-      "description": "平台本人头像；预留、完成、读取、删除"
+      "description": "平台本人头像；预留、完成、读取、删除",
+      "x-gate": "profile_avatar"
     },
     {
       "name": "platform-files",
-      "description": "平台私有文件；预留、上传、读取三步统一。当前受限于存储层的会话绑定（user_id/session_id 非空且外键到身份表），三步都要求 sessionBearer；匿名上传是后续批次的目标态"
+      "description": "平台私有文件；预留、上传、读取三步统一。当前受限于存储层的会话绑定（user_id/session_id 非空且外键到身份表），三步都要求 sessionBearer；匿名上传是后续批次的目标态",
+      "x-gate": "private_files"
     },
     {
       "name": "platform-capabilities",
-      "description": "平台能力发现；返回当前应用启用的能力与模块"
+      "description": "平台能力发现；返回当前应用启用的能力与模块",
+      "x-gate": "app_enabled"
     },
     {
       "name": "precision-speed-candidates",

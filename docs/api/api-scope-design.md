@@ -65,7 +65,7 @@
 
 | 分组 | 门（`x-gate`） | 操作 | 路径 | 方法 |
 | --- | --- | --- | --- | --- |
-| `platform-auth` | 应用启用 | platform.auth.createSession | `/auth/sessions` | POST |
+| `platform-auth` | `app_enabled` | platform.auth.createSession | `/auth/sessions` | POST |
 | | | platform.auth.readMe | `/auth/me` | GET |
 | | | platform.auth.revokeSession | `/auth/sessions/current` | DELETE |
 | `platform-profile` | `profile_privacy` | platform.privacy.readNotice | `/privacy/notice` | GET |
@@ -85,12 +85,13 @@
 | | | platform.avatar.delete | `/avatar` | DELETE |
 | `platform-files` | `private_files` | platform.files.reserve | `/files` | POST |
 | | | platform.files.upload | `/files/{uploadId}` | PUT |
+| | | platform.files.uploadViaPost | `/files/{uploadId}` | POST |
 | | | platform.files.read | `/files/{uploadId}` | GET |
-| `platform-capabilities` | 应用启用 | platform.capabilities.read | `/capabilities` | GET |
+| `platform-capabilities` | `app_enabled` | platform.capabilities.read | `/capabilities` | GET |
 
 `platform-profile` 把资料与隐私合并为一组，因为两者共用 `profile_privacy` 一个门；URL 仍按资源分 `/profile` 与 `/privacy`。分组合并、URL 不合并，是「分组 = 门」而不是「分组 = 资源」的直接体现。
 
-私有文件在目标态是「预留—上传—读取」三步，全部匿名访问：`uploadId` 既是对象标识，也是不可猜测的读权限。字节读写不转交通用签发令牌，也不暴露存储路径。
+私有文件在目标态是「预留—上传—读取」三步，全部匿名访问：`uploadId` 既是对象标识，也是不可猜测的读权限。字节读写不转交通用签发令牌，也不暴露存储路径。`PUT` 与 `POST /files/{uploadId}` 是同一个实现的两个方法，`uploadViaPost` 只是让固定用 POST multipart 的小程序上传 API 也能提交；两者认证与错误面一致，不是两个能力。
 
 ### 3.2 规划中：预留命名空间
 
@@ -116,9 +117,9 @@
 
 | 分组 | 门 | 操作数 | 路径前缀 |
 | --- | --- | --- | --- |
-| `precision-speed-candidates` | `product: precision-speed` | 2 | `/precision-speed/candidates`、`/precision-speed/public-egress` |
-| `precision-speed-community` | `product` + `community.enabled` | 23 | `/precision-speed/community/**` |
-| `precision-speed-results` | `product` + `results_deployment_env` | 13 | `/precision-speed/me/results/**`、`/precision-speed/leaderboard`、`/precision-speed/comparisons`、`/precision-speed/guest-credentials` |
+| `precision-speed-candidates` | `product_precision_speed`（`product: precision-speed`） | 2 | `/precision-speed/candidates`、`/precision-speed/public-egress` |
+| `precision-speed-community` | `community_enabled`（`product` + `community.enabled`） | 24 | `/precision-speed/community/**` |
+| `precision-speed-results` | `results_deployment`（`product` + `results_deployment_env`） | 13 | `/precision-speed/me/results/**`、`/precision-speed/leaderboard`、`/precision-speed/comparisons`、`/precision-speed/guest-credentials` |
 
 资源重构（语义修正）：
 
@@ -133,7 +134,7 @@
 
 | 分组 | 门 | 操作 | 路径 | 方法 |
 | --- | --- | --- | --- | --- |
-| `miniprogram-demo` | `product: miniprogram-demo` | list | `/miniprogram-demo/items` | GET |
+| `miniprogram-demo` | `product_miniprogram_demo`（`product: miniprogram-demo`） | list | `/miniprogram-demo/items` | GET |
 | | | create | `/miniprogram-demo/items` | POST |
 | | | show | `/miniprogram-demo/items/{itemId}` | GET |
 | | | update | `/miniprogram-demo/items/{itemId}` | PATCH |
@@ -171,9 +172,9 @@
 
 新作用域让下列规则写进 `scripts/check-api-design.py`，而不只靠评审：
 
-1. 客户端路径匹配 `^/api/v1/apps/\{app\}/(platform|[a-z0-9-]+)/`。
+1. 客户端路径匹配 `^/api/v1/apps/\{app\}/([a-z0-9-]+)(?:/|$)`（`PATH_PATTERN`）。
 2. 第一段是 `platform` 或已登记产品键。
-3. 每个操作恰好一个分组；每个分组恰好一条门登记。
+3. 每个操作恰好一个分组；每个分组在设计文件与生成物中各恰好一条门登记，两处取值相同。
 4. 分组内所有操作的门相同。
 5. 同一分组的失败形态相同（404 或 503）。
 6. `/me` 不出现在 `{app}` 的直接子级。

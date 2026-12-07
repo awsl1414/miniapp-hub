@@ -170,7 +170,30 @@ def scope_invariants(design: dict, operations: dict[str, dict]) -> list[str]:
     return problems
 
 
-def service_snapshot(service: dict) -> dict[str, dict[str, list[str]]]:
+def gate_problems(design: dict, client: dict) -> list[str]:
+    """分组门必须在生成物里逐项落实。
+
+    设计文件只证明「设计里有门」，`cargo api-docs` 只证明「JSON 与源码同步」；两者都
+    可以各自成立而生成物缺门（例如注入表漏了一个分组）。所以这里以设计文件的
+    {分组: x-gate} 为期望值，逐项比对生成物的同名分组：缺分组、缺门、值不同都失败。
+    不做「至少一个分组带门」这类宽松断言——那样漏一个也看不出来。
+    """
+    problems = []
+    generated = {tag["name"]: tag.get("x-gate") for tag in client["tags"]}
+    for spec in design["tags"]:
+        name = spec["name"]
+        if name not in generated:
+            problems.append(f"生成物缺少设计登记的分组 {name}（连带其 x-gate）")
+            continue
+        if generated[name] != spec["x-gate"]:
+            problems.append(
+                f"分组 {name} 的 x-gate 与设计不一致："
+                f"设计 {spec['x-gate']}，生成物 {generated[name]}"
+            )
+    return problems
+
+
+def service_snapshot(service: dict) -> dict[str, list[str]]:
     """服务间册的路径 → 方法集合。
 
     设计文件只覆盖客户端册，服务间回调不进设计。这里留一份基线快照，
@@ -202,6 +225,7 @@ def compare(design: dict, client: dict, service: dict) -> list[str]:
     for tag in client["tags"]:
         if tag["name"] not in design_tag_names:
             problems.append(f"生成物有设计未登记的分组 {tag['name']}")
+    problems.extend(gate_problems(design, client))
 
     snapshot = service_snapshot(service)
     if snapshot != SERVICE_BASELINE:

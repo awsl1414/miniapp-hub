@@ -50,7 +50,7 @@ use crate::{
         results::leaderboard, results::comparison
     ),
     components(schemas(ApiError, FileReservation, Capabilities, candidates::PublicEgressResponse)),
-    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ImageBytesContract, &ResultsContract, &ProductGates),
+    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ImageBytesContract, &ResultsContract, &GroupGates),
     tags(
         (name = "platform-auth", description = "平台登录、会话与当前身份"),
         (name = "platform-profile", description = "平台本人资料与隐私；共用 profile_privacy 一个门"),
@@ -76,15 +76,25 @@ pub struct ApiDoc;
 )]
 pub struct ServiceApiDoc;
 
-struct ProductGates;
+struct GroupGates;
 
-/// 产品分组的启停门与 `docs/api/api-design.yaml` 的 `x-gate` 一一对应。
+/// 每个分组的启停门，取值逐项复制 `docs/api/api-design.yaml` 的 `x-gate`。
+///
+/// 门是分组唯一的启停条件，所以这份表必须覆盖全部登记分组：漏一个就对不上
+/// 设计文件，`scripts/check-api-design.py` 会直接失败。缺项在编译期发现不了，
+/// 这里用 `panic!` 挡住「新加分组忘了加门」——分组只在 `tags(...)` 里登记，
+/// 加漏了就是门缺失，不比运行期静默少标注更好。
 ///
 /// 生成物带上 `x-gate`，导入 ApiFox / Scalar 后能直接看出「哪条配置决定这组可用」。
-/// 平台分组的门在平台批次定稿，本批标注 precision-speed 的三组与 miniprogram-demo。
-impl Modify for ProductGates {
+impl Modify for GroupGates {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
         for (name, gate) in [
+            ("platform-auth", "app_enabled"),
+            ("platform-profile", "profile_privacy"),
+            ("platform-phone", "phone_verification"),
+            ("platform-avatar", "profile_avatar"),
+            ("platform-files", "private_files"),
+            ("platform-capabilities", "app_enabled"),
             ("precision-speed-candidates", "product_precision_speed"),
             ("precision-speed-community", "community_enabled"),
             ("precision-speed-results", "results_deployment"),

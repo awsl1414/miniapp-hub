@@ -21,6 +21,7 @@
 - [x] 2.5 新增 `GET /platform/capabilities`，复用启动装配结果，响应形状见 `capability-discovery` 规格。
 - [x] 2.6 退役旧路径：`/me`、`/sessions`、`/privacy-notice` 已 `404` 且无别名。**未退役**：`/private-file-uploads/{upload}` 仍在服务社区配图字节上传（其 `uploadUrl` 由存储层 `PrivateFiles::form` 生成，改造属 3.2），所以本批保留，随 3.2 一起 `404`。
 - [ ] 2.7 验收：`make openapi` 后 `platform-*` 分组与设计一致；`GET /platform/capabilities` 在关闭若干域后仍 `200` 且内容随装配变化；旧路径 `404`。
+- [x] 2.9 `x-gate` 覆盖全部 10 个分组：`src/openapi.rs` 的 `GroupGates`（原 `ProductGates`）注入表与 `api-design.yaml` 的 `tags` 逐项相同；`scripts/check-api-design.py` 新增生成物侧断言，缺分组、缺门或值不同即失败；`docs/api/README.md` 与 `docs/api/api-scope-design.md` 的分组表述、`x-gate` 符号与计数同步到生成物。**本项只改文档、导出器与校验脚本，无行为变更**；2.7 的验收仍未完成。
 
 ## 2.8 后续：私有文件匿名化与旧直传入口退役（不阻塞第 2 批）
 
