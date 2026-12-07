@@ -93,6 +93,26 @@ GET /api/v1/apps/{app}/precision-speed/network-info/public-egress MUST 独立于
 - **WHEN** 可信完整空批、来源超时或额度无法确认/重启后已占完
 - **THEN** 完整空批退出上批成员；异常不覆盖不续期；额度不明或已满不探测也不发布失去预算资格的候选。剩余节点仍须当前全部证据。
 
+#### Scenario: 目录内容变化但节点端点未变
+
+- **WHEN** 上游目录推进了内容不同的新代（成员增减、其他节点换地址或栏目变化），而某节点的域名、端口、路径、控制入口与适配器都没有变化
+- **THEN** 该节点已写下的未过期健康与计量证据 MUST 继续成立，仍可进入候选；不得因为整代修订号变化而把它判为无证据
+
+#### Scenario: 目录内容变化且节点端点改变
+
+- **WHEN** 新代目录更换了某节点的域名、端口、测速地址或适配器
+- **THEN** 该节点的旧健康与计量证据 MUST 失效，在下一轮健康测量重新写入之前 MUST NOT 进入候选
+
+#### Scenario: 目录换版后已下架成员
+
+- **WHEN** 新代目录不再包含某成员
+- **THEN** 该成员 MUST 不出现在候选中，其健康与计量证据行 MUST 在桥接推进时被清理
+
+#### Scenario: 换版窗口内请求候选
+
+- **WHEN** 目录或双栏刚推进到内容不同的新代，健康作业尚未开始下一轮测量
+- **THEN** 端点未变的节点 MUST 仍可下发，候选接口 MUST NOT 因此返回 `503`；不得回退到旧代目录或补充默认地址
+
 ### Requirement: 选站使用境内本地 IP 归属查询
 
 归属 MUST 默认不用；仅用户在隐私设置当前允许、可信出口、非已知代理且可离线粗分时才参与排序，支持 IPv4/IPv6，不在线查询与不调用定位。
@@ -110,6 +130,17 @@ GET /api/v1/apps/{app}/precision-speed/network-info/public-egress MUST 独立于
 ### Requirement: 候选 API 和排序稳定
 
 GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–6 项去重候选（顺序取目录成员原始顺序，上限与目录成员数无关）；每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、control、budget。设计的 HTTP Contract 规范形状、状态、端口、预算和截止；兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
+
+#### Scenario: 候选顺序与下发上限
+
+- **WHEN** 应用已启用且收到合法请求
+- **THEN** 候选按目录成员原始顺序排列、按实际 WSS 目的地去重，列出当前目录中通过域名与健康校验的节点；多于 6 个时按成员顺序截断，不重排、不按地域或运营商挑选
+- **AND** 上限只描述下发条数，由客户端选站阶段的探测预算决定，与目录成员数无关，也不是择优名额；Hub 不排序、不按名次挑选
+
+#### Scenario: 三端点同主机同端口
+
+- **WHEN** downloadUrl 或 uploadUrl 与 socketUrl 不同主机或不同端口（省略端口按 :443 计），或其 HTTPS 主机/端口未在目标 AppID 的 requestdomain 精确登记
+- **THEN** 整节点排除；wsrequestdomain 与 requestdomain 不互相替代。socket、download、upload 三类端点 MUST 同属一个完整多标签 DNS 主机且端口一致，downloadUrl/uploadUrl 为 HTTPS，socketUrl 为 WSS；control 入口（`https-request`）只要求同主机，其端口由 requestdomain 精确登记
 
 #### Scenario: 已知同城同运营商
 

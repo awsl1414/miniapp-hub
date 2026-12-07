@@ -26,7 +26,7 @@ GET/PATCH /me/profile SHALL 按应用和主体隔离。GET 空态不建档，返
 
 ### Requirement: 本域副本和擦除
 
-GET/DELETE /me/personal-data SHALL 仅覆盖当前应用本人的资料与用途同意；只有同应用有效本人会话且有当前合法绑定时，副本返回 `phone: {number,purpose,verifiedAtMs}`，其他情况省略 `phone`；不返回微信原始响应，结果不缓存。副本的 `profile.avatar` 仅在仍有合法当前头像时返回 `active` 和本人读图路径；不含候选、原始对象地址或过期图。删除必须带 X-Confirm-Erase: profile-privacy，仅删除本域数据，不撤会话或注销账户。
+GET/DELETE `/me/profile-data` SHALL 仅覆盖当前应用本人的资料与用途同意；只有同应用有效本人会话且有当前合法绑定时，副本返回 `phone: {number,purpose,verifiedAtMs}`，其他情况省略 `phone`；不返回微信原始响应，结果不缓存。副本的 `profile.avatar` 仅在仍有合法当前头像时返回 `active` 和本人读图路径；不含候选、原始对象地址或过期图。删除必须带 `X-Confirm-Erase: profile-privacy`，仅删除本域数据，不撤会话或注销账户。旧 `/me/personal-data` 不挂载。
 
 #### Scenario: 确认及晚到写入
 
@@ -37,6 +37,11 @@ GET/DELETE /me/personal-data SHALL 仅覆盖当前应用本人的资料与用途
 
 - **WHEN** 本人擦除时存在头像或候选，或擦除后旧审核结果才到达
 - **THEN** 同事务断开引用、失效候选并登记可靠释放，旧结果不能生效；204 不表示物理删除完成。
+
+#### Scenario: 不保留旧副本或擦除入口
+
+- **WHEN** 客户端请求旧 `/me/personal-data` 的 GET 或 DELETE
+- **THEN** 返回 404，不重定向、不读本人副本，也不执行擦除。
 
 ### Requirement: 资料与行权写入的当前会话
 
