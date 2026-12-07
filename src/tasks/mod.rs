@@ -13,6 +13,9 @@ pub mod sweep_media_reviews;
 pub mod reconcile_profile_avatars;
 
 pub mod precision_speed_catalog_bridge;
+#[cfg(test)]
+#[path = "precision_speed_cold_start_tests.rs"]
+mod precision_speed_cold_start_tests;
 pub mod precision_speed_domain_sync;
 pub mod precision_speed_evidence_chain;
 pub mod precision_speed_health_measure;

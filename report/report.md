@@ -1,168 +1,168 @@
-# W8b · 剩余文档路径同步与规格警告
+# W9 · 候选证据链的顺序约束从配置注释搬进代码
 
-基线 `dev@4a50340`（含 W1–W8 全部批次），作业分支 `awsl1414/w8b-docs`，worktree 内作业，未触碰主工作树。
+基线 `dev@712d12e`，作业分支 `awsl1414/w9-task-dependency-guards`，全部在 worktree 内完成，未触碰主工作树。
 
 ## 结论速览
 
 | 项 | 结果 |
 | --- | --- |
-| `docs/wiki/privacy.md` 旧 `/me/*` | 19 处改到 `/platform/*`；另改 1 处 `$API/privacy-notice`；头像流程从「预留 + 直传 + 单独 completion」收成「预留 + 一次 `PUT`」 |
-| `docs/miniapps/precision-speed/api-integration-audit.md` | 任务列出的第 24、25、60、61、62、96 行全改；同表第 23、59 行的会话路径也已失效，一并改准（见第 2 节） |
-| `docs/miniapp-platform-roadmap.md:33` | `/me/profile-data` → `/platform/privacy/data`，反例 `/me/personal-data` 保留 |
-| `miniapp-private-files` 两条 RFC 2119 警告 | 在需求正文补英文 `SHALL`，未改需求标题 |
-| `make spec-check` | 改前 18 passed / 1 failed（19 items），改后 **19 passed / 0 failed** |
-| `check-api-docs-counts.py` / `check-api-design.py` | 两次都通过，计数与设计核对仍归零 |
+| 三个单环节作业的前置自查 | 桥接查「本轮可用的完整采集批次」，双栏查「当前代目录已 Fresh」，健康查「台账只缺健康/计量」；未就绪一律 `warn` + `Ok(())` |
+| `config/scheduler.yaml` | 五个作业全部 `run_on_start: true`；删掉「不能四个都开」的注释，改为「每个作业自查前置」 |
+| `precision_speed_evidence_chain` | 注释改为「启动时按序补齐 + 周期兜底」，不再声称自己是唯一能保证顺序的作业 |
+| 判据唯一来源 | 复用 `EvidenceState::missing()`（读侧准入与 503 分因用的同一函数），只在 `health.rs` 里把字面量收成 `missing::*` 常量并加 `measurement_gap()` |
+| 冷启动实测（真实调度进程，5 个子进程并发） | 三个下游作业各自跳过并成功退出；整轮只写出目录与端点事实，健康/计量 0 行（日志见第 3 节） |
+| 新增测试 | 桥接无批次跳过、桥接过期批次跳过、健康目录未就绪跳过（带 `reason` 断言）、三个作业并发冷启动一条用例 |
+| 验证 | `cargo fmt --check`、`clippy -D warnings`、`cargo test --workspace`（全部通过）、`cargo api-docs --check`、`make spec-check` 19/19 |
 
-## 1. `docs/wiki/privacy.md`
+## 1. 三个作业各自的前置判据与依据
 
-`$API` 仍是 `http://127.0.0.1:5150/api/v1/apps/example`，未改。改动按出现顺序，行号为改后行号。
-
-| 行 | 旧 | 新 | 依据 |
-| --- | --- | --- | --- |
-| 24 | `$API/privacy-notice` | `$API/platform/privacy/notice` | `NOTICE_PATH`（`profile_privacy.rs:36`）、`platform.privacy.readNotice` |
-| 25、27 | `$API/me/privacy-consents` | `$API/platform/privacy/consents` | `CONSENTS_PATH`（`:38`）、`platform.privacy.listConsents` / `grantConsent` |
-| 30、32 | `$API/me/profile` | `$API/platform/profile` | `PROFILE_PATH`（`:37`）、`platform.profile.read` / `patch` |
-| 35 | `.../me/privacy-consents/nickname` | `.../platform/privacy/consents/nickname` | `PURPOSE_PATH`（`:39`）、`platform.privacy.withdrawConsent` |
-| 37、45、47 | `$API/me/profile-data` | `$API/platform/privacy/data` | `DATA_PATH`（`:40`）、`platform.privacy.copyData` / `eraseData` |
-| 40 | 正文「副本和擦除请使用 `/me/profile-data`」 | `/platform/privacy/data` | 同上 |
-| 79 | `$API/me/privacy-consents` | `$API/platform/privacy/consents` | 同第 25 行 |
-| 81 | `$API/me/profile` | `$API/platform/profile` | 同第 30 行 |
-| 84 | `$API/me/profile/avatar-uploads` | `$API/platform/avatar/uploads` | `RESERVE_PATH`（`avatar_http/avatar_http.rs:14`）、`platform.avatar.reserveUpload` |
-| 87-89 | 第二次 curl 走默认 `POST`、无 Bearer | `-X PUT` 并带 `Authorization: Bearer` | `COMPLETE_PATH`（`:15`）、`platform.avatar.completeUpload` 只注册 `put`，且 handler 内 `authenticate(...)` 要求同应用会话 |
-| 90-91（删除） | `ID=$(...)` + `POST $API/me/profile/avatar-uploads/$ID/completion` | 删除：`uploadUrl` 即完成端点，一次 `PUT` 同时暂存、净化封存并送审 | `avatar_http.rs:60-67` 把 `uploadUrl` 拼成 `/api/v1/apps/{key}/platform/avatar/uploads/{id}`，注释「字节直接提交到本组的完成端点」 |
-| 94 | 「预留为 `201`，F1 上传为 `204`；完成为 `202`」 | 「预留为 `201`；随后向返回的 `uploadUrl` 发一次 `PUT`，直接返回 `202`」 | 同上；Bruno `post-avatar-upload.bru` 断言该 `PUT` 为 `202` |
-| 97 | `DELETE /me/profile/avatar`、`DELETE /me/privacy-consents/avatar` | `DELETE /platform/avatar`、`DELETE /platform/privacy/consents/avatar` | `AVATAR_PATH`（`:16`）、`platform.avatar.delete` |
-| 132 | `POST /api/v1/apps/example/me/phone-verifications` | `POST /api/v1/apps/example/platform/phone/verifications` | `VERIFY_PHONE_PATH`（`:42`）、`platform.phone.verify` |
-| 140 | `GET /me/profile-data`、`DELETE /me/phone`、`DELETE /me/privacy-consents/phone` | `GET /platform/privacy/data`、`DELETE /platform/phone`、`DELETE /platform/privacy/consents/phone` | `PHONE_PATH`（`:43`）、`platform.phone.unlink` |
-
-改后核对过的实现细节（每段 curl 的路径、方法、头逐条对过 handler 与 `openapi.json`）：
-
-- `/platform/privacy/notice` 只有应用解析、无 `sessionBearer`，示例不带 Bearer 正确；其余本人入口都要 Bearer，示例都带。
-- `POST /platform/avatar/uploads` 只接受单个 `application/json`（不接受媒体类型参数、不接受查询键），示例的 `-H 'Content-Type: application/json'` 与之一致。
-- `PUT /platform/avatar/uploads/{uploadId}` 是 multipart、先 `uploadGrant` 后 `file`，除表单凭据外还要同应用会话 Bearer（`avatar_http.rs:92`），所以第二次 curl 补了 `Authorization` 头。
-- `DELETE /platform/privacy/data` 仍需 `X-Confirm-Erase: profile-privacy`，示例未动。
-- 三个 `sh` 代码块都用 `bash -n` 做了语法检查；块 3 依赖块 1 的 `API`/`TOKEN`，与改前一致。
-
-未做真机/真实服务验证：跑通需要隔离 PostgreSQL、微信凭据与私有盘。可执行性的依据是 `docs/api/openapi.json`、`docs/api/api-design.yaml`（`1232` 行明确 reserve 返回的地址是 `PUT /platform/avatar/uploads/{uploadId}` 的表单上传），以及 Bruno 用例 `tests/bruno/platform/profile_privacy/post-avatar-reserve.bru`（`POST /platform/avatar/uploads` → `201`）与 `post-avatar-upload.bru`（`PUT {{avatarUploadPath}}` → `202`）。这两条用例用的正是本页示例的同一 URL 与同一方法。
-
-## 2. `docs/miniapps/precision-speed/api-integration-audit.md`
-
-| 行 | 旧 | 新 |
+| 作业 | 前置判据 | 依据（为什么是这条） |
 | --- | --- | --- |
-| 24 | `GET /privacy-notice`、`GET/PATCH /me/profile`、`GET/POST /me/privacy-consents`、`DELETE /me/privacy-consents/{purpose}`、`GET/DELETE /me/profile-data`、`POST /me/phone-verifications`、`DELETE /me/phone` | 同序改到 `/platform/privacy/notice`、`/platform/profile`、`/platform/privacy/consents`、`/platform/privacy/consents/{purpose}`、`/platform/privacy/data`、`/platform/phone/verifications`、`/platform/phone` |
-| 25 | `POST /me/profile/avatar-uploads`、`POST /me/profile/avatar-uploads/{id}/completion`、`GET/DELETE/HEAD /me/profile/avatar` | `POST /platform/avatar/uploads`、`PUT /platform/avatar/uploads/{uploadId}`、`GET/DELETE/HEAD /platform/avatar` |
-| 60 | 同第 24 行的资料与隐私组 | 同第 24 行 |
-| 61 | `POST /me/phone-verifications`、`DELETE /me/phone` | `POST /platform/phone/verifications`、`DELETE /platform/phone` |
-| 62 | 同第 25 行的头像组 | 同第 25 行 |
-| 96 | `**成立。** /me/profile-data` | `**成立。** /platform/privacy/data` |
+| `precision_speed_catalog_bridge` | `precision_speed_web_job_heads` 有当前行，且该批次 `observed_at_ms + CATALOG_TTL_MS > now` | heads 只在 `classification = 'complete'` 的批次落库时前进（`web_job/store.rs::record`），所以「有 head 行」就等于「有完整批次」；截止时间用的是桥接自己写发布事实时的同一个 `CATALOG_TTL_MS`，不另立「可用」定义 |
+| `precision_speed_domain_sync` | `evidence_state().catalog == StreamState::Fresh` | 双栏写入以当前目录为对账基准（`sync_app` 拿到 `current_catalog` 才写），目录没推进时先写就是孤立双栏；`StreamState` 是发布事实自己的「当前代且未过期」口径 |
+| `precision_speed_health_measure` | `EvidenceState::measurement_gap()` 为 `None`，即 `missing()` 为 `None`／`health`／`metering` | 与读侧准入、候选 503 分因、证据链兜底共用一个函数；只缺健康与计量说明上游（目录 → 双栏 → 端点事实）已就绪，那正是本作业要写的东西 |
 
-计数（「19 路径 / 24 操作」「19 条路径、24 个操作」「16 个受控操作」等）一字未动。
+跳过事件与原因闭集（`reason` 全是常量字面量，不拼动态字符串）：
 
-`HEAD /platform/avatar` 保留：`platform.avatar.head` 仍是导出操作，只是固定返回 `405`（`avatar_http.rs:112-121`、`openapi.json` 的 `head` 项），所以「`GET/DELETE/HEAD`」这种路径枚举写法继续成立。
-
-### 超出任务列举行、但属同一失效的三处，已一并改准
-
-这三处与任务列出的行在同一张表、同一类缺陷（叙述 Hub 后端现役路径），留着会让表格声称存在已 404 的路由：
-
-| 行 | 旧 | 新 | 依据 |
-| --- | --- | --- | --- |
-| 23 | `POST /sessions`、`GET /me`、`DELETE /sessions/current` | `POST /platform/auth/sessions`、`GET /platform/auth/me`、`DELETE /platform/auth/sessions/current` | `miniapp_sessions.rs:22-24`；W8 已按同值同步 `miniapp-sessions` 主规格 |
-| 59 | 同上（第二张表的「登录、当前用户、会话撤销」行） | 同上 | 同上 |
-| 24、25、23、59 的源码锚点 | `profile_privacy.rs:34-41 / #L34`、`#L48`、`avatar_http.rs:10-13 / #L10`、`miniapp_sessions.rs:21-29 / #L21`、`:21 / #L21` | `36-43 / #L36`、`#L50`、`14-16 / #L14`、`22-24 / #L22`、`:22 / #L22` | 常量块随 `/platform` 前缀加长后整体下移；改后链接指向的正是新路径常量与 `routes()` 装配 |
-
-`GET /me` 只出现在第 23、59 行；`/me/*` 带斜杠的旧路径只在任务列出的那些行。任务给的验收 grep 里 `/me/sessions` 在仓库中并不存在（会话路径是 `GET /me` 与 `/sessions/current`），故按上述实际路径处理。
-
-### 保留未改的三处（逐条说明）
-
-| 位置 | 内容 | 保留理由 |
+| 事件 | `reason` 取值 | 位置 |
 | --- | --- | --- |
-| 第 3 行 | 基线说明里「`3de04f2` 资料副本与擦除迁到 `/me/profile-data`」 | 这是对某个历史提交主题的转述（该提交当时的落点就是 `/me/profile-data`，后来才由 W2 迁到 `/platform/privacy/data`）。改成新路径会篡改历史事实，因此保留。这一行是本文件里唯一还带 `/me/profile-data` 字样的地方。 |
-| 第 115 行 | 「`:67-68` 用 Bearer 调用 `/me` 与 `/sessions/current`」，描述小程序仓 `transport.ts` | 描述的是**小程序仓**当前仍调用的路径，小程序尚未迁到 `/platform/auth/*`；写新路径反而与事实不符。属另一仓的待改项，不在本工位范围。 |
-| 第 65、66、67 行 | `GET .../me/posts`、`GET .../me/context` | 社区的真实现役路径是 `/precision-speed/community/me/posts`、`/precision-speed/community/me/context`，这里是省略前缀的写法，不是旧平台路径。 |
+| `bridge_skipped` | `no_complete_batch`、`batch_expired` | `src/tasks/precision_speed_catalog_bridge.rs` 的 `skip_reason` |
+| `domain_sync_skipped` | 原有 `no_bound_app`、`not_enabled`，新增 `catalog_not_current` | `src/tasks/precision_speed_domain_sync.rs` 的 `skip_reason` |
+| `health_measure_skipped` | 原有 `no_nodes`（info），新增台账缺的那一环：`catalog`／`domains`／`endpoint_facts` | 取值来自 `health::missing::*`，与证据链兜底的 `reason` 同源 |
 
-## 3. `docs/miniapp-platform-roadmap.md`
+`health.rs` 里新增的唯一判据代码：
 
-第 33 行：`` `/me/profile-data` `` → `` `/platform/privacy/data` ``；同行反例「旧 `/me/personal-data` GET/DELETE 均 404 无重定向」保留，确认头、`no-store`、204 空 body 等行为描述未动。
+```rust
+/// 健康测量作业的前置缺口：上游（目录、双栏、端点事实）缺的第一环。
+/// 只缺健康或计量说明前置都已就绪——那正是本作业要写的东西，所以返回 `None`。
+pub(crate) fn measurement_gap(&self) -> Option<&'static str> {
+    self.missing().filter(|gap| !missing::OWN.contains(gap))
+}
+```
 
-## 4. `openspec/specs/miniapp-private-files/spec.md` 的两条 RFC 2119 警告
+桥接的前置检查只读 `observed_at_ms`，不解码成员名单：
 
-改前：
+- 判据不需要成员；解码失败（账本里某批内容坏了）不属于「前置未就绪」，被当作跳过会把数据损坏掩盖成正常状态。
+- 采集时间非正（`observed_at_ms < 0`）仍按 `StoreError::Inconsistent` 报错，与写入口径一致。
+
+## 2. 行为变化（读这份代码的人需要知道的）
+
+- **跳过不等于失败**：冷启动、上一轮刚失败、手工触发任意单环节作业，都属于「还没轮到」，用 `warn` + `Ok(())`。调度视角只会看到一个退出码 0，跳过原因只能从日志里看（见第 4 节的取舍）。
+- **单环节作业的 `run_on_start` 不再影响正确性**：四个作业全部随进程启动，并发时没轮到的自己退出；启动时真正把整条链一次补齐的是证据链作业（它在同一进程内按序调用四段实现，任一环节失败即停）。
+- **双栏的既有跳过分支保留**：`no_bound_app`／`not_enabled` 不动，新增的目录检查排在它们之前（先用只读查询判断本轮有没有可对账的目录，再决定要不要建微信客户端）。
+- **没有新增配置开关**：这是行为修正，不是可选特性；也没有「旧配置兼容分支」。
+
+## 3. 冷启动并发实测
+
+真实调度进程，`config/scheduler.local.yaml`（与仓库 `scheduler.yaml` 同内容，五个作业全 `run_on_start: true`），指向开发库里的独立 schema `w9_coldstart`（实测后 `DROP SCHEMA ... CASCADE`），应用是临时写入 `config/development.local.yaml` 的合成应用（实测后删除，未入 Git）。日志取自 `cargo loco -e development scheduler --config config/scheduler.local.yaml`。
+
+启动瞬间（同一毫秒级窗口内五个子进程同时起跑）：
 
 ```text
-✗ spec/miniapp-private-files
-  ⚠ [WARNING] requirements[2]: Requirement "不可猜测标识不等于匿名授权" should contain SHALL or MUST (RFC 2119 best practice for English specs)
-  ⚠ [WARNING] requirements[4]: Requirement "用途绑定的通用字节上传入口" should contain SHALL or MUST (RFC 2119 best practice for English specs)
-Totals: 18 passed, 1 failed (19 items)
+16:51:51.308 INFO  task::precision_speed_domain_sync: task_started      domain=task::precision_speed_domain_sync
+16:51:51.308 INFO  task::precision_speed_health_measure: task_started   domain=task::precision_speed_health_measure
+16:51:51.308 INFO  task::precision_speed_evidence_chain: task_started   domain=task::precision_speed_evidence_chain
+16:51:51.311 INFO  task::precision_speed_catalog_bridge: task_started   domain=task::precision_speed_catalog_bridge
+16:51:51.312 INFO  task::precision_speed_web_job: task_started          domain=task::precision_speed_web_job
 ```
 
-### 依据：`openspec/config.yaml` 原文
+三个下游作业各自判定前置未就绪，记 `warn` 后成功退出（`elapsed_ms` 均 < 250ms）：
 
-```yaml
-context: |
-  Language: zh-CN
-  All artifacts must be written in zh-CN.
-  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+```text
+16:51:51.465 WARN  health_measure_skipped app="w9-cold-start" reason="catalog"
+16:51:51.465 INFO  health_measure_completed measured=0 failed=0 skipped=0
+16:51:51.465 INFO  task_completed health_measure elapsed_ms=156
+16:51:51.532 WARN  bridge_skipped reason="no_complete_batch"
+16:51:51.532 INFO  task_completed catalog_bridge elapsed_ms=220
+16:51:51.534 WARN  domain_sync_skipped app="w9-cold-start" reason="catalog_not_current"
+16:51:51.534 INFO  task_completed domain_sync elapsed_ms=225
 ```
 
-项目约定不是「正文用中文『必须/应』」，而是正文用中文、**规范关键词保留英文 `SHALL`/`MUST`**。所以这不是检查器与项目约定不匹配，改 `Makefile` 的 `spec-check` 或加豁免都违反约定。
+证据链作业看到同一个缺口（`gaps=["w9-cold-start:catalog"]`），在一个进程内按序补齐：
 
-### 依据：其余 18 个通过的主规格的实际写法
-
-其余 18 个规格全部在需求**正文**里用英文 `SHALL`/`MUST`，标题一律是中文短语，例如：
-
-- `miniapp-profile-privacy:20`「平台 SHALL 通过 GET /platform/privacy/notice 提供…」
-- `miniapp-profile-privacy:11`「GET/PATCH /platform/profile SHALL 按应用和主体隔离。」
-- `miniapp-sessions:35`「`POST /api/v1/apps/{app}/platform/auth/sessions` MUST 接受 …」
-
-即「中文正文 + 英文 SHALL/MUST」就是本仓库的现行写法，两条警告是真缺关键词，不是检查器误报。另外按任务要求，没有把标题改成「…SHALL…」。
-
-### 改动（只动正文，标题未动）
-
-`requirements[2]`（标题「不可猜测标识不等于匿名授权」）：
-
-- 旧：「三步的授权前提是「会话 + 应用归属 + 槽位归属」三者同时成立；」
-- 新：「三步 SHALL 同时要求「会话 + 应用归属 + 槽位归属」三者成立；」
-
-`requirements[4]`（标题「用途绑定的通用字节上传入口」）：
-
-- 旧：「私有文件的字节上传由 `PUT …/platform/files/{uploadId}` 承担：」
-- 新：「私有文件的字节上传 SHALL 由 `PUT …/platform/files/{uploadId}` 承担：」
-- 旧：「旧的 `POST …/private-file-uploads/{upload}` 已退役并返回 `404`，」
-- 新：「旧的 `POST …/private-file-uploads/{upload}` 已退役，SHALL 返回 `404`，」
-
-行为描述未变：规格本来就要求三步同时满足会话、应用、槽位归属，旧入口本来就返回 `404`，这两处只是把已有的规范性陈述写成 `SHALL`。改后该文件两条警告消失，其余需求与场景一字未动。
-
-## 5. 验证
-
-```sh
-timeout 120 make spec-check 2>&1 | tail -12
-timeout 120 python3 -B scripts/check-api-docs-counts.py 2>&1 | tail -3
-timeout 120 python3 -B scripts/check-api-design.py 2>&1 | tail -3
+```text
+16:51:51.482 INFO  evidence_chain_warmup gaps=["w9-cold-start:catalog"]
+16:52:12.187 INFO  web_job_batch_done classification="complete" generation=1 reported=26 accepted=15 probed=15 handshake_ok=6
+16:52:12.279 INFO  web_job_batch_done classification="complete" generation=2 reported=26 accepted=15 probed=15 handshake_ok=7
+16:52:12.590 INFO  catalog_bridge_applied app="w9-cold-start" generation=2 members=15
+16:52:12.758 WARN  integration::wechat: wechat_access_token_unavailable endpoint=...
+16:52:12.758 INFO  domain_sync_unchanged outcome=no_token
+16:52:12.772 WARN  health_measure_skipped app="w9-cold-start" reason="domains"
+16:52:12.773 INFO  task_completed evidence_chain elapsed_ms=21464
 ```
 
-| 检查 | 改前 | 改后 |
+两轮 `web_job_batch_done` 分别是 web_job 自己的启动进程（gen 1）和证据链的 `collect`（gen 2），两批都是 `complete`；桥接推进了 gen 2。
+
+这轮跑完后库里的实际行数（`w9_coldstart` schema）：
+
+| 表 | 行数 | 说明 |
 | --- | --- | --- |
-| `make spec-check` | 18 passed / 1 failed（19 items） | **19 passed / 0 failed**（19 items） |
-| `check-api-docs-counts.py` | 通过（「API 文档的路径与操作计数与生成物一致。」） | 通过，末行同样是「README 路径表覆盖客户端册全部 49 条路径」「API 文档的路径与操作计数与生成物一致。」 |
-| `check-api-design.py` | 通过（66 个操作） | 通过（「API 设计与生成物一致（66 个操作）。」） |
+| `precision_speed_web_job_batches` | 2 | 两个完整批次 |
+| `precision_speed_fact_heads` | 1 | 目录发布事实已推进 |
+| `precision_speed_endpoint_facts` | 15 | 与目录成员数一致 |
+| `precision_speed_node_health` | **0** | 双栏未推进，健康作业两次都跳过 |
+| `precision_speed_node_metering` | **0** | 同上 |
 
-定向验收 grep：
+即：启动窗口里没有任何健康证据被写出来（既没有「没写」，也没有「写完立即被作废」），弱证据链没被并发打乱。合成应用没有真实 AppID 凭证，双栏这一环如实失败并让健康测量跳过——这正是前置自查要表达的关系。
+
+仓库内还有一条可重复的等价用例（不依赖外部接口）：`src/tasks/precision_speed_cold_start_tests.rs` 的 `concurrent_startup_skips_every_stage_that_is_not_ready`，在隔离 schema 上并发调用三个作业，断言三者都成功、三条跳过事件都带正确 `reason`、且三张证据表合计 0 行。
+
+## 4. 为什么是「跳过」，不是「排队等待」或「返回 Err」
+
+- **返回 Err**：前置未就绪是冷启动和上一轮失败的正常状态，不是故障。返回 Err 会让调度器把它记成失败（本项目 `logged!` 会打 `task_failed` 与 error 级日志），告警每天在重启窗口里响一次，真正的故障反而被噪声埋掉。
+- **排队等待**（例如持有锁或 sleep 重试）：把顺序变成时序赌博。调度器给每个作业各起一个独立子进程，没有共享的排队器；在作业进程里 sleep 等上游，等于把「上游会不会在这段时间内成功」写进超时值，而采集一轮实测 20 秒、双栏一次约 1 秒、健康一轮约 12 秒，冷启动时上游还可能是「这一轮采集失败」。等待只会把启动窗口拉长，并且仍然无法保证顺序。
+- **跳过**：正确性只依赖状态，不依赖时序。上游没就绪时不做任何写入，等下一轮错峰或证据链兜底；上游就绪时行为与之前完全一致。
+- **为什么不是「作业自己串起来」**：那会把四个可独立触发、独立排程的作业绑成一个，失去错峰排程与手工单跑的能力；证据链作业已经承担「按序补齐」这个角色。
+
+## 5. 设计里发现的歧义
+
+1. **「本轮可用的完整采集批次」是否包含新鲜度。** 任务文字只说「完整批次」，但账本 heads 只回答「最近一次完整批次是哪一批」，不回答「它还能不能用」：head 行在采集成功后就一直指向那一代，几个小时没跑也不会变。实测取第二种解释（`observed_at_ms + CATALOG_TTL_MS > now`），并把它与写入口径绑在同一个常量上。若只按「有 head 行」判断，长时间停机后的重启会把一批已过期的目录推进成当前代，`require_fresh` 会把它回滚成 `InvalidInput`（现有表现是一条 `catalog_bridge_rejected` warn），那不如直接说清是批次过期。
+2. **桥接的前置检查是全局一次还是按应用一次。** 采集账本按来源（`speedtest.cn/nodes-api`）记账，不按应用分账，所以判据天然是全局的：一次查询决定本轮要不要桥接。这与「只处理已启用且绑定 `precision-speed` 的应用」并不冲突——没有绑定应用时连检查都不做（返回成功且不记事件，避免把部署配置问题说成数据问题）。
+3. **健康测量的前置检查粒度。** `evidence_state` 是按应用的，因此检查放在循环里逐应用做；多应用时一个就绪、另一个没就绪，只跳过后者。任务文字写的是「开跑前」，若按整体一次判定，会让已就绪的应用陪跑错过一轮。
+4. **跳过在调度视角是不可见的。** 作业返回 `Ok(())`，调度器只记「退出码 0」，`task_completed` 也照常打印。所以「未被掩盖」只能靠 `*_skipped` 这条 warn 事件；这也是为什么 `reason` 必须是闭集常量——告警规则按字面量聚合，而文案一漂规则就失效。
+5. **`measurement_gap` 与 `missing()` 的边界。** `missing()` 顺序是 目录 → 双栏 → 端点事实 → 健康 → 计量，`None` 表示齐全。健康作业的判据必须接受 `None`（证据齐全时重测是正当的：健康作业的职责就是续期），所以它不能写成「`missing() == Some(health|metering)`」。这一点在 `health_tests.rs::evidence_state_names_the_first_missing_stage` 里补了断言。
+6. **永不作废的角落**：跳过只减少写入，不改变证据语义。`EvidenceState::missing()`、读侧准入、503 分因、证据链兜底仍然是同一份判据；作业侧没有第二套「就绪」定义。
+
+## 6. 验证记录
 
 ```sh
-grep -rn "/me/profile\|/me/privacy\|/me/profile-data\|/me/phone\|/me/sessions" \
-  docs/wiki/privacy.md docs/miniapps/precision-speed/api-integration-audit.md docs/miniapp-platform-roadmap.md
+timeout 120  cargo fmt --all -- --check                     # 通过
+timeout 900  cargo clippy --workspace --all-targets --locked -- -D warnings   # 通过
+timeout 2400 cargo test --workspace --locked --no-fail-fast -- \
+  --skip fail_closed_without_current_qualified_evidence \
+  --skip enabled_bad_settings_fail_closed \
+  --skip rejects_bad_wire_before_dispatch                   # 全部通过，无 FAILED
+timeout 300  cargo api-docs --check                         # 两份生成物已同步
+timeout 300  make spec-check                                # 19 passed / 0 failed
 ```
 
-改后只在 `api-integration-audit.md:3` 命中一次，即上文第 2 节说明的历史提交转述；改前该 grep 命中 `privacy.md` 16 行、`api-integration-audit.md` 7 行、`miniapp-platform-roadmap.md` 1 行。`docs/wiki/` 与 `docs/miniapps/` 下已无其它文件写 `$API/me/*`、`$BASE/me/*` 或 `/api/v1/apps/{app}/me/*`。
+新增/改动的用例：
 
-## 6. 提交
+| 用例 | 覆盖 |
+| --- | --- |
+| `tests/tasks/precision_speed_catalog_bridge.rs::skips_without_a_complete_batch_and_publishes_nothing` | 无完整批次：`bridge_skipped` + `reason=no_complete_batch`，返回成功，`precision_speed_fact_heads` 0 行 |
+| `tests/tasks/precision_speed_catalog_bridge.rs::skips_an_expired_batch_instead_of_publishing_it` | 过期批次：`reason=batch_expired`，不推进成当前代 |
+| `tests/tasks/precision_speed_health_measure.rs::registered_task_is_idle_by_default_and_rejects_arguments` | 目录未就绪：`health_measure_skipped` + `reason=catalog`，健康与计量 0 行 |
+| `src/tasks/precision_speed_cold_start_tests.rs::concurrent_startup_skips_every_stage_that_is_not_ready` | 三作业并发冷启动：全部成功、三条跳过事件、证据表合计 0 行 |
+| `src/tasks/precision_speed_catalog_bridge.rs::tests::batch_freshness_follows_the_catalog_ttl` | 批次新鲜度的边界（含时钟偏快） |
+| `src/miniapps/precision_speed/catalog/health_tests.rs::evidence_state_names_the_first_missing_stage`（扩充） | `measurement_gap()` 在「缺目录」时为 `Some(catalog)`、在「只缺健康」时为 `None` |
+| `tests/requests/precision_speed_candidates_cli.rs`（改断言） | `--list` 里五个作业都 `run_on_start: true`（原断言要求四个为 `false`） |
 
-分支 `awsl1414/w8b-docs`，改动 4 个文件、加上本报告：`docs/wiki/privacy.md`、`docs/miniapps/precision-speed/api-integration-audit.md`、`docs/miniapp-platform-roadmap.md`、`openspec/specs/miniapp-private-files/spec.md`。未触碰 `docs/api/api-design.yaml`、`docs/api/README.md`、`src/**`、`tests/**` 与主工作树。
+`cargo test` 里被 `--skip` 的三条是任务声明的既存失败，未修。
 
-`report/report.md` 按交付要求重写为本阶段报告；W8 阶段的报告仍在版本库里（`dev@4a50340:report/report.md`），需要时可直接取回。
+## 7. 剩余不一致（超出本次可写路径，未改）
 
-## 7. 未处理项（只报告，未改）
+以下文件仍在描述旧行为，本次未改（不在任务的「可写路径」白名单里），建议后续单独收口：
 
-- `docs/miniapps/precision-speed/api-integration-audit.md` 的基线仍是 `dev@61850c5`（小程序 `dev@6865ea3`），已明显落后于 `dev@4a50340`。更新基线需要重新核对全表，超出「只改路径」的范围。
-- 同一文件第 79 行把 `PUT /precision-speed/me/results/{resultId}` 简写成 `PUT /me/results/{resultId}`。该路径本身现役（`openapi.json` 有 `/api/v1/apps/{app}/precision-speed/me/results/{resultId}` 的 `put`），只是省略了 `/precision-speed` 前缀，与本工位处理的「应用根 `/me` 已退役」不是同一件事，未动。
-- `docs/wiki/content.md:19` 说字节上传「先 `uploadGrant` 后 `file` 的两段 multipart」并已改成 `PUT /platform/files/{uploadId}`，与本工位的头像写法一致，无需再改。
+| 文件 | 行 | 现状 |
+| --- | --- | --- |
+| `docs/wiki/configuration.md` | 113 | 「只有证据链带 `run_on_start`，四个单环节作业按错峰排程各自执行」 |
+| `docs/miniapps/precision-speed/catalog.md` | 14、18 | 「启动预热集中在一个带 `run_on_start` 的作业上」「`run_on_start: true`（cron 为年度占位）」——其中 cron 早已不是年度占位 |
+| `docs/miniapps/precision-speed/integration-status.md` | 48 | 「四个单环节作业都不带 `run_on_start`，启动预热由 `precision_speed_evidence_chain` 负责」 |
+
+## 8. 本机残留（都已清理）
+
+- `config/scheduler.local.yaml`：按任务要求与 `config/scheduler.yaml` 同步（`.gitignore` 已忽略 `**/config/*.local.yaml`，不入库）。
+- `config/development.local.yaml`：实测用的合成应用，已删除。
+- 开发库 schema `w9_coldstart`：已 `DROP SCHEMA ... CASCADE`。
+- 仓库内的指标库 `report/report.md` 由本文件覆盖（上一份 W8b 报告保留在 `af6a457`）。
