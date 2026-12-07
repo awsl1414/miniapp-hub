@@ -1515,7 +1515,7 @@ paths:
       - platform-files
       operationId: platform.files.upload
       summary: 按预留上传文件字节
-      description: 会话 Bearer 与预留时的表单凭据都要成立。校验顺序是认证、槽位与授权、表单形状、图片格式；先失败的一步决定状态码，因此未知表单字段在未封存槽上返回 422，而已封存的槽即使表单有误也返回 409。写入即净化封存，没有独立完成步骤，响应只表示暂存完成。
+      description: 会话 Bearer 与预留时的表单凭据都要成立。校验顺序是认证、槽位与授权、表单形状、图片格式；先失败的一步决定状态码，因此未知表单字段在未封存槽上返回 422，而已封存的槽即使表单有误也返回 409。写入即净化封存，没有独立完成步骤，响应只表示暂存完成。同一路径的 `POST` 语义完全相同，见 `platform.files.uploadViaPost`。
       parameters:
       - name: app
         in: path
@@ -1622,6 +1622,72 @@ paths:
               schema:
                 type: string
               description: 用于关联请求日志的标识
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      security:
+      - sessionBearer: []
+      requestBody:
+        required: true
+        description: 先传 uploadGrant，再传唯一的 file；凭据是预留时签发的表单凭据，会话 Bearer 另行校验。
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadMultipart'
+    post:
+      tags:
+      - platform-files
+      operationId: platform.files.uploadViaPost
+      summary: 按预留上传文件字节（小程序通道）
+      description: 与 `platform.files.upload` 语义、校验与响应完全一致。微信小程序的上传 API 固定为 POST multipart、无法选择方法，因此单独登记这条操作；实现与 `platform.files.upload` 共用同一段逻辑，不要在两处各写一份。
+      parameters:
+      - name: app
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: uploadId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: 仅表示暂存完成
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                - no-store
+              description: 不缓存响应
+        '404':
+          description: 槽位或写入授权无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: 封存冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '413':
+          description: 上传超限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: 表单或图片无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: 暂不可用或结果不明
           content:
             application/json:
               schema:
