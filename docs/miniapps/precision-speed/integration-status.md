@@ -10,7 +10,7 @@
 | --- | --- |
 | Hub 公网入口 | `https://hub.llz.asia/_health` → `200`。链路为 小程序 → nginx（备案证书，TLS 终止）→ FRP TCP → 本机 `127.0.0.1:5150`（Loco）。 |
 | 本机 Hub 启动 | `./scripts/dev` 监听 `0.0.0.0:5150`；`/_health`、`/_readiness` 均 `200`。 |
-| 候选路由 | `GET /api/v1/apps/precision-speed/precision-speed/speed-tests/candidates` → `503 service_unavailable`，带 `Cache-Control: no-store`、`x-request-id`。路由已注册，返回 503 是因为没有合格节点。 |
+| 候选路由 | `GET /api/v1/apps/precision-speed/precision-speed/candidates`（记录时为 `/precision-speed/speed-tests/candidates`，已由 `5fc690f` 改为现名）→ `503 service_unavailable`，带 `Cache-Control: no-store`、`x-request-id`。路由已注册，返回 503 是因为没有合格节点。 |
 | 社区读路由 | `GET .../community/posts?limit=1` → `200`。 |
 | 小程序候选请求 | 开发者工具中首页触发了真实候选 GET，Hub 访问日志可见。 |
 | 微信域名 | 用户确认 `request` 与 `wss` 域名均已配置，含测速站。 |

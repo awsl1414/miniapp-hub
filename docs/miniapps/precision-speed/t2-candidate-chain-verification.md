@@ -90,7 +90,7 @@ cargo loco --environment development task precision_speed_web_job
 cargo loco --environment development task precision_speed_catalog_bridge
 
 # 4. 仅当健康与计量证据已由真实测量写入后，候选才会 200
-curl --noproxy '*' -i "http://127.0.0.1:5150/api/v1/apps/<app>/precision-speed/speed-tests/candidates"
+curl --noproxy '*' -i "http://127.0.0.1:5150/api/v1/apps/<app>/precision-speed/candidates"
 ```
 
 第 4 步在缺少健康/计量时仍返回 `503 service_unavailable`，这是设计行为，不是缺表或查询失败。完整 200 的链路证据见下面的隔离测试。

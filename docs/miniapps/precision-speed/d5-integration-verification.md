@@ -1,6 +1,6 @@
 # Precision Speed 目录合流验收交接
 
-本页为 2026-12-01 冻结快照。候选路径已于 `7bf820f` 改为 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，正文保留原样，其中的旧 `/speed-test-candidates` 写法只代表当时事实。
+本页为 2026-12-01 冻结快照。候选路径经 `7bf820f` 迁入产品命名空间，后由 `5fc690f` 定名为 `/api/v1/apps/{app}/precision-speed/candidates`；正文保留原样，其中当时的 `/speed-test-candidates` 与 `speed-tests/candidates` 写法只代表当时事实，两者现均返回 `404`。
 
 ## 基线与合流范围
 

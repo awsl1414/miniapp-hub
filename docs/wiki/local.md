@@ -95,7 +95,7 @@ APP_PORT=15150 POSTGRES_PORT=15432 docker compose -p hub-wiki-local down
 要离线试登录、隐私、文件等操作，准备 PATH 上的 `bru`、Python 3 和[隔离专库](#postgresql-与隔离验证)，再从仓库根目录运行：
 
 ```sh
-python3 tests/bruno/run.py sessions
+python3 tests/bruno/run.py auth
 ```
 
 它启动独占回环服务、以合成码兑换会话、读取本人、撤销并检查失效。换成 `all` 跑全部，或从[集合运行说明](../../tests/bruno/README.md)选择场景。查看终端和 `target/bruno/` 的通过/失败摘要；失败先核 PATH、专库与套件名。不要将合成集合改指远程服务，或打印真实令牌与收件正文。
