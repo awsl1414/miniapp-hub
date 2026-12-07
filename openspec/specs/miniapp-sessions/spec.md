@@ -32,13 +32,13 @@
 
 ### Requirement: 登录只接受一次性码
 
-`POST /api/v1/apps/{app}/sessions` MUST 接受 `Content-Type: application/json` 的对象（允许媒体类型参数，不接受其他媒体类型），且只允许一个必填的字符串 `code`。`code` MUST 为 1 至 256 UTF-8 字节且不含空白或控制字符；不得裁剪或改写。服务端 MUST 只对通过校验及本地配额的请求调用微信 `code2Session` 一次，不使用微信应用 `access_token`。上游明确成功且结果有效后才能建立身份和会话。
+`POST /api/v1/apps/{app}/platform/auth/sessions` MUST 接受 `Content-Type: application/json` 的对象（允许媒体类型参数，不接受其他媒体类型），且只允许一个必填的字符串 `code`。`code` MUST 为 1 至 256 UTF-8 字节且不含空白或控制字符；不得裁剪或改写。服务端 MUST 只对通过校验及本地配额的请求调用微信 `code2Session` 一次，不使用微信应用 `access_token`。上游明确成功且结果有效后才能建立身份和会话。
 
 #### Scenario: 登录响应
 
 - **WHEN** 已启用应用收到有效请求、微信兑换成功且数据库提交成功
 - **THEN** 返回 `201` 和 JSON `{"token":"<不透明令牌>","token_type":"Bearer","expires_at":"<UTC RFC 3339 时间>","user":{"id":"<用户 UUID>"}}`，不返回其他字段
-- **AND** 新令牌在同一应用的 `/me` 可用；登录无须携带 `Authorization`
+- **AND** 新令牌在同一应用的 `/platform/auth/me` 可用；登录无须携带 `Authorization`
 
 #### Scenario: 额外字段和错误请求体在兑换之前拒绝
 
@@ -83,7 +83,7 @@
 
 - **WHEN** 单进程同一应用的分钟配额用尽，或进程已有 16 个正在进行的兑换
 - **THEN** 返回 `429 too_many_requests`，不调用微信、不写入身份或会话；分钟配额拒绝的 `Retry-After` 为距离下一分钟的秒数（向上取整，最少 1），仅并发上限拒绝时为 `1` 秒
-- **AND** 应用 A 的分钟配额耗尽不消耗应用 B 的分钟配额；改变转发头不会恢复额度；`/me` 和撤销不消耗登录配额
+- **AND** 应用 A 的分钟配额耗尽不消耗应用 B 的分钟配额；改变转发头不会恢复额度；`/platform/auth/me` 和撤销不消耗登录配额
 
 ### Requirement: 身份和会话独立归属于应用
 
@@ -102,13 +102,13 @@
 
 ### Requirement: 按当前会话认证查询与撤销
 
-`GET /api/v1/apps/{app}/me` 和 `DELETE /api/v1/apps/{app}/sessions/current` MUST 只接受单个 `Authorization: Bearer <token>` 头（认证方案不区分大小写），不接受正文、查询参数或 Cookie 中的令牌。任何接受的会话 MUST 归属于路径应用，并且未过期、未撤销。缺失、格式错误、重复或无法验证的凭据 MUST 统一返回 `401 unauthorized` 和 `WWW-Authenticate: Bearer`，不透露拒绝原因。
+`GET /api/v1/apps/{app}/platform/auth/me` 和 `DELETE /api/v1/apps/{app}/platform/auth/sessions/current` MUST 只接受单个 `Authorization: Bearer <token>` 头（认证方案不区分大小写），不接受正文、查询参数或 Cookie 中的令牌。任何接受的会话 MUST 归属于路径应用，并且未过期、未撤销。缺失、格式错误、重复或无法验证的凭据 MUST 统一返回 `401 unauthorized` 和 `WWW-Authenticate: Bearer`，不透露拒绝原因。
 
 #### Scenario: 查询和撤销成功
 
 - **WHEN** 会话在路径应用中仍有效
-- **THEN** `GET /me` 返回 `200` 和 JSON `{"user":{"id":"<用户 UUID>"}}`，不返回令牌、应用内部 ID 或微信标识
-- **AND** `DELETE /sessions/current` 只撤销提交的会话并返回 `204`，无正文；之后使用该令牌查询或重复撤销均返回 `401 unauthorized`
+- **THEN** `GET /platform/auth/me` 返回 `200` 和 JSON `{"user":{"id":"<用户 UUID>"}}`，不返回令牌、应用内部 ID 或微信标识
+- **AND** `DELETE /platform/auth/sessions/current` 只撤销提交的会话并返回 `204`，无正文；之后使用该令牌查询或重复撤销均返回 `401 unauthorized`
 
 #### Scenario: 跨应用拒绝及撤销不波及其他会话
 

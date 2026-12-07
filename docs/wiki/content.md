@@ -16,13 +16,15 @@ settings:
       enabled: true
 ```
 
-重启后向业务签发方取得该应用、上传槽位、用途对应的有效上传 grant。没有已接入的签发方时，单靠开关不能签发：当前没有通用签发、封存、下载或列表 HTTP，目前仅[本人头像](privacy.md#设置和清除本人头像)已接入图片业务。不要把存储路径拼成 URL。已有授权参数时，按顺序传两段 multipart，不需要另加 Bearer：
+重启后向业务签发方取得该应用、上传槽位、用途对应的有效上传 grant。没有已接入的签发方时，单靠开关不能签发：当前没有通用的完成或列表 HTTP，目前仅[本人头像](privacy.md#设置和清除本人头像)已接入图片业务。不要把存储路径拼成 URL。字节上传走 `PUT /platform/files/{uploadId}`：先 `uploadGrant` 后 `file` 的两段 multipart，除表单凭据外还要带同应用会话 Bearer：
 
 ```sh
 API=http://127.0.0.1:5150/api/v1/apps/example
+TOKEN=...  # 该应用的有效会话令牌
 # UPLOAD 为该流程返回的槽位，GRANT 为本轮凭据；FILE 换成本机合成 JPEG
 FILE=./synthetic.jpg
-printf '%s' "$GRANT" | curl -sSi "$API/private-file-uploads/$UPLOAD" \
+printf '%s' "$GRANT" | curl -sSi -X PUT "$API/platform/files/$UPLOAD" \
+  -H "Authorization: Bearer $TOKEN" \
   -F 'uploadGrant=<-' -F "file=@$FILE;type=image/jpeg"
 ```
 
@@ -49,7 +51,7 @@ printf '%s' "$GRANT" | curl -sSi "$API/private-file-uploads/$UPLOAD" \
 
 ## 文本内容安全
 
-给需要保存昵称的应用。默认关闭；没有通用审核 HTTP。在本机 `config/development.local.yaml`（部署用对应配置）里，给目标应用条目的 `wechat` 添加 `stable_token: true`，给同一条目的 `capabilities` 添加 `text_safety: true`，并保留原微信秘密和[隐私声明](privacy.md#本人资料与隐私)。重启后按隐私页取得同意并提交 `PATCH /api/v1/apps/{app}/me/profile`，通过时 `200`；拒绝时 `422`，暂时不可用时 `503`，不保存待审核昵称。生产还需核微信接口资格、近期访问、额度；离线用 `python3 tests/bruno/run.py privacy` 查看通过、拒绝和不可用三种结果，受控社区另用合成判定。
+给需要保存昵称的应用。默认关闭；没有通用审核 HTTP。在本机 `config/development.local.yaml`（部署用对应配置）里，给目标应用条目的 `wechat` 添加 `stable_token: true`，给同一条目的 `capabilities` 添加 `text_safety: true`，并保留原微信秘密和[隐私声明](privacy.md#本人资料与隐私)。重启后按隐私页取得同意并提交 `PATCH /api/v1/apps/{app}/platform/profile`，通过时 `200`；拒绝时 `422`，暂时不可用时 `503`，不保存待审核昵称。生产还需核微信接口资格、近期访问、额度；离线用 `python3 tests/bruno/run.py privacy` 查看通过、拒绝和不可用三种结果，受控社区另用合成判定。
 
 不让客户端传 OpenID 或审核场景。拒绝让用户修改；不可用先恢复微信依赖，再由用户重新发起。停用时去掉 `text_safety` 或设为 `false` 并重启，保留声明可继续读取、撤回和擦除，但不能再写非空昵称。[文本审核规格](../../openspec/specs/miniapp-content-safety/spec.md)
 

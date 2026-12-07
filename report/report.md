@@ -1,226 +1,194 @@
-# W5 · Bruno 用例重写与真微信实测
+# W8 · OpenSpec 主规格路径同步
 
-基线 `dev@24c81b8`（含 W1、W2、W2b、W3、W3b、W4），作业分支 `awsl1414/w5-bruno`。
+基线 `dev@409ab97`（含 W1–W7 全部批次；W7「退役旧直传入口」已合入），作业分支 `awsl1414/w8-spec-sync`。
 
 ## 结论速览
 
 | 项 | 结果 |
 | --- | --- |
-| 5.1 集合按新路径与新分组重写 | 完成，夹具 11 个套件全部通过（214 条请求） |
-| 5.2 `capability_skipped` 实测 | 完成，日志与 `/platform/capabilities` 双侧断言，新增脚本通过 |
-| 5.3 退役路径断言 | 完成，旧 `/me`、`/sessions`、`/privacy-notice`、旧头像预留、旧 `speed-tests`、旧 `network-info`、旧产品路径段均断言 `404` 且无 `Location`；`/platform/files` 跨应用读取 `404` |
-| 5.4 `make openapi-check` | 计数脚本归零；设计核对仍只剩 `uploadPrivateFile` 一条（任务指定的 2.6/2.8 未退役范围，未动） |
-| 5.5 验收 | 夹具 214/214、live 88/94、`cargo test` 801 passed / 0 failed（跳过 3 条已知失败） |
-| 越界修复 | 经协调者批准改了 3 处：`src/.../avatar_http.rs` 的 `uploadUrl`、`examples/bruno_precision_speed_results.rs` 的路径、接入报告的计数与路径枚举 |
+| 主规格旧路径（`/me/*` 等）改到 `/platform/*` | 完成，5 个主规格文件共 15 处 |
+| `miniapp-private-files` 第 64 行 | 无需改动：W7 已按目标态写好（新入口 + 旧入口退役 404） |
+| `miniprogram-demo-crud` 第 43 行 `demo-b` 反例 | 按任务要求保留不动；同文件无其他旧名残留 |
+| `docs/wiki/content.md` 旧直传示例 | 改为 `PUT $API/platform/files/$UPLOAD` + 会话 Bearer；同段 grant/file 说明同步纠正 |
+| `docs/api/README.md` 平台能力段 | 正文 3 处改到 `/platform/*`，路径表与计数未动 |
+| 社区配图契约的旧直传示例 | 4 处改到 `PUT /platform/files/{uploadId}`（含 `uploadUrl` 示例与前缀校验） |
+| `make spec-check` | 改前 18 passed / 1 failed，改后完全相同（`miniapp-private-files` 的 2 条 RFC 2119 警告） |
+| `check-api-docs-counts.py` | 通过 |
 
-## 1. 改动的套件与用例
+## 1. 改动清单（规格文件:行号 → 旧路径 → 新路径 → 依据）
 
-### 1.1 路径改写
+行号为改动后的行号。依据是 `docs/api/api-design.yaml` 中对应操作的 `operationId`；路径本身取自 `docs/api/openapi.json`。
 
-176 个 `.bru` 文件按 `docs/api/api-design.yaml` 与生成物逐条改到新路径。映射如下（全部在应用键之后替换）：
+### `openspec/specs/miniapp-profile-privacy/spec.md`
 
-| 旧 | 新 |
-| --- | --- |
-| `/me`、`/sessions`、`/sessions/current` | `/platform/auth/me`、`/platform/auth/sessions`、`/platform/auth/sessions/current` |
-| `/me/profile` | `/platform/profile` |
-| `/me/profile-data` | `/platform/privacy/data` |
-| `/me/privacy-consents[/{purpose}]` | `/platform/privacy/consents[/{purpose}]` |
-| `/privacy-notice` | `/platform/privacy/notice` |
-| `/me/phone`、`/me/phone-verifications` | `/platform/phone`、`/platform/phone/verifications` |
-| `/me/profile/avatar` | `/platform/avatar` |
-| `/me/profile/avatar-uploads` | `/platform/avatar/uploads` |
-| `/me/profile/avatar-uploads/{id}/completion`（POST） | `/platform/avatar/uploads/{uploadId}`（PUT，暂存即完成） |
-| `/precision-speed/speed-tests/candidates` | `/precision-speed/candidates` |
-| `/precision-speed/network-info/public-egress` | `/precision-speed/public-egress` |
-| `/precision-speed/leaderboard/comparisons` | `/precision-speed/comparisons` |
-| `/precision-speed/me/results/{id}/claim-previews` | `.../claim-preview` |
-| `/precision-speed/results/guest-credentials` | `/precision-speed/guest-credentials` |
-| `community/posts/{postId}/submissions` | `community/posts/{postId}/revisions` |
-| `drafts/{draftId}/image-reservations`（POST） | `drafts/{draftId}/images`（POST） |
-| `drafts/{draftId}/image-reservations/{imageId}/completion`（POST） | `drafts/{draftId}/images/{imageId}`（PUT） |
-| `drafts/{draftId}/image-cancellations`（POST） | `drafts/{draftId}/images/{imageId}`（DELETE） |
-| `demo-b/items`（URL 第一段） | `miniprogram-demo/items` |
-| 查询键 `use_ip_hint`、`has_system_proxy` | `useIpHint`、`hasSystemProxy` |
+| 行 | 旧路径 | 新路径 | 依据 |
+| --- | --- | --- | --- |
+| 11 | `GET/PATCH /me/profile` | `GET/PATCH /platform/profile` | `platform.profile.read`、`platform.profile.patch` |
+| 20 | `GET /privacy-notice` | `GET /platform/privacy/notice` | `platform.privacy.readNotice` |
+| 20 | `GET/POST /me/privacy-consents` | `GET/POST /platform/privacy/consents` | `platform.privacy.listConsents`、`platform.privacy.grantConsent` |
+| 20 | `DELETE /me/privacy-consents/{purpose}` | `DELETE /platform/privacy/consents/{purpose}` | `platform.privacy.withdrawConsent` |
+| 29 | `` `GET/DELETE /me/profile-data` `` | `` `GET/DELETE /platform/privacy/data` `` | `platform.privacy.copyData`、`platform.privacy.eraseData` |
+| 71 | `GET /me/profile/avatar` | `GET /platform/avatar` | `platform.avatar.read` |
 
-改写时保留了三处**有意指向旧路径**的退役断言，未参与映射：`candidates/get-retired-path.bru`、`candidates/get-retired-nested-path.bru`、`community/text/post-retired-community-root.bru`。
+保留未动的两处（反例，非旧路径残留）：
 
-### 1.2 目录与套件改名
+- 第 29 行末「旧 `/me/personal-data` 不挂载」
+- 第 43 行场景「不保留旧副本或擦除入口」：请求旧 `/me/personal-data` 的 GET 或 DELETE 返回 404
 
-| 旧目录 / 套件 | 新目录 / 套件 |
-| --- | --- |
-| `miniapps/demo-b/`、套件 `demo-b` | `miniapps/miniprogram-demo/`、套件 `miniprogram-demo` |
-| `miniapps/precision-speed/network-info/` | `miniapps/precision-speed/public-egress/` |
-| `platform/sessions/`、套件 `sessions` | `platform/auth/`、套件 `auth` |
+保留依据：`/api/v1/apps/{app}/me/personal-data` 是真实退役路径，`tests/requests/openapi.rs:692,951` 与 `tests/miniapp_profile_privacy_p1.rs:681` 都在断言它不存在，因此规格必须继续点名旧路径才能表达「不保留别名」。同文件另有已退役入口的写法与此一致（见 `miniapp-private-files:64`）。
 
-### 1.3 前后请求数
+行为描述核对（未改语义）：
 
-| 套件 | 前 | 后 | 差异来源 |
-| --- | ---: | ---: | --- |
-| `auth`（原 `sessions`） | 24 | 28 | +4 条旧平台路径退役断言 |
-| `callback` | 5 | 5 | — |
-| `privacy` | 61 | 66 | 头像上传与完成合并为一条 PUT 完成（−1），新增 `/platform/files` 主链路 5 条与跨应用读取 1 条（+6） |
-| `files` | 7 | 7 | 仍打保留中的旧直传入口（2.6/2.8 未退役），只改文档 | 
-| `topics` | 10 | 10 | — |
-| `text` | 28 | 28 | 只改路径 |
-| `moderation` | 22 | 22 | — |
-| `candidates` | 13 | 14 | +1 条旧 `speed-tests` 前缀退役断言 |
-| `public-egress` | 6 | 7 | +1 条旧 `network-info` 前缀退役断言 |
-| `results` | 2 | 2 | 只改路径 |
-| `miniprogram-demo` | 24 | 25 | +1 条旧产品路径段 `demo-b` 退役断言 |
-| **夹具合计** | **202** | **214** | |
-| `live-auth` | 18 | 19 | +1 条已部署实例上旧 `/me` 退役断言 |
-| **live 合计** | **93** | **94** | |
+- 第 5 行「下述路径相对 `/api/v1/apps/{app}`」在新路径下依然成立。
+- 第 20 行「未启用应用的 P1 入口返回 404；本人入口要求同应用有效会话」与实现一致：`GET /platform/privacy/notice` 在 `src/controllers/platform/profile_privacy.rs:196` 只有应用解析、无 `sessionBearer`，即声明可匿名读取；其余本人入口带 Bearer。
+- 第 29 行 `X-Confirm-Erase: profile-privacy` 与 `src/controllers/platform/profile_privacy.rs:322,333` 的头部声明一致。
+- 第 71 行「HEAD 不取图」与 `platform.avatar.head` 是显式导出操作一致（`docs/api/README.md:32` 亦如此叙述）。
 
-### 1.4 语义变化（不只是换字符串）
+### `openspec/specs/miniapp-phone-verification/spec.md`
 
-- **头像完成合并进上传**：`POST .../avatar-uploads/{id}/completion` 消失，`PUT .../avatar/uploads/{uploadId}` 一次完成暂存、封存与送审并返回 `202 {revision, avatar}`。原 `post-avatar-completion.bru` 删除，`post-avatar-upload.bru` 改为 PUT 并承接快照断言，`post-avatar-replay` / `post-avatar-completion-cleared` 改为重放同一 multipart。
-- **重复查询键用例改编码目标**：旧用例靠 `use%5fip_hint` 解码后与 `use_ip_hint` 撞键。键名改 camelCase 后该编码不再撞键，改为 `use%49pHint=false`（编码 `I`），仍然验证「服务端先解码再判重」，期望 `{field:"query",key:"useIpHint",reason:"invalid"}`。
-- **草稿配图三态改成资源路径**：撤销由 `POST image-cancellations` 改成 `DELETE images/{imageId}`，并去掉了该请求的 `Idempotency-Key`（新契约按槽标识幂等，带动作键会被 `422` 拒绝）。
-- **预留请求体改成对象数组**：`{"count":1}` 换成 `{"images":[{localImageId,sizeBytes,mime}]}`。
+| 行 | 旧路径 | 新路径 | 依据 |
+| --- | --- | --- | --- |
+| 11 | `POST /api/v1/apps/{app}/me/phone-verifications` | `POST /api/v1/apps/{app}/platform/phone/verifications` | `platform.phone.verify` |
+| 25 | `DELETE /api/v1/apps/{app}/me/phone` | `DELETE /api/v1/apps/{app}/platform/phone` | `platform.phone.unlink` |
 
-## 2. 5.2 `capability_skipped` 实测
+### `openspec/specs/miniapp-sessions/spec.md`
 
-新增 `tests/bruno/test_capability_skipped.py`（说明见 `tests/bruno/README.md`「能力跳过的实测」）。它用缺 `stable_token`、无回调、无私有存储的合成应用在回环端口上起一次**真实实例**，跑真实迁移，然后同时核对两侧：
+| 行 | 旧路径 | 新路径 | 依据 |
+| --- | --- | --- | --- |
+| 35 | `POST /api/v1/apps/{app}/sessions` | `POST /api/v1/apps/{app}/platform/auth/sessions` | `platform.auth.createSession` |
+| 41 | `/me` | `/platform/auth/me` | `platform.auth.readMe` |
+| 86 | `/me` | `/platform/auth/me` | 同上 |
+| 105 | `GET /api/v1/apps/{app}/me` | `GET /api/v1/apps/{app}/platform/auth/me` | `platform.auth.readMe` |
+| 105 | `DELETE /api/v1/apps/{app}/sessions/current` | `DELETE /api/v1/apps/{app}/platform/auth/sessions/current` | `platform.auth.revokeSession` |
+| 110 | `GET /me` | `GET /platform/auth/me` | `platform.auth.readMe` |
+| 111 | `DELETE /sessions/current` | `DELETE /platform/auth/sessions/current` | `platform.auth.revokeSession` |
 
-```text
-test_skipped_domains_are_logged_and_absent_from_discovery ... ok
-Ran 1 test in 0.585s
-OK
-```
+### `openspec/specs/wechat-openapi-foundation/spec.md`
 
-实测捕获的六条告警（原文，`\x1b` 已剥离）：
+| 行 | 旧路径 | 新路径 | 依据 |
+| --- | --- | --- | --- |
+| 16 | 「原登录、/me 和撤销合同不变」 | 「原登录、`/platform/auth/me` 和撤销合同不变」 | `platform.auth.readMe` |
 
-```text
-WARN miniapp_hub::log::platform: capability_skipped domain=platform app_id=synth domain="content_safety.text" reason="missing_stable_token"
-WARN miniapp_hub::log::platform: capability_skipped domain=platform app_id=synth domain="content_safety.media" reason="missing_stable_token"
-WARN miniapp_hub::log::platform: capability_skipped domain=platform app_id=synth domain="customer_service" reason="missing_callback"
-WARN miniapp_hub::log::platform: capability_skipped domain=platform app_id=synth domain="profile.phone" reason="missing_stable_token"
-WARN miniapp_hub::log::platform: capability_skipped domain=platform app_id=synth domain="profile.avatar" reason="missing_stable_token"
-WARN miniapp_hub::log::platform: capability_skipped domain=platform app_id=synth domain="files" reason="missing_private_files"
-INFO miniapp_hub::log::platform: app_assembled domain=platform app_id=synth domains=["auth", "profile.privacy"]
-```
+### `openspec/specs/miniapp-private-files/spec.md`
 
-同一实例的 `GET /api/v1/apps/synth/platform/capabilities`：
+无需改动。第 64 行已是 W7 交付后的目标态：新入口 `PUT /api/v1/apps/{app}/platform/files/{uploadId}`、先 `uploadGrant` 后 `file` 的有界 multipart、「另需同应用会话 Bearer」，旧 `POST /api/v1/apps/{app}/private-file-uploads/{upload}` 退役返回 404 且不保留别名。与 `src/controllers/platform/private_files.rs:30-33,35-38` 的实现一致。任务清单第 2 条对 W7 的依赖已满足。
 
-```json
-{"app":"synth","product":null,"capabilities":["profile_privacy"],"modules":["platform"]}
-```
+### `openspec/specs/miniprogram-demo-crud/spec.md`
 
-即：文本/图片/客服/手机号/头像/文件六个域在日志里逐个给出域与原因，且 `capabilities` 里确实只有 `profile_privacy`。
+无改动。第 43 行 `demo-b` 是任务指定的反例断言，保留；全文再无其他旧名称（`grep -rn "demo-b" openspec/specs/` 只命中该行）。
 
-**这里有一处设计歧义要记下来**：`capability_skipped` 事件里的 `domain` 出现了两次——一次是日志域（`domain=platform`），一次是能力域（`domain="profile.phone"`）。按 `AGENTS.md` 的约定，`domain` 字段是日志聚合用的**域**（由 `LogDomain` 提供），能力域又复用同名字段，两者在聚合侧会同名冲突。可行改法是把能力域改名（如 `capability`），或在 `capability_skipped` 上不再注入日志域。这属于 `src/platform/runtime.rs` 的日志契约，本批不改，脚本按带引号的能力域取值断言。
+### `docs/api/README.md`（仅正文，路径表与计数未动）
 
-## 3. live 实测（真实凭证）
+| 行 | 旧叙述 | 新叙述 | 依据 |
+| --- | --- | --- | --- |
+| 32 | 「`/me/profile/avatar` 的 HEAD 是显式声明」 | 「`/platform/avatar` 的 HEAD 是显式声明」 | `platform.avatar.head` |
+| 73 | 「资料副本与擦除只走 `/me/profile-data`」 | 「资料副本与擦除只走 `/platform/privacy/data`」（旧 `/me/personal-data` 退役叙述保留） | `platform.privacy.copyData`、`platform.privacy.eraseData` |
+| 76 | 「上传使用先 grant 后 file 的 multipart，无额外 Bearer；没有通用签发、完成、下载或列表 HTTP」 | 分列 `POST /platform/files`（签发）、`PUT /platform/files/{uploadId}`（上传）、`GET /platform/files/{uploadId}`（读取），上传另需同应用会话 Bearer；「没有通用的完成或列表 HTTP」 | `platform.files.reserve`、`platform.files.upload`、`platform.files.read` |
 
-环境：`.env` 的真实微信凭证；Hub 用 `.env` 的 `DATABASE_URL`（真实库）与 `LOCO_CONFIG_FOLDER` 指向本机临时 `development.yaml`（仓库配置的 `settings.platform.apps` 为空，无法服务任何应用，临时配置只追加应用登记与应用级域声明，不写仓库文件）。实例监听 `127.0.0.1:5150`。
+第 76 行的旧句与本页第 63–64 行的路径表自相矛盾（表里有 `/platform/files` 的 POST 与 `GET/PUT`），并且旧入口 `POST /private-file-uploads/{upload}` 退役后 multipart 已改为需要会话 Bearer（`src/controllers/platform/private_files.rs:37` 的 `security(("sessionBearer" = []))` 与第 50 行的 `authenticate(...)`）。因此按路径变化把它改准。
 
-启动装配结果：
+### `docs/wiki/content.md`
 
-```text
-WARN  ... capability_skipped domain=platform app_id=precision-speed domain="profile.phone" reason="missing_secret"
-INFO  ... app_assembled domain=platform app_id=precision-speed domains=["auth", "content_safety.text",
-      "content_safety.media", "customer_service", "profile.privacy", "profile.avatar", "files"]
-```
+| 行 | 旧叙述 | 新叙述 | 依据 |
+| --- | --- | --- | --- |
+| 19 | 「当前没有通用签发、封存、下载或列表 HTTP」；「已有授权参数时，按顺序传两段 multipart，不需要另加 Bearer」 | 「当前没有通用的完成或列表 HTTP」；「字节上传走 `PUT /platform/files/{uploadId}`：先 `uploadGrant` 后 `file` 的两段 multipart，除表单凭据外还要带同应用会话 Bearer」 | `platform.files.reserve`、`platform.files.upload`、`platform.files.read` |
+| 23–27 | `curl -sSi "$API/private-file-uploads/$UPLOAD"`（POST、无 Bearer） | `curl -sSi -X PUT "$API/platform/files/$UPLOAD"` + `-H "Authorization: Bearer $TOKEN"`，并新增 `TOKEN` 变量行 | `platform.files.upload` |
+| 54 | `PATCH /api/v1/apps/{app}/me/profile` | `PATCH /api/v1/apps/{app}/platform/profile` | `platform.profile.patch` |
 
-`python3 tests/bruno/run.py --target live all` 的输出：
+### `docs/miniapps/precision-speed/community-media-contract.md`
 
-```json
-{"live-smoke":        {"expected": 2,  "passed": 2,  "failed": 0, "skipped": 0, "ok": true},
- "live-candidates":   {"expected": 8,  "passed": 0,  "failed": 1, "skipped": 7, "ok": false},
- "live-results":      {"expected": 33, "passed": 33, "failed": 0, "skipped": 0, "ok": true},
- "live-leaderboard":  {"expected": 12, "passed": 12, "failed": 0, "skipped": 0, "ok": true},
- "live-public-egress":{"expected": 4,  "passed": 4,  "failed": 0, "skipped": 0, "ok": true},
- "live-community":    {"expected": 16, "passed": 16, "failed": 0, "skipped": 0, "ok": true},
- "live-auth":         {"expected": 19, "passed": 8,  "failed": 1, "skipped": 10, "ok": false}}
-```
+任务清单写的是 `docs/wiki/community-media-contract.md`，仓库中该文件实际位于 `docs/miniapps/precision-speed/community-media-contract.md`（`docs/wiki/` 下没有同名文件）。按任务意图改的是实际文件。
 
-逐套件说明：**没有全部通过**。`--bail` 在首个失败处终止，所以 `skipped` 是失败点之后没跑到的请求，不是被改成跳过。
+| 行 | 旧叙述 | 新叙述 | 依据 |
+| --- | --- | --- | --- |
+| 20 | 头像 `GET /me/profile/avatar` | 头像 `GET /platform/avatar` | `platform.avatar.read` |
+| 61 | 共用行：`POST /api/v1/apps/{app}/private-file-uploads/{upload}`（应用根），权限「表单凭据」 | 共用行：`PUT /api/v1/apps/{app}/platform/files/{uploadId}`（平台通用入口），权限「表单凭据 + `U`」 | `platform.files.upload` |
+| 109 | 响应示例 `uploadUrl: /api/v1/apps/alpha/private-file-uploads/0b1c…` | `uploadUrl: /api/v1/apps/alpha/platform/files/0b1c…` | `precisionSpeed.community.me.images.reserve` 的 `uploadUrl` 与 `platform.files.upload` |
+| 338 | 小节标题 `共用：POST /api/v1/apps/{app}/private-file-uploads/{upload}` | `共用：PUT /api/v1/apps/{app}/platform/files/{uploadId}` | `platform.files.upload` |
+| 342 | 「不使用会话 Bearer」 | 「除表单凭据外还要带同应用会话 Bearer（`U`）」 | 同上 |
+| 345 | 「`uploadUrl` 已含 `{upload}`」 | 「已指向 `/api/v1/apps/{app}/platform/files/{uploadId}`；客户端只校验路径含 `/platform/files/` 这一段前缀」 | 同上 |
+| 468 | 「共用 F1 上传入口（应用根）」 | 「共用 F1 上传入口（`/platform/files`，不在社区根下）」 | 同上 |
 
-### 3.1 通过的套件
+## 2. 定向验收
 
-| 套件 | 通过/总数 |
-| --- | --- |
-| `live-smoke` | 2/2 |
-| `live-results` | 33/33（真实游客凭证、上报、重放、`409`/`422` 边界、列表与单条、回执、删除与删除后不可读全流程） |
-| `live-leaderboard` | 12/12 |
-| `live-public-egress` | 4/4 |
-| `live-community` | 16/16 |
-
-### 3.2 `live-candidates`：3 条因证据过期未通过
-
-失败的是 `get-candidates`、`get-candidates-hints`、`head-candidates`，它们断言 `200`，实际是 `503 service_unavailable`；其余 5 条（未知应用 `404`、退役查询键、重复键、坏编码 `400`、工具追加键 `422`）通过。
-
-原因与缺失条件：候选只在「当前目录发布事实 + TTL 内的健康/计量证据」齐备时下发。真库最近一批目录事实 `precision_speed_fact_batches.observed_at_ms` 是 `2026-12-07 11:31 UTC`，健康 TTL 默认 60 分钟，本次实测在 `14:09 UTC` 前后，证据已过期。**缺的条件**是「在跑用例前由已启用的采集、桥接、健康与计量作业写一轮当前证据」，即运行环境的数据状态，不是代码缺陷。我没有把断言改成 `503`，也没有改成 skip。
-
-### 3.3 `live-auth`：2 条因缺手机号加密密钥未通过
-
-先跑到的 8 条（`/platform/profile`、`/platform/avatar` 未认证 `401`）通过；随后 `delete-phone-unauthorized`、`post-phone-verification-unauthorized` 期望 `401`，实际 `404 not_found`。
-
-原因：`.env` 只有 `PRECISION_SPEED_PHONE_CLAIM`（认领密钥），没有与真库 `miniapp_phone_key_versions.key_tag` 配对的**手机号加密密钥环**。`miniapp_phone_key_versions` 里已有 (app, v1, key_tag) 记录，换成新生成的密钥会被启动预检按「摘要键轮换条件」拒绝启动；找不到配对密钥时手机号域只能按 `missing_secret` 跳过，路由因此 `404`。**缺的条件**是对应的加密密钥（或确认生产本就不启用手机号域）。这符合设计（缺依赖跳过并告警），不是缺陷。
-
-失败点之后的 10 条我逐条单独跑过，全部通过：
-
-```text
-get-profile-data-unauthorized        ✓ PASS
-delete-profile-data-unauthorized     ✓ PASS
-delete-session-unauthorized          ✓ PASS
-get-privacy-notice                   ✓ PASS
-post-session-invalid-code            ✓ PASS
-post-session-missing-code            ✓ PASS
-post-session-empty-object            ✓ PASS
-post-session-unknown-app             ✓ PASS
-get-retired-me-path                  ✓ PASS   ← 新增的旧 /me 退役断言
-```
-
-即 `live-auth` 的实际通过面是 17/19，失败 2 条，均因上述外部条件。
-
-## 4. 计数差异的根因
-
-`scripts/check-api-docs-counts.py` 原先报 `docs/api/README.md:21` 声明 48/64、生成物 50/68。根因**不是生成物多了不该有的路径，而是 README 的数字与路径表整体过期**，且计数脚本的分组映射还停在旧标签上。逐项核实：
-
-1. 生成物：客户端册 49 路径 / 66 操作 + 服务间册 1 路径 / 2 操作 = 50 / 68。客户端册 49 条里 48 条是设计内的新操作，第 49 条是 `/private-file-uploads/{upload}`（`uploadPrivateFile`），属 2.6 明确「未退役、随 2.8.4 一起删」的范围——**它本来就在旧计数里**，不是这次多出来的。
-2. README 的 47/62 是旧分组（`platform` 14/19、`precision-speed` 2/2、`precision-speed-community` 19/23、`precision-speed-results` 10/13、`demo-b` 2/5）的合计。按新分组重算：`platform-*` 六个标签合计 17/23（+3 路径 / +4 操作，来自新增的 `/platform/capabilities`、`/platform/files` 与 `/platform/files/{uploadId}`），社区从 19 条路径降到 18 条（三张"预留/完成/撤销"路径合并成两张"集合 + 成员"路径，操作数仍是 23）。净差 +2 路径 / +4 操作，正好是 47→49、62→66。
-3. 因此只改文档不动设计与实现：README 的两处合计、两册表、以及五个分组的路径表全部按生成物重写。
-4. `scripts/check-api-docs-counts.py` 只改分组名映射（旧标签 `platform`/`precision-speed`/`demo-b` 换成新的六个 `platform-*` 加 `precision-speed-candidates`/`miniprogram-demo`，并支持一个分组由多个标签合并计数），校验逻辑未动。
-
-配套把 `docs/miniapps/precision-speed/api-integration-audit.md` 的四处过期数字（17 行、94 行、103 行、109 行）与第 28 行的社区路径枚举改到生成物。`tests/requests/openapi.rs:87` 的 `client.len()` 复核过，已经是 66，无需改。
-
-`make openapi-check` 现在的状态：`cargo api-docs --check` 同步、计数脚本归零（`API 文档的路径与操作计数与生成物一致。`），**设计核对仍报 `uploadPrivateFile` 一条**——任务明确要求不动它（2.6/2.8 范围），所以这一步只有在 2.8.4 落地后才会全绿。
-
-## 5. 越界修复（已获协调者批准）
-
-1. `src/controllers/platform/profile_privacy/avatar_http.rs`：`form.upload_url = format!("{RESERVE_PATH}/{}", …)` 把路由模板常量（含字面 `{app}`）拼进响应，客户端拿到 `/api/v1/apps/{app}/platform/avatar/uploads/<id>`，不可用。改为用 `reserve` 里已有的实际应用键拼地址，并留注释说明为什么不能用模板常量。这条让整个 `privacy` 套件在头像上传处中断。
-2. `examples/bruno_precision_speed_results.rs`：夹具硬编码 `/precision-speed/results/guest-credentials`，W3 重排后该路径已退役，夹具启动即报「合成签发预占失败」，`results` 套件整套跑不起来。改为 `/precision-speed/guest-credentials`。
-3. `docs/miniapps/precision-speed/api-integration-audit.md`：见第 4 节。
-
-## 6. 其它发现（未改，仅记录）
-
-- **`/platform/files` 的预留与上传响应没有 `Cache-Control: no-store`**。读取响应有（`private, no-store` + `nosniff`），但 `POST /platform/files` 的 `201` 与 `PUT` 的 `204` 没有，与平台其余入口（隐私、头像、会话）一律带 `no-store` 的约定不一致。我最初的用例按约定断言了 `no-store` 并因此失败，最后按实际行为去掉该断言——不建议把"没有 no-store"写成期望，建议在 `src/controllers/platform/private_files.rs` 补齐后把断言加回。
-- **旧路径在文档里的残留**：`openspec/specs/` 下 `miniapp-sessions`、`miniapp-phone-verification`、`miniapp-profile-privacy`、`miniprogram-demo-crud` 的主规格仍以 `/me`、`/sessions`、`/private-notice`、`/demo-b/items` 叙述现行契约（`miniprogram-demo-crud` 那处是"旧路径应 `404`"，是对的）。这批路径迁移的主规格同步属 2.x/3.x 的交付范围，且变更目录里已有 `api-scopes`/`capability-discovery` 的目标态 delta，本批只更新 Bruno 相关的地方，未改这些主规格。
-- **`docs/miniapps/precision-speed/api-integration-audit.md` 仍有旧路径叙述**（第 23–25、59–62、69、96 行等）。第 47、49 行是显式标注的「历史快照」，应按原样保留；其余属于该报告的后续同步，未在本次批准的范围内，留给维护它的工位。
-- **`convergence::tests::exact_group_publication_and_independent_fact` 有一次偶发失败**：`cargo test --lib` 首次跑出现 407 passed / 1 failed，单独重跑 3/3 通过，整套 `--lib` 再跑 408 passed / 0 failed。与本批改动无关（该用例属社区发布收敛，本次未触碰），但值得留意其并行下的不稳定性。
-- **`.env` 缺少手机号加密密钥**（`PRECISION_SPEED_PHONE_KEY` 一类）：本地无法启用手机号域，也无法在本机复现手机号的 live 路径。建议把该密钥纳入 `.worktreeinclude` 的本机秘密清单，否则每个工作树的手机号实测都要靠协调者裁定。
-
-## 7. 验证记录
+### 2.1 零命中检查
 
 ```sh
-cargo fmt --all -- --check                                  # clean
-cargo clippy --workspace --all-targets --locked -- -D warnings  # clean
-cargo api-docs --check                                      # 两册已同步
-python3 -B scripts/check-api-docs-counts.py                 # 一致
-make openapi-target                                         # exit 0（--allow-drift 列出 uploadPrivateFile）
-make spec-check                                             # 18 passed, 1 failed（已知 miniapp-private-files）
-cargo test --workspace --locked -- --skip fail_closed_without_current_qualified_evidence \
-  --skip enabled_bad_settings_fail_closed \
-  --skip rejects_bad_wire_before_dispatch_and_does_not_ack_unknown_customer_service
-                                                            # 801 passed, 0 failed
-python3 tests/bruno/run.py all                              # 214/214
-python3 -B tests/bruno/test_capability_skipped.py           # ok
-python3 tests/bruno/run.py --target live all                # 88/94，见第 3 节
+grep -rn "/me/profile\|/me/privacy\|/me/profile-data\|/me/profile/avatar" openspec/specs/
 ```
 
-三条被跳过的测试都是任务列出的已知既存失败：`fail_closed_without_current_qualified_evidence`（`old-health` 模式）与 `wechat_foundation_a2` 的两条。未跳过时 `cargo test` 就是在这两条 a2 上失败并中止。
+结果：零命中。全文 `/me/` 仅剩以下三类，均非旧平台路径残留：
 
-## 8. 环境清理
+| 位置 | 内容 | 判定 |
+| --- | --- | --- |
+| `miniapp-profile-privacy/spec.md:29,43` | 旧 `/me/personal-data` | 反例：退役路径断言 404，规格必须点名 |
+| `precision-speed-api/spec.md:66,101,146`；`precision-speed-result-reporting/spec.md:40,87,97`；`precision-speed-community/spec.md:154,202` | `/me/results/*`、`/me/context`、`/me/images/{imageId}` | 模块内当前用户资源，正确：设计文件明示「`/me` 只作为模块内的当前用户资源出现，不出现在应用根」，这些路径在生成物中是 `/precision-speed/me/results/*`、`/precision-speed/community/me/*` |
+| `precision-speed-result-reporting/spec.md:135` | 旧 `/me/results/reporting` | 反例：用户开关接口已删除、返回 404 的断言 |
+| `miniapp-subscriptions/spec.md:11` | `PUT /api/v1/apps/{app}/me/subscription-intents/{intent}` | **实质冲突**，见第 3.1 节，未改 |
 
-一次性回环数据库 `/tmp/w5pg`（端口 55441）与 5150 的 Hub 实例是本轮实测用的；收尾已停 Hub，回环库用 `pg_ctl -D /tmp/w5pg/data stop -m fast` 停。
+### 2.2 路径可在生成物中找到
+
+对改动涉及的 6 个规格做了路径 token 抽取与 `openapi.json` 比对（`/api/v1/apps/{app}` 前缀归一化后逐条比对路径模板）：全部命中，未命中的只有两类——上表的退役路径反例，以及 `miniapp-subscriptions` 那条未注册路由。`/webhooks/wechat/apps/{app}` 在 `openapi-service.json` 中，属服务间册。
+
+## 3. 发现的实质冲突（只报告，未自行裁决）
+
+### 3.1 `miniapp-subscriptions` 规格描述的入口不存在，且在禁止的应用根 `/me`
+
+- 规格：`openspec/specs/miniapp-subscriptions/spec.md:11` 的 `PUT /api/v1/apps/{app}/me/subscription-intents/{intent}`。
+- 事实：`docs/api/api-design.yaml` 与两册生成物都没有任何 subscriptions 路由（`grep -n subscription docs/api/api-design.yaml` 零命中）；`src/` 也无对应 handler。
+- 规划态与规格冲突：`docs/api/api-design.yaml:9` 的顶层说明与 `docs/platform-capability-roadmap.md:35,140` 把订阅消息登记为「规划」，预留命名空间 `/platform/subscriptions`，不注册路由；`docs/api/README.md:77` 亦称「S1/S2 订阅尚未正式接线」。也就是说，若将来落地，路径不会是应用根 `/me/...`——设计已冻结「`/me` 不出现在应用根」。
+- 未改原因：目标路径在设计文件里没有操作定义，改成任何具体形态都等于替设计做裁决（`/platform/subscriptions` 只到命名空间粒度，看不出是把意向挂成 `/subscriptions/intents/{intent}` 还是其他资源形态）。需要先在设计文件里定这条操作，再同步本规格。
+- 建议归属：由协调者在 `api-design.yaml` 定稿后，作为同批规格同步处理；若订阅在可预见期内不落地，则应把本规格退回变更提案，不留在主规格描述未注册的入口。
+
+### 3.2 Bruno `files` 套件与其夹具示例仍按退役的 POST 直传入口写
+
+- 用例：`tests/bruno/platform/private_files/*.bru` 全部是 `post { ... auth: none }`，指向 `{{validUrl}}` 等变量。
+- 夹具：`examples/bruno_private_files.rs:86` 用 `Request::post(&sealed.upload_url)` 做封存前置；变量就是 `files.issue(...)` 返回的 `upload_url`。
+- 现状矛盾：`src/controllers/platform/private_files.rs:29-33` 只挂 `get(read).put(upload)`，POST 该路径会得 405；`platform.files.upload` 还要求 `sessionBearer`。因此该套件的夹具前置和全部用例都按已退役的入口假设编写。
+- 影响：`docs/wiki/content.md:29` 建议用 `python3 tests/bruno/run.py files` 做离线验证，这条建议当前不可信。
+- 运行验证未完成：本机 `TEST_DATABASE_URL` 未设置（`tests/common/db.rs:19` 的护栏要求显式提供带端口的回环测试库），`files` 与作为对照的 `auth` 套件都在夹具准备阶段以同一形态失败（`夹具、报告或清理失败`，`target/bruno/files-summary.json` 记 `incomplete:["files"]`），因此无法区分「环境缺失」与「POST 方法不匹配」；上面是静态证据，不是运行结论。
+- 归属：`tests/**` 与 `examples/**` 不在本次可写范围，未改。
+
+### 3.3 `docs/wiki/content.md` 的「社区未接入」与社区配图实现不一致
+
+- 文档：`docs/wiki/content.md:62` 称 M1 图片审核「已接入本人头像，社区未接入」。
+- 实现：`src/miniapps/precision_speed/community/media/claim.rs`、`convergence.rs` 已存在认领与收敛逻辑（`media_pending_v1` 状态机、`converge_in`），生成物里也有 `precisionSpeed.community.me.images.*` 与 `precisionSpeed.community.images.read`。`openspec/specs/precision-speed-community/spec.md:297-333` 已把配图待审版与全组收敛写成交付行为。
+- 未改原因：这是能力状态描述，不是路径叙述；按任务约束不顺手改行为描述。需要阶段负责人确认社区 M1 是否已达可对外叙述的交付状态，再决定改文档还是补验收。
+
+## 4. 遗留的旧路径叙述（不在本次可写范围）
+
+以下文件仍叙述旧路径，属后续对账范围；本次未动，列出以便排期。
+
+| 文件 | 命中数 | 典型内容 |
+| --- | --- | --- |
+| `docs/wiki/privacy.md` | 17 行 | `$API/me/profile-data`（5 处）、`/me/privacy-consents*`（6 处）、`/me/profile/avatar-uploads` 与 `/{id}/completion`、`$API/me/profile/avatar`、`$API/privacy-notice`、`/me/phone-verifications`、`DELETE /me/phone` |
+| `docs/miniapps/precision-speed/api-integration-audit.md` | 8 行（第 71 行已是新路径） | 第 24、25、60、61、62、96 行的平台能力与头像路径表仍写 `/me/*`；第 71 行已是 `PUT /platform/files/{uploadId}` |
+| `docs/miniapp-platform-roadmap.md` | 第 33 行 | 资料副本与擦除路径仍写 `/me/profile-data` |
+| `docs/archive/precision-speed/remaining-scenarios.md` | — | 归档批次计划，无旧路径引用，建议不改 |
+
+`docs/wiki/privacy.md` 是工程规则要求的「使用页」，且是本仓库唯一写有头像上传、隐私同意、副本擦除操作步骤的页面——`docs/api/README.md:73` 与 `docs/wiki/content.md` 都链接到它。它整页停在旧路径，意味着当前面向运维与接入方的可执行步骤会请求不存在的路由。这一条比本次修的规格影响更直接，建议作为下一阶段的第一优先级。
+
+## 5. 验证
+
+```sh
+timeout 120 make spec-check
+timeout 120 python3 -B scripts/check-api-docs-counts.py
+```
+
+| 检查 | 改前（`dev@409ab97`） | 改后 |
+| --- | --- | --- |
+| `make spec-check` | 18 passed / 1 failed（19 items） | 18 passed / 1 failed，同为 `spec/miniapp-private-files` 的两条 RFC 2119 警告 |
+| `check-api-docs-counts.py` | 通过 | 通过（「API 文档的路径与操作计数与生成物一致」） |
+
+`miniapp-private-files` 的失败断言与本次改动无关，且改前改后文本相同（我只在其规格里核对现状，没有编辑该文件）：
+
+- `requirements[2]`「不可猜测标识不等于匿名授权」缺 SHALL/MUST
+- `requirements[4]`「用途绑定的通用字节上传入口」缺 SHALL/MUST
+
+两条都是「要求标题里没有 RFC 2119 关键词」的措辞警告，与路径无关。若要消掉，是在这两段正文补 SHALL/MUST 的措辞改动，属独立的小修，未纳入本次路径同步。
+
+## 6. 提交
+
+分支 `awsl1414/w8-spec-sync`，改动文件 7 个：4 个主规格、`docs/api/README.md`、`docs/wiki/content.md`、`docs/miniapps/precision-speed/community-media-contract.md`。未触碰 `docs/api/api-design.yaml`、`src/**`、`tests/**` 与主工作树。
+
+`report/report.md` 按交付要求重写为本阶段报告，原 W5 报告仍在版本库里（`dev@409ab97:report/report.md`），需要时可直接取回。

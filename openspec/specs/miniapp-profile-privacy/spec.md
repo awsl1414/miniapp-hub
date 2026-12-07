@@ -8,7 +8,7 @@
 
 ### Requirement: 本人资料
 
-GET/PATCH /me/profile SHALL 按应用和主体隔离。GET 空态不建档，返回 revision=0、nickname=null。普通资料不返回完整号码，不含 `hasAvatar`、`avatarStatus` 或任何头像占位。P2 增加真实 `avatar` 判别对象，独立表达有效图和在途候选。PATCH 按 expectedRevision 写入；字符串裁剪、NFC 后限 1–40 字素及 1024 UTF-8 字节且不含 NUL，须通过 T1；null 按本人及修订要求清空，不需要审核或昵称同意。
+GET/PATCH /platform/profile SHALL 按应用和主体隔离。GET 空态不建档，返回 revision=0、nickname=null。普通资料不返回完整号码，不含 `hasAvatar`、`avatarStatus` 或任何头像占位。P2 增加真实 `avatar` 判别对象，独立表达有效图和在途候选。PATCH 按 expectedRevision 写入；字符串裁剪、NFC 后限 1–40 字素及 1024 UTF-8 字节且不含 NUL，须通过 T1；null 按本人及修订要求清空，不需要审核或昵称同意。
 
 #### Scenario: 修订、同意与审核
 
@@ -17,7 +17,7 @@ GET/PATCH /me/profile SHALL 按应用和主体隔离。GET 空态不建档，返
 
 ### Requirement: 隐私声明及用途授权
 
-平台 SHALL 通过 GET /privacy-notice 提供显式启用应用的当前不可变版本，声明 `nickname`；仅在分别显式启用对应能力时声明 `phone` 或 `avatar` 用途。通过 GET/POST /me/privacy-consents 读与记录本人当前版本同意，DELETE /me/privacy-consents/{purpose} 撤回；不证明微信侧同意。未启用应用的 P1 入口返回 404；本人入口要求同应用有效会话。
+平台 SHALL 通过 GET /platform/privacy/notice 提供显式启用应用的当前不可变版本，声明 `nickname`；仅在分别显式启用对应能力时声明 `phone` 或 `avatar` 用途。通过 GET/POST /platform/privacy/consents 读与记录本人当前版本同意，DELETE /platform/privacy/consents/{purpose} 撤回；不证明微信侧同意。未启用应用的 P1 入口返回 404；本人入口要求同应用有效会话。
 
 #### Scenario: 过版、重放及撤回
 
@@ -26,7 +26,7 @@ GET/PATCH /me/profile SHALL 按应用和主体隔离。GET 空态不建档，返
 
 ### Requirement: 本域副本和擦除
 
-GET/DELETE `/me/profile-data` SHALL 仅覆盖当前应用本人的资料与用途同意；只有同应用有效本人会话且有当前合法绑定时，副本返回 `phone: {number,purpose,verifiedAtMs}`，其他情况省略 `phone`；不返回微信原始响应，结果不缓存。副本的 `profile.avatar` 仅在仍有合法当前头像时返回 `active` 和本人读图路径；不含候选、原始对象地址或过期图。删除必须带 `X-Confirm-Erase: profile-privacy`，仅删除本域数据，不撤会话或注销账户。旧 `/me/personal-data` 不挂载。
+GET/DELETE `/platform/privacy/data` SHALL 仅覆盖当前应用本人的资料与用途同意；只有同应用有效本人会话且有当前合法绑定时，副本返回 `phone: {number,purpose,verifiedAtMs}`，其他情况省略 `phone`；不返回微信原始响应，结果不缓存。副本的 `profile.avatar` 仅在仍有合法当前头像时返回 `active` 和本人读图路径；不含候选、原始对象地址或过期图。删除必须带 `X-Confirm-Erase: profile-privacy`，仅删除本域数据，不撤会话或注销账户。旧 `/me/personal-data` 不挂载。
 
 #### Scenario: 确认及晚到写入
 
@@ -68,7 +68,7 @@ GET/DELETE `/me/profile-data` SHALL 仅覆盖当前应用本人的资料与用�
 #### Scenario: 只读本人当前净化图
 
 - **WHEN** 同应用本人使用有效会话读取头像，或访问已失效、其他主体或尚未生效的图
-- **THEN** GET /me/profile/avatar 仅返回当前授权的完整净化 JPEG/PNG（最多 5 MiB），不重定向，`private, no-store`、`nosniff`；空态或失效为 404，有权的 Range 为 416，HEAD 不取图。
+- **THEN** GET /platform/avatar 仅返回当前授权的完整净化 JPEG/PNG（最多 5 MiB），不重定向，`private, no-store`、`nosniff`；空态或失效为 404，有权的 Range 为 416，HEAD 不取图。
 
 #### Scenario: 清除、过版与迟到
 

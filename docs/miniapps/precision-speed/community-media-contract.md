@@ -17,7 +17,7 @@
 - **Hub 没有对象存储签名能力。** 私有根走 `PrivateFiles` 的本地/受控对象端口，签发与撤销外链需要新建签名密钥、denylist 与审计，属新协议面；现有 `authorized_image`/`authorized_evidence` 已经在同进程内完成「读前授权 → 取字节 → 读后复核」。
 - **撤销必须即时且便宜。** 图票是一行带摘要与截止的记录，撤销等于删行；签名 URL 的撤销需要额外状态，且签名一旦发出就无法追回。
 - **三种读者共用一条字节出口。** 公开版、本人（含待审版）、维护者案件证据的授权依据完全不同（见下节 `view`），用「票记住依据 + 字节端点只认票」把三条依据收敛为一处复核，新增读场景不用再加字节路由。
-- **与头像同构。** 头像 `GET /me/profile/avatar` 也是 Hub 代理、`no-store`、无重定向、`Range` 拒绝为 `416`；社区只是多一层能力位，读盘与失败语义可以共用，不必维护第二套字节协议。
+- **与头像同构。** 头像 `GET /platform/avatar` 也是 Hub 代理、`no-store`、无重定向、`Range` 拒绝为 `416`；社区只是多一层能力位，读盘与失败语义可以共用，不必维护第二套字节协议。
 - **带宽可接受且可观测。** 单图 `full` 净化后 ≤5 MiB、`thumb` ≤512 KiB，一次最多 9 张；图片本就要经 Hub 才能保证「只读净化后的精确代次」，直链会把这条约束丢掉。
 
 **代价与承认的事实**：Hub 承担读带宽；授权是 300 秒能力窗，窗内已发出的字节不能追回；票过期即失效，但物理行清理依赖可信清扫。
@@ -58,7 +58,7 @@
 | 3 | POST | `/me/drafts/{draftId}/image-cancellations` | `U` + `W` | 必需 | `200 {cancelledImageIds}` |
 | 4 | POST | `/posts/{postId}/image-grants` | `A`（按 `view` 分级） | **不带** | `201 {token,expiresAtMs,images}` |
 | 5 | GET | `/images/{imageId}/{variant}` | `T`（只认图票） | **不带** | `200` 字节 |
-| 共用 | POST | `/api/v1/apps/{app}/private-file-uploads/{upload}`（**应用根，不是 `C`**） | 表单凭据 | 无 | `204` |
+| 共用 | PUT | `/api/v1/apps/{app}/platform/files/{uploadId}`（**平台通用入口，不是 `C`**） | 表单凭据 + `U` | 无 | `204` |
 
 权限记号：`U`=当前应用有效会话；`O`=本人（非本人隐藏为 `404`）；`A`=可选会话（仅当请求无 `Authorization` 时按游客规则）；`T`=只接受单值 `Authorization: Bearer <图票>`，不接受会话凭据充当票；`W`=动作头 `Idempotency-Key`（规范小写 UUID v4）。
 
@@ -106,7 +106,7 @@
       "imageId": "0b1c…",
       "expiresAtMs": 1767225600000,
       "uploaded": false,
-      "uploadUrl": "/api/v1/apps/alpha/private-file-uploads/0b1c…",
+      "uploadUrl": "/api/v1/apps/alpha/platform/files/0b1c…",
       "formFields": {"uploadGrant": "…"}
     }
   ]
@@ -335,14 +335,14 @@
 
 ---
 
-### 共用：`POST /api/v1/apps/{app}/private-file-uploads/{upload}`
+### 共用：`PUT /api/v1/apps/{app}/platform/files/{uploadId}`
 
 沿用 F1 原合同，不因社区新增字段：
 
-- 单个 `multipart/form-data`，`uploadGrant` 字段**在前**、唯一 `file` 字段**在后**；不使用会话 Bearer。
+- 单个 `multipart/form-data`，`uploadGrant` 字段**在前**、唯一 `file` 字段**在后**；除表单凭据外还要带同应用会话 Bearer（`U`）。
 - 其它字段、缺字段、顺序颠倒、多字段 → `422`；表单凭据无效/过期/槽不属于该应用 → `404`；封存冲突 `409`；超过声明 `sizeBytes` 或报文上限 → `413`；坏图片/超限解码 → `422`；不可用或结果不明 → `503`；成功 `204`（仅暂存完成）。
 
-服务端返回的 `uploadUrl` 已含 `{upload}`；客户端不得自行拼接域名，也不得把 `uploadGrant` 记入持久缓存。
+服务端返回的 `uploadUrl` 已指向 `/api/v1/apps/{app}/platform/files/{uploadId}`；客户端不得自行拼接域名，只校验路径含 `/platform/files/` 这一段前缀，也不得把 `uploadGrant` 记入持久缓存。
 
 ## DTO 形状
 
@@ -465,7 +465,7 @@ media_pending_v1  ──全组通过（唯一收敛事务）──► published
 
 - **R7（动作、回执、版本）**：预留、完成、取消各自独立键域，摘要绑定规范输入、原会话与前置版本；提交仍用 `submit` 键域（首提与重提共用），同版待审重放 `202`，已公开同版重放 `200`，升版 `409 submission_superseded`，旧回执无版 `409 action_unattributed`。
 
-- **平台私有上传**：共用 F1 上传入口（应用根），不新增字节写路由；社区只负责签发与消费。
+- **平台私有上传**：共用 F1 上传入口（`/platform/files`，不在社区根下），不新增字节写路由；社区只负责签发与消费。
 
 ## 契约与现有候选实现的差异（实现时须对齐，本文不改代码）
 

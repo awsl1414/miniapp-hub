@@ -29,7 +29,7 @@ make docs
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
 - 服务间册只有 `GET/POST /webhooks/wechat/apps/{app}`，不在 `/api/v1/apps/{app}` 前缀下，不接受小程序 Bearer。它是唯一微信消息回调路径，按应用显式绑定、默认关闭；可为该应用挂载客服文本或媒体审核回执等实际持久消费者。GET 原样回显挑战；POST 对已注册消费者只在提交或持久等价后回 `text/plain success`；被明确忽略的已验类型不等于业务收件，未注册且未标记忽略的类型不确认。A2 不使用 Bearer 或 JSON 错误信封；K1 不新增客服 HTTP。[回调用法](../wiki/wechat.md#安全回调)
-- 两册都不含 Loco 探针和 `/internal/` 前缀（微信取图审核路由属于后者）。`/me/profile/avatar` 的 HEAD 是显式声明并导出的操作，不属于框架隐式 HEAD。
+- 两册都不含 Loco 探针和 `/internal/` 前缀（微信取图审核路由属于后者）。`/platform/avatar` 的 HEAD 是显式声明并导出的操作，不属于框架隐式 HEAD。
 - `docs/api/openapi-controlled.json` 已删除；导出器发现该文件会直接报错并要求先移除。
 
 ### 查询参数与 422 键名回显
@@ -70,10 +70,10 @@ make docs
 | `/platform/privacy/notice` | GET | 1 |
 | `/platform/profile` | GET, PATCH | 2 |
 
-- 资料副本与擦除只走 `/me/profile-data`。旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不重定向，也不保留别名。[本人资料用法](../wiki/privacy.md)
+- 资料副本与擦除只走 `/platform/privacy/data`。旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不重定向，也不保留别名。[本人资料用法](../wiki/privacy.md)
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。
 - 资料功能要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。普通资料返回昵称和修订；启用头像时，`avatar` 分别表达当前有效图和在途候选。手机号验证与解绑、头像默认关闭；完整手机号只在有合法绑定的本人副本中返回。
-- F1 默认关闭，启用要求独占私有 Local 根。上传使用先 grant 后 file 的 multipart，无额外 Bearer；204 仅表示暂存。没有通用签发、完成、下载或列表 HTTP。
+- F1 默认关闭，启用要求独占私有 Local 根。签发、上传、读取分别是 `POST /platform/files`、`PUT /platform/files/{uploadId}`、`GET /platform/files/{uploadId}`，上传用先 grant 后 file 的 multipart，除表单凭据外还要求同应用会话 Bearer；`204` 仅表示暂存。没有通用的完成或列表 HTTP。
 - K2 客服回复、W1/W2 反馈、S1/S2 订阅尚未正式接线。M1 的审核图字节入口只供微信，不属于小程序客户端路由。
 
 ### 客户端册：精准测速公开读取

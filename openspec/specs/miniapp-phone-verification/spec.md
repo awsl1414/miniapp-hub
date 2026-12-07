@@ -8,7 +8,7 @@
 
 ### Requirement: 专用码兑换
 
-`POST /api/v1/apps/{app}/me/phone-verifications` 默认关闭。只有显式获批的同应用 `phone` 用途、当前声明授权和有效会话才允许兑换。请求 SHALL 只接受单个合法 `application/json`，正文最多 4096 字节，JSON 对象仅允许一个字符串 `code`，值为 1–256 字节的可见 ASCII（0x21–0x7E），不裁剪，也不接受查询参数。服务只以该会话可信同应用 OpenID、一次性专用码和同应用稳定凭证提交给微信；仅接受与 AppID 及 UTC 时间窗相符的水印。
+`POST /api/v1/apps/{app}/platform/phone/verifications` 默认关闭。只有显式获批的同应用 `phone` 用途、当前声明授权和有效会话才允许兑换。请求 SHALL 只接受单个合法 `application/json`，正文最多 4096 字节，JSON 对象仅允许一个字符串 `code`，值为 1–256 字节的可见 ASCII（0x21–0x7E），不裁剪，也不接受查询参数。服务只以该会话可信同应用 OpenID、一次性专用码和同应用稳定凭证提交给微信；仅接受与 AppID 及 UTC 时间窗相符的水印。
 
 #### Scenario: 严格请求及鉴权
 
@@ -22,7 +22,7 @@
 
 ### Requirement: 最小落库及解绑
 
-成功 SHALL 只持久加密规范号、用途及必要的验证和授权元数据，200 仅返回 `{maskedPhone,verifiedAtMs}`。`DELETE /api/v1/apps/{app}/me/phone` SHALL 幂等返回 204。两个入口均不缓存；号码不得用作账户因子或跨应用关联。
+成功 SHALL 只持久加密规范号、用途及必要的验证和授权元数据，200 仅返回 `{maskedPhone,verifiedAtMs}`。`DELETE /api/v1/apps/{app}/platform/phone` SHALL 幂等返回 204。两个入口均不缓存；号码不得用作账户因子或跨应用关联。
 
 #### Scenario: 撤回、解绑或写入资格失效
 
