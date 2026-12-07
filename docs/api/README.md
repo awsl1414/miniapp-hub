@@ -14,11 +14,11 @@ make docs
 
 `make openapi-target` 面向设计已写定、实现尚未跟进的阶段：它列出设计与实现的差异（差异就是待办清单，不因此失败），并把设计导出为 `target/api/api-design.json`（`target/` 已在 `.gitignore` 中，不提交）。
 
-[`api-design.yaml`](api-design.yaml) 是唯一设计文件，本身是标准 OpenAPI 3.1 文档，可直接导入 ApiFox、Scalar 或任何 OpenAPI 工具查看分组、参数与 schema。它不派生第二份设计文件。每个分组用 `x-gate` 标注启停门，顶层 `x-modules` 登记合法模块名。
+[`api-design.yaml`](api-design.yaml) 是唯一设计文件，本身是标准 OpenAPI 3.1 文档，可直接导入 ApiFox、Scalar 或任何 OpenAPI 工具查看分组、参数与 schema。它不派生第二份设计文件。每个分组用 `x-gate` 标注唯一的启停门：**分组 = 门，不按交付批次划分**——同一分组内所有操作共用同一个门与同一种失败形态，加一个开关就要加一个分组。门的闭集以及「配置域 → 分组」的对应关系见[配置域与 API 分组](../platform-configuration-domains.md#五与-api-分组的对应)，顶层 `x-modules` 登记合法模块名。`scripts/check-api-design.py` 以设计文件为期望值，逐项比对生成物的分组名与 `x-gate` 取值，缺分组、缺门或值不同都失败。
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 50 条路径、69 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-design.py`](../../scripts/check-api-design.py) 逐条核对方法、路径、分组、认证与设计文件是否一致，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 50 条路径、69 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-design.py`](../../scripts/check-api-design.py) 逐条核对方法、路径、分组、认证与分组的 `x-gate` 是否与设计文件一致，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
@@ -140,7 +140,7 @@ make docs
 - 上报由**部署配置**控制，不是用户设置：`settings.products.precision_speed.results.reporting_enabled`（环境变量 `PS_RESULTS_REPORTING`，默认 `true`）关闭后，`PUT /me/results/{resultId}` 返回 `200 {"outcome":"disabled"}` 且不落库、不占原动作键，已存数据仍可读删与公开撤回。该接口不要求同意代次，带旧 `consentRevision` 字段按未知字段 `422` 拒绝。上榜与匿名比较是产品直接功能，不设部署开关：预览、发布、榜单读取与比较无条件可用，没有对应的 `403` 错误码。旧的 `/me/results/reporting`（用户开关读写）与 `/me/results/reporting-consent`、四张用途登记表均已删除，无别名。
 - 匿名榜单无 `roundId`、主体、设备或网络字段，`source` 固定为 `userShare`；排序按下载速率、完成时间、发布时间、公开 ID 依次倒序，上行速率只展示不参与排序；游标键含下载速率，旧口径的游标令牌一律按 `422 invalid_input` + `details.kind="cursor_invalid"` 拒绝，客户端重拉第一页；比较使用 POST 避免读数进入 URL，少于 20 条时两个百分位均为 `null`。
 - 游客凭证签发（`POST /results/guest-credentials`）是匿名安全动作，不需要认证头，也不接受 `Idempotency-Key`（带动作头按 `422 invalid_input` 拒绝）。它按应用限流：同一应用每 60 秒最多 60 次，超配额返回 `429`（`code` 为 `too_many_requests`，带 1–60 的整数秒 `Retry-After`）；限流不影响已持有 `PrecisionGuest` 令牌的保存、读取与回执。
-- 游客认领（`claim-previews`、`claim`）已实现：游客凭证签发后以 `Authorization: PrecisionGuest <opaque>` 保存成绩，登录后凭短票认领到账号。首次绑定不可改绑；已被其他账号认领返回 `409 conflict` + `details.kind="claim_conflict"`。`claim` 的回执查询在短票过期时返回 `outcome: "unresolved"`，不伪造已应用。
+- 游客认领（`claim-preview`、`claim`）已实现：游客凭证签发后以 `Authorization: PrecisionGuest <opaque>` 保存成绩，登录后凭短票认领到账号。首次绑定不可改绑；已被其他账号认领返回 `409 conflict` + `details.kind="claim_conflict"`。`claim` 的回执查询在短票过期时返回 `outcome: "unresolved"`，不伪造已应用。
 - 原动作回执的 `action` 取 `save|delete|claim|publish|unpublish`，`save` 的键为轮次 UUID，其余为原动作键。命中原动作返回 `applied`，查不到返回 `unresolved`，不据此判定「未写入」。未列出的动作返回 `422 invalid_input`：用户开关作废后 `reporting` 也在其中，`consent-grant`／`consent-withdraw` 不保留。
 - 该接口的正式启用仍需真实配置开关与生产部署输入；当前 `cargo api-docs` 只声明契约，派生自控制器签名与上述配置。
 
@@ -174,7 +174,7 @@ make docs
 
 ## 新增接口
 
-1. 用 Loco 注册 `/api` 下的接口。在 handler 上使用 `#[utoipa::path]` 声明 HTTP 方法、完整路径、参数和响应。平台能力使用 `platform` 标签；精准测速候选与文字社区分别使用 `precision-speed` 和 `precision-speed-community` 标签，微信回调使用服务间册的 `wechat-callback` 标签。
+1. 用 Loco 注册 `/api` 下的接口。在 handler 上使用 `#[utoipa::path]` 声明 HTTP 方法、完整路径、参数和响应。分组按门划分，不按交付批次划分：平台能力按域用 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`、`platform-capabilities` 标签，精准测速用 `precision-speed-candidates`、`precision-speed-community`、`precision-speed-results`，示例小程序用 `miniprogram-demo`，微信回调使用服务间册的 `wechat-callback` 标签。新分组要在 [`api-design.yaml`](api-design.yaml) 的 `tags` 里同时给出唯一 `x-gate`，并在 [`src/openapi.rs`](../../src/openapi.rs) 的 `GroupGates` 注入同名同值；两处不一致时 `make openapi-check` 失败。
 2. 请求和响应 DTO 从 `utoipa::ToSchema` 生成 schema。分页响应引用具体的 `Page<T>` 类型。错误响应可用 `(status = 404, response = ApiError)` 引用共享定义，其中 `x-request-id` 是响应头。
 3. 将标注后的 handler 放入 [`ApiDoc` 的 `paths(...)`](../../src/openapi.rs) 清单，客户端操作进 `ApiDoc`，服务间回调进 `ServiceApiDoc`；再运行 `cargo api-docs` 同时更新两册 JSON。接口行为和验收场景继续记录在 OpenSpec。
 
