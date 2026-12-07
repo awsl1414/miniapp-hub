@@ -1616,6 +1616,44 @@ async fn guest_credential_saves_reads_and_lists_own_result() {
     .unwrap();
 }
 
+/// 签发响应携带可用的游客秘密，必须与同组其余成绩路由一样声明不可缓存。
+///
+/// 这条路由曾经漏在 `ROUTE_POLICIES` 之外：响应因此没有 `cache-control: no-store`，
+/// 前置代理可以把一次 201 的 `guestToken` 缓存后发给别人；同一个漏项还让它拿不到
+/// `timeout_as_unavailable`，处理超时会以 408 而不是 503 回给客户端。
+#[tokio::test]
+async fn guest_credential_issuance_is_uncacheable() {
+    common::Scope::run(async |scope| {
+        let db = scope.db().clone();
+        let router = router(db).await?;
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/results/guest-credentials"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 201);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .map(|value| value.to_str().unwrap()),
+            Some("no-store"),
+            "签发响应带有效凭证，不得被任何缓存复用"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
 /// 用例 2：登录后认领预览 → 认领 → 账号列表可见，游客侧不再可见。
 #[tokio::test]
 async fn claim_moves_guest_result_to_the_account() {

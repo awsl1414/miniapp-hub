@@ -16,6 +16,10 @@ pub(crate) const ROUTE_POLICIES: RoutePolicies = &[
     (precision_speed::CANDIDATES_PATH, candidates_policy()),
     (precision_speed::PUBLIC_EGRESS_PATH, egress_policy()),
     (
+        precision_speed_results::GUEST_CREDENTIALS_PATH,
+        precision_speed_results::results_policy(),
+    ),
+    (
         precision_speed_results::RESULTS_PATH,
         precision_speed_results::results_policy(),
     ),

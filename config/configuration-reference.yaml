@@ -603,7 +603,7 @@
 #   上榜与匿名比较是产品直接功能，不设开关，也没有拒绝分支；对外只说临时不可用，
 #   不说「功能未启用」。
 #
-# 判定 保留（两个死键除外，见下）
+# 判定 保留（每一项都有当前消费方）
 #       results:
 #         # 键 reporting_enabled   层 PS   环境变量 PS_RESULTS_REPORTING   默认 true
 #         #   部署侧成绩上报总开关。属履行服务所必需，不设逐用户开关。
@@ -648,14 +648,21 @@
 #         #   时延读数上限（毫秒）。
 #         max_latency_ms: 6000
 #
-#         # ── 以下两项在 T66 审计中判定删除（R-1）──
-#         # guest_ttl_ms        游客身份凭证有效期。**当前没有任何消费方**：
-#         #                     唯一写入入口 issue_guest 只有测试调用，
-#         #                     生产 claim/claim_preview 直接返回 NotImplemented。
-#         # claim_ticket_ttl_ms 认领票据有效期。同样无消费方。
-#         # 现在调它们不会改变任何可观察行为。接线认领能力时按届时的真实需求再加回。
-#         # guest_ttl_ms: 86400000
-#         # claim_ticket_ttl_ms: 86400000
+#         # 键 guest_ttl_ms        层 PS   默认 86400000（1 天）
+#         # 环境变量 PS_RESULTS_GUEST_TTL_MS
+#         #   游客身份凭证的有效期。签发入口是匿名路由
+#         #   POST /api/v1/apps/{app}/precision-speed/results/guest-credentials，
+#         #   响应里的 expiresAtMs 就是 now + 本值，同时写进凭证行作为硬到期时刻；
+#         #   到期后该 token 一律按未认证处理，客户端只能重签，拿不到原归属。
+#         #   凭证只证明身份，不承载上报权限，所以它不是可用性开关。
+#         guest_ttl_ms: 86400000
+#
+#         # 键 claim_ticket_ttl_ms  层 PS   默认 86400000（1 天）
+#         # 环境变量 PS_RESULTS_CLAIM_TTL_MS
+#         #   认领短票的有效期上限。claim-previews 签发短票、claim 核验短票都读它；
+#         #   实际到期取 min(本值, 游客凭证到期, 精确会话行到期, 成绩 retainedUntilMs)，
+#         #   所以调大不会越过任何一个真实边界，调小则让用户在预览后更快失去确认窗口。
+#         claim_ticket_ttl_ms: 86400000
 
 
 # =============================================================================
