@@ -436,6 +436,21 @@ pub(crate) struct EvidenceState {
     pub(crate) earliest_deadline_ms: Option<u64>,
 }
 
+/// 证据链上「缺哪一环」的闭集。
+///
+/// 这些字面量同时是作业跳过日志的 `reason` 与证据链兜底检查记的 `reason`：
+/// 告警规则按它们聚合，所以只在这里定义，调用点不写字符串。
+pub(crate) mod missing {
+    pub(crate) const CATALOG: &str = "catalog";
+    pub(crate) const DOMAINS: &str = "domains";
+    pub(crate) const ENDPOINT_FACTS: &str = "endpoint_facts";
+    pub(crate) const HEALTH: &str = "health";
+    pub(crate) const METERING: &str = "metering";
+
+    /// 属于本作业自己要写的那两类证据：上游已就绪，缺它们不算前置未满足。
+    pub(crate) const OWN: [&str; 2] = [HEALTH, METERING];
+}
+
 impl EvidenceState {
     /// 缺失的第一处证据；证据都在时返回 `None`。
     ///
@@ -443,21 +458,29 @@ impl EvidenceState {
     /// 上游没就绪时下游必然也缺，先修下游没意义。
     pub(crate) fn missing(&self) -> Option<&'static str> {
         if self.catalog != StreamState::Fresh {
-            return Some("catalog");
+            return Some(missing::CATALOG);
         }
         if self.domains != StreamState::Fresh {
-            return Some("domains");
+            return Some(missing::DOMAINS);
         }
         if self.endpoint_facts == 0 {
-            return Some("endpoint_facts");
+            return Some(missing::ENDPOINT_FACTS);
         }
         if self.health == 0 {
-            return Some("health");
+            return Some(missing::HEALTH);
         }
         if self.metering == 0 {
-            return Some("metering");
+            return Some(missing::METERING);
         }
         None
+    }
+
+    /// 健康测量作业的前置缺口：上游（目录、双栏、端点事实）缺的第一环。
+    ///
+    /// 只缺健康或计量说明前置都已就绪——那正是本作业要写的东西，所以返回 `None`。
+    /// 判据取自 [`Self::missing`]，不另立一套：否则跳过条件会与读侧准入判据漂移。
+    pub(crate) fn measurement_gap(&self) -> Option<&'static str> {
+        self.missing().filter(|gap| !missing::OWN.contains(gap))
     }
 }
 

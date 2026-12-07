@@ -1,7 +1,7 @@
-//! 健康测量任务的标准 CLI 验收：注册、默认关闭、参数拒绝和空计划不外呼。
+//! 健康测量任务的标准 CLI 验收：注册、默认关闭、参数拒绝、前置未就绪时跳过，空计划不外呼。
 //!
 //! 用例只走任务注册与调度列表，不启动调度进程，也不连接任何真实节点；
-//! 空目录时任务在建立网络客户端之前返回，因此不会产生外部请求。
+//! 目录还没推进时任务在建立网络客户端之前跳过，因此不会产生外部请求。
 
 use loco_rs::{
     app::Hooks,
@@ -16,10 +16,12 @@ use miniapp_hub::{
     },
     platform::{auth::Dependencies, runtime::ControlledDependencies},
 };
+use sea_orm::ConnectionTrait;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+use tracing::instrument::WithSubscriber;
 
 /// 合成微信端口：只提供设置里的秘密名，不访问任何外部服务。
 #[derive(Default)]
@@ -66,6 +68,22 @@ fn settings() -> serde_json::Value {
     })
 }
 
+/// 健康与计量两张证据表的行数：跳过时两表都必须为空。
+async fn health_rows(scope: &crate::common::db::Scope) -> loco_rs::Result<i64> {
+    scope
+        .db()
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "SELECT (SELECT count(*) FROM precision_speed_node_health)
+                  + (SELECT count(*) FROM precision_speed_node_metering) AS rows",
+        ))
+        .await
+        .map_err(loco_rs::Error::wrap)?
+        .ok_or_else(|| loco_rs::Error::string("计数查询必须有结果行"))?
+        .try_get("", "rows")
+        .map_err(loco_rs::Error::wrap)
+}
+
 async fn context(scope: &crate::common::db::Scope) -> loco_rs::Result<loco_rs::app::AppContext> {
     let mut config = App::load_config(&Environment::Test).await?;
     config.settings = Some(settings());
@@ -97,8 +115,19 @@ async fn registered_task_is_idle_by_default_and_rejects_arguments() {
                 .await
                 .is_err()
         );
-        // 空目录：任务在建立测量客户端前返回成功，不产生外部请求。
-        run(Vars::default()).await?;
+        // 空目录：前置自查发现目录还没推进，记 warn 后返回成功，不建测量客户端也不写证据。
+        let logs = crate::tasks::log_capture::LogCapture::default();
+        run(Vars::default())
+            .with_subscriber(crate::tasks::log_capture::subscriber(&logs))
+            .await?;
+        let captured = logs.text();
+        assert!(captured.contains("health_measure_skipped"), "{captured}");
+        // 缺的是链上第一环：目录。跳过原因取自证据台账的闭集，不是动态字符串。
+        assert!(
+            captured.contains(r#""reason":"catalog""#),
+            "跳过原因必须点名缺的那一环：{captured}"
+        );
+        assert_eq!(health_rows(scope).await?, 0);
         Ok(())
     })
     .await

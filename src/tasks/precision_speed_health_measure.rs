@@ -5,9 +5,12 @@
 //! 约束时写健康与计量两表（端点事实由目录桥接维护）；任一失败则删除该代次
 //! 旧证据，使候选立即回落到 503。
 //!
-//! 调度条目默认 `run_on_start: false`；未显式触发时任务不运行，也不会产生外部请求。
-//! 没有可测节点时在建立网络客户端之前就返回，不访问公网。调度进程启动时的有序预热
-//! 由 `precision_speed_evidence_chain` 统一调用本作业的实现。
+//! 开跑前先自查前置：证据台账里还不是「只缺健康与计量」时记 `health_measure_skipped`
+//! 并返回成功，不建外呼客户端也不写半套证据。调度进程给每个 `run_on_start` 作业
+//! 各起一个子进程且不等待完成，启动瞬间四个单环节作业会并发，前置自查因此是顺序
+//! 约束的可执行形式：目录、双栏或端点事实还没到位时跳过后由证据链兜底补齐。
+//!
+//! 调度进程启动时的有序预热由 `precision_speed_evidence_chain` 统一调用本作业的实现。
 
 use loco_rs::prelude::*;
 
@@ -66,6 +69,21 @@ pub(crate) async fn measure(ctx: &AppContext) -> Result<()> {
     };
     for binding in bindings {
         let binding = &binding;
+        // 前置自查：上游（目录 → 双栏 → 端点事实）缺第一环时本环节还没轮到，跳过
+        // 而不是写一份没有目录或双栏可绑的孤立证据。判据是台账的只读汇总，与读侧
+        // 准入、证据链兜底检查同源（`EvidenceState::missing()`）。
+        let state = health::evidence_state(&ctx.db, binding, now())
+            .await
+            .map_err(Error::wrap)?;
+        if let Some(gap) = state.measurement_gap() {
+            crate::log_warn!(
+                LogDomain::TASK_PRECISION_SPEED_HEALTH_MEASURE,
+                app = binding.key(),
+                reason = gap,
+                "health_measure_skipped"
+            );
+            continue;
+        }
         let plan = health::plan(&ctx.db, binding, &settings, now())
             .await
             .map_err(Error::wrap)?;

@@ -465,6 +465,27 @@ GET /api/v1/apps/{app}/precision-speed/public-egress MUST 独立于候选与归�
 - **WHEN** 可测节点数不超过 `max_nodes`
 - **THEN** 本轮全部节点都获得测量名额，`overflow` 为 0
 
+### Requirement: 单环节作业启动前自查前置
+
+采集 → 桥接 → 双栏 → 健康 的顺序 MUST 由每个作业自己的前置断言保证，MUST NOT 只靠排程相位或配置注释。桥接作业 MUST 在写发布事实之前确认采集账本里存在本轮可用的完整批次；双栏作业 MUST 确认当前代目录已由桥接推进；健康测量作业 MUST 用与读侧准入同一份判据（`EvidenceState::missing()`）确认只缺健康与计量。前置未就绪时作业 MUST 记一条 `warn` 级跳过事件（`bridge_skipped`、`domain_sync_skipped`、`health_measure_skipped`），`reason` MUST 取自闭集常量而 MUST NOT 拼接动态字符串，并 MUST 以成功结束、不写任何证据。
+
+#### Scenario: 冷启动时四个作业并发
+
+- **WHEN** 调度进程启动，四个单环节作业都带 `run_on_start: true`，采集账本里还没有完整批次
+- **THEN** 桥接、双栏与健康测量各自记录跳过事件并成功退出，不写任何发布事实或证据
+- **AND** `precision_speed_evidence_chain` 在一个进程内按序跑完四段，把缺口补齐
+
+#### Scenario: 前置未就绪不报失败
+
+- **WHEN** 手工触发 `precision_speed_health_measure` 且当前代目录尚未推进
+- **THEN** 任务以成功结束，日志一条 `warn` `health_measure_skipped`，`reason=catalog`
+- **AND** 不建立外部客户端，也不写入健康或计量证据
+
+#### Scenario: 过期采集批次不推进
+
+- **WHEN** 采集账本里的完整批次已超过目录有效期，桥接作业被触发
+- **THEN** 桥接记录 `bridge_skipped`，`reason=batch_expired`，不把该批推进为当前代
+
 ### Requirement: 证据链有周期性兜底
 
 `precision_speed_evidence_chain` MUST 按固定周期排程，MUST NOT 只在进程启动时运行一次。每次触发 MUST 先做只读检查：当前证据齐全且都不临近过期时 MUST 直接跳过且不发起任何外部请求；存在缺失或临近过期时 MUST 按 采集 → 桥接 → 双栏 → 健康 的顺序补齐。

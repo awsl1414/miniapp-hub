@@ -79,25 +79,23 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                     binary(&["scheduler", "--config", "config/scheduler.yaml", "--list"])
                         .output()?;
                 assert!(schedule.status.success());
+                // 四个单环节作业各自自查前置（采集账本的完整批次、当前代目录、端点事实），
+                // 前置没就绪时跳过而不是写坏证据，因此全部随进程启动；并发启动不再打乱顺序。
                 let listed = String::from_utf8_lossy(&schedule.stdout);
-                assert!(listed.contains("precision_speed_web_job"));
-                assert!(listed.contains("precision_speed_catalog_bridge"));
-                assert!(listed.contains("precision_speed_domain_sync"));
-                // 健康测量条目默认关闭：列出时 `run_on_start` 必须是 false。
-                let health_line = listed
-                    .lines()
-                    .find(|line| line.contains("precision_speed_health_measure"))
-                    .expect("健康测量作业应登记在调度里");
-                assert!(health_line.contains("false"), "{health_line}");
-                // 双栏同步同样默认关闭。
-                let domain_line = listed
-                    .lines()
-                    .find(|line| line.contains("precision_speed_domain_sync"))
-                    .expect("双栏同步作业应登记在调度里");
-                assert!(domain_line.contains("false"), "{domain_line}");
-                // 启动预热只能落在一个有序链作业上。四个单环节作业一旦重新打开
-                // `run_on_start`，调度器会并发起四个子进程，把采集 → 桥接 → 双栏 → 健康的顺序打乱。
-                let startup_jobs = listed
+                for name in [
+                    "precision_speed_web_job",
+                    "precision_speed_catalog_bridge",
+                    "precision_speed_domain_sync",
+                    "precision_speed_health_measure",
+                ] {
+                    let line = listed
+                        .lines()
+                        .find(|line| line.contains(name))
+                        .unwrap_or_else(|| panic!("{name} 应登记在调度里"));
+                    assert!(line.contains("true"), "{name}: {line}");
+                }
+                // 启动预热与周期兜底仍由链作业负责，它只在证据有缺口时才按序补跑。
+                let mut startup_jobs = listed
                     .lines()
                     .filter_map(|line| {
                         let mut fields = line.split_whitespace();
@@ -106,7 +104,18 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                         (fields.next() == Some("true")).then_some(name)
                     })
                     .collect::<Vec<_>>();
-                assert_eq!(startup_jobs, ["precision_speed_evidence_chain"]);
+                // `--list` 按作业名排序输出，不按配置文件里的顺序。
+                startup_jobs.sort_unstable();
+                assert_eq!(
+                    startup_jobs,
+                    [
+                        "precision_speed_catalog_bridge",
+                        "precision_speed_domain_sync",
+                        "precision_speed_evidence_chain",
+                        "precision_speed_health_measure",
+                        "precision_speed_web_job",
+                    ]
+                );
                 for name in [
                     "precision_speed_import",
                     "precision_speed_sync",

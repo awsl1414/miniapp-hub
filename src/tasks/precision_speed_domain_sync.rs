@@ -4,18 +4,36 @@
 //! `requestdomain` / `wsrequestdomain` 推进为 domains 发布事实。读取失败、
 //! 无稳定凭证或当前没有目录时都不写双栏，既有有效证据保持到自身截止时间。
 //!
-//! 调度条目默认 `run_on_start: false`；未显式触发时任务不运行。没有合格应用
-//! 时在建立网络客户端之前返回，不产生任何外部请求。调度进程启动时的有序预热
-//! 由 `precision_speed_evidence_chain` 统一调用本作业的实现。
+//! 开跑前先自查前置：当前代目录还没由桥接推进时记 `domain_sync_skipped` 并返回成功。
+//! 双栏写入以当前目录为对账基准，先于目录推进就写只会写出一份没有目录可对的孤立双栏。
+//! 调度进程给每个 `run_on_start` 作业各起一个子进程且不等待完成，启动瞬间四个单环节
+//! 作业会并发，前置自查因此是顺序约束的可执行形式。
+//!
+//! 调度进程启动时的有序预热由 `precision_speed_evidence_chain` 统一调用本作业的实现。
 
 use loco_rs::prelude::*;
 
 use crate::{
     integrations::wechat::domain_info::WechatDomainInfo,
-    miniapps::precision_speed::catalog::domain_sync::{self, Synced},
+    miniapps::precision_speed::catalog::{
+        domain_sync::{self, Synced},
+        health,
+        publication_gate::publication_facts::StreamState,
+    },
     platform::{applications::Product, runtime::PlatformRuntime},
     telemetry::LogDomain,
 };
+
+/// 双栏同步的跳过原因闭集。与 `SkipReason` 同风格：告警按字面量聚合，
+/// 拼接动态字符串会让规则随文案漂移。
+mod skip_reason {
+    /// 没有绑定 `precision-speed` 的应用。
+    pub(super) const NO_BOUND_APP: &str = "no_bound_app";
+    /// 当前代目录还没由桥接推进：双栏没有可对账的基准。
+    pub(super) const CATALOG_NOT_CURRENT: &str = "catalog_not_current";
+    /// 绑定应用未启用或未建立会话。
+    pub(super) const NOT_ENABLED: &str = "not_enabled";
+}
 
 pub struct PrecisionSpeedDomainSync;
 
@@ -55,7 +73,7 @@ pub(crate) async fn sync(ctx: &AppContext) -> Result<()> {
     if bindings.is_empty() {
         crate::log_info!(
             LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC,
-            reason = "no_bound_app",
+            reason = skip_reason::NO_BOUND_APP,
             "domain_sync_skipped"
         );
         return Ok(());
@@ -73,11 +91,25 @@ pub(crate) async fn sync(ctx: &AppContext) -> Result<()> {
     for binding in bindings {
         let key = binding.key().to_owned();
         let binding = &binding;
+        // 前置自查：双栏写入以当前代目录为对账基准。目录没推进时数据链上游还没轮到
+        // 本环节，直接跳过而不写孤立双栏；判据取自证据台账的只读汇总，与读侧准入同源。
+        let state = health::evidence_state(&ctx.db, binding, now())
+            .await
+            .map_err(Error::wrap)?;
+        if state.catalog != StreamState::Fresh {
+            crate::log_warn!(
+                LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC,
+                app = key.as_str(),
+                reason = skip_reason::CATALOG_NOT_CURRENT,
+                "domain_sync_skipped"
+            );
+            continue;
+        }
         let Some(app) = sessions.resolve_id(binding.id()) else {
             crate::log_info!(
                 LogDomain::TASK_PRECISION_SPEED_DOMAIN_SYNC,
                 app = key.as_str(),
-                reason = "not_enabled",
+                reason = skip_reason::NOT_ENABLED,
                 "domain_sync_skipped"
             );
             continue;

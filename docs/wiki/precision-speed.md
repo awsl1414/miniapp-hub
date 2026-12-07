@@ -14,7 +14,7 @@
 以下为当前 `dev` 的实现：目录改由网页接口采集作业维护，不再读取固定 `CN.csv`，也没有同步、补导、回退、准入或独立健康任务。采集与桥接只跑在独立调度进程，HTTP 副本只读发布结果。链路和隔离证据见[候选链路验收](../miniapps/precision-speed/t2-candidate-chain-verification.md)。
 
 - **采集**：`precision_speed_web_job` 每轮从 `https://nodes-api.speedtest.cn/` 取并集去重；只有全部参数集都拿到完整可解结果才推进当前目录，失败只追加批次、保留上一份有效目录。参数集为 `domainType=2&https=1` 与 `domainType=2&https=1&limitNodePage=1`：`https` 与 `domainType` 联合生效，缺 `domainType=2` 时接口只返回明文池，因此明文参数集不能与 HTTPS 池并集，否则同一节点 ID 的端点不一致会让整批判为冲突身份。作业参数为 `settings.products.precision_speed.catalog.timeout_ms`（1000–15000，默认 4000）和 `concurrency`（1–8，默认 3）。
-- **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记五个作业：`precision_speed_evidence_chain` 是唯一 `run_on_start: true` 的作业，调度进程启动时按采集 → 桥接 → 双栏 → 健康的顺序跑完一轮；四个单环节作业保持 `run_on_start: false`，按错峰排程各自执行。其中 `precision_speed_domain_sync` 是双栏事实的唯一写入口。顺序是业务约束，由代码保证，不能靠排程时序。
+- **桥接**：`precision_speed_catalog_bridge` 把完整批次推进为发布事实与端点技术事实，不写健康或计量。`config/scheduler.yaml` 已登记五个作业，五个都带 `run_on_start: true`：四个单环节作业各自在开跑前自查前置（采集账本的完整批次、当前代目录、端点事实），前置没就绪时记一条 `*_skipped` 就返回成功，不会写出无效证据；`precision_speed_evidence_chain` 负责在启动时按序补齐缺口。其中 `precision_speed_domain_sync` 是双栏事实的唯一写入口。顺序是业务约束，由代码里的前置断言保证，不能靠排程时序。
 
 按[标准文字社区候选](#标准文字社区候选)登记同一 `product: precision-speed` 应用、预检并启动（社区不需要任何秘密）；旧 `settings.precision_speed_catalog` 与 `capabilities.speed_test_candidates` 会被预检拒绝。本机可依次执行：
 
@@ -33,7 +33,7 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-t
 
 ## 本机联调前的证据准备
 
-`config/scheduler.yaml` 里四个单环节作业都是 `run_on_start: false`，只启动 HTTP 服务不会产生任何证据；启动独立调度进程时，`precision_speed_evidence_chain` 会按依赖顺序自动预热一轮。证据过期后候选按台账口径如实返回 `503`，看上去像联调失败，实际是作业没跑。本机联调候选、排行、历史与社区读之前，先把候选依赖的证据跑起来：要么启动独立调度进程让它按序预热，要么手工按下列顺序逐条执行。
+`config/scheduler.yaml` 里五个作业都带 `run_on_start: true`，四个单环节作业各自先自查前置：只启动 HTTP 服务不会产生任何证据；启动独立调度进程时，没轮到的环节自己跳过后由 `precision_speed_evidence_chain` 按依赖顺序补齐一轮。证据过期后候选按台账口径如实返回 `503`，看上去像联调失败，实际是作业没跑。本机联调候选、排行、历史与社区读之前，先把候选依赖的证据跑起来：要么启动独立调度进程让它按序预热，要么手工按下列顺序逐条执行。
 
 ### 先确认公网出口链路
 
@@ -132,9 +132,9 @@ cargo loco task precision_speed_health_measure  # 健康测量：写健康与计
 - **为什么必须按顺序**：健康测量只测「具备当前代端点事实」的成员，没有端点事实的节点在计划阶段就被跳过，也不占名额（`src/miniapps/precision_speed/catalog/health.rs` 的 `node_plan`）；端点事实由桥接维护；桥接又需要一整批采集结果。顺序错了，后一步只会打印 `nodes=0` 就退出，不写任何证据。
 - **微信双栏同样是前置**：健康测量的一致性视图同时要求当前代目录与当前代微信双栏事实，缺任一项就直接读到空计划。本机还没推进当前代双栏时，`precision_speed_health_measure` 会跳过全部节点；双栏写入口是 `precision_speed_domain_sync`，需要目标 AppID 的真实凭证（见[微信双栏同步作业](#微信双栏同步作业)）。因此四条作业的固定顺序是采集 → 桥接 → 双栏 → 健康；把 `precision_speed_health_measure` 排在 `precision_speed_domain_sync` 之前，只会打印 `nodes=0` 而不写任何证据。
 - **TTL 与过期表现**：健康证据 TTL 默认 60 分钟（`settings.products.precision_speed.health.ttl_ms`，允许 60000–7200000），`health.max_nodes` 默认 16。不变量是 `TTL > 覆盖轮数 × 30 分钟周期 + 10 分钟续期余量`（见[证据链的相位与有效期](#证据链的相位与有效期)）：`max_nodes` 必须盖住整份目录，覆盖轮数因此为 1，下限 40 分钟。写小了不再静默沿用：健康作业读配置时直接拒跑，并打印要求的下限。旧默认 30 分钟等于周期时，上一轮证据恰好在下一轮开始时过期，任意时刻只有一部分节点有新鲜证据、且每 30 分钟整体换一批——这是「只下发一条候选时随机撞上坏节点」的直接原因。过期后读侧筛不出合格节点，候选如实返回 `503 service_unavailable`，带 `Cache-Control: no-store` 与 `x-request-id`，并留一条分因 warn（见[候选 503 的分因日志](#候选不可用时的分因日志)）。**这是台账口径正确的表现，不是缺陷**：宁可 `503`，也不下发过期证据或示例节点。
-- **本机可选做法**：长时间联调不想手工触发时，复制一份 `config/scheduler.local.yaml`（`.gitignore` 已忽略 `**/config/*.local.yaml`），只登记这条链路要跑的作业（排除无关作业），再用 `cargo loco scheduler --config config/scheduler.local.yaml` 启动独立调度进程。改的只是这份本机副本，仓库里的 `config/scheduler.yaml` 不动。作业定义只在 `--config` 指定的那份文件里读；不传 `--config` 时才从环境配置的 `scheduler` 块取，但那里要重复整份作业清单，不如复制文件直白。进程启动后不必再手工补跑：`precision_speed_evidence_chain` 的 `run_on_start` 会按序跑完四段，任一段失败时看它的输出定位。
-- **不要给四个单环节作业加 `run_on_start: true`**：loco 1.3.1 的 scheduler 对每个 `run_on_start` 作业各起一个子进程且不等待完成（`loco-rs` `src/scheduler.rs` 的 `spawn_job`），四个一起起会并发打乱采集 → 桥接 → 双栏 → 健康的依赖顺序，健康证据要么没写，要么写完立刻被下一轮目录或双栏推进作废，候选在启动窗口里恒为 `503`。启动预热只留给 `precision_speed_evidence_chain`，周期刷新交给四个作业的错峰排程（`:00/:30` 采集、`:00:30/:30:30` 桥接、`:01/:31` 双栏、`:02/:32` 健康）。这条链作业同时是周期兜底：`:07`／`:17`／……每 10 分钟触发一次只读预检，证据齐全且都不临近过期时直接跳过，缺口时才按序补跑（见[证据链的相位与有效期](#证据链的相位与有效期)）。`cargo loco scheduler --config config/scheduler.yaml --list` 里 `run_on_start` 为 `true` 的应当只有这一条。
-- **顺序错时的表现是安全的**：作业在没有可测节点时，在建立网络客户端之前就返回，不访问公网（`src/tasks/precision_speed_health_measure.rs` 的 `plan.nodes.is_empty()` 分支），所以错序只会空跑，不会写错证据。
+- **本机可选做法**：长时间联调不想手工触发时，复制一份 `config/scheduler.local.yaml`（`.gitignore` 已忽略 `**/config/*.local.yaml`），只登记这条链路要跑的作业（排除无关作业），再用 `cargo loco scheduler --config config/scheduler.local.yaml` 启动独立调度进程。改的只是这份本机副本，仓库里的 `config/scheduler.yaml` 不动。作业定义只在 `--config` 指定的那份文件里读；不传 `--config` 时才从环境配置的 `scheduler` 块取，但那里要重复整份作业清单，不如复制文件直白。进程启动后不必再手工补跑：四个单环节作业各自自查前置，没轮到的会跳过，`precision_speed_evidence_chain` 的 `run_on_start` 再按序跑完四段，任一段失败时看它的输出定位。
+- **四个单环节作业都带 `run_on_start: true`，但不会写坏证据**：loco 1.3.1 的 scheduler 对每个 `run_on_start` 作业各起一个子进程且不等待完成（`loco-rs` `src/scheduler.rs` 的 `spawn_job`），所以启动瞬间四段会并发。顺序不靠进程调度：桥接开跑前查采集账本有没有本轮可用的完整批次，双栏查当前代目录是否已由桥接推进，健康测量查证据台账是不是「只缺健康与计量」（`EvidenceState::missing()`）。前置没就绪就记 `bridge_skipped`／`domain_sync_skipped`／`health_measure_skipped` 并返回成功，既不会写无效证据，也不会把「还没轮到」报成失败。启动时真正把整条链一次补齐的是 `precision_speed_evidence_chain`，它也是周期兜底：`:07`／`:17`／……每 10 分钟触发一次只读预检，证据齐全且都不临近过期时直接跳过，缺口时才按序补跑（见[证据链的相位与有效期](#证据链的相位与有效期)）。`cargo loco scheduler --config config/scheduler.yaml --list` 里 `run_on_start` 为 `true` 的应当是这五条。
+- **顺序错时的表现是安全的**：作业在前置未就绪时，在建立网络客户端之前就返回，不访问公网（`src/tasks/precision_speed_health_measure.rs` 的前置自查），所以错序只会跳过，不会写错证据；跳过事件带 `reason`（`no_complete_batch`、`batch_expired`、`catalog_not_current` 或台账里缺的那一环），排查时先看 `reason`。
 
 恢复验证：把 origin 与应用键换成部署值后请求候选，期望 `200`。
 
@@ -429,19 +429,19 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 
 ## 微信双栏同步作业
 
-`precision_speed_domain_sync` 是新版链路唯一的微信服务器域名双栏写入口，调度在 `config/scheduler.yaml`，**默认关闭**（`run_on_start: false`，排程不启动时不会运行，也不产生任何外部请求）。它调用官方只读接口 `getDomainInfo`（`POST https://api.weixin.qq.com/wxa/getwxadevinfo?access_token=…`，请求体 `{"action":"getserverdomain"}`），把目标 AppID 的 `requestdomain` / `wsrequestdomain` 原文推进为候选读取的 domains 发布事实。
+`precision_speed_domain_sync` 是新版链路唯一的微信服务器域名双栏写入口，调度在 `config/scheduler.yaml`，随进程启动（`run_on_start: true`），但**前置未就绪时自己跳过**：当前代目录还没由桥接推进时记 `domain_sync_skipped`（`reason=catalog_not_current`）并返回成功，不读微信也不写双栏。它调用官方只读接口 `getDomainInfo`（`POST https://api.weixin.qq.com/wxa/getwxadevinfo?access_token=…`，请求体 `{"action":"getserverdomain"}`），把目标 AppID 的 `requestdomain` / `wsrequestdomain` 原文推进为候选读取的 domains 发布事实。
 
 - **前置**：该应用已启用且绑定 `product: precision-speed`，并且已有当前目录发布事实（先运行采集与桥接）。没有当前目录时任务记 `no_catalog`，不读微信也不写双栏。`wechat.stable_token: true` 仍是读取双栏和文本审核、图片审核、手机号等能力的声明门；凭证优先稳定端点，该 AppID 明确不支持稳定端点（如返回 `40125`）时自动回退普通端点 `GET /cgi-bin/token`。
 - **成功**：每轮成功读取推进一代 domains 发布事实，`generation = 当前域名代次 + 1`，截止 `now + 30min`；同一事务内写双栏并按当前端点事实重建 `precision_speed_domain_missing` 事件。
 - **失败不写**：未建立凭证缓存或两种发证方式都拿不到凭证、`40001/40014/42001` 凭证被拒、限流、繁忙、畸形响应、超时都不写域名事实，既有双栏证据保持到自身截止时间后自然过期，读侧回到 `503`。只有端点明确拒绝凭证才反馈给凭证缓存。
-- **运行**：`miniapp-hub --environment <env> task precision_speed_domain_sync`；无参数，无绑定应用时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
+- **运行**：`miniapp-hub --environment <env> task precision_speed_domain_sync`；无参数，无绑定应用时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `true`；启动时它先查当前代目录，没有就跳过。
 - **真实启用条件**：目标 AppID 的 AppSecret 在服务进程环境，目录与端点事实已就绪，由有权限的责任人核对公众平台配置与接口实际返回并观察错误码（尤其 `45011`）；代管 AppID 需要权限集 18 与 `authorizer_access_token`，当前未实现。健康测量依赖双栏截止，双栏未推进时健康作业同样跳过。
 
 **启用条件**：真实 AppID 读数、代管支持与调度触发都须单独验收；回环替身结果不证明任何真实小程序的域名已配置或已生效。验收证据见 [T9 双栏同步验收](../miniapps/precision-speed/t9-domain-sync-verification.md)。
 
 ## 健康测量作业
 
-`precision_speed_health_measure` 是新版链路唯一的健康与计量写入口，调度在 `config/scheduler.yaml`，**默认关闭**（`run_on_start: false`，排程不启动时不会运行，也不产生任何外部请求）。它只处理当前目录中同时具备微信双栏、当前代端点事实的节点，按 T5 实测协议执行三段真实测量：
+`precision_speed_health_measure` 是新版链路唯一的健康与计量写入口，调度在 `config/scheduler.yaml`，随进程启动（`run_on_start: true`），但**前置未就绪时自己跳过**：证据台账还不是「只缺健康与计量」时记 `health_measure_skipped`（`reason` 为台账缺的那一环：`catalog`、`domains` 或 `endpoint_facts`）并返回成功，不建客户端也不写证据。它只处理当前目录中同时具备微信双栏、当前代端点事实的节点，按 T5 实测协议执行三段真实测量：
 
 | 测量 | 客户端动作 | 成功判据 | 失败时不写证据的来源 |
 | --- | --- | --- | --- |
@@ -457,7 +457,7 @@ miniapp-hub --environment development task precision_speed_catalog_batch batch_i
 - **有界并发**：整轮按 `PROBE_CONCURRENCY`（4 路）并行测量，每个节点独立测、独立写自己那两行。单节点最长可耗三个超时，串行测满 16 个节点会超过 30 分钟的排程周期，所以必须并行；上限 4 不会让一个出口同时向 16 个节点发起测量。
 - **配置**：`settings.products.precision_speed.health.timeout_ms`（1000–15000，默认 4000）、`max_nodes`（1–16，默认 16）、`ttl_ms`（60000–7200000，默认 3600000，须大于「30 分钟周期 + 10 分钟余量」）。`max_nodes` 必须盖住整份目录：不够时本轮拒跑，日志给出 `members`、`max_nodes` 与被排除的节点，不会只测一部分。健康截止同时受目录、双栏与端点事实截止约束，取最早。下发给客户端的测速预算另在同产品块的 `budget`（`download_max_ms`、`upload_max_ms`、`download_max_bytes`、`upload_max_bytes`，环境变量 `PS_BUDGET_*`），越界值在启动预检拒启。
 - **名额轮换**：每轮按「最久未尝试优先」在可测节点中取 `max_nodes` 个（默认可覆盖当前全部 HTTPS 池成员），尝试时间记在 `precision_speed_health_attempts`。失败的节点下一轮让位给其它节点，但记录不删除，轮完全部节点后可重新获得名额，不会因一次失败被永久排除。成功与失败都记账，避免少数好节点长期霸占名额。该表只是调度辅助状态，不进入候选投影。
-- **运行**：`miniapp-hub --environment <env> task precision_speed_health_measure`；无参数，无节点时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `false`。
+- **运行**：`miniapp-hub --environment <env> task precision_speed_health_measure`；无参数，无节点时在建立网络客户端之前返回。调度列表用 `scheduler --config config/scheduler.yaml --list` 核对，应含该作业且 `run_on_start` 为 `true`；启动时它先查证据台账，上游没就绪就跳过并记 `reason`。
 
 **启用条件**：真实节点、境内出口与 DNS、应用与 PostgreSQL 时钟同步、单实例调度、节点协议未变更都须单独验收；回环替身结果不证明公网节点可用。启用前先确认候选能读到 `200`，再按需要开启排程；停止时先停定时触发并等待在途作业结束。验收证据见 [T8 健康与计量写入验收](../miniapps/precision-speed/t8-health-writer-verification.md)、[T14 节点选择轮换验收](../miniapps/precision-speed/t14-health-selection-verification.md) 与 [T15 系统信任库验收](../miniapps/precision-speed/t15-system-roots-verification.md)。
 

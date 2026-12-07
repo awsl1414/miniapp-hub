@@ -1456,6 +1456,9 @@ async fn plan_reports_nodes_left_out_by_max_nodes() {
 }
 
 /// 503 诊断能直接说出缺哪一步：空库缺目录、有目录无健康缺健康、测完一轮就齐全。
+///
+/// 同一份判据也是健康作业的前置自查：目录没推进时必须跳过，只缺健康与计量时
+/// 必须放行。跳过条件与准入判据共用 `missing()`，不能各写一套。
 #[tokio::test]
 async fn evidence_state_names_the_first_missing_stage() {
     db::Scope::run(async |scope| {
@@ -1464,6 +1467,8 @@ async fn evidence_state_names_the_first_missing_stage() {
             .await
             .map_err(|_| loco_rs::Error::string("证据诊断失败"))?;
         assert_eq!(empty.missing(), Some("catalog"));
+        // 上游还没就绪：健康作业必须跳过，不能写半套证据。
+        assert_eq!(empty.measurement_gap(), Some("catalog"));
 
         let port = spawn(Service::ok()).await;
         seed(scope, &app, port).await?;
@@ -1472,6 +1477,8 @@ async fn evidence_state_names_the_first_missing_stage() {
             .map_err(|_| loco_rs::Error::string("证据诊断失败"))?;
         assert_eq!(seeded.missing(), Some("health"));
         assert_eq!(seeded.endpoint_facts, 1);
+        // 只缺健康与计量：上游已齐，正是本作业该测的时候。
+        assert_eq!(seeded.measurement_gap(), None);
 
         let plan = plan(scope.db(), &app, &settings(), NOW)
             .await
@@ -1483,6 +1490,7 @@ async fn evidence_state_names_the_first_missing_stage() {
             .await
             .map_err(|_| loco_rs::Error::string("证据诊断失败"))?;
         assert_eq!(measured.missing(), None);
+        assert_eq!(measured.measurement_gap(), None);
         assert_eq!(measured.health, 1);
         assert_eq!(measured.metering, 1);
         assert_eq!(measured.earliest_deadline_ms, Some(NOW + 240_000));
