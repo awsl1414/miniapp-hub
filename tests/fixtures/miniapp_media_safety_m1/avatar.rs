@@ -314,7 +314,9 @@ async fn p2_real_upload_review_projection_and_release() {
         assert!(client.own("alpha",&a_second,"/platform/profile").await["avatar"].get("candidate").is_none());
         let prior_notice = client.reserve("alpha",&a_second,"image/jpeg").await;
         let next = boot(db,root.path(),stable.addr(),upstream.addr(),Some("https://media-fixture.example.invalid"),Some("p2-v2")).await;
-        assert_eq!(client.put("alpha", &a, &prior_notice).await.status(),404);
+        // 旧通知版本下预留的槽位在过版后失效。完成端点现在先认证，`a` 的会话已在上面撤销，
+        // 用它只会得到 401；这里要测的是过版本身，所以用仍存活且持该预留的 `a_second`。
+        assert_eq!(client.put("alpha", &a_second, &prior_notice).await.status(),404);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a_second).send().await.unwrap().status(),404);
         assert!(client.own("alpha",&a_second,"/platform/privacy/data").await["profile"].get("avatar").is_none());
         db.execute_unprepared("UPDATE miniapp_profile_avatars SET next_check_at=clock_timestamp()").await?;

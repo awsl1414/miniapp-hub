@@ -90,8 +90,10 @@ pub(crate) async fn complete(
         .map_err(|error| HttpError(error.status(), None))?;
     match crate::controllers::platform::private_files::stage_bytes(&files, app, id, request).await {
         Ok(()) => {}
-        // 已封存：这是同一次完成的重放，回执由 avatar::complete 原样取回，不重写代次。
-        Err(status) if status == StatusCode::CONFLICT => {}
+        // 重放不经暂存：已封存返回 409；头像行被提升为 active 或 rejected 后退出了
+        // `miniapp_profile_avatar_live_uploads` 视图（只含 reserved/pending），暂存因此返回 404。
+        // 两者都交由 avatar::complete 按会话与回执复核，它才是重放的授权点。
+        Err(status) if status == StatusCode::CONFLICT || status == StatusCode::NOT_FOUND => {}
         Err(status) => return Err(HttpError(status, None)),
     }
     Ok((

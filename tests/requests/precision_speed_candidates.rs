@@ -169,7 +169,9 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
                     .unwrap(),
             )
         };
-        assert_eq!(call("me").await.unwrap().status(), 401);
+        // 跨应用令牌必须被拒。`/me` 已随平台下移退役（404），失去区分「令牌无效」与
+        // 「路径不存在」的能力，改用同组仍存在的本人入口。
+        assert_eq!(call("platform/auth/me").await.unwrap().status(), 401);
         let anonymous = call("precision-speed/speed-tests/candidates")
             .await
             .unwrap();
