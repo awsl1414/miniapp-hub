@@ -43,7 +43,7 @@
 
 ### Requirement: 不可猜测标识不等于匿名授权
 
-`uploadId` 不可枚举只降低猜中概率，不构成授权。三步的授权前提是「会话 + 应用归属 + 槽位归属」三者同时成立；跨应用或跨会话一律 `404`。
+`uploadId` 不可枚举只降低猜中概率，不构成授权。三步 SHALL 同时要求「会话 + 应用归属 + 槽位归属」三者成立；跨应用或跨会话一律 `404`。
 
 #### Scenario: 拿到他人 uploadId
 
@@ -61,7 +61,7 @@
 
 ### Requirement: 用途绑定的通用字节上传入口
 
-私有文件的字节上传由 `PUT /api/v1/apps/{app}/platform/files/{uploadId}` 承担：先 `uploadGrant` 后 `file` 各一的有界 multipart 表单，另需同应用会话 Bearer。旧的 `POST /api/v1/apps/{app}/private-file-uploads/{upload}` 已退役并返回 `404`，不重定向、不保留别名；同一份表单语义只在这个资源成员上表达，用途与大小上限都取自预留槽本身。
+私有文件的字节上传 SHALL 由 `PUT /api/v1/apps/{app}/platform/files/{uploadId}` 承担：先 `uploadGrant` 后 `file` 各一的有界 multipart 表单，另需同应用会话 Bearer。旧的 `POST /api/v1/apps/{app}/private-file-uploads/{upload}` 已退役，SHALL 返回 `404`，不重定向、不保留别名；同一份表单语义只在这个资源成员上表达，用途与大小上限都取自预留槽本身。
 
 #### Scenario: 只写暂存及失败
 

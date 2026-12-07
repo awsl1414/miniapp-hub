@@ -21,30 +21,30 @@ capabilities:
 ```sh
 API=http://127.0.0.1:5150/api/v1/apps/example
 # 200：读声明；展示现行版本和用途，由用户亲自选择
-curl -sSi "$API/privacy-notice"
-curl -sSi "$API/me/privacy-consents" -H "Authorization: Bearer $TOKEN"
+curl -sSi "$API/platform/privacy/notice"
+curl -sSi "$API/platform/privacy/consents" -H "Authorization: Bearer $TOKEN"
 # 204：确认同意后，使用现行版本
-curl -sSi "$API/me/privacy-consents" -H "Authorization: Bearer $TOKEN" \
+curl -sSi "$API/platform/privacy/consents" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"purpose":"nickname","noticeVersion":"notice-v1"}'
 # 200：取本人当前 revision
-curl -sSi "$API/me/profile" -H "Authorization: Bearer $TOKEN"
+curl -sSi "$API/platform/profile" -H "Authorization: Bearer $TOKEN"
 # 200：存入审核通过的昵称；将 0 换为读取的 revision
-curl -sSi -X PATCH "$API/me/profile" -H "Authorization: Bearer $TOKEN" \
+curl -sSi -X PATCH "$API/platform/profile" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"expectedRevision":0,"nickname":"示例昵称"}'
 # 204：撤回后不能再设置非空昵称，可用当前 revision PATCH nickname:null 清空
-curl -sSi -X DELETE "$API/me/privacy-consents/nickname" -H "Authorization: Bearer $TOKEN"
+curl -sSi -X DELETE "$API/platform/privacy/consents/nickname" -H "Authorization: Bearer $TOKEN"
 # 200：取得本域本人副本
-curl -sSi "$API/me/profile-data" -H "Authorization: Bearer $TOKEN"
+curl -sSi "$API/platform/privacy/data" -H "Authorization: Bearer $TOKEN"
 ```
 
-副本和擦除请使用 `/me/profile-data`；旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不会重定向。
+副本和擦除请使用 `/platform/privacy/data`；旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不会重定向。
 
 完成明确的擦除确认后，才运行以下请求。缺少确认头或确认值错误会返回 `422`；确认后应收到 `204`，再读本人副本确认资料和同意为空。它不注销账号、不撤销会话，也不删除社区、客服、其他文件或备份。本人头像会即时断读并登记释放。声明换版要重新展示并征求同意；不自动沿用旧版本。
 
 ```sh
-curl -sSi -X DELETE "$API/me/profile-data" -H "Authorization: Bearer $TOKEN" \
+curl -sSi -X DELETE "$API/platform/privacy/data" -H "Authorization: Bearer $TOKEN" \
   -H 'X-Confirm-Erase: profile-privacy'
-curl -sSi "$API/me/profile-data" -H "Authorization: Bearer $TOKEN"
+curl -sSi "$API/platform/privacy/data" -H "Authorization: Bearer $TOKEN"
 ```
 
 没有实际审核或微信权限时，按[离线准备](local.md#api-契约与-bruno)运行 `python3 tests/bruno/run.py privacy`。它为本轮自动准备会话和审核结果，执行同意、昵称写入、撤回和确认擦除。[对应请求](../../tests/bruno/platform/profile_privacy/)
@@ -76,25 +76,24 @@ capabilities:
 ```sh
 ORIGIN=http://127.0.0.1:5150
 FILE=./synthetic.jpg
-curl -fsS "$API/me/privacy-consents" -H "Authorization: Bearer $TOKEN" \
+curl -fsS "$API/platform/privacy/consents" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"purpose":"avatar","noticeVersion":"notice-v3"}'
-REVISION=$(curl -fsS "$API/me/profile" -H "Authorization: Bearer $TOKEN" | jq '.revision')
+REVISION=$(curl -fsS "$API/platform/profile" -H "Authorization: Bearer $TOKEN" | jq '.revision')
 FORM=$(jq -nc --argjson n "$(wc -c < "$FILE" | tr -d ' ')" --argjson r "$REVISION" \
   '{sizeBytes:$n,mime:"image/jpeg",expectedRevision:$r}' | \
-  curl -fsS "$API/me/profile/avatar-uploads" -H "Authorization: Bearer $TOKEN" \
+  curl -fsS "$API/platform/avatar/uploads" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' -d @-)
 printf '%s' "$FORM" | jq -rj '.formFields.uploadGrant' | \
-  curl -fsS "$ORIGIN$(printf '%s' "$FORM" | jq -r '.uploadUrl')" \
+  curl -sSi -X PUT "$ORIGIN$(printf '%s' "$FORM" | jq -r '.uploadUrl')" \
+    -H "Authorization: Bearer $TOKEN" \
     -F 'uploadGrant=<-' -F "file=@$FILE;type=image/jpeg"
-ID=$(printf '%s' "$FORM" | jq -r '.id')
-curl -sSi -X POST "$API/me/profile/avatar-uploads/$ID/completion" -H "Authorization: Bearer $TOKEN"
 ```
 
-预留为 `201`，F1 上传为 `204`；完成为 `202`，表示图片净化并登记待审，不表示审核通过。相同有效完成重放仅返回原结果。资料里的 `avatar.state` 为 `none`、`pending` 或 `active`；新候选不遮住旧图。`candidate.review` 为 `pending`、`unknown`、`rejected` 或 `unavailable`，非通过时不会换图。真正生效后，用同应用有效 Bearer 取 `readPath`；应得完整净化图 `200`，无图 `404`，有权但请求 Range 为 `416`。不要缓存或把路径当成公开图片 URL。本人副本只附合法的当前图路径，不附候选，手机号仍按自己的用途决定是否附在副本中。
+预留为 `201`；随后向返回的 `uploadUrl` 发一次 `PUT`，直接返回 `202`，表示字节已暂存、净化封存并登记待审，不表示审核通过。相同有效完成重放仅返回原结果。资料里的 `avatar.state` 为 `none`、`pending` 或 `active`；新候选不遮住旧图。`candidate.review` 为 `pending`、`unknown`、`rejected` 或 `unavailable`，非通过时不会换图。真正生效后，用同应用有效 Bearer 取 `readPath`；应得完整净化图 `200`，无图 `404`，有权但请求 Range 为 `416`。不要缓存或把路径当成公开图片 URL。本人副本只附合法的当前图路径，不附候选，手机号仍按自己的用途决定是否附在副本中。
 
 未获真实权限时，按[隔离专库和 Bruno](local.md#api-契约与-bruno)运行 `python3 tests/bruno/run.py privacy`。用例从合成会话实际完成上传、封存、候选不可读和清除，送审及发布仅在开发验收夹具中验证，不调用真实微信。`401` 核会话；`404` 核应用、槽位和开关；`409` 重新读声明及当前修订；`413` 缩小图片；`422` 核 MIME 与图片是否静态；`503` 先查私有盘及任务状态。受理未知不要重送原审核，需由本人主动换新图。
 
-用户可用 `DELETE /me/profile/avatar` 清除，重复为 `204`；也可撤回 `DELETE /me/privacy-consents/avatar` 或确认本域擦除。之后读图为 `404`，旧完成与回调不能恢复。`204` 不代表备份或对象已物理删除。
+用户可用 `DELETE /platform/avatar` 清除，重复为 `204`；也可撤回 `DELETE /platform/privacy/consents/avatar` 或确认本域擦除。之后读图为 `404`，旧完成与回调不能恢复。`204` 不代表备份或对象已物理删除。
 
 由获准的运维账号在同一环境、数据库和私有根配置下，定期执行[每应用送审](content.md#图片异步审核)、无参 `cargo loco --environment development task reconcile_profile_avatars` 及[私有文件回收](content.md#私有文件回收)。生产替换为实际环境。收敛输出 `checked`，每批最多 32 条；没有默认调度，也没有公开收敛 HTTP。查看积压与失败，不能手工修改尝试或直接删盘文件。停用时先停止旧副本和新增送审，显式关掉 `profile_avatar` 并去掉 `avatar` 用途、发布新声明并统一重启；保留收敛和回收任务直到确认旧引用已经释放。停用时不要提前关私有盘或移除已登记应用。恢复须重新核准并重新征求同意。
 
@@ -130,14 +129,14 @@ capabilities:
 宿主用当前应用的 Bearer 发出以下请求（示例专用码不可兑换；不要记录码或本人副本）：
 
 ```http
-POST /api/v1/apps/example/me/phone-verifications
+POST /api/v1/apps/example/platform/phone/verifications
 Authorization: Bearer <当前应用会话>
 Content-Type: application/json
 
 {"code":"<用户刚取得的专用码>"}
 ```
 
-成功为 `200`，例如 `{"maskedPhone":"****0107","verifiedAtMs":1796000000000}`。`GET /me/profile-data` 仅向同应用有效本人会话附加 `"phone":{"number":"+12025550107","purpose":"phone","verifiedAtMs":1796000000000}`，未绑定时省略 `phone`。普通资料不带号码。用户可用 `DELETE /me/phone` 解绑（重复仍为 `204`）；它不撤回用途授权。要撤回用途，调用 `DELETE /me/privacy-consents/phone`；本域擦除也会解绑。随后读本人副本应无 `phone`，先前在途结果不能恢复绑定。
+成功为 `200`，例如 `{"maskedPhone":"****0107","verifiedAtMs":1796000000000}`。`GET /platform/privacy/data` 仅向同应用有效本人会话附加 `"phone":{"number":"+12025550107","purpose":"phone","verifiedAtMs":1796000000000}`，未绑定时省略 `phone`。普通资料不带号码。用户可用 `DELETE /platform/phone` 解绑（重复仍为 `204`）；它不撤回用途授权。要撤回用途，调用 `DELETE /platform/privacy/consents/phone`；本域擦除也会解绑。随后读本人副本应无 `phone`，先前在途结果不能恢复绑定。
 
 `401` 核同应用会话；`404` 核能力和当前声明；`409` 重读声明及同意。`422` 查字段或码是否无效，`503` 表示处理不可用或结果未确认，可先读本人副本核对。两者都不要自动重发旧码；如仍需操作，由用户确认后主动取新码。未获微信资格时，使用[隔离 Bruno 流程](local.md#api-契约与-bruno)验证宿主接口，不调用真实微信。
 

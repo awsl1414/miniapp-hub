@@ -30,7 +30,7 @@ E 运维与部署（R8/R11）           ── R8 属 PS 关键路径，R11 后�
 | 生产迁移与 HTTP 副本权限分离 | 迁移角色有 DDL，HTTP 角色无 DDL；`production.yaml` 固定 `auto_migrate: false` 不被环境变量覆盖。组合验收：迁移角色 25 条记录/37 表，HTTP 角色建表被拒，双探针 200，HTTP 窗口应用侧 DDL 0 |
 | 应用—产品显式绑定 | `settings.platform.apps[].product` 显式声明，不从路由键或 AppID 文本猜；未登记、停用、仅平台应用访问产品路径 404，同产品两应用错会话 401 |
 | OpenAPI 标准与服务间两册 | 标准客户端 32 操作、服务间回调 2 操作，两册不相交、`operationId` 全局唯一；受控册已退役 |
-| 资料副本与擦除路径 | `/me/profile-data`，旧 `/me/personal-data` GET/DELETE 均 404 无重定向，确认头必需，`no-store`，204 空 body |
+| 资料副本与擦除路径 | `/platform/privacy/data`，旧 `/me/personal-data` GET/DELETE 均 404 无重定向，确认头必需，`no-store`，204 空 body |
 
 规格：[运行主规格](../openspec/specs/platform-runtime/spec.md) · [资料主规格](../openspec/specs/miniapp-profile-privacy/spec.md) · 变更 [align-hub-api-and-config](../openspec/changes/archive/2026-12-07-align-hub-api-and-config/proposal.md)
 

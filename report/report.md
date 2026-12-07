@@ -1,194 +1,168 @@
-# W8 · OpenSpec 主规格路径同步
+# W8b · 剩余文档路径同步与规格警告
 
-基线 `dev@409ab97`（含 W1–W7 全部批次；W7「退役旧直传入口」已合入），作业分支 `awsl1414/w8-spec-sync`。
+基线 `dev@4a50340`（含 W1–W8 全部批次），作业分支 `awsl1414/w8b-docs`，worktree 内作业，未触碰主工作树。
 
 ## 结论速览
 
 | 项 | 结果 |
 | --- | --- |
-| 主规格旧路径（`/me/*` 等）改到 `/platform/*` | 完成，5 个主规格文件共 15 处 |
-| `miniapp-private-files` 第 64 行 | 无需改动：W7 已按目标态写好（新入口 + 旧入口退役 404） |
-| `miniprogram-demo-crud` 第 43 行 `demo-b` 反例 | 按任务要求保留不动；同文件无其他旧名残留 |
-| `docs/wiki/content.md` 旧直传示例 | 改为 `PUT $API/platform/files/$UPLOAD` + 会话 Bearer；同段 grant/file 说明同步纠正 |
-| `docs/api/README.md` 平台能力段 | 正文 3 处改到 `/platform/*`，路径表与计数未动 |
-| 社区配图契约的旧直传示例 | 4 处改到 `PUT /platform/files/{uploadId}`（含 `uploadUrl` 示例与前缀校验） |
-| `make spec-check` | 改前 18 passed / 1 failed，改后完全相同（`miniapp-private-files` 的 2 条 RFC 2119 警告） |
-| `check-api-docs-counts.py` | 通过 |
+| `docs/wiki/privacy.md` 旧 `/me/*` | 19 处改到 `/platform/*`；另改 1 处 `$API/privacy-notice`；头像流程从「预留 + 直传 + 单独 completion」收成「预留 + 一次 `PUT`」 |
+| `docs/miniapps/precision-speed/api-integration-audit.md` | 任务列出的第 24、25、60、61、62、96 行全改；同表第 23、59 行的会话路径也已失效，一并改准（见第 2 节） |
+| `docs/miniapp-platform-roadmap.md:33` | `/me/profile-data` → `/platform/privacy/data`，反例 `/me/personal-data` 保留 |
+| `miniapp-private-files` 两条 RFC 2119 警告 | 在需求正文补英文 `SHALL`，未改需求标题 |
+| `make spec-check` | 改前 18 passed / 1 failed（19 items），改后 **19 passed / 0 failed** |
+| `check-api-docs-counts.py` / `check-api-design.py` | 两次都通过，计数与设计核对仍归零 |
 
-## 1. 改动清单（规格文件:行号 → 旧路径 → 新路径 → 依据）
+## 1. `docs/wiki/privacy.md`
 
-行号为改动后的行号。依据是 `docs/api/api-design.yaml` 中对应操作的 `operationId`；路径本身取自 `docs/api/openapi.json`。
+`$API` 仍是 `http://127.0.0.1:5150/api/v1/apps/example`，未改。改动按出现顺序，行号为改后行号。
 
-### `openspec/specs/miniapp-profile-privacy/spec.md`
-
-| 行 | 旧路径 | 新路径 | 依据 |
+| 行 | 旧 | 新 | 依据 |
 | --- | --- | --- | --- |
-| 11 | `GET/PATCH /me/profile` | `GET/PATCH /platform/profile` | `platform.profile.read`、`platform.profile.patch` |
-| 20 | `GET /privacy-notice` | `GET /platform/privacy/notice` | `platform.privacy.readNotice` |
-| 20 | `GET/POST /me/privacy-consents` | `GET/POST /platform/privacy/consents` | `platform.privacy.listConsents`、`platform.privacy.grantConsent` |
-| 20 | `DELETE /me/privacy-consents/{purpose}` | `DELETE /platform/privacy/consents/{purpose}` | `platform.privacy.withdrawConsent` |
-| 29 | `` `GET/DELETE /me/profile-data` `` | `` `GET/DELETE /platform/privacy/data` `` | `platform.privacy.copyData`、`platform.privacy.eraseData` |
-| 71 | `GET /me/profile/avatar` | `GET /platform/avatar` | `platform.avatar.read` |
+| 24 | `$API/privacy-notice` | `$API/platform/privacy/notice` | `NOTICE_PATH`（`profile_privacy.rs:36`）、`platform.privacy.readNotice` |
+| 25、27 | `$API/me/privacy-consents` | `$API/platform/privacy/consents` | `CONSENTS_PATH`（`:38`）、`platform.privacy.listConsents` / `grantConsent` |
+| 30、32 | `$API/me/profile` | `$API/platform/profile` | `PROFILE_PATH`（`:37`）、`platform.profile.read` / `patch` |
+| 35 | `.../me/privacy-consents/nickname` | `.../platform/privacy/consents/nickname` | `PURPOSE_PATH`（`:39`）、`platform.privacy.withdrawConsent` |
+| 37、45、47 | `$API/me/profile-data` | `$API/platform/privacy/data` | `DATA_PATH`（`:40`）、`platform.privacy.copyData` / `eraseData` |
+| 40 | 正文「副本和擦除请使用 `/me/profile-data`」 | `/platform/privacy/data` | 同上 |
+| 79 | `$API/me/privacy-consents` | `$API/platform/privacy/consents` | 同第 25 行 |
+| 81 | `$API/me/profile` | `$API/platform/profile` | 同第 30 行 |
+| 84 | `$API/me/profile/avatar-uploads` | `$API/platform/avatar/uploads` | `RESERVE_PATH`（`avatar_http/avatar_http.rs:14`）、`platform.avatar.reserveUpload` |
+| 87-89 | 第二次 curl 走默认 `POST`、无 Bearer | `-X PUT` 并带 `Authorization: Bearer` | `COMPLETE_PATH`（`:15`）、`platform.avatar.completeUpload` 只注册 `put`，且 handler 内 `authenticate(...)` 要求同应用会话 |
+| 90-91（删除） | `ID=$(...)` + `POST $API/me/profile/avatar-uploads/$ID/completion` | 删除：`uploadUrl` 即完成端点，一次 `PUT` 同时暂存、净化封存并送审 | `avatar_http.rs:60-67` 把 `uploadUrl` 拼成 `/api/v1/apps/{key}/platform/avatar/uploads/{id}`，注释「字节直接提交到本组的完成端点」 |
+| 94 | 「预留为 `201`，F1 上传为 `204`；完成为 `202`」 | 「预留为 `201`；随后向返回的 `uploadUrl` 发一次 `PUT`，直接返回 `202`」 | 同上；Bruno `post-avatar-upload.bru` 断言该 `PUT` 为 `202` |
+| 97 | `DELETE /me/profile/avatar`、`DELETE /me/privacy-consents/avatar` | `DELETE /platform/avatar`、`DELETE /platform/privacy/consents/avatar` | `AVATAR_PATH`（`:16`）、`platform.avatar.delete` |
+| 132 | `POST /api/v1/apps/example/me/phone-verifications` | `POST /api/v1/apps/example/platform/phone/verifications` | `VERIFY_PHONE_PATH`（`:42`）、`platform.phone.verify` |
+| 140 | `GET /me/profile-data`、`DELETE /me/phone`、`DELETE /me/privacy-consents/phone` | `GET /platform/privacy/data`、`DELETE /platform/phone`、`DELETE /platform/privacy/consents/phone` | `PHONE_PATH`（`:43`）、`platform.phone.unlink` |
 
-保留未动的两处（反例，非旧路径残留）：
+改后核对过的实现细节（每段 curl 的路径、方法、头逐条对过 handler 与 `openapi.json`）：
 
-- 第 29 行末「旧 `/me/personal-data` 不挂载」
-- 第 43 行场景「不保留旧副本或擦除入口」：请求旧 `/me/personal-data` 的 GET 或 DELETE 返回 404
+- `/platform/privacy/notice` 只有应用解析、无 `sessionBearer`，示例不带 Bearer 正确；其余本人入口都要 Bearer，示例都带。
+- `POST /platform/avatar/uploads` 只接受单个 `application/json`（不接受媒体类型参数、不接受查询键），示例的 `-H 'Content-Type: application/json'` 与之一致。
+- `PUT /platform/avatar/uploads/{uploadId}` 是 multipart、先 `uploadGrant` 后 `file`，除表单凭据外还要同应用会话 Bearer（`avatar_http.rs:92`），所以第二次 curl 补了 `Authorization` 头。
+- `DELETE /platform/privacy/data` 仍需 `X-Confirm-Erase: profile-privacy`，示例未动。
+- 三个 `sh` 代码块都用 `bash -n` 做了语法检查；块 3 依赖块 1 的 `API`/`TOKEN`，与改前一致。
 
-保留依据：`/api/v1/apps/{app}/me/personal-data` 是真实退役路径，`tests/requests/openapi.rs:692,951` 与 `tests/miniapp_profile_privacy_p1.rs:681` 都在断言它不存在，因此规格必须继续点名旧路径才能表达「不保留别名」。同文件另有已退役入口的写法与此一致（见 `miniapp-private-files:64`）。
+未做真机/真实服务验证：跑通需要隔离 PostgreSQL、微信凭据与私有盘。可执行性的依据是 `docs/api/openapi.json`、`docs/api/api-design.yaml`（`1232` 行明确 reserve 返回的地址是 `PUT /platform/avatar/uploads/{uploadId}` 的表单上传），以及 Bruno 用例 `tests/bruno/platform/profile_privacy/post-avatar-reserve.bru`（`POST /platform/avatar/uploads` → `201`）与 `post-avatar-upload.bru`（`PUT {{avatarUploadPath}}` → `202`）。这两条用例用的正是本页示例的同一 URL 与同一方法。
 
-行为描述核对（未改语义）：
+## 2. `docs/miniapps/precision-speed/api-integration-audit.md`
 
-- 第 5 行「下述路径相对 `/api/v1/apps/{app}`」在新路径下依然成立。
-- 第 20 行「未启用应用的 P1 入口返回 404；本人入口要求同应用有效会话」与实现一致：`GET /platform/privacy/notice` 在 `src/controllers/platform/profile_privacy.rs:196` 只有应用解析、无 `sessionBearer`，即声明可匿名读取；其余本人入口带 Bearer。
-- 第 29 行 `X-Confirm-Erase: profile-privacy` 与 `src/controllers/platform/profile_privacy.rs:322,333` 的头部声明一致。
-- 第 71 行「HEAD 不取图」与 `platform.avatar.head` 是显式导出操作一致（`docs/api/README.md:32` 亦如此叙述）。
+| 行 | 旧 | 新 |
+| --- | --- | --- |
+| 24 | `GET /privacy-notice`、`GET/PATCH /me/profile`、`GET/POST /me/privacy-consents`、`DELETE /me/privacy-consents/{purpose}`、`GET/DELETE /me/profile-data`、`POST /me/phone-verifications`、`DELETE /me/phone` | 同序改到 `/platform/privacy/notice`、`/platform/profile`、`/platform/privacy/consents`、`/platform/privacy/consents/{purpose}`、`/platform/privacy/data`、`/platform/phone/verifications`、`/platform/phone` |
+| 25 | `POST /me/profile/avatar-uploads`、`POST /me/profile/avatar-uploads/{id}/completion`、`GET/DELETE/HEAD /me/profile/avatar` | `POST /platform/avatar/uploads`、`PUT /platform/avatar/uploads/{uploadId}`、`GET/DELETE/HEAD /platform/avatar` |
+| 60 | 同第 24 行的资料与隐私组 | 同第 24 行 |
+| 61 | `POST /me/phone-verifications`、`DELETE /me/phone` | `POST /platform/phone/verifications`、`DELETE /platform/phone` |
+| 62 | 同第 25 行的头像组 | 同第 25 行 |
+| 96 | `**成立。** /me/profile-data` | `**成立。** /platform/privacy/data` |
 
-### `openspec/specs/miniapp-phone-verification/spec.md`
+计数（「19 路径 / 24 操作」「19 条路径、24 个操作」「16 个受控操作」等）一字未动。
 
-| 行 | 旧路径 | 新路径 | 依据 |
+`HEAD /platform/avatar` 保留：`platform.avatar.head` 仍是导出操作，只是固定返回 `405`（`avatar_http.rs:112-121`、`openapi.json` 的 `head` 项），所以「`GET/DELETE/HEAD`」这种路径枚举写法继续成立。
+
+### 超出任务列举行、但属同一失效的三处，已一并改准
+
+这三处与任务列出的行在同一张表、同一类缺陷（叙述 Hub 后端现役路径），留着会让表格声称存在已 404 的路由：
+
+| 行 | 旧 | 新 | 依据 |
 | --- | --- | --- | --- |
-| 11 | `POST /api/v1/apps/{app}/me/phone-verifications` | `POST /api/v1/apps/{app}/platform/phone/verifications` | `platform.phone.verify` |
-| 25 | `DELETE /api/v1/apps/{app}/me/phone` | `DELETE /api/v1/apps/{app}/platform/phone` | `platform.phone.unlink` |
+| 23 | `POST /sessions`、`GET /me`、`DELETE /sessions/current` | `POST /platform/auth/sessions`、`GET /platform/auth/me`、`DELETE /platform/auth/sessions/current` | `miniapp_sessions.rs:22-24`；W8 已按同值同步 `miniapp-sessions` 主规格 |
+| 59 | 同上（第二张表的「登录、当前用户、会话撤销」行） | 同上 | 同上 |
+| 24、25、23、59 的源码锚点 | `profile_privacy.rs:34-41 / #L34`、`#L48`、`avatar_http.rs:10-13 / #L10`、`miniapp_sessions.rs:21-29 / #L21`、`:21 / #L21` | `36-43 / #L36`、`#L50`、`14-16 / #L14`、`22-24 / #L22`、`:22 / #L22` | 常量块随 `/platform` 前缀加长后整体下移；改后链接指向的正是新路径常量与 `routes()` 装配 |
 
-### `openspec/specs/miniapp-sessions/spec.md`
+`GET /me` 只出现在第 23、59 行；`/me/*` 带斜杠的旧路径只在任务列出的那些行。任务给的验收 grep 里 `/me/sessions` 在仓库中并不存在（会话路径是 `GET /me` 与 `/sessions/current`），故按上述实际路径处理。
 
-| 行 | 旧路径 | 新路径 | 依据 |
-| --- | --- | --- | --- |
-| 35 | `POST /api/v1/apps/{app}/sessions` | `POST /api/v1/apps/{app}/platform/auth/sessions` | `platform.auth.createSession` |
-| 41 | `/me` | `/platform/auth/me` | `platform.auth.readMe` |
-| 86 | `/me` | `/platform/auth/me` | 同上 |
-| 105 | `GET /api/v1/apps/{app}/me` | `GET /api/v1/apps/{app}/platform/auth/me` | `platform.auth.readMe` |
-| 105 | `DELETE /api/v1/apps/{app}/sessions/current` | `DELETE /api/v1/apps/{app}/platform/auth/sessions/current` | `platform.auth.revokeSession` |
-| 110 | `GET /me` | `GET /platform/auth/me` | `platform.auth.readMe` |
-| 111 | `DELETE /sessions/current` | `DELETE /platform/auth/sessions/current` | `platform.auth.revokeSession` |
+### 保留未改的三处（逐条说明）
 
-### `openspec/specs/wechat-openapi-foundation/spec.md`
+| 位置 | 内容 | 保留理由 |
+| --- | --- | --- |
+| 第 3 行 | 基线说明里「`3de04f2` 资料副本与擦除迁到 `/me/profile-data`」 | 这是对某个历史提交主题的转述（该提交当时的落点就是 `/me/profile-data`，后来才由 W2 迁到 `/platform/privacy/data`）。改成新路径会篡改历史事实，因此保留。这一行是本文件里唯一还带 `/me/profile-data` 字样的地方。 |
+| 第 115 行 | 「`:67-68` 用 Bearer 调用 `/me` 与 `/sessions/current`」，描述小程序仓 `transport.ts` | 描述的是**小程序仓**当前仍调用的路径，小程序尚未迁到 `/platform/auth/*`；写新路径反而与事实不符。属另一仓的待改项，不在本工位范围。 |
+| 第 65、66、67 行 | `GET .../me/posts`、`GET .../me/context` | 社区的真实现役路径是 `/precision-speed/community/me/posts`、`/precision-speed/community/me/context`，这里是省略前缀的写法，不是旧平台路径。 |
 
-| 行 | 旧路径 | 新路径 | 依据 |
-| --- | --- | --- | --- |
-| 16 | 「原登录、/me 和撤销合同不变」 | 「原登录、`/platform/auth/me` 和撤销合同不变」 | `platform.auth.readMe` |
+## 3. `docs/miniapp-platform-roadmap.md`
 
-### `openspec/specs/miniapp-private-files/spec.md`
+第 33 行：`` `/me/profile-data` `` → `` `/platform/privacy/data` ``；同行反例「旧 `/me/personal-data` GET/DELETE 均 404 无重定向」保留，确认头、`no-store`、204 空 body 等行为描述未动。
 
-无需改动。第 64 行已是 W7 交付后的目标态：新入口 `PUT /api/v1/apps/{app}/platform/files/{uploadId}`、先 `uploadGrant` 后 `file` 的有界 multipart、「另需同应用会话 Bearer」，旧 `POST /api/v1/apps/{app}/private-file-uploads/{upload}` 退役返回 404 且不保留别名。与 `src/controllers/platform/private_files.rs:30-33,35-38` 的实现一致。任务清单第 2 条对 W7 的依赖已满足。
+## 4. `openspec/specs/miniapp-private-files/spec.md` 的两条 RFC 2119 警告
 
-### `openspec/specs/miniprogram-demo-crud/spec.md`
+改前：
 
-无改动。第 43 行 `demo-b` 是任务指定的反例断言，保留；全文再无其他旧名称（`grep -rn "demo-b" openspec/specs/` 只命中该行）。
-
-### `docs/api/README.md`（仅正文，路径表与计数未动）
-
-| 行 | 旧叙述 | 新叙述 | 依据 |
-| --- | --- | --- | --- |
-| 32 | 「`/me/profile/avatar` 的 HEAD 是显式声明」 | 「`/platform/avatar` 的 HEAD 是显式声明」 | `platform.avatar.head` |
-| 73 | 「资料副本与擦除只走 `/me/profile-data`」 | 「资料副本与擦除只走 `/platform/privacy/data`」（旧 `/me/personal-data` 退役叙述保留） | `platform.privacy.copyData`、`platform.privacy.eraseData` |
-| 76 | 「上传使用先 grant 后 file 的 multipart，无额外 Bearer；没有通用签发、完成、下载或列表 HTTP」 | 分列 `POST /platform/files`（签发）、`PUT /platform/files/{uploadId}`（上传）、`GET /platform/files/{uploadId}`（读取），上传另需同应用会话 Bearer；「没有通用的完成或列表 HTTP」 | `platform.files.reserve`、`platform.files.upload`、`platform.files.read` |
-
-第 76 行的旧句与本页第 63–64 行的路径表自相矛盾（表里有 `/platform/files` 的 POST 与 `GET/PUT`），并且旧入口 `POST /private-file-uploads/{upload}` 退役后 multipart 已改为需要会话 Bearer（`src/controllers/platform/private_files.rs:37` 的 `security(("sessionBearer" = []))` 与第 50 行的 `authenticate(...)`）。因此按路径变化把它改准。
-
-### `docs/wiki/content.md`
-
-| 行 | 旧叙述 | 新叙述 | 依据 |
-| --- | --- | --- | --- |
-| 19 | 「当前没有通用签发、封存、下载或列表 HTTP」；「已有授权参数时，按顺序传两段 multipart，不需要另加 Bearer」 | 「当前没有通用的完成或列表 HTTP」；「字节上传走 `PUT /platform/files/{uploadId}`：先 `uploadGrant` 后 `file` 的两段 multipart，除表单凭据外还要带同应用会话 Bearer」 | `platform.files.reserve`、`platform.files.upload`、`platform.files.read` |
-| 23–27 | `curl -sSi "$API/private-file-uploads/$UPLOAD"`（POST、无 Bearer） | `curl -sSi -X PUT "$API/platform/files/$UPLOAD"` + `-H "Authorization: Bearer $TOKEN"`，并新增 `TOKEN` 变量行 | `platform.files.upload` |
-| 54 | `PATCH /api/v1/apps/{app}/me/profile` | `PATCH /api/v1/apps/{app}/platform/profile` | `platform.profile.patch` |
-
-### `docs/miniapps/precision-speed/community-media-contract.md`
-
-任务清单写的是 `docs/wiki/community-media-contract.md`，仓库中该文件实际位于 `docs/miniapps/precision-speed/community-media-contract.md`（`docs/wiki/` 下没有同名文件）。按任务意图改的是实际文件。
-
-| 行 | 旧叙述 | 新叙述 | 依据 |
-| --- | --- | --- | --- |
-| 20 | 头像 `GET /me/profile/avatar` | 头像 `GET /platform/avatar` | `platform.avatar.read` |
-| 61 | 共用行：`POST /api/v1/apps/{app}/private-file-uploads/{upload}`（应用根），权限「表单凭据」 | 共用行：`PUT /api/v1/apps/{app}/platform/files/{uploadId}`（平台通用入口），权限「表单凭据 + `U`」 | `platform.files.upload` |
-| 109 | 响应示例 `uploadUrl: /api/v1/apps/alpha/private-file-uploads/0b1c…` | `uploadUrl: /api/v1/apps/alpha/platform/files/0b1c…` | `precisionSpeed.community.me.images.reserve` 的 `uploadUrl` 与 `platform.files.upload` |
-| 338 | 小节标题 `共用：POST /api/v1/apps/{app}/private-file-uploads/{upload}` | `共用：PUT /api/v1/apps/{app}/platform/files/{uploadId}` | `platform.files.upload` |
-| 342 | 「不使用会话 Bearer」 | 「除表单凭据外还要带同应用会话 Bearer（`U`）」 | 同上 |
-| 345 | 「`uploadUrl` 已含 `{upload}`」 | 「已指向 `/api/v1/apps/{app}/platform/files/{uploadId}`；客户端只校验路径含 `/platform/files/` 这一段前缀」 | 同上 |
-| 468 | 「共用 F1 上传入口（应用根）」 | 「共用 F1 上传入口（`/platform/files`，不在社区根下）」 | 同上 |
-
-## 2. 定向验收
-
-### 2.1 零命中检查
-
-```sh
-grep -rn "/me/profile\|/me/privacy\|/me/profile-data\|/me/profile/avatar" openspec/specs/
+```text
+✗ spec/miniapp-private-files
+  ⚠ [WARNING] requirements[2]: Requirement "不可猜测标识不等于匿名授权" should contain SHALL or MUST (RFC 2119 best practice for English specs)
+  ⚠ [WARNING] requirements[4]: Requirement "用途绑定的通用字节上传入口" should contain SHALL or MUST (RFC 2119 best practice for English specs)
+Totals: 18 passed, 1 failed (19 items)
 ```
 
-结果：零命中。全文 `/me/` 仅剩以下三类，均非旧平台路径残留：
+### 依据：`openspec/config.yaml` 原文
 
-| 位置 | 内容 | 判定 |
-| --- | --- | --- |
-| `miniapp-profile-privacy/spec.md:29,43` | 旧 `/me/personal-data` | 反例：退役路径断言 404，规格必须点名 |
-| `precision-speed-api/spec.md:66,101,146`；`precision-speed-result-reporting/spec.md:40,87,97`；`precision-speed-community/spec.md:154,202` | `/me/results/*`、`/me/context`、`/me/images/{imageId}` | 模块内当前用户资源，正确：设计文件明示「`/me` 只作为模块内的当前用户资源出现，不出现在应用根」，这些路径在生成物中是 `/precision-speed/me/results/*`、`/precision-speed/community/me/*` |
-| `precision-speed-result-reporting/spec.md:135` | 旧 `/me/results/reporting` | 反例：用户开关接口已删除、返回 404 的断言 |
-| `miniapp-subscriptions/spec.md:11` | `PUT /api/v1/apps/{app}/me/subscription-intents/{intent}` | **实质冲突**，见第 3.1 节，未改 |
+```yaml
+context: |
+  Language: zh-CN
+  All artifacts must be written in zh-CN.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+```
 
-### 2.2 路径可在生成物中找到
+项目约定不是「正文用中文『必须/应』」，而是正文用中文、**规范关键词保留英文 `SHALL`/`MUST`**。所以这不是检查器与项目约定不匹配，改 `Makefile` 的 `spec-check` 或加豁免都违反约定。
 
-对改动涉及的 6 个规格做了路径 token 抽取与 `openapi.json` 比对（`/api/v1/apps/{app}` 前缀归一化后逐条比对路径模板）：全部命中，未命中的只有两类——上表的退役路径反例，以及 `miniapp-subscriptions` 那条未注册路由。`/webhooks/wechat/apps/{app}` 在 `openapi-service.json` 中，属服务间册。
+### 依据：其余 18 个通过的主规格的实际写法
 
-## 3. 发现的实质冲突（只报告，未自行裁决）
+其余 18 个规格全部在需求**正文**里用英文 `SHALL`/`MUST`，标题一律是中文短语，例如：
 
-### 3.1 `miniapp-subscriptions` 规格描述的入口不存在，且在禁止的应用根 `/me`
+- `miniapp-profile-privacy:20`「平台 SHALL 通过 GET /platform/privacy/notice 提供…」
+- `miniapp-profile-privacy:11`「GET/PATCH /platform/profile SHALL 按应用和主体隔离。」
+- `miniapp-sessions:35`「`POST /api/v1/apps/{app}/platform/auth/sessions` MUST 接受 …」
 
-- 规格：`openspec/specs/miniapp-subscriptions/spec.md:11` 的 `PUT /api/v1/apps/{app}/me/subscription-intents/{intent}`。
-- 事实：`docs/api/api-design.yaml` 与两册生成物都没有任何 subscriptions 路由（`grep -n subscription docs/api/api-design.yaml` 零命中）；`src/` 也无对应 handler。
-- 规划态与规格冲突：`docs/api/api-design.yaml:9` 的顶层说明与 `docs/platform-capability-roadmap.md:35,140` 把订阅消息登记为「规划」，预留命名空间 `/platform/subscriptions`，不注册路由；`docs/api/README.md:77` 亦称「S1/S2 订阅尚未正式接线」。也就是说，若将来落地，路径不会是应用根 `/me/...`——设计已冻结「`/me` 不出现在应用根」。
-- 未改原因：目标路径在设计文件里没有操作定义，改成任何具体形态都等于替设计做裁决（`/platform/subscriptions` 只到命名空间粒度，看不出是把意向挂成 `/subscriptions/intents/{intent}` 还是其他资源形态）。需要先在设计文件里定这条操作，再同步本规格。
-- 建议归属：由协调者在 `api-design.yaml` 定稿后，作为同批规格同步处理；若订阅在可预见期内不落地，则应把本规格退回变更提案，不留在主规格描述未注册的入口。
+即「中文正文 + 英文 SHALL/MUST」就是本仓库的现行写法，两条警告是真缺关键词，不是检查器误报。另外按任务要求，没有把标题改成「…SHALL…」。
 
-### 3.2 Bruno `files` 套件与其夹具示例仍按退役的 POST 直传入口写
+### 改动（只动正文，标题未动）
 
-- 用例：`tests/bruno/platform/private_files/*.bru` 全部是 `post { ... auth: none }`，指向 `{{validUrl}}` 等变量。
-- 夹具：`examples/bruno_private_files.rs:86` 用 `Request::post(&sealed.upload_url)` 做封存前置；变量就是 `files.issue(...)` 返回的 `upload_url`。
-- 现状矛盾：`src/controllers/platform/private_files.rs:29-33` 只挂 `get(read).put(upload)`，POST 该路径会得 405；`platform.files.upload` 还要求 `sessionBearer`。因此该套件的夹具前置和全部用例都按已退役的入口假设编写。
-- 影响：`docs/wiki/content.md:29` 建议用 `python3 tests/bruno/run.py files` 做离线验证，这条建议当前不可信。
-- 运行验证未完成：本机 `TEST_DATABASE_URL` 未设置（`tests/common/db.rs:19` 的护栏要求显式提供带端口的回环测试库），`files` 与作为对照的 `auth` 套件都在夹具准备阶段以同一形态失败（`夹具、报告或清理失败`，`target/bruno/files-summary.json` 记 `incomplete:["files"]`），因此无法区分「环境缺失」与「POST 方法不匹配」；上面是静态证据，不是运行结论。
-- 归属：`tests/**` 与 `examples/**` 不在本次可写范围，未改。
+`requirements[2]`（标题「不可猜测标识不等于匿名授权」）：
 
-### 3.3 `docs/wiki/content.md` 的「社区未接入」与社区配图实现不一致
+- 旧：「三步的授权前提是「会话 + 应用归属 + 槽位归属」三者同时成立；」
+- 新：「三步 SHALL 同时要求「会话 + 应用归属 + 槽位归属」三者成立；」
 
-- 文档：`docs/wiki/content.md:62` 称 M1 图片审核「已接入本人头像，社区未接入」。
-- 实现：`src/miniapps/precision_speed/community/media/claim.rs`、`convergence.rs` 已存在认领与收敛逻辑（`media_pending_v1` 状态机、`converge_in`），生成物里也有 `precisionSpeed.community.me.images.*` 与 `precisionSpeed.community.images.read`。`openspec/specs/precision-speed-community/spec.md:297-333` 已把配图待审版与全组收敛写成交付行为。
-- 未改原因：这是能力状态描述，不是路径叙述；按任务约束不顺手改行为描述。需要阶段负责人确认社区 M1 是否已达可对外叙述的交付状态，再决定改文档还是补验收。
+`requirements[4]`（标题「用途绑定的通用字节上传入口」）：
 
-## 4. 遗留的旧路径叙述（不在本次可写范围）
+- 旧：「私有文件的字节上传由 `PUT …/platform/files/{uploadId}` 承担：」
+- 新：「私有文件的字节上传 SHALL 由 `PUT …/platform/files/{uploadId}` 承担：」
+- 旧：「旧的 `POST …/private-file-uploads/{upload}` 已退役并返回 `404`，」
+- 新：「旧的 `POST …/private-file-uploads/{upload}` 已退役，SHALL 返回 `404`，」
 
-以下文件仍叙述旧路径，属后续对账范围；本次未动，列出以便排期。
-
-| 文件 | 命中数 | 典型内容 |
-| --- | --- | --- |
-| `docs/wiki/privacy.md` | 17 行 | `$API/me/profile-data`（5 处）、`/me/privacy-consents*`（6 处）、`/me/profile/avatar-uploads` 与 `/{id}/completion`、`$API/me/profile/avatar`、`$API/privacy-notice`、`/me/phone-verifications`、`DELETE /me/phone` |
-| `docs/miniapps/precision-speed/api-integration-audit.md` | 8 行（第 71 行已是新路径） | 第 24、25、60、61、62、96 行的平台能力与头像路径表仍写 `/me/*`；第 71 行已是 `PUT /platform/files/{uploadId}` |
-| `docs/miniapp-platform-roadmap.md` | 第 33 行 | 资料副本与擦除路径仍写 `/me/profile-data` |
-| `docs/archive/precision-speed/remaining-scenarios.md` | — | 归档批次计划，无旧路径引用，建议不改 |
-
-`docs/wiki/privacy.md` 是工程规则要求的「使用页」，且是本仓库唯一写有头像上传、隐私同意、副本擦除操作步骤的页面——`docs/api/README.md:73` 与 `docs/wiki/content.md` 都链接到它。它整页停在旧路径，意味着当前面向运维与接入方的可执行步骤会请求不存在的路由。这一条比本次修的规格影响更直接，建议作为下一阶段的第一优先级。
+行为描述未变：规格本来就要求三步同时满足会话、应用、槽位归属，旧入口本来就返回 `404`，这两处只是把已有的规范性陈述写成 `SHALL`。改后该文件两条警告消失，其余需求与场景一字未动。
 
 ## 5. 验证
 
 ```sh
-timeout 120 make spec-check
-timeout 120 python3 -B scripts/check-api-docs-counts.py
+timeout 120 make spec-check 2>&1 | tail -12
+timeout 120 python3 -B scripts/check-api-docs-counts.py 2>&1 | tail -3
+timeout 120 python3 -B scripts/check-api-design.py 2>&1 | tail -3
 ```
 
-| 检查 | 改前（`dev@409ab97`） | 改后 |
+| 检查 | 改前 | 改后 |
 | --- | --- | --- |
-| `make spec-check` | 18 passed / 1 failed（19 items） | 18 passed / 1 failed，同为 `spec/miniapp-private-files` 的两条 RFC 2119 警告 |
-| `check-api-docs-counts.py` | 通过 | 通过（「API 文档的路径与操作计数与生成物一致」） |
+| `make spec-check` | 18 passed / 1 failed（19 items） | **19 passed / 0 failed**（19 items） |
+| `check-api-docs-counts.py` | 通过（「API 文档的路径与操作计数与生成物一致。」） | 通过，末行同样是「README 路径表覆盖客户端册全部 49 条路径」「API 文档的路径与操作计数与生成物一致。」 |
+| `check-api-design.py` | 通过（66 个操作） | 通过（「API 设计与生成物一致（66 个操作）。」） |
 
-`miniapp-private-files` 的失败断言与本次改动无关，且改前改后文本相同（我只在其规格里核对现状，没有编辑该文件）：
+定向验收 grep：
 
-- `requirements[2]`「不可猜测标识不等于匿名授权」缺 SHALL/MUST
-- `requirements[4]`「用途绑定的通用字节上传入口」缺 SHALL/MUST
+```sh
+grep -rn "/me/profile\|/me/privacy\|/me/profile-data\|/me/phone\|/me/sessions" \
+  docs/wiki/privacy.md docs/miniapps/precision-speed/api-integration-audit.md docs/miniapp-platform-roadmap.md
+```
 
-两条都是「要求标题里没有 RFC 2119 关键词」的措辞警告，与路径无关。若要消掉，是在这两段正文补 SHALL/MUST 的措辞改动，属独立的小修，未纳入本次路径同步。
+改后只在 `api-integration-audit.md:3` 命中一次，即上文第 2 节说明的历史提交转述；改前该 grep 命中 `privacy.md` 16 行、`api-integration-audit.md` 7 行、`miniapp-platform-roadmap.md` 1 行。`docs/wiki/` 与 `docs/miniapps/` 下已无其它文件写 `$API/me/*`、`$BASE/me/*` 或 `/api/v1/apps/{app}/me/*`。
 
 ## 6. 提交
 
-分支 `awsl1414/w8-spec-sync`，改动文件 7 个：4 个主规格、`docs/api/README.md`、`docs/wiki/content.md`、`docs/miniapps/precision-speed/community-media-contract.md`。未触碰 `docs/api/api-design.yaml`、`src/**`、`tests/**` 与主工作树。
+分支 `awsl1414/w8b-docs`，改动 4 个文件、加上本报告：`docs/wiki/privacy.md`、`docs/miniapps/precision-speed/api-integration-audit.md`、`docs/miniapp-platform-roadmap.md`、`openspec/specs/miniapp-private-files/spec.md`。未触碰 `docs/api/api-design.yaml`、`docs/api/README.md`、`src/**`、`tests/**` 与主工作树。
 
-`report/report.md` 按交付要求重写为本阶段报告，原 W5 报告仍在版本库里（`dev@409ab97:report/report.md`），需要时可直接取回。
+`report/report.md` 按交付要求重写为本阶段报告；W8 阶段的报告仍在版本库里（`dev@4a50340:report/report.md`），需要时可直接取回。
+
+## 7. 未处理项（只报告，未改）
+
+- `docs/miniapps/precision-speed/api-integration-audit.md` 的基线仍是 `dev@61850c5`（小程序 `dev@6865ea3`），已明显落后于 `dev@4a50340`。更新基线需要重新核对全表，超出「只改路径」的范围。
+- 同一文件第 79 行把 `PUT /precision-speed/me/results/{resultId}` 简写成 `PUT /me/results/{resultId}`。该路径本身现役（`openapi.json` 有 `/api/v1/apps/{app}/precision-speed/me/results/{resultId}` 的 `put`），只是省略了 `/precision-speed` 前缀，与本工位处理的「应用根 `/me` 已退役」不是同一件事，未动。
+- `docs/wiki/content.md:19` 说字节上传「先 `uploadGrant` 后 `file` 的两段 multipart」并已改成 `PUT /platform/files/{uploadId}`，与本工位的头像写法一致，无需再改。
