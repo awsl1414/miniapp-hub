@@ -1,6 +1,6 @@
 # 平台配置与切换
 
-开发、测试和生产模板默认没有启用的小程序。配置文件的选择、覆盖及环境变量注入见[配置生效顺序](wiki/configuration.md#生效顺序)。普通 Loco `start` 从 `settings.platform` 装配平台能力；同层的 `telemetry` 配置遥测。网页采集作业参数位于 `settings.products.precision_speed.catalog`（`timeout_ms`、`concurrency`），不是顶层 `precision_speed_catalog`，也不再有 `sync_enabled`；顶层 `Settings` 只接受 `products`、`platform` 与 `telemetry`，写入旧顶层键会被预检拒绝。旧的固定源导入、同步、回退与健康任务已退役，见[目录说明](miniapps/precision-speed/catalog.md#现行采集与桥接)；[仓库调度配置](../config/scheduler.yaml)登记了默认不随启动运行的四条单环节作业（采集、桥接、健康测量、微信双栏同步），再加一个只在调度进程启动时按序预热一轮的证据链作业。D5 的同步槽、定时同步和目录发现通知不在现行配置中，见[能力状态](wiki/status.md#precision-speed-小程序)。未知键、重复 YAML 键、显式 `null` 能力块、重复应用和无效能力依赖都会阻止启动。`routes` 与任务清单只表示入口已注册。
+开发、测试和生产模板默认没有启用的小程序。配置文件的选择、覆盖及环境变量注入见[配置生效顺序](wiki/configuration.md#生效顺序)。普通 Loco `start` 从 `settings.platform` 装配平台能力；同层的 `telemetry` 配置遥测。网页采集作业参数位于 `settings.products.precision_speed.catalog`（`timeout_ms`、`concurrency`），不是顶层 `precision_speed_catalog`，也不再有 `sync_enabled`；顶层 `Settings` 只接受 `products`、`platform` 与 `telemetry`，写入旧顶层键会被预检拒绝。旧的固定源导入、同步、回退与健康任务已退役，见[目录说明](miniapps/precision-speed/catalog.md#现行采集与桥接)；[仓库调度配置](../config/scheduler.yaml)登记了默认不随启动运行的四条单环节作业（采集、桥接、健康测量、微信双栏同步），再加一个只在调度进程启动时按序预热一轮的证据链作业。D5 的同步槽、定时同步和目录发现通知不在现行配置中，见[能力状态](wiki/status.md#precision-speed-小程序)。未知键、重复 YAML 键、显式 `null` 域块、重复应用、旧 `capabilities` 键和互相矛盾的域声明都会阻止启动；单纯缺依赖只会跳过该域并告警。`routes` 与任务清单只表示入口已注册。
 
 下面是虚构的单应用配置。不要将示例的标识和声明用于现有应用。
 
@@ -20,21 +20,30 @@ settings:
           callback:
             token_env: EXAMPLE_CALLBACK_TOKEN
             encoding_aes_key_env: EXAMPLE_CALLBACK_AES
-        capabilities:
-          text_safety: true
-          customer_service_inbox: true
-          profile_privacy:
-            version: notice-v1
-            purposes:
-              - id: nickname
-                description: 展示本人昵称
-                dataTypes: [nickname]
+        platform:
+          content_safety:
+            text:
+              enabled: true
+          customer_service:
+            enabled: true
+          profile:
+            privacy:
+              version: notice-v1
+              purposes:
+                - id: nickname
+                  description: 展示本人昵称
+                  dataTypes: [nickname]
+        files:
+          enabled: true
 ```
 
 - `key` 供现有 URL 使用，UUID 供所有持久关联使用；UUID、应用键和微信 AppID 分别唯一，停用条目也要通过校验。`enabled` 必填；停用条目不可声明启用的子能力，且不会读取秘密或构造出站客户端。
+- 域 = API 模块，每个域一个 `enabled`，**缺省全开**：写了 `enabled: false` 才关闭。读配置就能知道对客户端暴露哪些模块，不必再逐项点亮。域的开关与域内容（`version`、`purposes`、`origin`、密钥引用）分开表达，内容写错按内容错误报。
+- 依赖不满足时**跳过该域并记一条 `warn`**，进程照常启动：`missing_stable_token`、`missing_callback`、`missing_private_files`、`invalid_origin`、`missing_secret` 是全部可用原因。启动失败只留给配置本身写错：未知键、旧键、非法取值、开关互相矛盾（例如 `profile.phone.enabled: true` 而 `profile.privacy` 没装配）、隐私声明用途与实际装配的能力不符。
+- 装配结果按应用记日志：装好的域进 `app_assembled` 的 `domains` 字段（`info`），跳过的域各记一条 `capability_skipped`（`warn`），显式关闭的域只在 `capability_disabled`（`debug`）里出现。归档规则据此按 `domain` 与 `reason` 聚合。
 - 秘密只写环境变量名。回调 Token 和 AES 密钥分别使用独立的大写引用，不跨应用复用值；禁止在配置中填明文，也不要输出渲染后的配置。
 - 外部网络调用不在这里配置预算：微信换码、凭证刷新和各条审核链都用 Loco 的请求总预算 `server.middlewares.timeout_request.timeout`（`REQUEST_TIMEOUT_MS`，默认 30000 毫秒），也没有旧键别名。登录并发与每应用频率、稳定票据刷新并发和 T1 期限仍各自限流；没有跨实例共享配额。
-- T1 依赖 `stable_token`；资料声明可独立启用以提供读取、撤回及擦除。没有文本审核时，设置非空昵称仍不可用。程序客服收件依赖安全回调，安全回调必须有实际消费者；普通 CLI 不获 K1 查询或清理权限。
+- 文本审核（`platform.content_safety.text`）依赖 `stable_token`；资料隐私（`platform.profile.privacy`）没有外部依赖，但必须有 `version` 与 `purposes` 才算装配，只有昵称时的最小声明也是一份完整声明。没有文本审核时，设置非空昵称仍不可用。程序客服收件依赖安全回调，安全回调必须有实际消费者；普通 CLI 不获 K1 查询或清理权限。
 - `platform.private_files.enabled` 控制 F1。必须同时配置 Loco `storage.kind: Local` 和绝对独占私有根，且不得与静态目录重叠。普通回收任务只解析设置并装配 Local；没有启用应用时也能回收已持久认领的旧代次。路径检查不能替代存储独占、备份及恢复验收。
 
 ## 可选 Redis
@@ -65,10 +74,24 @@ redis:
 | `miniapp_sessions.wechat_timeout_ms` | 无同名替换：外部调用改用 `server.middlewares.timeout_request.timeout` |
 | `wechat.stable_token_apps` | 对应应用的 `wechat.stable_token` |
 | `wechat_callbacks.apps` | 对应应用的 `wechat.callback`，保留两项引用 |
-| `wechat_text_safety` | 对应应用的 `capabilities.text_safety` |
-| `wechat_customer_service.program_apps` | 对应应用的 `capabilities.customer_service_inbox` |
-| `miniapp_profile_privacy.<key>` | 对应应用的 `capabilities.profile_privacy`，保留当前版本和用途内容 |
+| `wechat_text_safety` | 对应应用的 `platform.content_safety.text.enabled`，保留 `stable_token` |
+| `wechat_customer_service.program_apps` | 对应应用的 `platform.customer_service.enabled` |
+| `miniapp_profile_privacy.<key>` | 对应应用的 `platform.profile.privacy`，保留当前版本和用途内容 |
+| `capabilities.*` | 已删除，不保留别名：写入即拒启并逐项列出新键路径（见下表） |
 | `private_files.enabled` | `private_files.enabled`；Loco `storage` 保持原位 |
+
+旧 `capabilities` 各键的迁移去向（启动失败时的错误信息会一次列全）：
+
+| 旧键 | 新键（相对应用条目） |
+| --- | --- |
+| `capabilities.text_safety` | `platform.content_safety.text.enabled` |
+| `capabilities.media_review` | `platform.content_safety.media`（`enabled` + `origin`） |
+| `capabilities.customer_service_inbox` | `platform.customer_service.enabled` |
+| `capabilities.profile_privacy` | `platform.profile.privacy` |
+| `capabilities.phone_verification` | `platform.profile.phone` |
+| `capabilities.profile_avatar` | `platform.profile.avatar.enabled` |
+
+默认已反转为「开」：原来靠不写实现的「关闭」，迁到新键时必须显式写 `enabled: false`，否则该域会按依赖自行装配。迁移后启动一次，用 `app_assembled` 的 `domains` 与 `capability_skipped` 核对实际装配结果，再按需关掉多余的域。
 
 核对持久库中的 `(id, key, wechat_app_id)` 与现行声明，再停止旧进程，一次替换配置和二进制后启动。已登记的三元组与已发布的当前声明原样复用；不重新分配 UUID，不丢会话，不删除遗漏项，不配置旧键别名。更换秘密只在新进程重新装配时生效，旧票据租约不能用于新绑定。用就绪探针、原应用 URL、现行声明和已有会话核对切换。
 

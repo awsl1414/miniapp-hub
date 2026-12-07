@@ -5,17 +5,19 @@ use serde_json::json;
 async fn program_requires_enabled_app_and_a2_binding() {
     crate::common::db::Scope::run(async |scope| {
         let s = Isolation::open(scope).await;
-        for (programs, bind) in [
-            (vec!["customer-k1-1"], false),
-            (vec!["customer-k1-3"], true),
-        ] {
-            let ctx = wire::context(&s, &programs, bind).await;
-            assert!(
-                boot::run_app::<App>(&StartMode::ServerOnly, ctx)
-                    .await
-                    .is_err()
-            );
+        // 缺安全回调的程序收件只跳过装配，进程照常启动：本用例改为核对「推送不被受理」，
+        // 而不是期待启动失败。
+        let ctx = wire::context(&s, &["customer-k1-1"], false).await;
+        if let Err(error) = boot::run_app::<App>(&StartMode::ServerOnly, ctx).await {
+            panic!("缺回调只应跳过客服收件域，不应拒启：{error:?}");
         }
+        // 停用的应用不得声明启用中的能力：这是配置错误，仍然拒启。
+        let ctx = wire::context(&s, &["customer-k1-3"], true).await;
+        assert!(
+            boot::run_app::<App>(&StartMode::ServerOnly, ctx)
+                .await
+                .is_err()
+        );
         let ctx = wire::context(&s, &[], true).await;
         let server = wire::Server::start(wire::router(&ctx).await).await;
         let now = wire::now();

@@ -105,20 +105,20 @@ async fn boot(
             "wechat":{"app_id":format!("wxFixtureM1App{n}"),"secret_env":"M1_SECRET","stable_token":true}});
         if let Some(origin) = origin {
             value["wechat"]["callback"] = json!({"token_env":format!("M1_TOKEN_{suffix}"),"encoding_aes_key_env":format!("M1_KEY_{suffix}")});
-            value["capabilities"] = json!({"media_review":{"origin":origin}});
+            value["platform"]["content_safety"]["media"] = json!({"origin":origin});
         }
         if let Some(version) = avatar_notice {
-            value["capabilities"]["profile_avatar"] = json!(true);
-            value["capabilities"]["profile_privacy"] = json!({"version":version,"purposes":[
+            value["platform"]["profile"]["avatar"]["enabled"] = json!(true);
+            value["platform"]["profile"]["privacy"] = json!({"version":version,"purposes":[
                 {"id":"nickname","description":"合成昵称","dataTypes":["nickname"]},
                 {"id":"avatar","description":"合成头像","dataTypes":["avatar"]}
             ]});
             if n == 1 {
-                value["capabilities"]["profile_privacy"]["purposes"]
+                value["platform"]["profile"]["privacy"]["purposes"]
                     .as_array_mut()
                     .unwrap()
                     .push(json!({"id":"phone","description":"合成手机号","dataTypes":["phone"]}));
-                value["capabilities"]["phone_verification"] = json!({"claim_key_env":"P2_PHONE_CLAIM", "current_key_version":1,"encryption_keys":[{"version":1,"key_env":"P2_PHONE_KEYS"}]});
+                value["platform"]["profile"]["phone"] = json!({"claim_key_env":"P2_PHONE_CLAIM", "current_key_version":1,"encryption_keys":[{"version":1,"key_env":"P2_PHONE_KEYS"}]});
             }
         }
         value

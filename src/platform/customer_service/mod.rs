@@ -20,7 +20,7 @@ pub(crate) fn register_program_consumers(
 ) -> Result<()> {
     for app in apps
         .iter()
-        .filter(|app| app.capabilities.customer_service_inbox)
+        .filter(|app| app.domains().customer_service_inbox)
     {
         handlers.register(
             app.binding.id(),

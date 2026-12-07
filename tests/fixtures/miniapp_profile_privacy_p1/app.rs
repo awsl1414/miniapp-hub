@@ -105,10 +105,13 @@ impl Isolation {
                 "key": key, "id": sea_orm::prelude::Uuid::from_u128((i + 1) as u128), "enabled": true,
                 "wechat":{"app_id": format!("fixture-{key}"), "secret_env": "PROFILE_FIXTURE"}
             });
-            if key != "off" {
-                app["capabilities"]["profile_privacy"] = notice.clone();
+            // 隐私域默认开启，但内容自足：不声明用途就得显式关掉本域。
+            if key == "off" {
+                app["platform"]["profile"]["privacy"]["enabled"] = json!(false);
+            } else {
+                app["platform"]["profile"]["privacy"] = notice.clone();
                 if reviewer.is_some() {
-                    app["capabilities"]["text_safety"] = json!(true);
+                    app["platform"]["content_safety"]["text"]["enabled"] = json!(true);
                     app["wechat"]["stable_token"] = json!(true);
                 }
             }
@@ -122,10 +125,10 @@ impl Isolation {
                 .push(json!({"id":"phone","description":"合成联系号码","dataTypes":["phone"]}));
             apps.push(json!({"key":"phone","id":sea_orm::prelude::Uuid::from_u128(4),"enabled":true,
                 "wechat":{"app_id":"fixture-phone","secret_env":"PROFILE_FIXTURE","stable_token":true},
-                "capabilities":{"profile_privacy":phone_notice,"phone_verification":{
+                "platform":{"profile":{"privacy":phone_notice,"phone":{
                     "claim_key_env":"P3_BRUNO_CLAIM","current_key_version":1,
                     "encryption_keys":[{"version":1,"key_env":"P3_BRUNO_ENCRYPTION"}]
-                }}
+                }}}
             }));
         }
         if let Some(root) = avatar_root {
@@ -145,7 +148,8 @@ impl Isolation {
             apps.push(json!({"key":"avatar","id":sea_orm::prelude::Uuid::from_u128(5),"enabled":true,
                 "wechat":{"app_id":"fixture-avatar","secret_env":"PROFILE_FIXTURE","stable_token":true,
                     "callback":{"token_env":"P2_BRUNO_CALLBACK","encoding_aes_key_env":"P2_BRUNO_AES"}},
-                "capabilities":{"profile_privacy":notice,"profile_avatar":true,"media_review":{"origin":"https://avatar.example.invalid"}}
+                "platform":{"profile":{"privacy":notice,"avatar":{"enabled":true}},
+                    "content_safety":{"media":{"origin":"https://avatar.example.invalid"}}}
             }));
         }
         config.settings = Some(

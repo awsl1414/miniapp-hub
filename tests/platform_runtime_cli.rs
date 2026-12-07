@@ -263,7 +263,7 @@ fn app(index: u128, enabled: bool) -> Value {
 }
 
 fn notice(description: &str) -> Value {
-    json!({"profile_privacy":{"version":"r1-v1","purposes":[{"id":"nickname","description":description,"dataTypes":["nickname"]}]}})
+    json!({"version":"r1-v1","purposes":[{"id":"nickname","description":description,"dataTypes":["nickname"]}]})
 }
 
 async fn inbox_count(db: &sea_orm::DatabaseConnection) -> i64 {
@@ -317,8 +317,10 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
             assert!(!cli.run(&["start", "--no-banner"]).await.status.success());
             assert_eq!(counts(scope.db()).await, (0, 0, 0));
         }
+        // 缺依赖只跳过不拒启，所以这里用内容错误：隐私域写了用途却没写版本。
         let mut invalid = app(1, true);
-        invalid["capabilities"]["text_safety"] = json!(true);
+        invalid["platform"]["profile"]["privacy"] = json!({"purposes":[
+            {"id":"nickname","description":"缺少版本的声明","dataTypes":["nickname"]}]});
         let settings = json!({"platform":{"apps":[invalid]}});
         cli.configure(&settings.to_string(), true, None)?;
         assert!(!cli.run(&["start", "--no-banner"]).await.status.success());
@@ -333,15 +335,15 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
         }
         assert_eq!(counts(scope.db()).await, (1, 0, 0));
         let mut existing = app(2, true);
-        existing["capabilities"] = notice("原有用途");
-        existing["capabilities"]["customer_service_inbox"] = json!(true);
+        existing["platform"]["profile"]["privacy"] = notice("原有用途");
+        existing["platform"]["customer_service"]["enabled"] = json!(true);
         existing["wechat"]["app_id"] = json!("wxSynthK12");
         existing["wechat"]["callback"] = json!({"token_env":"R1_SYNTH_TOKEN","encoding_aes_key_env":"R1_SYNTH_AES"});
         let settings = json!({"platform":{"apps":[existing.clone()]}});
         let mut bad_callback = existing.clone();
         bad_callback["wechat"]["callback"]["token_env"] = json!("R1_NOT_SET");
         let mut no_consumer = existing.clone();
-        no_consumer["capabilities"]["customer_service_inbox"] = json!(false);
+        no_consumer["platform"]["customer_service"]["enabled"] = json!(false);
         for candidate in [bad_callback, no_consumer] {
             let invalid = json!({"platform":{"apps":[app(1, true), candidate]}});
             cli.configure(&invalid.to_string(), true, None)?;
@@ -388,9 +390,9 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
         let original = counts(scope.db()).await;
         assert_eq!(original, (2, 1, 1));
         let mut first = app(1, true);
-        first["capabilities"] = notice("新增用途");
+        first["platform"]["profile"]["privacy"] = notice("新增用途");
         let mut conflicting = existing.clone();
-        conflicting["capabilities"]["profile_privacy"] = notice("不可改旧版本")["profile_privacy"].clone();
+        conflicting["platform"]["profile"]["privacy"] = notice("不可改旧版本");
         for other in [conflicting, { let mut changed = existing.clone(); changed["wechat"]["app_id"] = json!("changed-appid"); changed }] {
             let settings = json!({"platform":{"apps":[first.clone(),other]}});
             cli.configure(&settings.to_string(), true, None)?;
@@ -547,7 +549,7 @@ async fn real_reap_is_storage_only_and_keeps_neighbor_files() {
         let before = counts(db).await;
         let mut unused = app(1, true);
         unused["wechat"]["secret_env"] = json!("R1_MISSING");
-        unused["capabilities"] = notice("不应写入");
+        unused["platform"]["profile"]["privacy"] = notice("不应写入");
         for (enabled, path, ok) in [(false, root, false), (true, Path::new("relative"), false), (true, root, true)] {
             let settings = json!({"platform":{"apps":[unused.clone()],"private_files":{"enabled":enabled},"redis":{"enabled":true,"uri_env":"REDIS_NOT_SET"}}});
             cli.configure(&settings.to_string(), false, Some(path))?;

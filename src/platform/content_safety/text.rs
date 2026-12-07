@@ -25,7 +25,7 @@ impl TextReviewers {
     ) -> Result<Option<Arc<dyn TextSafety>>> {
         let mut apps = settings
             .iter()
-            .filter(|app| app.capabilities.text_safety)
+            .filter(|app| app.domains().text_safety)
             .map(|app| app.binding.id())
             .peekable();
         if apps.peek().is_none() {

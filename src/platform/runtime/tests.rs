@@ -5,49 +5,115 @@ use super::*;
 use crate::{
     app::App,
     integrations::wechat::{SecretReadError, WechatClient},
+    platform::settings::{SkipReason, domain},
 };
 
 #[tokio::test]
-async fn media_review_rejects_incomplete_dependencies_before_publishing() {
+async fn media_review_skips_incomplete_dependencies_instead_of_rejecting_startup() {
     let mut config = App::load_config(&Environment::Test).await.unwrap();
     let good = json!({"platform":{"private_files":{"enabled":true},"apps":[{
         "id":"00000000-0000-0000-0000-000000000001","key":"fixture","enabled":true,
         "wechat":{"app_id":"wxSynthetic","secret_env":"M1_FIXTURE_SECRET","stable_token":true,
             "callback":{"token_env":"M1_FIXTURE_TOKEN","encoding_aes_key_env":"M1_FIXTURE_AES"}},
-        "capabilities":{"media_review":{"origin":"https://media.example.invalid"}}
+        "platform":{"content_safety":{"media":{"enabled":true,"origin":"https://media.example.invalid"}}}
     }]}});
     for (path, bad) in [
         ("/platform/private_files/enabled", json!(false)),
-        ("/platform/apps/0/enabled", json!(false)),
         ("/platform/apps/0/wechat/stable_token", json!(false)),
-        ("/platform/apps/0/wechat/callback", json!(null)),
-        ("/platform/apps/0/capabilities/media_review", json!(null)),
         (
-            "/platform/apps/0/capabilities/media_review/origin",
+            "/platform/apps/0/platform/content_safety/media/enabled",
+            json!(false),
+        ),
+        (
+            "/platform/apps/0/platform/content_safety/media/origin",
             json!("https://media.example.invalid/never-print"),
         ),
     ] {
         let mut settings = good.clone();
         *settings.pointer_mut(path).unwrap() = bad;
         config.settings = Some(settings);
-        let ctx = App::after_context(
-            AppContext::builder(
-                Environment::Test,
-                DatabaseConnection::default(),
-                config.clone(),
-            )
-            .build(),
-        )
-        .await
-        .unwrap();
-        let error = PlatformRuntime::assemble_with(&ctx, async |_, _, _, _| {
-            panic!("不完整的审核配置不得登记")
-        })
-        .await
-        .unwrap_err();
-        assert!(!format!("{error:?}").contains("never-print"));
-        assert!(PlatformRuntime::get(&ctx).is_none());
+        // 依赖缺失不再拒启：配置本身有效，装配结果里少一个域。
+        let Ok(platform) = PlatformSettings::parse(&config) else {
+            panic!("{path} 的配置本身应当有效")
+        };
+        let app = &platform.enabled[0];
+        assert!(
+            app.domains().media_review.is_none(),
+            "{path} 缺依赖时不得装配图片审核"
+        );
     }
+
+    // 显式 null 的块是配置格式错误，与「缺依赖」不是一回事。
+    let mut settings = good.clone();
+    *settings
+        .pointer_mut("/platform/apps/0/wechat/callback")
+        .unwrap() = json!(null);
+    config.settings = Some(settings);
+    assert!(PlatformSettings::parse(&config).is_err());
+}
+
+#[tokio::test]
+async fn minimal_registration_assembles_auth_and_skips_what_has_no_dependency() {
+    let mut config = App::load_config(&Environment::Test).await.unwrap();
+    config.settings = Some(json!({"platform":{"apps":[{
+        "id":"00000000-0000-0000-0000-000000000001","key":"minimal","enabled":true,
+        "wechat":{"app_id":"wxSynthetic","secret_env":"MINIMAL_SECRET"}
+    }]}}));
+    let platform = PlatformSettings::parse(&config).unwrap();
+    let app = &platform.enabled[0];
+    assert_eq!(app.assembly.assembled, vec![domain::AUTH]);
+    // 缺稳定票据、缺回调、缺隐私声明、缺独立存储：逐域跳过并各带一个原因。
+    for (name, reason) in [
+        (domain::CONTENT_SAFETY_TEXT, SkipReason::MissingStableToken),
+        (domain::CONTENT_SAFETY_MEDIA, SkipReason::MissingStableToken),
+        (domain::CUSTOMER_SERVICE, SkipReason::MissingCallback),
+        (domain::PROFILE_PHONE, SkipReason::MissingStableToken),
+        (domain::PROFILE_AVATAR, SkipReason::MissingStableToken),
+        (domain::FILES, SkipReason::MissingPrivateFiles),
+    ] {
+        assert!(
+            app.assembly.skipped.contains(&(name, reason)),
+            "缺少 {name} 的跳过原因"
+        );
+    }
+    // 隐私域没有外部依赖，但没有内容就不装配；这不算告警。
+    assert!(app.assembly.disabled.contains(&domain::PROFILE_PRIVACY));
+}
+
+#[tokio::test]
+async fn every_domain_can_be_disabled_and_startup_still_holds() {
+    let mut config = App::load_config(&Environment::Test).await.unwrap();
+    config.settings = Some(json!({"platform":{"apps":[{
+        "id":"00000000-0000-0000-0000-000000000001","key":"dark","enabled":true,
+        "wechat":{"app_id":"wxSynthetic","secret_env":"DARK_SECRET"},
+        "platform":{"auth":{"enabled":false},
+            "content_safety":{"enabled":false},
+            "customer_service":{"enabled":false},
+            "profile":{"privacy":{"enabled":false},"phone":{"enabled":false},"avatar":{"enabled":false}}},
+        "files":{"enabled":false}
+    }]}}));
+    let platform = PlatformSettings::parse(&config).unwrap();
+    let app = &platform.enabled[0];
+    assert!(app.assembly.assembled.is_empty(), "全关时不应装配任何域");
+    assert!(app.assembly.skipped.is_empty(), "显式关闭不是告警");
+    assert_eq!(app.assembly.disabled.len(), 8);
+}
+
+#[tokio::test]
+async fn legacy_capabilities_keys_are_rejected_with_the_new_paths() {
+    let mut config = App::load_config(&Environment::Test).await.unwrap();
+    config.settings = Some(json!({"platform":{"apps":[{
+        "id":"00000000-0000-0000-0000-000000000001","key":"legacy","enabled":true,
+        "wechat":{"app_id":"wxSynthetic","secret_env":"LEGACY_SECRET"},
+        "capabilities":{"profile_privacy":{"version":"v1","purposes":[]},"profile_avatar":true}
+    }]}}));
+    let Err(error) = PlatformSettings::parse(&config) else {
+        panic!("旧 capabilities 键必须拒启");
+    };
+    let message = format!("{error:?}");
+    // 一次列全两个新键路径，而不是修一个再报一个。
+    assert!(message.contains("capabilities.profile_privacy → platform.profile.privacy"));
+    assert!(message.contains("capabilities.profile_avatar → platform.profile.avatar.enabled"));
 }
 
 async fn context_with_redis(redis: serde_json::Value, environment: Environment) -> AppContext {

@@ -72,8 +72,11 @@ pub async fn context(s: &Isolation, programs: &[&str], bind_program: bool) -> Ap
             let suffix = if id == 1 { 'A' } else { 'B' };
             app["wechat"]["callback"] = json!({"token_env":format!("SYNTH_TOKEN_{suffix}"), "encoding_aes_key_env":format!("SYNTH_AES_{suffix}")});
         }
-        if programs.contains(&key.as_str()) {
-            app["capabilities"]["customer_service_inbox"] = json!(true);
+        // 客服收件域默认开启，所以「不是程序收件应用」必须显式关掉；
+        // 显式写出来也让本夹具不再依赖默认值。停用条目不能声明任何域。
+        let program = programs.contains(&key.as_str());
+        if program || id != 3 {
+            app["platform"]["customer_service"]["enabled"] = json!(program);
         }
         app
     };
