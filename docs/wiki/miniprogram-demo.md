@@ -119,10 +119,10 @@ curl -sSi "$BASE/api/v1/apps/$APP/miniprogram-demo/items/$ID" -H "Authorization:
 不需要令牌和真实微信，套件自带合成兑换：
 
 ```sh
-python3 tests/bruno/run.py demo-b
+python3 tests/bruno/run.py miniprogram-demo
 ```
 
-它启动独占回环服务、新建 schema、以合成码登录两个同产品应用，覆盖增删改查、`401`、非 UUID 的 `404`、`422`（标题、未知字段、空 PATCH、多余查询键）、`415`、跨应用读写与未绑定应用的 `404`，共 24 个请求。需要按[验证环境](../../tests/README.md)注入 `TEST_DATABASE_URL`。摘要写入 `target/bruno/demo-b-summary.json`；失败先核 `bru`/Python 是否在 `PATH`、专库护栏和套件名。套件名与 `.bru` 路径仍在按旧名迁移，见 [W5 批次](../../openspec/changes/rebuild-api-scopes-and-config-domains/tasks.md)。
+它启动独占回环服务、新建 schema、以合成码登录两个同产品应用，覆盖增删改查、`401`、非 UUID 的 `404`、`422`（标题、未知字段、空 PATCH、多余查询键）、`415`、跨应用读写与未绑定应用的 `404`，共 25 个请求。需要按[验证环境](../../tests/README.md)注入 `TEST_DATABASE_URL`。摘要写入 `target/bruno/miniprogram-demo-summary.json`；失败先核 `bru`/Python 是否在 `PATH`、专库护栏和套件名。
 
 ## 停用与恢复
 

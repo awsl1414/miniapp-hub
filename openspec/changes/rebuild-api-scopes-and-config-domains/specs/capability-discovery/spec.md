@@ -64,7 +64,7 @@
 
 ### Requirement: 与设计文件计数一致
 
-该操作 MUST 计入设计文件的路径与操作计数（当前 48 条路径、65 个操作、10 个分组）。`scripts/check-api-design.py` MUST 校验其分组、`x-gate`、`security` 与响应 schema 引用。
+该操作 MUST 计入设计文件的路径与操作计数（当前 49 条路径、67 个操作、10 个分组）。`scripts/check-api-design.py` MUST 校验其分组、`x-gate`、`security` 与响应 schema 引用。
 
 #### Scenario: 入口被误删
 

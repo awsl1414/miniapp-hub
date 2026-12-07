@@ -22,10 +22,10 @@
 cargo loco --environment development db migrate
 cargo loco --environment development task precision_speed_web_job
 cargo loco --environment development task precision_speed_catalog_bridge
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/candidates?has_system_proxy=false'
 ```
 
-替换为本机测试应用键和端口。微信双栏的读取写入口由 `precision_speed_domain_sync` 提供、健康与计量的真实测量写入口由 `precision_speed_health_measure` 提供，两者已交付但默认关闭（见[微信双栏同步作业](#微信双栏同步作业)与[健康测量作业](#健康测量作业)）。因此即使采集和桥接成功，未启用这两个作业或尚未产生有效双栏、健康证据时，生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/speed-tests/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
+替换为本机测试应用键和端口。微信双栏的读取写入口由 `precision_speed_domain_sync` 提供、健康与计量的真实测量写入口由 `precision_speed_health_measure` 提供，两者已交付但默认关闭（见[微信双栏同步作业](#微信双栏同步作业)与[健康测量作业](#健康测量作业)）。因此即使采集和桥接成功，未启用这两个作业或尚未产生有效双栏、健康证据时，生产候选仍按设计返回 `503 service_unavailable`（带 `Cache-Control: no-store` 和 `x-request-id`，不带 `Retry-After`），不退回空栏或旧证据；能读到 `200` 的只有隔离 Rust 用例，不是生产恢复步骤。本次读取不访问节点或微信；未绑定应用返回 `404`。旧 `/speed-test-candidates` 已由 `7bf820f` 退役，同样返回 `404`，不能据此反推应用未绑定。现行路径是 `/api/v1/apps/{app}/precision-speed/candidates`，只接收 `use_ip_hint` 和 `has_system_proxy` 两个布尔参数，均可省略；`429` 只按 `Retry-After` 等待。
 
 如要停用该应用的**全部产品路由**，从原应用去掉 `product`，预检、重启并复查 `404`；该操作也会停用该应用的社区与成绩路由。恢复原绑定只恢复路由，不能恢复节点资格。只停社区、保留候选与成绩时用[关闭社区模块](#关闭社区模块)。
 
@@ -140,7 +140,7 @@ cargo loco task precision_speed_health_measure  # 健康测量：写健康与计
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' \
-  'https://<origin>/api/v1/apps/<app>/precision-speed/speed-tests/candidates'
+  'https://<origin>/api/v1/apps/<app>/precision-speed/candidates'
 ```
 
 仍是 `503` 就按同一顺序往回查：当前目录版本 → 微信双栏（`precision_speed_domain_sync` 是否推进到当前代）→ 端点事实（桥接是否推进）→ 健康证据（健康作业是否真的测到节点）→ 计量证据。逐级排查口径见[匿名选站](#匿名选站)的 `503` 清单。
@@ -156,7 +156,7 @@ HUB=http://127.0.0.1:5150
 APP=precision-speed
 curl --noproxy '*' -fsS "$HUB/_health"
 curl --noproxy '*' -fsS "$HUB/_readiness"
-curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public-egress"
+curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/public-egress"
 ```
 
 两个探针均应为 `200`。自查只接受可信来源：直连对端或受信代理能给出公网地址时返回 `200 {"ipAddress":"…"}` 并带 `Cache-Control: no-store`，来源无法确认时返回 `503 service_unavailable`；非本产品、停用或未知应用返回 `404`。可在[隔离专库](local.md#postgresql-与隔离验证)运行 `python3 tests/bruno/run.py public-egress`，用合成反代验证 `200`、HEAD 无正文、参数拒绝与配额。报告不保留响应地址。
@@ -170,7 +170,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/network-info/public
 前置未落实时的现状：入口不设该头，Hub 收不到可信来源，公网请求恒为 `503`。用下面三条对照就能区分「入口没设头」和「Hub 没开 proxy 模式」：
 
 ```sh
-U=https://hub.llz.asia/api/v1/apps/precision-speed/precision-speed/network-info/public-egress
+U=https://hub.llz.asia/api/v1/apps/precision-speed/precision-speed/public-egress
 
 # 1. 正常请求：入口已设头 + Hub 已开 proxy 时应为 200，且返回本机真实公网出口
 curl --noproxy '*' -sS "$U"
@@ -194,7 +194,7 @@ curl -4 --noproxy '*' -sS https://ifconfig.me; echo
 以下为当前 `dev` 的操作。测速小程序在用户主动开始一轮时获取候选，不需要登录。先[登记应用](applications.md#应用登记)。在所选配置（本机 `config/development.local.yaml`）的目标应用条目中声明 `product: precision-speed` 并启用该应用；候选、社区与成绩共用这一产品门，旧的能力键 `capabilities.speed_test_candidates` 已退役，写入即被配置预检拒绝。重启后可请求（把 `precision-speed` 换成部署的应用键）。可选查询参数只有 `has_system_proxy` 和 `use_ip_hint` 两个，每键最多一次，不接收其他键（`network_type` 已移除，携带即 `422`）：
 
 ```sh
-curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates
+curl --noproxy '*' -i http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/candidates
 ```
 
 有当前合格节点时，预期 `200`、`Cache-Control: no-store`、服务端 `x-request-id`，正文有 `version`、`snapshotVersion`、`asOfMs`、`expiresAtMs`、响应级 `download` 和 `candidates`——两种模式都最多 6 条，少于上限时全出。`node` 模式（默认）响应级只有 `{"source": "node"}`，每条候选带自己的 `downloadUrl`（该节点的 `/download`），下载与上传因此始终是同一个节点；`direct` 模式候选不带 `downloadUrl`，响应级是部署方配置的 `{"url": "https://…", "source": "direct"}`。两种方式各只有一条路径，没有「候选有就用候选、没有就用响应级」的回退。候选按读侧打分从高到低排列：同运营商优先于跨网，其后同市、同省、到用户省份省会的距离、证据新鲜度与健康档位；地域来自 `use_ip_hint=true` 时 XDB 查得的省市与运营商，不开归属提示时只剩新鲜度与健康档位，同分按候选 ID 字典序，因此同一输入下顺序可复现。最终选站仍由客户端按实测延迟定稿。每个候选给出 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`（仅 `node`）、`uploadUrl`、`control` 与 `budget`。客户端按 T5 实测协议工作：延迟走该候选 `wss://…/ws` 的 `PING <ts>` 文本回显，下行取该候选的 `downloadUrl`（`node`）或响应级 `download.url`（`direct`），按 `download.source` 分派协议（`direct` 走 `Range` 分段，`node` 走 `?size=`），上传走该候选 `POST /upload` 并以回执 `upload size:<N>` 核对实收字节。两条下行路径都只用一条连接：实测两端单连接已打满线路，多连接不提高读数、只会把流量成倍放大。Hub 不代理测速字节，也不托管客户端本机历史；上报后的私有成绩与匿名榜单由 Hub 持久化（见[成绩与榜单接口](#成绩与榜单接口)），候选下发本身不授予报送资格。仅开启、没准备节点时预期 `503`，不会返回示例节点。
@@ -251,7 +251,7 @@ for round in 1 2; do
   while [ "$(date +%s)" -lt "$end" ]; do
     date -u +%H:%M:%S | tr -d '\n'
     curl -s -o /dev/null -w ' %{http_code}\n' \
-      'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
+      'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/candidates?has_system_proxy=false'
     sleep 30
   done
 done
@@ -330,7 +330,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 - 本人列表与单条读取 `GET /me/results`、`GET /me/results/{resultId}` 只需会话；未认证 `401`、缺少本人记录按 `404`、游标与列表不匹配、过期或无法解码，以及查询键不合法，均为 `422`。删除、公开、撤回需要 `X-Expected-Revision`（公开撤回复用 `X-Expected-Publication-Revision`）与 `Idempotency-Key`。
 - 上榜与匿名比较是产品直接功能，不设部署开关：预览、发布、榜单读取与比较无条件可用，不存在「本部署不提供」的错误码；成绩路由不可用时只会是依赖或配置读取失败（`503`）。查询失败不是空结果，也不能据此推断「没有样本」或「已经写入」。
 - 游客凭证签发：`POST /results/guest-credentials` 是匿名安全动作，不需要认证头，也不需要 `Idempotency-Key`（带动作头按 `422 invalid_input` 拒绝），成功返回 `201 {guestToken, expiresAtMs}`。签发按应用限流：同一应用每 60 秒最多 60 次，超配额返回 `429`，正文 `code` 为 `too_many_requests`，`Retry-After` 是 1–60 的整数秒，按它等待后再试；限流只作用于签发，已持有的 `PrecisionGuest` 令牌照常保存、读取与查回执。小程序 `guest-credential.ts` 已按该秒数退避，未带该头时退回 60 秒。
-- 游客认领（`claim-previews`、`claim`）已实现：游客以 `Authorization: PrecisionGuest <opaque>` 保存后，登录可凭短票认领到账号。首次绑定不可改绑；被他人认领返回 `409 conflict` + `details.kind="claim_conflict"`。短票过期时 `claim` 回执返回 `outcome: "unresolved"`，不断言未提交。放弃认领不影响账号会话。
+- 游客认领（`claim-preview`、`claim`）已实现：游客以 `Authorization: PrecisionGuest <opaque>` 保存后，登录可凭短票认领到账号。首次绑定不可改绑；被他人认领返回 `409 conflict` + `details.kind="claim_conflict"`。短票过期时 `claim` 回执返回 `outcome: "unresolved"`，不断言未提交。放弃认领不影响账号会话。
 
 > **上报开关合同（2026-12-02 定稿）。** 私有上报属于履行服务所必需，默认接收、不逐次同意；只有公开上榜需逐条确认。**上报开关是部署配置，不是用户设置**：由运维在 `settings.products.precision_speed.results.reporting_enabled` 决定是否接收新轮次，客户端无权改写。旧的逐次同意合同（`consent-grant`／`consent-withdraw`、`consentRevision`、四张用途登记表与 `503` 闭锁）与用户级开关（`GET/PUT /me/results/reporting`、`precision_speed_result_reporting_prefs` 表、`receipts/reporting`）均已删除；`PUT /me/results/{resultId}` 的 `SaveBody` 只含 `summary`。设计依据见[成绩上报变更的设计](../../openspec/changes/archive/2026-12-07-add-precision-speed-result-reporting/design.md)。
 
@@ -605,8 +605,8 @@ cargo loco config-check --environment development --target start
 将 `precision-speed` 和端口替换为测试应用键和本机实际端口：
 
 ```sh
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/posts?limit=1'
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/posts?limit=1'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/community/posts?limit=1'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/community/posts?limit=1'
 ```
 
 第一条预期 `200`、空库 `items: []`、`Cache-Control: no-store` 和 `x-request-id`；第二条预期 `404`，没有跳转。通用、停用或未知应用请求新路径也返回 `404`。本人 `GET /precision-speed/community/me/context` 需要有效同应用 Bearer；缺失、无效或错应用返回 `401` 与唯一 Bearer 挑战，不降级。响应的 `canModerate` 读当前应用的维护角色表，可直接决定是否展示举报处理入口。游标无效（与列表不匹配、超过 30 分钟或无法解码）从首屏重新读取；审核或依赖失败不要换键补写。请求形状以候选的标准 OpenAPI 为准。
@@ -624,8 +624,8 @@ curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/communi
 ```sh
 cargo loco config-check --environment development --target start
 PS_COMMUNITY_ENABLED=false ./scripts/dev
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/posts?limit=1'
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/speed-tests/candidates?has_system_proxy=false'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/community/posts?limit=1'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/candidates?has_system_proxy=false'
 ```
 
 - **预期结果**：预检打印「配置预检通过；未验证运行依赖。」；第一条 `curl` 返回 `404`（不是 `503` 或 `403`），没有跳转；公开读、发帖、举报、`/me/context`、话题与配图五条媒体路径全部同样 `404`。第二条 `curl` 仍按候选规则返回 `200` 或 `503`，成绩路由不受影响。
@@ -648,7 +648,7 @@ curl --noproxy '*' -s -H 'Authorization: Bearer <同应用会话令牌>' 'http:/
 在 `a6fb957` 的候选环境沿用上方社区配置，不加话题开关。空库可匿名搜索；替换本机端口与测试应用键：
 
 ```sh
-curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/community/topics?query=%E5%AE%BD%E5%B8%A6&limit=20'
+curl --noproxy '*' -i 'http://127.0.0.1:5150/api/v1/apps/precision-speed/precision-speed/community/topics?query=%E5%AE%BD%E5%B8%A6&limit=20'
 ```
 
 预期 `200 {"items":[]}`。在同一候选内用隔离库运行 `python3 tests/bruno/run.py topics`，依次验证合成发帖、搜索、聚合、删除和坏凭据。聚合路径是 `/topics/{topicId}/posts`；已知零帖为 `200` 空页，未知话题 `404`。聚合仅缺凭据时作为游客，坏凭据为 `401` 与单个 Bearer 挑战；搜索不读会话。非法查询 `422`，依赖或扫描预算失败 `503`，都不是空结果。公开概要显示前两项及 `remainingTopicCount`，详情保留全序；修订省略话题继承原选择，`[]` 清空。按[候选 OpenAPI](../api/README.md)核对请求形状。
