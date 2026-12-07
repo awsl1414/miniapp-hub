@@ -24,7 +24,7 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
             let mut request = Request::builder()
                 .method(method.clone())
                 .uri(format!(
-                    "/api/v1/apps/{app}/precision-speed/speed-tests/candidates?{query}"
+                    "/api/v1/apps/{app}/precision-speed/candidates?{query}"
                 ))
                 .header("x-request-id", "caller-marker");
             if auth {
@@ -172,9 +172,7 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
         // 跨应用令牌必须被拒。`/me` 已随平台下移退役（404），失去区分「令牌无效」与
         // 「路径不存在」的能力，改用同组仍存在的本人入口。
         assert_eq!(call("platform/auth/me").await.unwrap().status(), 401);
-        let anonymous = call("precision-speed/speed-tests/candidates")
-            .await
-            .unwrap();
+        let anonymous = call("precision-speed/candidates").await.unwrap();
         assert_eq!(anonymous.status(), 429);
         assert!(!anonymous.headers().contains_key(header::WWW_AUTHENTICATE));
         assert_eq!(wechat.exchanges(), 1);
@@ -218,7 +216,7 @@ async fn unknown_query_keys_are_echoed_within_the_echo_budget() {
                 .clone()
                 .oneshot(
                     Request::get(format!(
-                        "/api/v1/apps/candidate-a/precision-speed/speed-tests/candidates?{raw}"
+                        "/api/v1/apps/candidate-a/precision-speed/candidates?{raw}"
                     ))
                     .body(Body::empty())
                     .unwrap(),
@@ -235,6 +233,87 @@ async fn unknown_query_keys_are_echoed_within_the_echo_budget() {
             assert_eq!(issues[0]["field"], "query");
             assert_eq!(issues[0]["reason"], "unknown");
         }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 三个产品分组各自受一个门控制：社区部署开关关闭时整组不存在，成绩缺部署秘密时只关成绩组。
+///
+/// 候选组在这里只用来证明「路由仍在」：夹具没有装配候选运行时，请求走到处理器后按 `503` 结束，
+/// 与「路径不存在」的 `404` 区分得开。
+#[tokio::test]
+async fn product_gates_open_and_close_their_own_group_only() {
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    crate::common::db::Scope::run(async |scope| {
+        let status = |router: axum::Router, method: Method, path: String| async move {
+            router
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+        };
+        let base = "/api/v1/apps/candidate-a/precision-speed";
+
+        // 默认夹具：社区开、成绩组缺 `results_deployment_env`。
+        let (router, _) = fixture::router(scope.db().clone(), fixture::settings(2)).await?;
+        assert_eq!(
+            status(router.clone(), Method::GET, format!("{base}/candidates")).await,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "候选组路由必须存在"
+        );
+        assert_eq!(
+            status(
+                router.clone(),
+                Method::GET,
+                format!("{base}/community/posts")
+            )
+            .await,
+            StatusCode::OK
+        );
+        for (method, suffix) in [
+            (Method::GET, "/leaderboard"),
+            (Method::GET, "/me/results"),
+            (Method::POST, "/comparisons"),
+            (Method::POST, "/guest-credentials"),
+        ] {
+            assert_eq!(
+                status(router.clone(), method, format!("{base}{suffix}")).await,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "缺 results_deployment_env 时成绩组必须 503：{suffix}"
+            );
+        }
+
+        // 社区部署开关关闭：整组不挂载，其余分组不受影响。
+        let mut settings = fixture::settings(2);
+        settings["products"]["precision_speed"]["community"] = json!({"enabled": false});
+        let (router, _) = fixture::router(scope.db().clone(), settings).await?;
+        for suffix in [
+            "/community/posts",
+            "/community/topics",
+            "/community/me/context",
+            "/community/me/drafts/d/images",
+        ] {
+            assert_eq!(
+                status(router.clone(), Method::GET, format!("{base}{suffix}")).await,
+                StatusCode::NOT_FOUND,
+                "社区关闭时整组必须 404：{suffix}"
+            );
+        }
+        assert_eq!(
+            status(router.clone(), Method::GET, format!("{base}/candidates")).await,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "社区关闭不得连带影响候选组"
+        );
         Ok(())
     })
     .await

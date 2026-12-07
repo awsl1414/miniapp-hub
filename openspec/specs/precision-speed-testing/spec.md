@@ -87,7 +87,7 @@
 
 ### Requirement: 候选 API 和排序稳定
 
-GET /api/v1/apps/{app}/precision-speed/speed-tests/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–6 项去重候选（顺序取目录成员原始顺序，上限与目录成员数无关）；每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、control、budget。设计的 HTTP Contract 规范形状、状态、端口、预算和截止；兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
+GET /api/v1/apps/{app}/precision-speed/candidates MUST 纯匿名；旧路由不挂载。200 必须为 version=1、snapshotVersion、asOfMs、expiresAtMs 及 1–6 项去重候选（顺序取目录成员原始顺序，上限与目录成员数无关）；每项给 id、label、operator/province/city、adapterId、expiresAtMs、socketUrl、control、budget。设计的 HTTP Contract 规范形状、状态、端口、预算和截止；兼容新增响应字段，不接受未知查询参数。配额 429 带 Retry-After；无合格节点 503，无可信重试时间不带此头；未知/停用/无产品绑定 404；响应一律不缓存、含请求 ID。
 
 #### Scenario: 候选顺序与下发上限
 
@@ -318,7 +318,7 @@ Hub MUST 用当前有效权威只读配置核对 requestdomain 的 Hub 和必要
 
 ### Requirement: 当前网络详情仅按需返回本次公网出口
 
-GET /api/v1/apps/{app}/precision-speed/network-info/public-egress MUST 独立于候选与归属授权，仅返回经可信直连或明确入口确认的本次公网地址。匿名、无参数且不记录请求原 IP 或结果；无可靠公网来源返回 503。仅响应当前手动详情查询，不提供查询第三方的能力。
+GET /api/v1/apps/{app}/precision-speed/public-egress MUST 独立于候选与归属授权，仅返回经可信直连或明确入口确认的本次公网地址。匿名、无参数且不记录请求原 IP 或结果；无可靠公网来源返回 503。仅响应当前手动详情查询，不提供查询第三方的能力。
 
 #### Scenario: 无节点或来源不可信
 
@@ -495,7 +495,7 @@ GET /api/v1/apps/{app}/precision-speed/network-info/public-egress MUST 独立于
 
 ### Requirement: 公网自查不设独立启用开关
 
-`GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` SHALL NOT 由 `settings.products.precision_speed.public_egress` 的独立启用开关控制。是否返回地址只由可信来源判定与按应用、按进程的请求限额决定；该配置段只接受正整数 `requests_per_minute`，写入其他键（含 `enabled`）MUST 被配置预检拒绝。
+`GET /api/v1/apps/{app}/precision-speed/public-egress` SHALL NOT 由 `settings.products.precision_speed.public_egress` 的独立启用开关控制。是否返回地址只由可信来源判定与按应用、按进程的请求限额决定；该配置段只接受正整数 `requests_per_minute`，写入其他键（含 `enabled`）MUST 被配置预检拒绝。
 
 #### Scenario: 可信来源可用
 
@@ -519,7 +519,7 @@ GET /api/v1/apps/{app}/precision-speed/network-info/public-egress MUST 独立于
 
 ### Requirement: 公网自查经真实入口可用
 
-`GET /api/v1/apps/{app}/precision-speed/network-info/public-egress` 经公网入口
+`GET /api/v1/apps/{app}/precision-speed/public-egress` 经公网入口
 （openresty → frp → Hub）访问时 SHALL 返回 `200 {"ipAddress":"<客户端真实公网出口>"}`，
 且返回地址 MUST 由入口核实后写入 `X-Precision-Speed-Client-IP`，MUST NOT 采用调用方
 自报的地址。

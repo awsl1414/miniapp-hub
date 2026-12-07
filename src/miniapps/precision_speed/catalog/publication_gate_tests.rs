@@ -4,7 +4,7 @@ use serde_json::json;
 pub(crate) const NOW: u64 = 1_796_083_200_000;
 pub(crate) const APP: &str = "wx0000000000000001";
 pub(crate) const HUB: &str =
-    "https://hub.example.invalid/api/v1/apps/ps-a/precision-speed/speed-tests/candidates";
+    "https://hub.example.invalid/api/v1/apps/ps-a/precision-speed/candidates";
 pub(crate) const ADAPTER: &str = "fixture-completion-v1";
 const ROUND: &str = "fixture-round-a";
 

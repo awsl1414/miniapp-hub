@@ -9,8 +9,8 @@ precision-speed 全部 HTTP 接口的统一契约：命名、字段、分页、�
 ### Requirement: 单一规范来源与统一命名
 
 precision-speed 的全部 HTTP 接口 MUST 由 `openspec/changes/finalize-precision-speed-api/contract.md` 单一来源定义。
-其他文档 MUST 只引用该契约，不得重定义同一行为。全部 precision-speed 操作的 `operationId` MUST 以
-`precisionSpeed` 开头，社区段 MUST 使用 `precisionSpeedCommunity` 子前缀；JSON 字段 MUST lowerCamelCase，
+其他文档 MUST 只引用该契约，不得重定义同一行为。全部 precision-speed 操作的 `operationId` MUST 使用
+`precisionSpeed.<资源>.<动作>` 点号命名空间，社区段 MUST 使用 `precisionSpeed.community` 子命名空间；JSON 字段 MUST lowerCamelCase，
 请求体 MUST `deny_unknown_fields`；同一概念 MUST 只用一个字段名，结果私有版本 MUST 叫 `resultRevision`，
 公开槽版本 MUST 叫 `publicationRevision`，社区帖子/回复版本 MUST 叫 `revision`。
 
@@ -141,9 +141,9 @@ OpenAPI MUST 声明 `sessionBearer`、`precisionGuest`、`imageTicket` 三个安
 
 ### Requirement: 游客凭证与认领
 
-系统 MUST 提供匿名 `POST /results/guest-credentials`，返回 `201 {guestToken,expiresAtMs}`；`guestToken` MUST 高熵、
+系统 MUST 提供匿名 `POST /guest-credentials`，返回 `201 {guestToken,expiresAtMs}`；`guestToken` MUST 高熵、
 不透明、有界、绑定 Hub 环境与应用 UUID。游客成绩 MUST 以游客主体保存，MUST 通过 `PrecisionGuest` 读取和删除。
-认领 MUST 经 `POST /me/results/{resultId}/claim-previews` 与 `PUT /me/results/{resultId}/claim`，
+认领 MUST 经 `POST /me/results/{resultId}/claim-preview` 与 `PUT /me/results/{resultId}/claim`，
 MUST 同时具备当前账号 A、`X-Precision-Guest-Token`、短票和 `Idempotency-Key`；首个有效账号绑定 MUST 永久不可改绑。
 
 #### Scenario: 游客先保存后认领

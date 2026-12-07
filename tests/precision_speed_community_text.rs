@@ -402,7 +402,7 @@ async fn standard_topics_authentication_review_and_quota() {
         assert_eq!(owner["issues"], issues);
         assert!(owner.get("topics").is_none());
         let inherited = json!({"mode":"revise","expectedRevision":1,"title":"修订标题"});
-        let revision = format!("{posts}/{id}/submissions");
+        let revision = format!("{posts}/{id}/revisions");
         t.write(&revision, &a, "leave-rejected", &inherited, 409)
             .await;
         assert_eq!(
@@ -646,7 +646,7 @@ async fn review_failures_revision_and_strict_input() {
     assert_eq!(detail["revisionDraft"], json!({"draftId":"recovery"}));
     t.read(&format!("{posts}/{id}/replies"), Some(&a), 404)
         .await;
-    let revise = format!("{posts}/{id}/submissions");
+    let revise = format!("{posts}/{id}/revisions");
     let mut revised = json!({"mode":"revise","expectedRevision":1,"body":"改错字段"});
     t.write(&revise, &a, "same-txt", &revised, 409).await;
     revised = json!({"mode":"revise","expectedRevision":1,"title":"修订"});
@@ -699,7 +699,7 @@ async fn review_failures_revision_and_strict_input() {
         .await;
     assert_eq!(status["post"]["state"], "reviewUnavailable");
     let id = status["post"]["postId"].as_str().unwrap();
-    let rev = format!("{posts}/{id}/submissions");
+    let rev = format!("{posts}/{id}/revisions");
     let retry = json!({"mode":"retryUnchanged","expectedRevision":1});
     t.write(&rev, &a, "changed", &json!({"mode":"revise","expectedRevision":1,"title":"标题"}), 409).await;
     let calls = t.reviewer.calls.load(Ordering::Relaxed);

@@ -10,7 +10,7 @@ use axum::{
     middleware::{Next, from_fn},
     response::IntoResponse,
 };
-use loco_rs::prelude::{AppContext, Path, Response, Routes, State, debug_handler, get, post};
+use loco_rs::prelude::{AppContext, Path, Response, Routes, State, debug_handler, get, post, put};
 use sea_orm::prelude::Uuid;
 
 use crate::{
@@ -49,7 +49,7 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add("/posts", get(feed).post(submit))
         .add("/posts/{postId}", get(show).delete(remove_post))
         .add("/posts/{postId}/replies", get(replies).post(reply))
-        .add("/posts/{postId}/submissions", post(revise))
+        .add("/posts/{postId}/revisions", post(revise))
         .add("/replies/{replyId}", axum::routing::delete(remove_reply))
         .add(
             "/reports",
@@ -63,9 +63,8 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add("/me/posts", get(mine))
         .add("/me/posts/{postId}", get(owner_post))
         .add("/me/drafts/{draftId}/submission", get(draft_status))
-        .add(media::RESERVE, post(media::reserve))
-        .add(media::COMPLETE, post(media::complete))
-        .add(media::CANCEL, post(media::cancel))
+        .add(media::IMAGES, post(media::reserve))
+        .add(media::IMAGE, put(media::complete).delete(media::cancel))
         .add(media::GRANTS, post(media::grant))
         .add(media::BYTES, get(media::bytes))
         .add("/me/context", get(context))
@@ -168,7 +167,7 @@ fn accepted<T: serde::Serialize>(result: Mutation<T>) -> Response {
     (StatusCode::ACCEPTED, loco_rs::prelude::Json(result.data)).into_response()
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityListPosts", path = "/api/v1/apps/{app}/precision-speed/community/posts", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.posts.list", path = "/api/v1/apps/{app}/precision-speed/community/posts", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), FeedQuery), security((), ("sessionBearer" = [])),
     description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "公开帖子列表", body = CursorPage<PostSummary>)))]
@@ -203,7 +202,7 @@ pub(crate) async fn feed(
     Ok(ok(page))
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityGetPost", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.posts.read", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识")), security((), ("sessionBearer" = [])),
     responses((status = 200, description = "公开帖子详情", body = PostDetail)))]
 #[debug_handler]
@@ -224,7 +223,7 @@ pub(crate) async fn show(
     .await?))
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityListReplies", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.replies.list", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), PageQuery), security((), ("sessionBearer" = [])),
     description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "公开回复列表", body = CursorPage<Reply>)))]
@@ -253,7 +252,7 @@ pub(crate) async fn replies(
     .await?))
 }
 
-#[utoipa::path(post, operation_id = "precisionSpeedCommunityCreatePost", path = "/api/v1/apps/{app}/precision-speed/community/posts", tag = "precision-speed-community",
+#[utoipa::path(post, operation_id = "precisionSpeed.community.posts.create", path = "/api/v1/apps/{app}/precision-speed/community/posts", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = CreatePost, responses((status = 200, description = "创建文字帖子", body = Submission), (status = 201, description = "新内容已公开", body = Submission)))]
 #[debug_handler]
@@ -285,7 +284,7 @@ pub(crate) async fn submit(
     ))
 }
 
-#[utoipa::path(post, operation_id = "precisionSpeedCommunityRevisePost", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/submissions", tag = "precision-speed-community",
+#[utoipa::path(post, operation_id = "precisionSpeed.community.revisions.create", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/revisions", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = RevisePost, responses((status = 200, description = "以当前版本重提文字帖子", body = Submission), (status = 201, description = "新内容已公开", body = Submission)))]
 #[debug_handler]
@@ -314,7 +313,7 @@ pub(crate) async fn revise(
     ))
 }
 
-#[utoipa::path(post, operation_id = "precisionSpeedCommunityCreateReply", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies", tag = "precision-speed-community",
+#[utoipa::path(post, operation_id = "precisionSpeed.community.replies.create", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/replies", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = CreateReply, responses((status = 200, description = "回复公开帖子", body = CreatedReply), (status = 201, description = "新内容已公开", body = CreatedReply)))]
 #[debug_handler]
@@ -336,7 +335,7 @@ pub(crate) async fn reply(
     ))
 }
 
-#[utoipa::path(delete, operation_id = "precisionSpeedCommunityDeletePost", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}", tag = "precision-speed-community",
+#[utoipa::path(delete, operation_id = "precisionSpeed.community.posts.delete", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识"), RemoveQuery, ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"), ("X-Expected-Revision" = String, Header, pattern = "^[0-9]+$", description = "删除依据的当前版本")), security(("sessionBearer" = [])),
     description = "无正文的 DELETE 把版本前置条件放请求头；未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "删除本人帖子", body = Removal)))]
@@ -358,7 +357,7 @@ pub(crate) async fn remove_post(
         .await?))
 }
 
-#[utoipa::path(delete, operation_id = "precisionSpeedCommunityDeleteReply", path = "/api/v1/apps/{app}/precision-speed/community/replies/{replyId}", tag = "precision-speed-community",
+#[utoipa::path(delete, operation_id = "precisionSpeed.community.replies.delete", path = "/api/v1/apps/{app}/precision-speed/community/replies/{replyId}", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("replyId" = String, Path, description = "不透明业务标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     responses((status = 200, description = "删除本人回复", body = Removal)))]
 #[debug_handler]
@@ -375,7 +374,7 @@ pub(crate) async fn remove_reply(
     Ok(ok(access.writes(&ctx)?.remove_reply(action, id).await?))
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityListMyPosts", path = "/api/v1/apps/{app}/precision-speed/community/me/posts", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.me.posts.list", path = "/api/v1/apps/{app}/precision-speed/community/me/posts", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), PageQuery), security(("sessionBearer" = [])),
     description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "本人帖子列表", body = CursorPage<AuthorSummary>)))]
@@ -397,7 +396,7 @@ pub(crate) async fn mine(
     Ok(ok(Post::mine(&ctx.db, access.author()?, scan).await?))
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityGetMyPost", path = "/api/v1/apps/{app}/precision-speed/community/me/posts/{postId}", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.me.posts.read", path = "/api/v1/apps/{app}/precision-speed/community/me/posts/{postId}", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("postId" = String, Path, description = "不透明业务标识")), security(("sessionBearer" = [])),
     responses((status = 200, description = "本人帖子详情", body = AuthorDetail)))]
 #[debug_handler]
@@ -418,7 +417,7 @@ pub(crate) async fn owner_post(
     .await?))
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityGetDraftSubmission", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/submission", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.me.drafts.read", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/submission", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明业务标识")), security(("sessionBearer" = [])),
     responses((status = 200, description = "查询本人草稿的提交状态", body = DraftStatus)))]
 #[debug_handler]
@@ -437,7 +436,7 @@ pub(crate) async fn draft_status(
     ))
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityGetContext", path = "/api/v1/apps/{app}/precision-speed/community/me/context", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.me.context.read", path = "/api/v1/apps/{app}/precision-speed/community/me/context", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)), security(("sessionBearer" = [])),
     responses((status = 200, description = "查询当前会话的社区昵称与维护能力；`canModerate` 读当前应用的维护角色表", body = Context)))]
 #[debug_handler]

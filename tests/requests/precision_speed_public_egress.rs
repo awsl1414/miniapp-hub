@@ -19,7 +19,7 @@ mod relay;
 
 const APP: &str = "candidate-a";
 const B: &str = "candidate-b";
-const PATH: &str = "/api/v1/apps/{app}/precision-speed/network-info/public-egress";
+const PATH: &str = "/api/v1/apps/{app}/precision-speed/public-egress";
 const V6: &str = "2606:4700:4700::1111";
 const SOURCE_MARKER: &str = "1.0.0.1";
 const QUERY: &str = "ps-query-sentinel";
@@ -250,7 +250,7 @@ impl Request<'_> {
     }
 
     async fn candidate(&self, app: &str, status: u16) {
-        let path = format!("/api/v1/apps/{app}/precision-speed/speed-tests/candidates");
+        let path = format!("/api/v1/apps/{app}/precision-speed/candidates");
         let response = self
             .client
             .get(format!("http://{}{path}", self.address))
@@ -468,8 +468,8 @@ async fn standard_public_egress_wire_and_telemetry() {
             REQUEST_ID,
             TRACE,
             PARENT,
-            "candidate-a/precision-speed/network-info/public-egress",
-            "candidate-b/precision-speed/network-info/public-egress",
+            "candidate-a/precision-speed/public-egress",
+            "candidate-b/precision-speed/public-egress",
         ]
         .map(str::as_bytes);
         assert_absent(logs.as_bytes(), &markers);

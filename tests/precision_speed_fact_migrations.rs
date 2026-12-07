@@ -28,7 +28,7 @@ use sea_orm::{
 use serde_json::Value;
 use tower::ServiceExt;
 
-const CANDIDATES: &str = "/api/v1/apps/candidate-a/precision-speed/speed-tests/candidates";
+const CANDIDATES: &str = "/api/v1/apps/candidate-a/precision-speed/candidates";
 const NOW_MS: u64 = 1_000;
 const FACT_TABLES: [&str; 3] = [
     "precision_speed_domain_missing",

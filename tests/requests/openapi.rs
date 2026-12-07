@@ -269,13 +269,15 @@ fn documents_candidates_as_anonymous_with_conditional_retry_headers() {
     let get = &path["get"];
     assert!(path.get("head").is_none());
     assert_eq!(get["security"], json!([{}]));
-    assert_eq!(get["tags"], json!(["precision-speed"]));
-    assert_eq!(get["operationId"], "precisionSpeedListCandidates");
-    assert!(
-        value["paths"]
-            .get("/api/v1/apps/{app}/speed-test-candidates")
-            .is_none()
-    );
+    assert_eq!(get["tags"], json!(["precision-speed-candidates"]));
+    assert_eq!(get["operationId"], "precisionSpeed.candidates.list");
+    // 旧路径已退役：设计里只有产品命名空间下的候选入口。
+    for retired in [
+        "/api/v1/apps/{app}/speed-test-candidates",
+        "/api/v1/apps/{app}/precision-speed/speed-tests/candidates",
+    ] {
+        assert!(value["paths"].get(retired).is_none(), "{retired}");
+    }
     let names: BTreeSet<_> = get["parameters"]
         .as_array()
         .unwrap()
@@ -301,7 +303,7 @@ fn documents_public_egress_as_anonymous_with_implicit_head() {
     let path = &doc["paths"][PUBLIC_EGRESS_PATH];
     let op = &path["get"];
     assert!(path.get("head").is_none());
-    assert_eq!(op["operationId"], "precisionSpeedGetPublicEgress");
+    assert_eq!(op["operationId"], "precisionSpeed.publicEgress.read");
     assert_eq!(op["security"], json!([{}]));
     assert_eq!(op["parameters"].as_array().unwrap().len(), 1);
     assert_eq!(op["parameters"][0]["name"], "app");
@@ -390,19 +392,32 @@ fn documents_community_scope_mutations_and_private_confirmation() {
             .iter()
             .any(|(key, _)| key.contains("attachment") || key.contains("/community/media/"))
     );
-    for suffix in [
-        "/me/drafts/{draftId}/image-reservations",
-        "/me/drafts/{draftId}/image-reservations/{imageId}/completion",
-        "/me/drafts/{draftId}/image-cancellations",
-        "/posts/{postId}/image-grants",
-    ] {
-        assert!(
-            paths
-                .get(path(suffix))
-                .is_some_and(|item| item["post"].is_object()),
-            "缺少配图写入口 {suffix}"
-        );
+    // 配图是草稿的子资源：集合上预留，成员上完成与取消。
+    assert!(
+        paths
+            .get(path("/me/drafts/{draftId}/images"))
+            .is_some_and(|item| item["post"].is_object()),
+        "缺少配图预留入口"
+    );
+    let image = &paths[path("/me/drafts/{draftId}/images/{imageId}")];
+    for method in ["put", "delete"] {
+        assert!(image[method].is_object(), "缺少配图 {method} 入口");
     }
+    assert!(
+        paths
+            .get(path("/posts/{postId}/image-grants"))
+            .is_some_and(|item| item["post"].is_object()),
+        "缺少图票签发入口"
+    );
+    // 取消由槽标识本身保证幂等，不再接受动作键。
+    let cancel = &image["delete"];
+    assert!(
+        cancel["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|parameter| parameter["name"] != "Idempotency-Key")
+    );
     // 取字节只认图票：空体失败、不发挑战头，成功响应按净化产物给二进制与缓存约束。
     let bytes = &paths[path("/images/{imageId}/{variant}")]["get"];
     assert_eq!(bytes["security"], json!([{"imageTicket": []}]));
@@ -550,7 +565,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     for (path, method) in [
         ("/api/v1/apps/{app}/precision-speed/community/posts", "post"),
         (
-            "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/submissions",
+            "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/revisions",
             "post",
         ),
     ] {
@@ -790,6 +805,49 @@ async fn retired_app_root_paths_are_gone_without_redirects() {
     }
 }
 
+/// 契约 1.2：precision-speed 重排后旧路径一律不存在，不加别名、不重定向。
+#[tokio::test]
+#[serial]
+async fn retired_precision_speed_paths_are_gone_without_redirects() {
+    let boot = crate::common::boot(sea_orm::DatabaseConnection::default())
+        .await
+        .unwrap();
+    let server = TestServer::builder()
+        .mock_transport()
+        .build(boot.router.unwrap())
+        .unwrap();
+    for (method, suffix) in [
+        (Method::GET, "/precision-speed/speed-tests/candidates"),
+        (Method::GET, "/precision-speed/network-info/public-egress"),
+        (Method::POST, "/precision-speed/results/guest-credentials"),
+        (Method::POST, "/precision-speed/leaderboard/comparisons"),
+        (
+            Method::POST,
+            "/precision-speed/me/results/{id}/claim-previews",
+        ),
+        (
+            Method::POST,
+            "/precision-speed/community/me/drafts/d/image-reservations",
+        ),
+        (
+            Method::POST,
+            "/precision-speed/community/me/drafts/d/image-cancellations",
+        ),
+        (
+            Method::POST,
+            "/precision-speed/community/posts/p/submissions",
+        ),
+    ] {
+        let path = format!("/api/v1/apps/example{suffix}");
+        let retired = server.method(method, &path).await;
+        assert_eq!(retired.status_code(), StatusCode::NOT_FOUND, "{suffix}");
+        assert!(
+            !retired.headers().contains_key(header::LOCATION),
+            "{suffix}"
+        );
+    }
+}
+
 #[test]
 fn documents_profile_privacy_scope_and_erasure() {
     let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
@@ -1003,7 +1061,7 @@ fn documents_session_input_bearer_and_every_public_result() {
     }
 }
 
-/// 契约 1.2：precision-speed 的操作 ID 全表；社区段再带 `Community` 子前缀。
+/// 契约 1.2：precision-speed 的操作 ID 全表，统一 `precisionSpeed.<资源>.<动作>` 点号命名空间。
 /// 断全表而不是抽样，改名时不会漏掉仍在旧命名下的操作。
 #[test]
 fn every_precision_speed_operation_carries_the_product_prefix() {
@@ -1015,44 +1073,44 @@ fn every_precision_speed_operation_carries_the_product_prefix() {
         }
     }
     let expected = [
-        "precisionSpeedClaimResult",
-        "precisionSpeedCommunityCancelImages",
-        "precisionSpeedCommunityCompleteImage",
-        "precisionSpeedCommunityCreatePost",
-        "precisionSpeedCommunityCreateReply",
-        "precisionSpeedCommunityDeletePost",
-        "precisionSpeedCommunityDeleteReply",
-        "precisionSpeedCommunityGetContext",
-        "precisionSpeedCommunityGetDraftSubmission",
-        "precisionSpeedCommunityGetMyPost",
-        "precisionSpeedCommunityGetPost",
-        "precisionSpeedCommunityGetReport",
-        "precisionSpeedCommunityGrantImageReads",
-        "precisionSpeedCommunityListMyPosts",
-        "precisionSpeedCommunityListPosts",
-        "precisionSpeedCommunityListReplies",
-        "precisionSpeedCommunityListReports",
-        "precisionSpeedCommunityListTopicPosts",
-        "precisionSpeedCommunityReadImageBytes",
-        "precisionSpeedCommunityReport",
-        "precisionSpeedCommunityReserveImages",
-        "precisionSpeedCommunityResolveReport",
-        "precisionSpeedCommunityRevisePost",
-        "precisionSpeedCommunitySearchTopics",
-        "precisionSpeedCompareSamples",
-        "precisionSpeedDeleteOwnResult",
-        "precisionSpeedGetOwnResult",
-        "precisionSpeedGetPublicEgress",
-        "precisionSpeedGetResultReceipt",
-        "precisionSpeedIssueGuestCredential",
-        "precisionSpeedListCandidates",
-        "precisionSpeedListLeaderboard",
-        "precisionSpeedListOwnResults",
-        "precisionSpeedPreviewResultClaim",
-        "precisionSpeedPreviewResultPublication",
-        "precisionSpeedPublishResult",
-        "precisionSpeedSaveResult",
-        "precisionSpeedWithdrawResultPublication",
+        "precisionSpeed.candidates.list",
+        "precisionSpeed.community.imageGrants.create",
+        "precisionSpeed.community.images.read",
+        "precisionSpeed.community.me.context.read",
+        "precisionSpeed.community.me.drafts.read",
+        "precisionSpeed.community.me.images.cancel",
+        "precisionSpeed.community.me.images.complete",
+        "precisionSpeed.community.me.images.reserve",
+        "precisionSpeed.community.me.posts.list",
+        "precisionSpeed.community.me.posts.read",
+        "precisionSpeed.community.posts.create",
+        "precisionSpeed.community.posts.delete",
+        "precisionSpeed.community.posts.list",
+        "precisionSpeed.community.posts.read",
+        "precisionSpeed.community.replies.create",
+        "precisionSpeed.community.replies.delete",
+        "precisionSpeed.community.replies.list",
+        "precisionSpeed.community.reports.create",
+        "precisionSpeed.community.reports.list",
+        "precisionSpeed.community.reports.read",
+        "precisionSpeed.community.reports.resolve",
+        "precisionSpeed.community.revisions.create",
+        "precisionSpeed.community.topics.posts.list",
+        "precisionSpeed.community.topics.search",
+        "precisionSpeed.comparisons.create",
+        "precisionSpeed.guestCredentials.create",
+        "precisionSpeed.leaderboard.list",
+        "precisionSpeed.me.results.claim.create",
+        "precisionSpeed.me.results.claim.preview",
+        "precisionSpeed.me.results.delete",
+        "precisionSpeed.me.results.list",
+        "precisionSpeed.me.results.publication.preview",
+        "precisionSpeed.me.results.publication.publish",
+        "precisionSpeed.me.results.publication.withdraw",
+        "precisionSpeed.me.results.read",
+        "precisionSpeed.me.results.receipts.read",
+        "precisionSpeed.me.results.save",
+        "precisionSpeed.publicEgress.read",
     ]
     .into_iter()
     .map(str::to_owned)

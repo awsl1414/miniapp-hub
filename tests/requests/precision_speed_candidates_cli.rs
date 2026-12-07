@@ -153,11 +153,10 @@ async fn cli_standard_app_routes_and_scheduler_retire_old_entrypoints() {
                 200
             );
             for (suffix, status) in [
-                (
-                    "precision-speed/speed-tests/candidates",
-                    if bound { 503 } else { 404 },
-                ),
+                ("precision-speed/candidates", if bound { 503 } else { 404 }),
                 ("speed-test-candidates", 404),
+                ("precision-speed/speed-tests/candidates", 404),
+                ("precision-speed/network-info/public-egress", 404),
                 (
                     "precision-speed/community/posts",
                     if bound { 200 } else { 404 },

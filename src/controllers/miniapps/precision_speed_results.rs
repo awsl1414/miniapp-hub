@@ -45,21 +45,21 @@ const PREFIX: &str = "/api/v1/apps/{app}/precision-speed";
 
 pub(crate) const RESULTS_PATH: &str = "/api/v1/apps/{app}/precision-speed/me/results";
 pub(crate) const GUEST_CREDENTIALS_PATH: &str =
-    "/api/v1/apps/{app}/precision-speed/results/guest-credentials";
+    "/api/v1/apps/{app}/precision-speed/guest-credentials";
 pub(crate) const RESULT_PATH: &str = "/api/v1/apps/{app}/precision-speed/me/results/{resultId}";
 pub(crate) const PUBLICATION_PREVIEW_PATH: &str =
     "/api/v1/apps/{app}/precision-speed/me/results/{resultId}/publication-preview";
 pub(crate) const PUBLICATION_PATH: &str =
     "/api/v1/apps/{app}/precision-speed/me/results/{resultId}/publication";
-pub(crate) const CLAIM_PREVIEWS_PATH: &str =
-    "/api/v1/apps/{app}/precision-speed/me/results/{resultId}/claim-previews";
+pub(crate) const CLAIM_PREVIEW_PATH: &str =
+    "/api/v1/apps/{app}/precision-speed/me/results/{resultId}/claim-preview";
 pub(crate) const CLAIM_PATH: &str =
     "/api/v1/apps/{app}/precision-speed/me/results/{resultId}/claim";
 pub(crate) const RECEIPT_PATH: &str =
     "/api/v1/apps/{app}/precision-speed/me/results/receipts/{action}/{key}";
 pub(crate) const LEADERBOARD_PATH: &str = "/api/v1/apps/{app}/precision-speed/leaderboard";
-pub(crate) const COMPARISON_PATH: &str =
-    "/api/v1/apps/{app}/precision-speed/leaderboard/comparisons";
+/// 比较不创建榜单子资源，因此不挂在 `/leaderboard` 之下。
+pub(crate) const COMPARISON_PATH: &str = "/api/v1/apps/{app}/precision-speed/comparisons";
 
 /// 成绩路由统一不缓存，错误归一为公共信封；超时按依赖不可用返回。
 const POLICY: RoutePolicy = RoutePolicy {
@@ -77,7 +77,7 @@ pub(crate) const fn results_policy() -> RoutePolicy {
 pub fn routes() -> Routes {
     Routes::new()
         .prefix(PREFIX)
-        .add("/results/guest-credentials", post(guest_credential))
+        .add("/guest-credentials", post(guest_credential))
         .add("/me/results", get(list))
         .add("/me/results/receipts/{action}/{key}", get(receipt))
         .add("/me/results/{resultId}", get(show).delete(remove).put(save))
@@ -89,10 +89,10 @@ pub fn routes() -> Routes {
             "/me/results/{resultId}/publication",
             put(publish).delete(withdraw),
         )
-        .add("/me/results/{resultId}/claim-previews", post(claim_preview))
+        .add("/me/results/{resultId}/claim-preview", post(claim_preview))
         .add("/me/results/{resultId}/claim", put(claim))
         .add("/leaderboard", get(leaderboard))
-        .add("/leaderboard/comparisons", post(comparison))
+        .add("/comparisons", post(comparison))
 }
 
 /// 成绩路由的认证要求；决定是否解析 `Authorization`，以及 401 声明的挑战。
@@ -781,7 +781,7 @@ impl SummaryRequest {
 
 // ---- 路由 ----
 
-#[utoipa::path(post, path = GUEST_CREDENTIALS_PATH, tag = TAG, operation_id = "precisionSpeedIssueGuestCredential",
+#[utoipa::path(post, path = GUEST_CREDENTIALS_PATH, tag = TAG, operation_id = "precisionSpeed.guestCredentials.create",
     summary = "签发游客身份凭证",
     description = "匿名，不需要任何认证头，也不需要 `Idempotency-Key`；携带动作头按 `422 invalid_input` 拒绝。凭证绑定本部署与本应用，有效期取部署配置；只证明身份，不承载上报权限，丢失后不可恢复原归属。",
     params(("app" = String, Path)),
@@ -812,7 +812,7 @@ pub(crate) async fn guest_credential(
     Ok((StatusCode::CREATED, Json(issued)).into_response())
 }
 
-#[utoipa::path(get, path = RESULTS_PATH, tag = TAG, operation_id = "precisionSpeedListOwnResults",
+#[utoipa::path(get, path = RESULTS_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.list",
     summary = "读取本人私存成绩",
     description = "只返回当前会话本人、未到期、未删除的记录，按完成时间倒序。`limit` 1–50，默认 20；`cursor` 为上一页返回的不透明游标。",
     params(("app" = String, Path), ("limit" = Option<u32>, Query), ("cursor" = Option<String>, Query)),
@@ -853,7 +853,7 @@ pub(crate) async fn list(
     Ok(Json(body).into_response())
 }
 
-#[utoipa::path(put, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeedSaveResult",
+#[utoipa::path(put, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.save",
     summary = "上报一轮成绩为私有记录",
     description = "路径参数是轮次 UUID，即幂等键；不再要求同意代次。`intent` 缺省 `auto`，受部署上报开关约束；`intent:\"explicit\"` 是用户显式选择，绕过开关但仍受资格判定。开关关闭且 `intent` 为 `auto` 时返回 `200 {outcome:\"disabled\",action:\"save\",key:\"<resultId>\"}` 且不写入。",
     params(("app" = String, Path), ("resultId" = String, Path)),
@@ -890,7 +890,7 @@ pub(crate) async fn save(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(get, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeedGetOwnResult",
+#[utoipa::path(get, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.read",
     summary = "读取单条本人私存成绩",
     params(("app" = String, Path), ("resultId" = String, Path)),
     security(("sessionBearer" = []), ("precisionGuest" = [])),
@@ -913,7 +913,7 @@ pub(crate) async fn show(
     Ok(Json(result).into_response())
 }
 
-#[utoipa::path(delete, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeedDeleteOwnResult",
+#[utoipa::path(delete, path = RESULT_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.delete",
     summary = "删除单条本人私存成绩",
     description = "需要 `X-Expected-Result-Revision` 与 `Idempotency-Key`；同事务退出私读、榜单与对比。",
     params(
@@ -942,7 +942,7 @@ pub(crate) async fn remove(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(get, path = PUBLICATION_PREVIEW_PATH, tag = TAG, operation_id = "precisionSpeedPreviewResultPublication",
+#[utoipa::path(get, path = PUBLICATION_PREVIEW_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.publication.preview",
     summary = "预览本人成绩公开版本",
     description = "不发布。`eligible` 是这次能否公开，`publicItem` 是当前已公开项（未公开时为空）；仍可用独立版本识别可撤回的已公开版。",
     params(("app" = String, Path), ("resultId" = String, Path)),
@@ -967,7 +967,7 @@ pub(crate) async fn publication_preview(
     Ok(Json(preview).into_response())
 }
 
-#[utoipa::path(put, path = PUBLICATION_PATH, tag = TAG, operation_id = "precisionSpeedPublishResult",
+#[utoipa::path(put, path = PUBLICATION_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.publication.publish",
     summary = "确认公开一条本人成绩",
     description = "只接受预览返回的同一 `expectedPublicationRevision`，并带 `Idempotency-Key`。",
     params(
@@ -1015,7 +1015,7 @@ pub(crate) async fn publish(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(delete, path = PUBLICATION_PATH, tag = TAG, operation_id = "precisionSpeedWithdrawResultPublication",
+#[utoipa::path(delete, path = PUBLICATION_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.publication.withdraw",
     summary = "撤回本人成绩的公开",
     description = "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。本人始终能撤回自己的公开，不受任何部署配置影响。",
     params(
@@ -1044,7 +1044,7 @@ pub(crate) async fn withdraw(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(post, path = CLAIM_PREVIEWS_PATH, tag = TAG, operation_id = "precisionSpeedPreviewResultClaim",
+#[utoipa::path(post, path = CLAIM_PREVIEW_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.claim.preview",
     summary = "预览游客成绩认领",
     description = "需要当前账号 Bearer 与原游客专用头 `X-Precision-Guest-Token`。短票绑定应用、游客主体、原结果版本与当前精确会话行，到期取这几项与成绩保留期的最早值；不批量、不自动确认。",
     params(
@@ -1074,7 +1074,7 @@ pub(crate) async fn claim_preview(
     Ok((StatusCode::CREATED, Json(preview)).into_response())
 }
 
-#[utoipa::path(put, path = CLAIM_PATH, tag = TAG, operation_id = "precisionSpeedClaimResult",
+#[utoipa::path(put, path = CLAIM_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.claim.create",
     summary = "确认认领游客成绩",
     description = "需要当前账号 Bearer、原游客专用头 `X-Precision-Guest-Token`、短票与 `Idempotency-Key`。首个有效账号绑定永久不可改绑；已属他人返回 `409 conflict` 且 `details.kind` 为 `claim_conflict`。",
     params(
@@ -1116,7 +1116,7 @@ pub(crate) async fn claim(
     Ok(Json(receipt).into_response())
 }
 
-#[utoipa::path(get, path = RECEIPT_PATH, tag = TAG, operation_id = "precisionSpeedGetResultReceipt",
+#[utoipa::path(get, path = RECEIPT_PATH, tag = TAG, operation_id = "precisionSpeed.me.results.receipts.read",
     summary = "读取原动作回执",
     description = "`action` 为 `save|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
     params(
@@ -1183,7 +1183,7 @@ pub(crate) async fn receipt(
     Ok(Json(value).into_response())
 }
 
-#[utoipa::path(get, path = LEADERBOARD_PATH, tag = TAG, operation_id = "precisionSpeedListLeaderboard",
+#[utoipa::path(get, path = LEADERBOARD_PATH, tag = TAG, operation_id = "precisionSpeed.leaderboard.list",
     summary = "读取匿名榜单",
     description = "只读当前公开投影，按下行速率、完成时间、发布时间、公开 ID 倒序；上行速率只展示，不参与排序。不含主体、设备或轮次字段。",
     params(("app" = String, Path), ("limit" = Option<u32>, Query), ("cursor" = Option<String>, Query)),
@@ -1222,7 +1222,7 @@ pub(crate) async fn leaderboard(
     Ok(Json(body).into_response())
 }
 
-#[utoipa::path(post, path = COMPARISON_PATH, tag = TAG, operation_id = "precisionSpeedCompareSamples",
+#[utoipa::path(post, path = COMPARISON_PATH, tag = TAG, operation_id = "precisionSpeed.comparisons.create",
     summary = "匿名比较本轮读数",
     description = "无写入、不缓存；使用 POST 避免读数进入 URL。排除本轮键时只按其绑定的应用与摘要匹配。少于 20 条时返回样本数与两个 `null` 百分位。",
     params(("app" = String, Path)),

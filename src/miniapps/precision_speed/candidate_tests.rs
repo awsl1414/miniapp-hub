@@ -429,9 +429,9 @@ async fn n01_synthetic_publication_only_through_real_route_and_bound_app() {
         .to_router::<App>(ctx, axum::Router::new())
         .unwrap();
     let fetch = |method: Method, app: &str, auth: bool| {
-        let mut request = Request::builder().method(method).uri(format!(
-            "/api/v1/apps/{app}/precision-speed/speed-tests/candidates"
-        ));
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1/apps/{app}/precision-speed/candidates"));
         if auth {
             request = request
                 .header("authorization", "PrecisionGuest synthetic-wrong-app")

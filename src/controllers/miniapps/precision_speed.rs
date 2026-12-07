@@ -21,10 +21,10 @@ use crate::{
     },
 };
 
-pub const CANDIDATES_PATH: &str = "/api/v1/apps/{app}/precision-speed/speed-tests/candidates";
-pub const PUBLIC_EGRESS_PATH: &str =
-    "/api/v1/apps/{app}/precision-speed/network-info/public-egress";
-const TAG: &str = "precision-speed";
+pub const CANDIDATES_PATH: &str = "/api/v1/apps/{app}/precision-speed/candidates";
+pub const PUBLIC_EGRESS_PATH: &str = "/api/v1/apps/{app}/precision-speed/public-egress";
+/// 候选与公网自查共用产品门 `product_precision_speed`：应用未显式绑定本产品时两条路径都不解析。
+const TAG: &str = "precision-speed-candidates";
 
 /// 本路由对平台中间件的声明：匿名公开入口，不继承调用方请求 ID，响应不缓存，超时按不可用返回，错误统一信封化。
 /// 公网自查对外报告的是本次连接的出口地址，额外要求不留可重验证副本、不记录原始 URI 和 UA。
@@ -35,7 +35,7 @@ pub fn routes() -> Routes {
 }
 
 #[utoipa::path(
-    get, path = CANDIDATES_PATH, tag = TAG, operation_id = "precisionSpeedListCandidates",
+    get, path = CANDIDATES_PATH, tag = TAG, operation_id = "precisionSpeed.candidates.list",
     summary = "读取当次测速候选（无需登录）",
     description = "只接受文档中的两个查询键，各键至多一次；其他键一律 422，并在 `details.issues[].key` 回显客户端原始键名。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
     security(()),
@@ -93,7 +93,7 @@ pub(crate) struct PublicEgressResponse {
 }
 
 #[utoipa::path(
-    get, path = PUBLIC_EGRESS_PATH, tag = TAG, operation_id = "precisionSpeedGetPublicEgress",
+    get, path = PUBLIC_EGRESS_PATH, tag = TAG, operation_id = "precisionSpeed.publicEgress.read",
     summary = "自查当次连接的公网出口（无需登录）",
     description = "不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
     security(()),

@@ -5290,13 +5290,227 @@
         ]
       }
     },
+    "/api/v1/apps/{app}/precision-speed/candidates": {
+      "get": {
+        "tags": [
+          "precision-speed-candidates"
+        ],
+        "summary": "读取当次测速候选（无需登录）",
+        "description": "只接受文档中的两个查询键，各键至多一次；其他键一律 422，并在 `details.issues[].key` 回显客户端原始键名。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
+        "operationId": "precisionSpeed.candidates.list",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "显式绑定 Precision Speed 的启用应用键",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "has_system_proxy",
+            "in": "query",
+            "description": "已知系统代理时为 true；缺省表示未知",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "use_ip_hint",
+            "in": "query",
+            "description": "获得用户同意时为 true；缺省为 false",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "同一有效发布代中按目录成员顺序返回的合格候选，最多 6 条，并按实际 WSS 目的地去重。Hub 只过滤不排序，选站由客户端完成。仅下发已获准且受支持的适配器。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatePublication"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request：查询语法或编码损坏",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：应用未知、停用或未绑定本产品",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input：未知键、非字面布尔值或重复项；`details.issues[].key` 指明键名，`reason` 区分 unknown 与 invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests：请求超出应用级配额",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable：无有效发布或合格节点；无已知恢复时间",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/apps/{app}/precision-speed/community/images/{imageId}/{variant}": {
       "get": {
         "tags": [
           "precision-speed-community"
         ],
+        "summary": "取字节只认图票，凭据由 `security(imageTicket)` 表达，不另列 `Authorization` 参数。",
         "description": "只认单值 Bearer 图票。读字节前后各开一次只读一致快照复核票、当版、会话/角色、案件与精确 F1 出处；两次快照之间只读净化对象，不持库锁。失败一律空体、不返回挑战头。",
-        "operationId": "precisionSpeedCommunityReadImageBytes",
+        "operationId": "precisionSpeed.community.images.read",
         "parameters": [
           {
             "name": "app",
@@ -5322,15 +5536,6 @@
             "name": "variant",
             "in": "path",
             "description": "`thumb`｜`full`，必须与图票一致",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Authorization",
-            "in": "header",
-            "description": "单值 `Bearer <图票>`；会话凭据不作数",
             "required": true,
             "schema": {
               "type": "string"
@@ -5409,7 +5614,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityGetContext",
+        "operationId": "precisionSpeed.community.me.context.read",
         "parameters": [
           {
             "name": "app",
@@ -5636,383 +5841,13 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/image-cancellations": {
-      "post": {
-        "tags": [
-          "precision-speed-community"
-        ],
-        "description": "批量关闭仍可关闭的精确未绑定槽。被占用、错归属、清单为空或批内重复整单返回 422，`details.issues[].field` 为 `imageIds`，不返回部分 `cancelledImageIds`。",
-        "operationId": "precisionSpeedCommunityCancelImages",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          },
-          {
-            "name": "draftId",
-            "in": "path",
-            "description": "不透明草稿标识",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CancelImages"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "服务端实际关闭的集合",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImageCancellation"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "bad_request",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflict",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "payload_too_large",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "unsupported_media_type",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "invalid_input / content_rejected",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "too_many_requests",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "description": "重试前等待秒数，至少 1 秒"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable；文字审核暂不可用时 details.kind 为 review_unavailable，并附脱敏字段问题",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/image-reservations": {
+    "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/images": {
       "post": {
         "tags": [
           "precision-speed-community"
         ],
         "description": "一次签发 0–9 个私有上传槽，`slots` 顺序与输入严格一致。字段级非法返回 422，`details.issues[].index` 是 `images` 零基位置；槽或上传窗已过返回 409 `upload_expired`；已写入未封存的重放返回 409 与 `details.kind=\"reservation_not_replayable\"`。",
-        "operationId": "precisionSpeedCommunityReserveImages",
+        "operationId": "precisionSpeed.community.me.images.reserve",
         "parameters": [
           {
             "name": "app",
@@ -6403,13 +6238,13 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/image-reservations/{imageId}/completion": {
-      "post": {
+    "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/images/{imageId}": {
+      "put": {
         "tags": [
           "precision-speed-community"
         ],
-        "description": "正文必须是 `{}`：完全空正文返回 400，带任何成员返回 422。同槽同代次重复完成返回同一份截止，不产生第二个代次。`state:\"ready\"` 只表示精确代次已封存且未绑定。",
-        "operationId": "precisionSpeedCommunityCompleteImage",
+        "description": "正文必须是 `{}`：完全空正文返回 400，带任何成员返回 422。同槽同代次重复完成返回同一份截止，不产生第二个代次。`state:\"ready\"` 只表示精确代次已封存且未绑定。幂等性由槽与代次本身保证，因此不接受 `Idempotency-Key`：带了按 `422 invalid_input` 拒绝。",
+        "operationId": "precisionSpeed.community.me.images.complete",
         "parameters": [
           {
             "name": "app",
@@ -6439,16 +6274,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-            }
           }
         ],
         "requestBody": {
@@ -6464,23 +6289,6 @@
         "responses": {
           "200": {
             "description": "精确代次已封存且未绑定",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6488,9 +6296,55 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "precision-speed-community"
+        ],
+        "summary": "取消一个仍可关闭的未绑定槽。",
+        "description": "关闭指定槽位，不删除已绑定证据，也不带正文。被占用、错归属或跨草稿的槽不关闭，返回 `422 invalid_input` 且 `details.issues[].field` 为 `imageIds`；重复取消已关闭的槽仍 `200` 并返回同一份关闭集合。",
+        "operationId": "precisionSpeed.community.me.images.cancel",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
           },
-          "400": {
-            "description": "bad_request",
+          {
+            "name": "draftId",
+            "in": "path",
+            "description": "不透明草稿标识",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "description": "要取消的预留槽标识",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "服务端实际关闭的集合",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6511,7 +6365,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/ImageCancellation"
                 }
               }
             }
@@ -6660,35 +6514,8 @@
               }
             }
           },
-          "415": {
-            "description": "unsupported_media_type",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "422": {
-            "description": "invalid_input / content_rejected",
+            "description": "invalid_input",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6749,7 +6576,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；文字审核暂不可用时 details.kind 为 review_unavailable，并附脱敏字段问题",
+            "description": "service_unavailable",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6788,7 +6615,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityGetDraftSubmission",
+        "operationId": "precisionSpeed.community.me.drafts.read",
         "parameters": [
           {
             "name": "app",
@@ -7030,7 +6857,7 @@
           "precision-speed-community"
         ],
         "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-        "operationId": "precisionSpeedCommunityListMyPosts",
+        "operationId": "precisionSpeed.community.me.posts.list",
         "parameters": [
           {
             "name": "app",
@@ -7282,7 +7109,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityGetMyPost",
+        "operationId": "precisionSpeed.community.me.posts.read",
         "parameters": [
           {
             "name": "app",
@@ -7524,7 +7351,7 @@
           "precision-speed-community"
         ],
         "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-        "operationId": "precisionSpeedCommunityListPosts",
+        "operationId": "precisionSpeed.community.posts.list",
         "parameters": [
           {
             "name": "app",
@@ -7783,7 +7610,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityCreatePost",
+        "operationId": "precisionSpeed.community.posts.create",
         "parameters": [
           {
             "name": "app",
@@ -8170,7 +7997,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityGetPost",
+        "operationId": "precisionSpeed.community.posts.read",
         "parameters": [
           {
             "name": "app",
@@ -8411,7 +8238,7 @@
           "precision-speed-community"
         ],
         "description": "无正文的 DELETE 把版本前置条件放请求头；未知查询参数返回 422，`details.issues[].key` 指明键名。",
-        "operationId": "precisionSpeedCommunityDeletePost",
+        "operationId": "precisionSpeed.community.posts.delete",
         "parameters": [
           {
             "name": "app",
@@ -8735,7 +8562,7 @@
           "precision-speed-community"
         ],
         "description": "按读者与用途签发 300 秒不透明图票：`public` 认当前公开版，`mine` 认本人当前未删除未下架的版（含待审精确候选），`report` 认当前维护角色与该帖有效证据版及保留期。任一 `imageId` 不满足依据即整单 404，不做部分签发；合法但非维护者申请案件图同为 404，不用 403 暴露存在性。",
-        "operationId": "precisionSpeedCommunityGrantImageReads",
+        "operationId": "precisionSpeed.community.imageGrants.create",
         "parameters": [
           {
             "name": "app",
@@ -9096,7 +8923,7 @@
           "precision-speed-community"
         ],
         "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-        "operationId": "precisionSpeedCommunityListReplies",
+        "operationId": "precisionSpeed.community.replies.list",
         "parameters": [
           {
             "name": "app",
@@ -9356,7 +9183,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityCreateReply",
+        "operationId": "precisionSpeed.community.replies.create",
         "parameters": [
           {
             "name": "app",
@@ -9747,12 +9574,12 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/submissions": {
+    "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/revisions": {
       "post": {
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityRevisePost",
+        "operationId": "precisionSpeed.community.revisions.create",
         "parameters": [
           {
             "name": "app",
@@ -10148,7 +9975,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityDeleteReply",
+        "operationId": "precisionSpeed.community.replies.delete",
         "parameters": [
           {
             "name": "app",
@@ -10454,7 +10281,7 @@
           "precision-speed-community"
         ],
         "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-        "operationId": "precisionSpeedCommunityListReports",
+        "operationId": "precisionSpeed.community.reports.list",
         "parameters": [
           {
             "name": "app",
@@ -10739,7 +10566,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityReport",
+        "operationId": "precisionSpeed.community.reports.create",
         "parameters": [
           {
             "name": "app",
@@ -11153,7 +10980,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityGetReport",
+        "operationId": "precisionSpeed.community.reports.read",
         "parameters": [
           {
             "name": "app",
@@ -11421,7 +11248,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "operationId": "precisionSpeedCommunityResolveReport",
+        "operationId": "precisionSpeed.community.reports.resolve",
         "parameters": [
           {
             "name": "app",
@@ -11818,7 +11645,7 @@
           "precision-speed-community"
         ],
         "description": "公开搜索话题：可带可选会话（A）按本人视角计数配额，不带仍然匿名。未知查询参数返回 422，`details.issues[].key` 指明键名。",
-        "operationId": "precisionSpeedCommunitySearchTopics",
+        "operationId": "precisionSpeed.community.topics.search",
         "parameters": [
           {
             "name": "app",
@@ -12126,7 +11953,7 @@
           "precision-speed-community"
         ],
         "description": "未知查询参数返回 422，`details.issues[].key` 指明键名。",
-        "operationId": "precisionSpeedCommunityListTopicPosts",
+        "operationId": "precisionSpeed.community.topics.posts.list",
         "parameters": [
           {
             "name": "app",
@@ -12437,6 +12264,431 @@
         ]
       }
     },
+    "/api/v1/apps/{app}/precision-speed/comparisons": {
+      "post": {
+        "tags": [
+          "precision-speed-results"
+        ],
+        "summary": "匿名比较本轮读数",
+        "description": "无写入、不缓存；使用 POST 避免读数进入 URL。排除本轮键时只按其绑定的应用与摘要匹配。少于 20 条时返回样本数与两个 `null` 百分位。",
+        "operationId": "precisionSpeed.comparisons.create",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "匿名比较结果",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/precision-speed/guest-credentials": {
+      "post": {
+        "tags": [
+          "precision-speed-results"
+        ],
+        "summary": "签发游客身份凭证",
+        "description": "匿名，不需要任何认证头，也不需要 `Idempotency-Key`；携带动作头按 `422 invalid_input` 拒绝。凭证绑定本部署与本应用，有效期取部署配置；只证明身份，不承载上报权限，丢失后不可恢复原归属。",
+        "operationId": "precisionSpeed.guestCredentials.create",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "游客凭证",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestCredentialView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input；签发不要求也不接受动作头",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable；依赖暂不可用",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/apps/{app}/precision-speed/leaderboard": {
       "get": {
         "tags": [
@@ -12444,7 +12696,7 @@
         ],
         "summary": "读取匿名榜单",
         "description": "只读当前公开投影，按下行速率、完成时间、发布时间、公开 ID 倒序；上行速率只展示，不参与排序。不含主体、设备或轮次字段。",
-        "operationId": "precisionSpeedListLeaderboard",
+        "operationId": "precisionSpeed.leaderboard.list",
         "parameters": [
           {
             "name": "app",
@@ -12703,264 +12955,6 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/precision-speed/leaderboard/comparisons": {
-      "post": {
-        "tags": [
-          "precision-speed-results"
-        ],
-        "summary": "匿名比较本轮读数",
-        "description": "无写入、不缓存；使用 POST 避免读数进入 URL。排除本轮键时只按其绑定的应用与摘要匹配。少于 20 条时返回样本数与两个 `null` 百分位。",
-        "operationId": "precisionSpeedCompareSamples",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ComparisonBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "匿名比较结果",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ComparisonView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "bad_request",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "payload_too_large",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "unsupported_media_type",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "invalid_input；游标无效时 details.kind 为 cursor_invalid",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "too_many_requests",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "description": "重试前等待秒数，至少 1 秒"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable；部署秘密或依赖暂不可用",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {}
-        ]
-      }
-    },
     "/api/v1/apps/{app}/precision-speed/me/results": {
       "get": {
         "tags": [
@@ -12968,7 +12962,7 @@
         ],
         "summary": "读取本人私存成绩",
         "description": "只返回当前会话本人、未到期、未删除的记录，按完成时间倒序。`limit` 1–50，默认 20；`cursor` 为上一页返回的不透明游标。",
-        "operationId": "precisionSpeedListOwnResults",
+        "operationId": "precisionSpeed.me.results.list",
         "parameters": [
           {
             "name": "app",
@@ -13272,7 +13266,7 @@
         ],
         "summary": "读取原动作回执",
         "description": "`action` 为 `save|delete|claim|publish|unpublish`；`save` 的键为轮次 UUID，其余为原动作键。`unresolved` 不证明未提交，普通 404 也不推断确定失败。",
-        "operationId": "precisionSpeedGetResultReceipt",
+        "operationId": "precisionSpeed.me.results.receipts.read",
         "parameters": [
           {
             "name": "app",
@@ -13566,7 +13560,7 @@
           "precision-speed-results"
         ],
         "summary": "读取单条本人私存成绩",
-        "operationId": "precisionSpeedGetOwnResult",
+        "operationId": "precisionSpeed.me.results.read",
         "parameters": [
           {
             "name": "app",
@@ -13858,7 +13852,7 @@
         ],
         "summary": "上报一轮成绩为私有记录",
         "description": "路径参数是轮次 UUID，即幂等键；不再要求同意代次。`intent` 缺省 `auto`，受部署上报开关约束；`intent:\"explicit\"` 是用户显式选择，绕过开关但仍受资格判定。开关关闭且 `intent` 为 `auto` 时返回 `200 {outcome:\"disabled\",action:\"save\",key:\"<resultId>\"}` 且不写入。",
-        "operationId": "precisionSpeedSaveResult",
+        "operationId": "precisionSpeed.me.results.save",
         "parameters": [
           {
             "name": "app",
@@ -14180,7 +14174,7 @@
         ],
         "summary": "删除单条本人私存成绩",
         "description": "需要 `X-Expected-Result-Revision` 与 `Idempotency-Key`；同事务退出私读、榜单与对比。",
-        "operationId": "precisionSpeedDeleteOwnResult",
+        "operationId": "precisionSpeed.me.results.delete",
         "parameters": [
           {
             "name": "app",
@@ -14517,7 +14511,7 @@
         ],
         "summary": "确认认领游客成绩",
         "description": "需要当前账号 Bearer、原游客专用头 `X-Precision-Guest-Token`、短票与 `Idempotency-Key`。首个有效账号绑定永久不可改绑；已属他人返回 `409 conflict` 且 `details.kind` 为 `claim_conflict`。",
-        "operationId": "precisionSpeedClaimResult",
+        "operationId": "precisionSpeed.me.results.claim.create",
         "parameters": [
           {
             "name": "app",
@@ -14858,14 +14852,14 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/precision-speed/me/results/{resultId}/claim-previews": {
+    "/api/v1/apps/{app}/precision-speed/me/results/{resultId}/claim-preview": {
       "post": {
         "tags": [
           "precision-speed-results"
         ],
         "summary": "预览游客成绩认领",
         "description": "需要当前账号 Bearer 与原游客专用头 `X-Precision-Guest-Token`。短票绑定应用、游客主体、原结果版本与当前精确会话行，到期取这几项与成绩保留期的最早值；不批量、不自动确认。",
-        "operationId": "precisionSpeedPreviewResultClaim",
+        "operationId": "precisionSpeed.me.results.claim.preview",
         "parameters": [
           {
             "name": "app",
@@ -15195,7 +15189,7 @@
         ],
         "summary": "确认公开一条本人成绩",
         "description": "只接受预览返回的同一 `expectedPublicationRevision`，并带 `Idempotency-Key`。",
-        "operationId": "precisionSpeedPublishResult",
+        "operationId": "precisionSpeed.me.results.publication.publish",
         "parameters": [
           {
             "name": "app",
@@ -15532,7 +15526,7 @@
         ],
         "summary": "撤回本人成绩的公开",
         "description": "需要 `X-Expected-Publication-Revision` 与 `Idempotency-Key`；已撤回按当前版幂等无副作用。本人始终能撤回自己的公开，不受任何部署配置影响。",
-        "operationId": "precisionSpeedWithdrawResultPublication",
+        "operationId": "precisionSpeed.me.results.publication.withdraw",
         "parameters": [
           {
             "name": "app",
@@ -15869,7 +15863,7 @@
         ],
         "summary": "预览本人成绩公开版本",
         "description": "不发布。`eligible` 是这次能否公开，`publicItem` 是当前已公开项（未公开时为空）；仍可用独立版本识别可撤回的已公开版。",
-        "operationId": "precisionSpeedPreviewResultPublication",
+        "operationId": "precisionSpeed.me.results.publication.preview",
         "parameters": [
           {
             "name": "app",
@@ -16156,14 +16150,14 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/precision-speed/network-info/public-egress": {
+    "/api/v1/apps/{app}/precision-speed/public-egress": {
       "get": {
         "tags": [
-          "precision-speed"
+          "precision-speed-candidates"
         ],
         "summary": "自查当次连接的公网出口（无需登录）",
         "description": "不接受查询字段：带任何查询键都返回 422，并在 `details.issues[].key` 回显键名。不解析认证信息。隐式 HEAD 执行相同校验并消耗同一配额，无正文。地址只描述 Hub 此次观测的连接，不代表设备网卡地址或可达性。",
-        "operationId": "precisionSpeedGetPublicEgress",
+        "operationId": "precisionSpeed.publicEgress.read",
         "parameters": [
           {
             "name": "app",
@@ -16353,386 +16347,6 @@
           },
           "503": {
             "description": "service_unavailable：服务暂不可用，可稍后重试；本部署未观测到可信公网出口来源时同样返回该状态",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {}
-        ]
-      }
-    },
-    "/api/v1/apps/{app}/precision-speed/results/guest-credentials": {
-      "post": {
-        "tags": [
-          "precision-speed-results"
-        ],
-        "summary": "签发游客身份凭证",
-        "description": "匿名，不需要任何认证头，也不需要 `Idempotency-Key`；携带动作头按 `422 invalid_input` 拒绝。凭证绑定本部署与本应用，有效期取部署配置；只证明身份，不承载上报权限，丢失后不可恢复原归属。",
-        "operationId": "precisionSpeedIssueGuestCredential",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "游客凭证",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GuestCredentialView"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "invalid_input；签发不要求也不接受动作头",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "too_many_requests",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "description": "重试前等待秒数，至少 1 秒"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable；依赖暂不可用",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {}
-        ]
-      }
-    },
-    "/api/v1/apps/{app}/precision-speed/speed-tests/candidates": {
-      "get": {
-        "tags": [
-          "precision-speed"
-        ],
-        "summary": "读取当次测速候选（无需登录）",
-        "description": "只接受文档中的两个查询键，各键至多一次；其他键一律 422，并在 `details.issues[].key` 回显客户端原始键名。不解析认证信息。隐式 HEAD 保留状态和响应头，无正文。Hub 不代理测速流量。",
-        "operationId": "precisionSpeedListCandidates",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "description": "显式绑定 Precision Speed 的启用应用键",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "has_system_proxy",
-            "in": "query",
-            "description": "已知系统代理时为 true；缺省表示未知",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "use_ip_hint",
-            "in": "query",
-            "description": "获得用户同意时为 true；缺省为 false",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "同一有效发布代中按目录成员顺序返回的合格候选，最多 6 条，并按实际 WSS 目的地去重。Hub 只过滤不排序，选站由客户端完成。仅下发已获准且受支持的适配器。",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CandidatePublication"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "bad_request：查询语法或编码损坏",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found：应用未知、停用或未绑定本产品",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "invalid_input：未知键、非字面布尔值或重复项；`details.issues[].key` 指明键名，`reason` 区分 unknown 与 invalid",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "too_many_requests：请求超出应用级配额",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "description": "重试前等待秒数，至少 1 秒"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable：无有效发布或合格节点；无已知恢复时间",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -17252,24 +16866,6 @@
             "minimum": 1
           }
         }
-      },
-      "CancelImages": {
-        "type": "object",
-        "required": [
-          "imageIds"
-        ],
-        "properties": {
-          "imageIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "1–9 个互不相同的槽标识；顺序无关，服务端按标识排序加锁。",
-            "maxItems": 9,
-            "minItems": 1
-          }
-        },
-        "additionalProperties": false
       },
       "Candidate": {
         "type": "object",
@@ -20014,16 +19610,19 @@
       "description": "平台能力发现；返回当前应用启用的能力与模块"
     },
     {
-      "name": "precision-speed",
-      "description": "Precision Speed 匿名候选；仅显式绑定且启用的应用"
+      "name": "precision-speed-candidates",
+      "description": "精准测速匿名候选与公网自查",
+      "x-gate": "product_precision_speed"
     },
     {
       "name": "precision-speed-community",
-      "description": "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用。部署可用 settings.products.precision_speed.community.enabled 整组关闭社区模块，关闭时本标签全部路径返回 404"
+      "description": "精准测速文字社区；product: precision-speed，部署开关关闭时整组 404",
+      "x-gate": "community_enabled"
     },
     {
       "name": "precision-speed-results",
-      "description": "Precision Speed 成绩私存、公开、认领与匿名榜单；依赖 settings.products.precision_speed.results_deployment_env 引用的部署秘密，缺失时返回 503"
+      "description": "精准测速成绩私存、公开、认领与匿名榜单",
+      "x-gate": "results_deployment"
     },
     {
       "name": "demo-b",

@@ -74,14 +74,6 @@ impl ReserveImages {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CompleteImage {}
 
-#[derive(Deserialize, ToSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct CancelImages {
-    /// 1–9 个互不相同的槽标识；顺序无关，服务端按标识排序加锁。
-    #[schema(value_type = Vec<String>, min_items = 1, max_items = 9)]
-    pub(crate) image_ids: Vec<Uuid>,
-}
-
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReservedSlot {

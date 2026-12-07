@@ -47,7 +47,7 @@ use crate::{
         results::leaderboard, results::comparison
     ),
     components(schemas(ApiError, FileReservation, Capabilities, candidates::PublicEgressResponse)),
-    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ImageBytesContract, &ResultsContract),
+    modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ImageBytesContract, &ResultsContract, &ProductGates),
     tags(
         (name = "platform-auth", description = "平台登录、会话与当前身份"),
         (name = "platform-profile", description = "平台本人资料与隐私；共用 profile_privacy 一个门"),
@@ -55,9 +55,9 @@ use crate::{
         (name = "platform-avatar", description = "平台本人头像；预留、完成、读取、删除"),
         (name = "platform-files", description = "平台私有文件；预留、上传、读取三步统一。当前受限于存储层的会话绑定（user_id/session_id 非空且外键到身份表），三步都要求 sessionBearer；匿名上传是后续批次的目标态"),
         (name = "platform-capabilities", description = "平台能力发现；返回当前应用启用的能力与模块"),
-        (name = "precision-speed", description = "Precision Speed 匿名候选；仅显式绑定且启用的应用"),
-        (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用。部署可用 settings.products.precision_speed.community.enabled 整组关闭社区模块，关闭时本标签全部路径返回 404"),
-        (name = "precision-speed-results", description = "Precision Speed 成绩私存、公开、认领与匿名榜单；依赖 settings.products.precision_speed.results_deployment_env 引用的部署秘密，缺失时返回 503"),
+        (name = "precision-speed-candidates", description = "精准测速匿名候选与公网自查"),
+        (name = "precision-speed-community", description = "精准测速文字社区；product: precision-speed，部署开关关闭时整组 404"),
+        (name = "precision-speed-results", description = "精准测速成绩私存、公开、认领与匿名榜单"),
         (name = "demo-b", description = "测试小程序 b 的条目增删改查；仅显式绑定且启用的应用，全部接口需要 Bearer 会话")
     )
 )]
@@ -72,6 +72,31 @@ pub struct ApiDoc;
     tags((name = "wechat-callback", description = "微信服务端安全模式消息推送"))
 )]
 pub struct ServiceApiDoc;
+
+struct ProductGates;
+
+/// 产品分组的启停门与 `docs/api/api-design.yaml` 的 `x-gate` 一一对应。
+///
+/// 生成物带上 `x-gate`，导入 ApiFox / Scalar 后能直接看出「哪条配置决定这组可用」。
+/// 平台分组的门在平台批次定稿，本批只标注 precision-speed 的三组。
+impl Modify for ProductGates {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        for (name, gate) in [
+            ("precision-speed-candidates", "product_precision_speed"),
+            ("precision-speed-community", "community_enabled"),
+            ("precision-speed-results", "results_deployment"),
+        ] {
+            let tag = api
+                .tags
+                .as_mut()
+                .and_then(|tags| tags.iter_mut().find(|tag| tag.name == name))
+                .unwrap_or_else(|| panic!("分组 {name} 已登记"));
+            tag.extensions
+                .get_or_insert_default()
+                .insert("x-gate".to_owned(), serde_json::Value::from(gate));
+        }
+    }
+}
 
 struct CandidateContract;
 
@@ -463,7 +488,7 @@ impl Modify for ResultsContract {
             RESULT_PATH,
             PUBLICATION_PREVIEW_PATH,
             PUBLICATION_PATH,
-            CLAIM_PREVIEWS_PATH,
+            CLAIM_PREVIEW_PATH,
             CLAIM_PATH,
             RECEIPT_PATH,
             LEADERBOARD_PATH,
@@ -578,7 +603,7 @@ impl Modify for CommunityContract {
                     continue;
                 };
                 // 字节端点只有一个凭据（图票），错误一律空体且不发挑战头，另由 `ImageBytesContract` 收口。
-                if op.operation_id.as_deref() == Some("precisionSpeedCommunityReadImageBytes") {
+                if op.operation_id.as_deref() == Some("precisionSpeed.community.images.read") {
                     continue;
                 }
                 let mut errors = vec![
@@ -588,7 +613,7 @@ impl Modify for CommunityContract {
                     ("503", "service_unavailable"),
                 ];
                 let search =
-                    op.operation_id.as_deref() == Some("precisionSpeedCommunitySearchTopics");
+                    op.operation_id.as_deref() == Some("precisionSpeed.community.topics.search");
                 // 话题搜索可选会话：带了就必须校验，因此也回 401 与挑战头。
                 errors.push(("401", "unauthorized"));
                 match method {
@@ -612,7 +637,7 @@ impl Modify for CommunityContract {
                         ("422", "invalid_input"),
                     ]),
                     _ if op.operation_id.as_deref()
-                        == Some("precisionSpeedCommunityListTopicPosts") =>
+                        == Some("precisionSpeed.community.topics.posts.list") =>
                     {
                         errors.extend([
                             ("400", "bad_request"),

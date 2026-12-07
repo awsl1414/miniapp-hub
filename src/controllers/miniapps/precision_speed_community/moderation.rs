@@ -8,7 +8,7 @@ use crate::{
     miniapps::precision_speed::community::posts::removal::Target,
 };
 
-#[utoipa::path(post, operation_id = "precisionSpeedCommunityReport", path = "/api/v1/apps/{app}/precision-speed/community/reports", tag = "precision-speed-community",
+#[utoipa::path(post, operation_id = "precisionSpeed.community.reports.create", path = "/api/v1/apps/{app}/precision-speed/community/reports", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = CreateReport, responses((status = 200, description = "重放原举报或重复举报", body = ReportConfirmation), (status = 201, description = "提交新举报", body = ReportConfirmation), (status = 403, description = "不能举报自己的内容", body = ApiError)))]
 #[debug_handler]
@@ -30,7 +30,7 @@ pub(crate) async fn report(
     ))
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityListReports", path = "/api/v1/apps/{app}/precision-speed/community/reports", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.reports.list", path = "/api/v1/apps/{app}/precision-speed/community/reports", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ReportQuery), security(("sessionBearer" = [])),
     description = "未知查询参数返回 422，`details.issues[].key` 指明键名。",
     responses((status = 200, description = "获取本应用举报队列", body = CursorPage<ReportItem>), (status = 403, description = "需要当前应用维护角色", body = ApiError)))]
@@ -46,7 +46,7 @@ pub(crate) async fn reports(
     Ok(ok(access.writes(&ctx)?.reports(input).await?))
 }
 
-#[utoipa::path(get, operation_id = "precisionSpeedCommunityGetReport", path = "/api/v1/apps/{app}/precision-speed/community/reports/{reportId}", tag = "precision-speed-community",
+#[utoipa::path(get, operation_id = "precisionSpeed.community.reports.read", path = "/api/v1/apps/{app}/precision-speed/community/reports/{reportId}", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("reportId" = String, Path, description = "不透明举报标识")), security(("sessionBearer" = [])),
     responses((status = 200, description = "读取举报案件及最小证据", body = ReportDetail), (status = 403, description = "需要当前应用维护角色", body = ApiError)))]
 #[debug_handler]
@@ -64,7 +64,7 @@ pub(crate) async fn report_detail(
         .await?))
 }
 
-#[utoipa::path(post, operation_id = "precisionSpeedCommunityResolveReport", path = "/api/v1/apps/{app}/precision-speed/community/reports/{reportId}/resolution", tag = "precision-speed-community",
+#[utoipa::path(post, operation_id = "precisionSpeed.community.reports.resolve", path = "/api/v1/apps/{app}/precision-speed/community/reports/{reportId}/resolution", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("reportId" = String, Path, description = "不透明举报标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = ResolveReport, responses((status = 200, description = "下架或返回既有结论", body = Resolution), (status = 403, description = "需要当前应用维护角色", body = ApiError)))]
 #[debug_handler]

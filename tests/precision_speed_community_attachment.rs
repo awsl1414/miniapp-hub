@@ -470,14 +470,14 @@ async fn revision_inherits_clears_and_replaces_the_attachment() {
         let status = check!(&draft_status, 200);
         assert_eq!(status["post"]["state"], "reviewUnavailable");
         let post_id = status["post"]["postId"].as_str().unwrap().to_owned();
-        let submissions = format!("{posts}/{post_id}/submissions");
+        let revisions = format!("{posts}/{post_id}/revisions");
         let expected = Some((100_000_000, 20_000_000, 20));
         assert_eq!(t.stored(&post_id).await, expected, "首次提交就固化快照");
 
         // 1) 省略 `scoreReport`：继承当前版附件。
         let inherited = t
             .post(
-                &submissions,
+                &revisions,
                 &a,
                 "inherit",
                 &json!({"mode":"revise","expectedRevision":1,"title":"新标题"}),
@@ -489,7 +489,7 @@ async fn revision_inherits_clears_and_replaces_the_attachment() {
 
         // 2) 显式 `null`：清空本版附件。
         t.post(
-            &submissions,
+            &revisions,
             &a,
             "clear",
             &json!({"mode":"revise","expectedRevision":2,"scoreReport":null}),
@@ -500,7 +500,7 @@ async fn revision_inherits_clears_and_replaces_the_attachment() {
 
         // 3) 对象：替换成另一条成绩。
         t.post(
-            &submissions,
+            &revisions,
             &a,
             "replace",
             &json!({"mode":"revise","expectedRevision":3,"scoreReport":second.reference()}),
@@ -516,7 +516,7 @@ async fn revision_inherits_clears_and_replaces_the_attachment() {
         // 让正文过审后公开：公开投影带的是最后一次替换的快照。
         t.reviewer.allow_retry.store(true, Ordering::Release);
         t.post(
-            &submissions,
+            &revisions,
             &a,
             "publish",
             &json!({"mode":"retryUnchanged","expectedRevision":4}),
@@ -690,7 +690,7 @@ async fn attachment_never_enters_leaderboard_or_comparison() {
         assert_eq!(leaderboard["items"], json!([]), "附件不进榜单");
         let comparison = t
             .post(
-                &format!("{RESULTS}/leaderboard/comparisons"),
+                &format!("{RESULTS}/comparisons"),
                 &a,
                 "compare",
                 &json!({"summary":{

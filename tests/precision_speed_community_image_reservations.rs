@@ -158,7 +158,7 @@ fn reserve_request(token: &str, key: &str, now: u64) -> Request<Body> {
     Request::builder()
         .method("POST")
         .uri(format!(
-            "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/image-reservations"
+            "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/images"
         ))
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
@@ -182,19 +182,18 @@ fn multipart(grant: &str) -> Vec<u8> {
     body
 }
 
-async fn complete(router: &Router, token: &str, image: &str, now: u64) -> StatusCode {
+/// 完成是成员上的 `PUT`：幂等性由槽与代次本身保证，契约不再声明动作键。
+async fn complete(router: &Router, token: &str, image: &str) -> StatusCode {
     router
         .clone()
         .oneshot(
             Request::builder()
-                .method("POST")
+                .method("PUT")
                 .uri(format!(
-                    "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/image-reservations/{image}/completion"
+                    "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/images/{image}"
                 ))
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                .header("Idempotency-Key", common::action::action_key("reserve-complete"))
-                .header("X-Mutation-Started-At-Ms", now.to_string())
                 .body(Body::from("{}"))
                 .unwrap(),
         )
@@ -243,10 +242,7 @@ async fn first_issuance_is_created_and_sealed_replay_is_ok() {
             .await
             .unwrap();
         assert_eq!(uploaded.status(), StatusCode::NO_CONTENT);
-        assert_eq!(
-            complete(router, &token, &image, fixture.now).await,
-            StatusCode::OK
-        );
+        assert_eq!(complete(router, &token, &image).await, StatusCode::OK);
 
         // 同键同摘要重放：原批次可复用，回 200 且槽已封存。
         let replay = router
@@ -286,7 +282,7 @@ async fn request_shape_errors_are_invalid_input_with_issues() {
                 Request::builder()
                     .method("POST")
                     .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/image-reservations"
+                        "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/images"
                     ))
                     .header(header::CONTENT_TYPE, "application/json")
                     .header(header::AUTHORIZATION, format!("Bearer {token}"))
@@ -306,38 +302,53 @@ async fn request_shape_errors_are_invalid_input_with_issues() {
             json!({"issues": [{"field": "images", "reason": "length"}]})
         );
 
-        // 取消清单为空：`imageIds` 的 length 问题，整单拒绝。
-        let empty = router
+        // 取消不带正文：带了正文就是误解了资源生命周期，按字段问题拒绝。
+        let image = sea_orm::prelude::Uuid::new_v4().to_string();
+        let with_body = router
             .clone()
-            .oneshot(cancel_request(&token, "cancel-empty", fixture.now, json!([])))
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/images/{image}"
+                    ))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::from(json!({"imageIds": [image]}).to_string()))
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        let status = empty.status();
-        let body = body_json(empty).await;
+        let status = with_body.status();
+        let body = body_json(with_body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body: {body}");
         assert_eq!(
             body["details"],
-            json!({"issues": [{"field": "imageIds", "reason": "length"}]})
+            json!({"issues": [{"field": "input", "reason": "invalid"}]})
         );
 
-        // 批内重复：指向重复项的零基位置。
-        let repeated = sea_orm::prelude::Uuid::new_v4().to_string();
-        let duplicate = router
+        // 取消的幂等性由槽标识保证，契约不再声明动作键：带了键就是误用。
+        let with_key = router
             .clone()
-            .oneshot(cancel_request(
-                &token,
-                "cancel-duplicate",
-                fixture.now,
-                json!([repeated, repeated]),
-            ))
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!(
+                        "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/images/{image}"
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header("Idempotency-Key", common::action::action_key("cancel-keyed"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        let status = duplicate.status();
-        let body = body_json(duplicate).await;
+        let status = with_key.status();
+        let body = body_json(with_key).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body: {body}");
         assert_eq!(
             body["details"],
-            json!({"issues": [{"field": "imageIds", "reason": "invalid", "index": 1}]})
+            json!({"issues": [{"field": "Idempotency-Key", "reason": "invalid"}]})
         );
         Ok(())
     })
@@ -345,16 +356,70 @@ async fn request_shape_errors_are_invalid_input_with_issues() {
     .unwrap();
 }
 
-fn cancel_request(token: &str, key: &str, now: u64, image_ids: Value) -> Request<Body> {
+/// 取消是成员资源上的 `DELETE`：关闭该槽，重复取消重放同一份集合，未知槽按字段问题拒绝。
+#[tokio::test]
+async fn cancel_closes_one_slot_and_replays() {
+    common::db::Scope::run(async |scope| {
+        let fixture = start(scope.db().clone()).await?;
+        let router = &fixture.router;
+        let token = login(router).await;
+
+        let first = router
+            .clone()
+            .oneshot(reserve_request(&token, "cancel-target", fixture.now))
+            .await
+            .unwrap();
+        let slots = body_json(first).await;
+        let image = slots["slots"][0]["imageId"].as_str().unwrap().to_owned();
+
+        let closed = router
+            .clone()
+            .oneshot(cancel_request(&token, &image))
+            .await
+            .unwrap();
+        let status = closed.status();
+        let body = body_json(closed).await;
+        assert_eq!(status, StatusCode::OK, "body: {body}");
+        assert_eq!(body["cancelledImageIds"], json!([image]));
+
+        // 同一槽重复取消：回执键就是槽标识，重放同一份关闭集合。
+        let replay = router
+            .clone()
+            .oneshot(cancel_request(&token, &image))
+            .await
+            .unwrap();
+        let status = replay.status();
+        let body = body_json(replay).await;
+        assert_eq!(status, StatusCode::OK, "body: {body}");
+        assert_eq!(body["cancelledImageIds"], json!([image]));
+
+        // 未知槽与「不是你的」走同一个出口：按字段问题拒绝，不暴露存在性。
+        let unknown = sea_orm::prelude::Uuid::new_v4().to_string();
+        let missing = router
+            .clone()
+            .oneshot(cancel_request(&token, &unknown))
+            .await
+            .unwrap();
+        let status = missing.status();
+        let body = body_json(missing).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body: {body}");
+        assert_eq!(
+            body["details"],
+            json!({"issues": [{"field": "imageIds", "reason": "invalid", "index": 0}]})
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+fn cancel_request(token: &str, image: &str) -> Request<Body> {
     Request::builder()
-        .method("POST")
+        .method("DELETE")
         .uri(format!(
-            "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/image-cancellations"
+            "/api/v1/apps/{APP}/precision-speed/community/me/drafts/{DRAFT}/images/{image}"
         ))
-        .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header("Idempotency-Key", common::action::action_key(key))
-        .header("X-Mutation-Started-At-Ms", now.to_string())
-        .body(Body::from(json!({"imageIds": image_ids}).to_string()))
+        .body(Body::empty())
         .unwrap()
 }

@@ -901,7 +901,7 @@ async fn report_routes_are_standard_and_snapshot_bound() {
         }
         // 已公开文字不可修订：举报后无法把正文换成别的内容，快照因此等于实时内容。
         t.write(
-            &format!("{ROOT}/posts/{post_id}/submissions"),
+            &format!("{ROOT}/posts/{post_id}/revisions"),
             &author,
             "revise",
             &json!({"mode":"revise","expectedRevision":1,"body":"改写正文"}),

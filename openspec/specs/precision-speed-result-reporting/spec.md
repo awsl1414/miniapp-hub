@@ -8,7 +8,7 @@
 
 ### Requirement: 匿名签发按应用限流
 
-`POST /api/v1/apps/{app}/precision-speed/results/guest-credentials` MUST 按应用限流：同一应用在每个 60 秒配额窗内最多签发 60 次。配额 MUST 在写库前取用，且 MUST 位于请求校验与应用解析之后——被 `422` 或 `404` 拒绝的请求不占用名额，也不会因为配额已满而改变状态码。限流 MUST 只作用于签发：已持有游客凭证的保存、读取与回执路径 MUST 保持原语义。命中配额时 MUST 返回 `429`，响应体为公共错误信封且 `code` 为 `too_many_requests`，并带 `Retry-After` 头，其值为正整数秒，与 [`docs/api/openapi.json`](../../../docs/api/openapi.json) 已声明的 `429` 一致。本限流是资源耗尽防护，不承载业务上的频率判断。
+`POST /api/v1/apps/{app}/precision-speed/guest-credentials` MUST 按应用限流：同一应用在每个 60 秒配额窗内最多签发 60 次。配额 MUST 在写库前取用，且 MUST 位于请求校验与应用解析之后——被 `422` 或 `404` 拒绝的请求不占用名额，也不会因为配额已满而改变状态码。限流 MUST 只作用于签发：已持有游客凭证的保存、读取与回执路径 MUST 保持原语义。命中配额时 MUST 返回 `429`，响应体为公共错误信封且 `code` 为 `too_many_requests`，并带 `Retry-After` 头，其值为正整数秒，与 [`docs/api/openapi.json`](../../../docs/api/openapi.json) 已声明的 `429` 一致。本限流是资源耗尽防护，不承载业务上的频率判断。
 
 #### Scenario: 同一应用超过配额
 
@@ -94,7 +94,7 @@
 
 ### Requirement: 上榜与匿名比较不设部署开关
 
-公开上榜与匿名比较 MUST 是产品直接功能，不得由部署配置开关决定是否可用。`GET /me/results/{resultId}/publication-preview`、`PUT /me/results/{resultId}/publication` 与 `POST /leaderboard/comparisons` MUST 在任何部署上都可用，只受本人权属、成绩版、私存有效期、168 小时公开窗口与请求自身合法性约束；这些路由 MUST NOT 返回 `403 leaderboard_disabled` 或 `403 comparison_disabled`。`settings.products.precision_speed.results` 只接受 `reporting_enabled` 与数值政策，写入已删除的键 MUST 被配置预检拒绝。撤回 MUST 始终可用：本人撤回自己已公开成绩不受任何部署开关或配置影响。`reporting_enabled` 只决定是否接收上报，MUST NOT 影响发布、榜单读取、比较或撤回。
+公开上榜与匿名比较 MUST 是产品直接功能，不得由部署配置开关决定是否可用。`GET /me/results/{resultId}/publication-preview`、`PUT /me/results/{resultId}/publication` 与 `POST /comparisons` MUST 在任何部署上都可用，只受本人权属、成绩版、私存有效期、168 小时公开窗口与请求自身合法性约束；这些路由 MUST NOT 返回 `403 leaderboard_disabled` 或 `403 comparison_disabled`。`settings.products.precision_speed.results` 只接受 `reporting_enabled` 与数值政策，写入已删除的键 MUST 被配置预检拒绝。撤回 MUST 始终可用：本人撤回自己已公开成绩不受任何部署开关或配置影响。`reporting_enabled` 只决定是否接收上报，MUST NOT 影响发布、榜单读取、比较或撤回。
 
 #### Scenario: 配置无法挡住发布与比较
 

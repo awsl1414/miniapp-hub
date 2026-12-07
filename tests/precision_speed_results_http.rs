@@ -259,9 +259,7 @@ async fn results_routes_require_session_and_registration() {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"
-                    ))
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/comparisons"))
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         json!({"summary": summary_at(now - 1_000)}).to_string(),
@@ -282,7 +280,7 @@ async fn results_routes_require_session_and_registration() {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/me/results/{}/claim-previews",
+                        "/api/v1/apps/{APP}/precision-speed/me/results/{}/claim-preview",
                         Uuid::new_v4()
                     ))
                     .header(header::AUTHORIZATION, format!("Bearer {token}"))
@@ -445,7 +443,7 @@ async fn results_reject_unknown_fields_and_duplicate_keys() {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri(format!("/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"))
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/comparisons"))
                     .header(header::CONTENT_TYPE, "application/json")
                     .header(header::AUTHORIZATION, format!("Bearer {token}"))
                     .body(Body::from(
@@ -473,9 +471,7 @@ async fn results_comparison_returns_insufficient_samples() {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"
-                    ))
+                    .uri(format!("/api/v1/apps/{APP}/precision-speed/comparisons"))
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         json!({"summary": summary_at(now - 1_000)}).to_string(),
@@ -1459,7 +1455,7 @@ async fn issue_guest_credential(router: &axum::Router, app: &str) -> (String, u6
             Request::builder()
                 .method(Method::POST)
                 .uri(format!(
-                    "/api/v1/apps/{app}/precision-speed/results/guest-credentials"
+                    "/api/v1/apps/{app}/precision-speed/guest-credentials"
                 ))
                 .body(Body::empty())
                 .unwrap(),
@@ -1537,7 +1533,7 @@ async fn claim_preview_as(
             Request::builder()
                 .method(Method::POST)
                 .uri(format!(
-                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/claim-previews"
+                    "/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/claim-preview"
                 ))
                 .header(header::AUTHORIZATION, format!("Bearer {account}"))
                 .header("x-precision-guest-token", guest)
@@ -1632,7 +1628,7 @@ async fn guest_credential_issuance_is_uncacheable() {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/results/guest-credentials"
+                        "/api/v1/apps/{APP}/precision-speed/guest-credentials"
                     ))
                     .body(Body::empty())
                     .unwrap(),
@@ -2036,7 +2032,7 @@ async fn unauthenticated_challenges_name_the_accepted_schemes() {
             ),
             (
                 Method::POST,
-                format!("/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/claim-previews"),
+                format!("/api/v1/apps/{APP}/precision-speed/me/results/{result_id}/claim-preview"),
             ),
             (
                 Method::PUT,
@@ -2082,7 +2078,7 @@ async fn guest_credential_issuance_rejects_action_headers() {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/results/guest-credentials"
+                        "/api/v1/apps/{APP}/precision-speed/guest-credentials"
                     ))
                     .header("idempotency-key", Uuid::new_v4().to_string())
                     .body(Body::empty())
@@ -2149,9 +2145,7 @@ async fn anonymous_entries_ignore_authorization() {
         for authorization in &headers {
             let mut request = Request::builder()
                 .method(Method::POST)
-                .uri(format!(
-                    "/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"
-                ))
+                .uri(format!("/api/v1/apps/{APP}/precision-speed/comparisons"))
                 .header(header::CONTENT_TYPE, "application/json");
             if let Some(authorization) = authorization {
                 request = request.header(header::AUTHORIZATION, authorization);
@@ -2211,9 +2205,7 @@ async fn leaderboard_and_comparison_ignore_authorization() -> Result<()> {
             assert_eq!(leaderboard.status(), 200, "{authorization:?}");
             let mut comparison = Request::builder()
                 .method(Method::POST)
-                .uri(format!(
-                    "/api/v1/apps/{APP}/precision-speed/leaderboard/comparisons"
-                ))
+                .uri(format!("/api/v1/apps/{APP}/precision-speed/comparisons"))
                 .header(header::CONTENT_TYPE, "application/json");
             if let Some(value) = &authorization {
                 comparison = comparison.header(header::AUTHORIZATION, value);
@@ -2385,7 +2377,7 @@ async fn guest_credential_issuance_is_rate_limited_per_app() {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/results/guest-credentials"
+                        "/api/v1/apps/{APP}/precision-speed/guest-credentials"
                     ))
                     .body(Body::empty())
                     .unwrap(),
@@ -2418,7 +2410,7 @@ async fn guest_credential_issuance_is_rate_limited_per_app() {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/v1/apps/{APP}/precision-speed/results/guest-credentials"
+                        "/api/v1/apps/{APP}/precision-speed/guest-credentials"
                     ))
                     .header("idempotency-key", Uuid::new_v4().to_string())
                     .body(Body::empty())

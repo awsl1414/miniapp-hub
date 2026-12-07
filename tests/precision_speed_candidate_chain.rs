@@ -305,11 +305,9 @@ async fn standard_route_answers_200_for_a_complete_catalog_and_evidence_chain() 
         let response = empty
             .clone()
             .oneshot(
-                Request::get(format!(
-                    "/api/v1/apps/{APP_KEY}/precision-speed/speed-tests/candidates"
-                ))
-                .body(Body::empty())
-                .unwrap(),
+                Request::get(format!("/api/v1/apps/{APP_KEY}/precision-speed/candidates"))
+                    .body(Body::empty())
+                    .unwrap(),
             )
             .await
             .unwrap();
@@ -322,11 +320,9 @@ async fn standard_route_answers_200_for_a_complete_catalog_and_evidence_chain() 
         let router = router(scope.db().clone()).await?;
         let response = router
             .oneshot(
-                Request::get(format!(
-                    "/api/v1/apps/{APP_KEY}/precision-speed/speed-tests/candidates"
-                ))
-                .body(Body::empty())
-                .unwrap(),
+                Request::get(format!("/api/v1/apps/{APP_KEY}/precision-speed/candidates"))
+                    .body(Body::empty())
+                    .unwrap(),
             )
             .await
             .unwrap();
@@ -397,11 +393,9 @@ async fn legacy_evidence_row_keeps_the_standard_route_at_200() {
         let router = router(scope.db().clone()).await?;
         let response = router
             .oneshot(
-                Request::get(format!(
-                    "/api/v1/apps/{APP_KEY}/precision-speed/speed-tests/candidates"
-                ))
-                .body(Body::empty())
-                .unwrap(),
+                Request::get(format!("/api/v1/apps/{APP_KEY}/precision-speed/candidates"))
+                    .body(Body::empty())
+                    .unwrap(),
             )
             .await
             .unwrap();
