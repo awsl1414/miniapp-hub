@@ -43,7 +43,7 @@
 
 ## 首期客户端与目录证据
 
-在基线中，[原 OpenSpec 设计 HTTP Contract](../../../openspec/changes/add-precision-speed-testing/design.md#http-contract)和[派发计划](../../../openspec/changes/add-precision-speed-testing/dispatch-plan.md)明确写明，Hub 候选请求及以下三项测速传输使用 `wx.request`。当前工作树的证据是该设计及派发记录，实际目标包与真机表现待核。
+在基线中，[原 OpenSpec 设计 HTTP Contract](../../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/design.md#http-contract)和[派发计划](../../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/dispatch-plan.md)明确写明，Hub 候选请求及以下三项测速传输使用 `wx.request`。当前工作树的证据是该设计及派发记录，实际目标包与真机表现待核。
 
 | 必需 URL | 首期行为 | 微信配置栏 |
 | --- | --- | --- |
@@ -63,6 +63,6 @@
 2. **微信读取单独按 AppID 刷新。** 自有 AppID 定时读 `getDomainInfo(getserverdomain)`，以运营首次对账和确认为上线起点。已获权限集 18 的代管 AppID 通过 `getEffectiveServerDomain` 监控 `effective_domain`，各来源字段供对账，确认目标发布状态后再纳入过滤。两种方式均使用串行、低频、带退避的服务端作业，按实际额度设定频率。凭证刷新和查询沿用对应应用身份，按 AppID、调用类别、来源、最近成功时间、有效期和核验版本记录配置快照。监控仅请求专用查询接口。
 3. **可核验的人工清单。** 官方 API 对目标 AppID 不可用，或暂不能确认读数的生效范围时，由责任人从对应公众平台或代管发布记录核对并录入按 AppID、调用类别区分的条目。保留原始协议、主机和端口写法，注明核验人、时间、证据出处、覆盖的环境或版本和到期时间。刷新失败、版本发布或平台授权变动时触发复核。已有快照仅在仍有效且无已知撤销、冲突或发布状态变化时可继续使用。
 4. **失败时限制候选。** 只有成功、字段完整且通过校验的响应才可替换旧快照。明确返回的空数组代表该栏没有条目，立即应用空清单。超时、限流、鉴权失败、缺失字段或结构错误均记为刷新失败，保留诊断及上次成功时间，不延长有效期。配置过期、来源失去可信状态、目标发布状态不明或从无有效证据时，停止下发受影响的候选，等待有效读取或人工复核。客户端错误只做诊断，后台配置以查询或运营核验为准。
-5. **整节点校验。** 先保留现有逐站授权、URL 指纹、协议、健康和快照要求。在排序前逐个解析三条必需 URL，按实际调用类别匹配该 AppID 的已核验 HTTPS 域名及端口。任一条缺失、协议不符、完整主机或端口不匹配、类别不明或未确认时，整个节点排除。保持 URL 原文和现有禁止重定向的协议要求。目录回退仍按当前有效的授权、健康和域名快照过滤。无合格候选时维持既有不可用响应。 [原 OpenSpec 设计 HTTP Contract](../../../openspec/changes/add-precision-speed-testing/design.md#http-contract)、[候选入口](ingress.md)
+5. **整节点校验。** 先保留现有逐站授权、URL 指纹、协议、健康和快照要求。在排序前逐个解析三条必需 URL，按实际调用类别匹配该 AppID 的已核验 HTTPS 域名及端口。任一条缺失、协议不符、完整主机或端口不匹配、类别不明或未确认时，整个节点排除。保持 URL 原文和现有禁止重定向的协议要求。目录回退仍按当前有效的授权、健康和域名快照过滤。无合格候选时维持既有不可用响应。 [原 OpenSpec 设计 HTTP Contract](../../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/design.md#http-contract)、[候选入口](ingress.md)
 
 上线前由有权限的责任人核对目标 AppID、自有或代管状态、三栏当前容量、查询返回与后台清单，以及最近配置变更对应的发布范围。对逐站获准的入口再用目标包的 iOS 和 Android 真机关闭调试模式核验。

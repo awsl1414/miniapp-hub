@@ -6,7 +6,7 @@
     "license": {
       "name": ""
     },
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "paths": {
     "/api/v1/apps/{app}/demo-b/items": {
@@ -11254,7 +11254,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -11512,7 +11512,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -11811,7 +11811,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12106,7 +12106,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12399,7 +12399,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -12721,7 +12721,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -13056,7 +13056,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -13406,7 +13406,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -13736,7 +13736,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -14076,7 +14076,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -14411,7 +14411,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -14705,7 +14705,7 @@
             }
           },
           "503": {
-            "description": "service_unavailable；用途登记或依赖暂不可用",
+            "description": "service_unavailable；部署秘密或依赖暂不可用",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -19226,7 +19226,7 @@
     },
     {
       "name": "precision-speed-results",
-      "description": "Precision Speed 成绩私存、公开、认领与匿名榜单；写入需已批准用途登记"
+      "description": "Precision Speed 成绩私存、公开、认领与匿名榜单；依赖 settings.products.precision_speed.results_deployment_env 引用的部署秘密，缺失时返回 503"
     },
     {
       "name": "demo-b",

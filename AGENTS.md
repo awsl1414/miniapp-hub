@@ -21,6 +21,19 @@ Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问�
 - OpenSpec 文档使用简体中文，保留英文结构标题和规范关键词，以 `openspec/config.yaml` 为准。
 - 新增、改变或退役能力时，在同一交付中更新 `docs/wiki/` 的使用页和次级状态页。首页按用户任务导航；使用页写明前置、要改的文件和字段、可复制的命令或请求、预期结果、失败判断和停用或恢复。验收时从干净配置照走受影响的最短闭环，例如复制 `.env.example` 后启动并读两个探针，或用合成会话验证一次调用和失败路径；把需外部权限、受控验证和生产启用分开，不将测试或源码阅读作为操作步骤。核对 OpenAPI、OpenSpec、Bruno 及相对链接，架构、开发和测试细节链接既有参考，全局计划由路线图维护。
 
+## API-First 开发模式
+
+本项目采用 API-First（API 优先）开发模式：API 契约是前后端协作与功能实现的核心依据，不是实现完成后的附属描述。
+
+- **先设计契约，再写代码。** 设计入口是 [`docs/api/api-design.yaml`](docs/api/api-design.yaml)，它记录每个操作的方法、路径、分组、认证与启停门，是 API 设计的唯一真相源。实现新功能前先改这份设计，再写代码；客户端可观察行为的变更按「项目协作」建立 OpenSpec 变更。
+- **先实现后端，再接消费端。** 契约确认后先完成后端 API、业务逻辑与数据访问，并跑通接口测试，再实现前端或其他消费端。消费端可以按契约盲接，但不得在契约未定时先行实现功能。
+- **契约是唯一依据。** 调用方严格按契约开发，不臆测接口行为、字段结构或业务规则；不为适配某个页面或组件改变 API 的业务语义。
+- **按资源建模，优先复用。** 接口设计关注资源建模、职责边界、可扩展性与复用性，不围绕单一页面或组件；已有接口能表达需求时先复用，不重复设计。
+- **先修契约，再改实现。** 发现契约不合理时先修订契约，再同步调整实现与消费端。API 实现、OpenAPI、类型定义与调用代码保持一致，不允许文档与代码长期不一致。
+- **用脚本核对，不靠人眼。** `make openapi-check` 依次运行 `cargo api-docs --check`、`scripts/check-api-design.py` 和 `scripts/check-api-docs-counts.py`：前者证明生成物与源码同步，中者逐条核对生成物是否仍符合设计，后者核对 README 与接入报告里的路径和计数。CI 执行同样的检查。
+
+流程：需求分析 → API 设计（`api-design.yaml`） → 契约确认 → 后端 API 实现 → API 测试 → 消费端实现（可盲接） → 集成测试 → `make openapi-check` 通过。
+
 ## 设计理念：简洁但不简单
 
 **简洁但不简单，逻辑清晰，便于使用。** 这是判断方案优劣的第一标准，优先于「灵活性」和「将来可能需要」。
@@ -55,7 +68,8 @@ Miniapp Hub 是基于 Loco 的多微信小程序后端。遇到框架用法问�
 
 ## 工作树
 
-- Orca 创建工作树时，按主工作树的 `.worktreeinclude` 复制可选的本机 Cargo 配置 `.cargo/config.local.toml`、rulesync 生成的 `.agents/skills` 和 `.claude/skills`，以及下载的上游技能缓存 `.rulesync/skills/.curated`。各工作树可以独立修改本机 Cargo 配置和运行 `rulesync generate`。
+- Orca 创建工作树时，按主工作树的 `.worktreeinclude` 复制可选的本机 Cargo 配置 `.cargo/config.local.toml`、rulesync 生成的 `.agents/skills` 和 `.claude/skills`、下载的上游技能缓存 `.rulesync/skills/.curated`，以及联调用的本机秘密：`.env`（真实微信 AppID/Secret、回调、手机号与成绩部署秘密）、`.rulesync/postgres.local.env`（隔离测试库）和 `.rulesync/bark-device-key.local.env`（任务失败告警）。各工作树可以独立修改本机 Cargo 配置和运行 `rulesync generate`。
+- 本机秘密只用于工作树内的联调与实测，**不进版本库**。`.worktreeinclude` 里新增秘密文件前先确认它已被 `.gitignore` 覆盖；提交前用 `git status` 复查没有把 `.env` 一类文件带进暂存区。
 - Cargo 的 `target/` 保持工作树独立。启用 Kache 时，APFS 上的相同编译产物通过写时复制共享磁盘块。禁止把整个 `target/` 加入 `.worktreeinclude` 或设置跨工作树共用的 `CARGO_TARGET_DIR`，以免 Cargo 复用其他分支的二进制。
 - 每个阶段验收后，协调者确认提交和验收证据已保留，释放已完成的 Orca worker，再移除已无运行会话、下游依赖或未保存改动的工作树。保留仍需交接的工位，记录待清理原因，避免强制删除。
 

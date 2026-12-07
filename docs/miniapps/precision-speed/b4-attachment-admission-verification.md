@@ -4,7 +4,7 @@
 
 ## 冻结输入
 
-- Hub 从干净的 `dev` `f024ee442cf089d88711bac5c6085c762e6838b8` 开始，依据[独立准入设计](../../../openspec/changes/add-precision-speed-community/design.md#测速附件的独立准入)、[附件规格](../../../openspec/changes/add-precision-speed-community/specs/precision-speed-community/spec.md#requirement-测速附件隔离与单写切换)与[任务 5.1](../../../openspec/changes/add-precision-speed-community/tasks.md#5-测速附件b4)。
+- Hub 从干净的 `dev` `f024ee442cf089d88711bac5c6085c762e6838b8` 开始，依据[独立准入设计](../../../openspec/changes/archive/2026-12-07-add-precision-speed-community/design.md#测速附件的独立准入)、[附件规格](../../../openspec/changes/archive/2026-12-07-add-precision-speed-community/specs/precision-speed-community/spec.md#requirement-测速附件隔离与单写切换)与[任务 5.1](../../../openspec/changes/archive/2026-12-07-add-precision-speed-community/tasks.md#5-测速附件b4)。
 - 前端只读 `dev` `fc3b7d77071c1aceab2bb24dc380f8c2d28c29c0`。该提交的 `openspec/changes/adapt-community-to-miniapp-hub/contract-fixtures.md` 中 F7 附件 JSON 实际位于第 93 行（派发引用第 110 行）。按同一提交的 `shared/cloud/community.ts` → `server/modules/ranking/model.ts` 核对 `ScoreReportV1`，旧 `score.ts` 只用来校对数值类型及轮次的规范形式。F7 话题回环和前端候选报告只作参考，未叠任何候选补丁。
 - 合成节点 `fixture-node`、口径 `fixture-method`、标签 `合成节点` 来自 F7。上下行上限分别为 12,000,000 和 2,000,000 bps，另有一组用于错配与网络允许集的合成组合。型号、1024 字节报告预算和可信时刻 `1800000002000` 都只是此套件夹具。登记和预算由调用方显式传入，无默认活跃组合。没有从 H2/H3、私有成绩标识、排行或历史推导登记。
 

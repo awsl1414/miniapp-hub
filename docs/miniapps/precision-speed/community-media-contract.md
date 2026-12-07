@@ -4,7 +4,7 @@
 
 路由根沿用活动社区合同：`C=/api/v1/apps/{app}/precision-speed/community`。`{app}` 是路由键而非内部 UUID、微信 AppID 或产品名；未绑定 `product: precision-speed`、未启用、未知应用一律 `404`，且先于凭据解析。
 
-依据：[社区目标接口表](../../../openspec/changes/add-precision-speed-community/design.md)、[B3 4.2 边界裁定](b3-publication-boundary-decision.md)、[B3 4.3 隔离读图验证](b3-image-read-verification.md)、[B3 M1 平台接缝裁定](../../verification/b3-m1-platform-seam-decision.md)。本文与这些文档冲突时，以本文「裁定」节为准，不自行放宽 F1/M1 谓词。
+依据：[社区目标接口表](../../../openspec/changes/archive/2026-12-07-add-precision-speed-community/design.md)、[B3 4.2 边界裁定](b3-publication-boundary-decision.md)、[B3 4.3 隔离读图验证](b3-image-read-verification.md)、[B3 M1 平台接缝裁定](../../verification/b3-m1-platform-seam-decision.md)。本文与这些文档冲突时，以本文「裁定」节为准，不自行放宽 F1/M1 谓词。
 
 ## 决策摘要
 

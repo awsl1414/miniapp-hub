@@ -1,6 +1,6 @@
 # API 文档
 
-[多小程序 API 设计优化方案](multi-miniapp-design.md)记录平台与产品接口的目标边界，尚未实施。本页下方仍列现行契约。
+[`api-design.yaml`](api-design.yaml) 是 API 设计的唯一真相源，本身是标准 OpenAPI 3.1，可直接导入 ApiFox 或 Scalar。先改设计再改实现。[`api-scope-design.md`](api-scope-design.md) 记录作用域与能力分类的目标设计（提案，未实施），能力实现状态见[平台能力路线图](../platform-capability-roadmap.md)。本页下方仍列现行契约。
 
 ## 生成和预览
 
@@ -8,13 +8,17 @@
 make docs
 ```
 
-`make docs` 先运行 `make openapi-check`（`cargo api-docs --check` 加 [`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 的计数对账），校验通过后用 [Scalar CLI](https://scalar.com/tools/cli/getting-started) 预览现有 JSON 并监听文件变动，不会自动重写文件。打开 `http://127.0.0.1:8081`。不启动 Hub 或连接 PostgreSQL；需要 Node.js 和 `npx`，首次运行或更新 CLI 可能需要联网。Scalar CLI 的预览命令不提供绑定地址参数，仅在可信开发环境使用，不要把文档端口加到 FRP 或公网反代。端口占用时可运行 `make docs DOCS_PORT=8082`；以 `Ctrl+C` 停止。没有 Make 时可运行 `cargo api-docs --check && python3 -B scripts/check-api-docs-counts.py && npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port 8081 --no-input`。
+`make docs` 先运行 `make openapi-check`（`cargo api-docs --check`、[`scripts/check-api-design.py`](../../scripts/check-api-design.py) 的设计对账与 [`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 的计数对账），校验通过后用 [Scalar CLI](https://scalar.com/tools/cli/getting-started) 预览现有 JSON 并监听文件变动，不会自动重写文件。打开 `http://127.0.0.1:8081`。不启动 Hub 或连接 PostgreSQL；需要 Node.js 和 `npx`，首次运行或更新 CLI 可能需要联网。Scalar CLI 的预览命令不提供绑定地址参数，仅在可信开发环境使用，不要把文档端口加到 FRP 或公网反代。端口占用时可运行 `make docs DOCS_PORT=8082`；以 `Ctrl+C` 停止。没有 Make 时可运行 `cargo api-docs --check && python3 -B scripts/check-api-design.py && python3 -B scripts/check-api-docs-counts.py && npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port 8081 --no-input`。
 
-`make openapi` 封装 `cargo api-docs`，从 Rust 源码导出 OpenAPI 3.1 JSON，不需要数据库。接口变更时，将生成的 [`openapi.json`](openapi.json) 与 [`openapi-service.json`](openapi-service.json) 随 Rust 源码一起提交。只核对是否同步用 `make openapi-check`，同时校验 OpenAPI 与本页声明的计数，不会重写文件。
+`make openapi` 封装 `cargo api-docs`，从 Rust 源码导出 OpenAPI 3.1 JSON，不需要数据库。接口变更时，先更新 [`api-design.yaml`](api-design.yaml)，再改实现并运行 `make openapi`，将生成的 [`openapi.json`](openapi.json) 与 [`openapi-service.json`](openapi-service.json) 随 Rust 源码一起提交。`make openapi-check` 不会重写文件，它证明三件事：生成物与源码同步、生成物与设计一致、本页声明的计数与生成物一致。
+
+`make openapi-target` 面向设计已写定、实现尚未跟进的阶段：它列出设计与实现的差异（差异就是待办清单，不因此失败），并把设计导出为 `target/api/api-design.json`（`target/` 已在 `.gitignore` 中，不提交）。
+
+[`api-design.yaml`](api-design.yaml) 是唯一设计文件，本身是标准 OpenAPI 3.1 文档，可直接导入 ApiFox、Scalar 或任何 OpenAPI 工具查看分组、参数与 schema。它不派生第二份设计文件。每个分组用 `x-gate` 标注启停门，顶层 `x-modules` 登记合法模块名。
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 48 条路径、64 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 48 条路径、64 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-design.py`](../../scripts/check-api-design.py) 逐条核对方法、路径、分组、认证与设计文件是否一致，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
@@ -162,7 +166,7 @@ make docs
 
 `budget` 的上限由 `settings.products.precision_speed.budget` 配置，默认每方向「10 秒或流量上限，先到先停」：`downloadMaxMs`／`uploadMaxMs` 为 `10000`，`downloadMaxBytes` 为 `10000000000`（10 GB），`uploadMaxBytes` 为 `1000000000`（1 GB），`totalMaxBytes` 为两者之和 `11000000000`；`selectionMaxMs`（默认 `1200`）与 `selectionMaxRequests`（固定 `1`）不随该配置变化。OpenAPI 里的 `maximum` 就是配置预检使用的上界。
 
-生产链路还缺已启用的微信双栏读取和真实健康／计量写入证据（两个作业已交付但默认关闭），全部证据齐备前候选仍返回 `503`；`200` 只由隔离 Rust 用例用合成证据验证。[`add-precision-speed-testing`](../../openspec/changes/add-precision-speed-testing/proposal.md) 的任务勾选状态反映的是**真实适配器、真实外呼与生产签收**，不反映契约形状——契约本身已实施。
+生产链路还缺已启用的微信双栏读取和真实健康／计量写入证据（两个作业已交付但默认关闭），全部证据齐备前候选仍返回 `503`；`200` 只由隔离 Rust 用例用合成证据验证。[`add-precision-speed-testing`](../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/proposal.md) 的任务勾选状态反映的是**真实适配器、真实外呼与生产签收**，不反映契约形状——契约本身已实施。
 
 [交付与验证覆盖](../miniapp-platform-roadmap.md#交付与验证覆盖)区分冻结实测、静态对照和生产签收。
 

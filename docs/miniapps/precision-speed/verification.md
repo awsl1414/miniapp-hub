@@ -8,9 +8,9 @@
 
 - 实现定位：Hub `9c3040c` 接入标准启动的 H3 候选；客户端 `7c69d5e` 接入 C1，`88c32a4` 修正验收页表格。构建、测试命令及范围可在有该提交的 Precision Speed 客户端仓库用 `git show 88c32a4:tests/speed-test-home/HUB-ACCEPTANCE.md` 核对。
 - 双端联验：Orca `task_8506391b5c28` 的完成回执记录 **10/10** 个联合场景，其中 **8 个场景**接入真实回环 Hub，共 **16 次**候选 GET。隔离库提供候选状态；手机宿主和测速节点为受控替身。首轮客户端只剩 Markdown 表格格式未通过，后续候选 `88c32a4` 的独立回执确认完整 lint、类型检查、定向测试（95/95）和两套构建通过；构建产物与原 C1 一致，沿用上述 V0 证据。
-- 复验入口：Hub 的独立候选合同用 `python3 tests/bruno/run.py candidates`（合成夹具）和 `python3 tests/bruno/run.py --target live live-candidates`（已启动实例的真实候选正文）；双端回环的环境边界与验证步骤见[测速派发与验收](../../../openspec/changes/add-precision-speed-testing/dispatch-plan.md)的 V0 小节。仅跑 Hub 套件不能替代客户端或双端联验。
+- 复验入口：Hub 的独立候选合同用 `python3 tests/bruno/run.py candidates`（合成夹具）和 `python3 tests/bruno/run.py --target live live-candidates`（已启动实例的真实候选正文）；双端回环的环境边界与验证步骤见[测速派发与验收](../../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/dispatch-plan.md)的 V0 小节。仅跑 Hub 套件不能替代客户端或双端联验。
 
-这些是历史受控结果，不验证实际微信合法域名、真机、生产健康调度或上线；没有代替[活动任务](../../../openspec/changes/add-precision-speed-testing/tasks.md)中的签收和发布检查。
+这些是历史受控结果，不验证实际微信合法域名、真机、生产健康调度或上线；没有代替[活动任务](../../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/tasks.md)中的签收和发布检查。
 
 ## 待用户实测
 

@@ -32,7 +32,7 @@ E 运维与部署（R8/R11）           ── R8 属 PS 关键路径，R11 后�
 | OpenAPI 标准与服务间两册 | 标准客户端 32 操作、服务间回调 2 操作，两册不相交、`operationId` 全局唯一；受控册已退役 |
 | 资料副本与擦除路径 | `/me/profile-data`，旧 `/me/personal-data` GET/DELETE 均 404 无重定向，确认头必需，`no-store`，204 空 body |
 
-规格：[运行主规格](../openspec/specs/platform-runtime/spec.md) · [资料主规格](../openspec/specs/miniapp-profile-privacy/spec.md) · 变更 [align-hub-api-and-config](../openspec/changes/align-hub-api-and-config/proposal.md)
+规格：[运行主规格](../openspec/specs/platform-runtime/spec.md) · [资料主规格](../openspec/specs/miniapp-profile-privacy/spec.md) · 变更 [align-hub-api-and-config](../openspec/changes/archive/2026-12-07-align-hub-api-and-config/proposal.md)
 
 ### B · 平台基座
 
@@ -85,7 +85,7 @@ E 运维与部署（R8/R11）           ── R8 属 PS 关键路径，R11 后�
 | 外部商家授权代运营或代收款 | 第三方授权及代登录，代收款另立服务商能力；各应用、权限集和商户分别隔离及撤销。[开放平台授权](https://developers.weixin.qq.com/doc/oplatform/Third-party_Platforms/2.0/getting_started/how_to_read.html) · [支付服务商指引](https://pay.wechatpay.cn/doc/v3/partner/4012069859) |
 | 同一主体的小程序需要关联账号 | 核对开放平台绑定，按 `UnionID` 的平台账号作用域设计关联、冲突和解除，不改变各应用的数据访问边界。[UnionID 机制](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/union-id.html) |
 | K2 落地后需要多轮会话、转人工或主动撤回 | 先有 K2 的真实回复资格与持久会话，再立独立会话模型、留存和撤回语义；不复用 K1 收件去重账本当会话。 |
-| 任何要求客户端直接提交、查询或上传反馈的阶段 | **当前明确不做**：反馈全程走可信作业身份与微信侧接口，[客服与反馈设计](../openspec/changes/add-miniapp-support/design.md)禁止公开 HTTP；确需客户端入口时先改规格再立新变更。 |
+| 任何要求客户端直接提交、查询或上传反馈的阶段 | **当前明确不做**：反馈全程走可信作业身份与微信侧接口，[客服与反馈设计](../openspec/changes/archive/2026-12-07-add-miniapp-support/design.md)禁止公开 HTTP；确需客户端入口时先改规格再立新变更。 |
 | 任一应用第一次真实申请订阅模板、提额或按类目换模板 | 逐应用核类目、字段、模板版本、一次性／长期类型与额度，登记受理 ID、回执形态、重投和留存；一次性意向不等于长期额度，也不由设置或缓存推断接收资格。 |
 | 出现必须共享状态、限频或跨实例队列的业务 | 先定一致性、失效与降级边界再接 Redis；当前只有可选连接与就绪探针，无业务消费者。 |
 | **需要多副本部署或本地盘容量/可用性不足** | **接入 S3 兼容对象存储**。当前私有文件（F1/R3、M1、P2 头像）全部落在本地盘：`src/integrations/storage/local.rs` 用 Loco 内置 `Storage`，根目录由 `private_root` 指定，并在装配时校验与静态路由不相交。这套实现只支持单机；多副本或多主机部署必须先换共享存储，否则各副本看到的私有盘不一致。**协议按 S3 走，部署形态在 RustFS（自托管）与 Cloudflare R2 之间二选一**：RustFS 适合已有自有主机且要求数据不出域的场景，R2 适合没有自有存储运维、可接受第三方托管与出网计费的场景；两者都用 S3 兼容 API，所以代码侧只依赖协议、不绑定厂商。接入前须确定：桶与前缀布局、一次性写入许可的跨实例语义、封存与回收在多副本下的协调、签名 URL 或经 Hub 代理取图的二选一、以及迁移既有本地对象的一次性作业与校验。**不得保留本地盘与 S3 双写或按开关选后端**，按项目规则一次替换。 |
@@ -94,6 +94,6 @@ E 运维与部署（R8/R11）           ── R8 属 PS 关键路径，R11 后�
 
 ## 实施与签收
 
-实施细节见[共用派发与验收](miniapp-platform-dispatch-plan.md)、[客服与反馈变更](../openspec/changes/add-miniapp-support/proposal.md)及[订阅变更](../openspec/changes/add-miniapp-subscriptions/proposal.md)。R6 已为匿名候选和本人资料提供所需 HTTP 接缝；社区、订阅的具体合同随各自变更验证，不能用已有切片证明全仓统一。R11 的脚手架和资产清理先核对真实调用方，再安排共享改动，不删除框架生成钩子或仍用的合同。
+实施细节见[共用派发与验收](miniapp-platform-dispatch-plan.md)、[客服与反馈变更](../openspec/changes/archive/2026-12-07-add-miniapp-support/proposal.md)及[订阅变更](../openspec/changes/archive/2026-12-07-add-miniapp-subscriptions/proposal.md)。R6 已为匿名候选和本人资料提供所需 HTTP 接缝；社区、订阅的具体合同随各自变更验证，不能用已有切片证明全仓统一。R11 的脚手架和资产清理先核对真实调用方，再安排共享改动，不删除框架生成钩子或仍用的合同。
 
 真实 AppID 资格、费用与留存、告警收件端和 Linux/systemd 调度单独签收。共享注册点、迁移和 API 合同按项目工程规则协调；实际交付后更新 Wiki、同步主规格并归档。

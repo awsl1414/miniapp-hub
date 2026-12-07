@@ -6,7 +6,7 @@ SUITE ?= sessions
 SCHEDULER_CONFIG ?= config/scheduler.yaml
 export DOCS_PORT PROBE_URL SUITE SCHEDULER_CONFIG
 
-.PHONY: help dev scheduler routes health openapi openapi-check docs fmt fmt-check lint check test verify bruno spec-check
+.PHONY: help dev scheduler routes health openapi openapi-check openapi-target docs fmt fmt-check lint check test verify bruno spec-check
 
 help:
 	@printf '%s\n' \
@@ -18,7 +18,8 @@ help:
 	  'API 文档' \
 	  '  make docs             校验 OpenAPI 后启动 Scalar，可设置 DOCS_PORT（默认 8081）' \
 	  '  make openapi          从 Rust 源码更新 docs/api/openapi.json' \
-	  '  make openapi-check    检查 OpenAPI 与文档计数是否与源码同步' \
+	  '  make openapi-check    核对 API 设计与生成物、源码同步及文档计数' \
+	  '  make openapi-target   列出设计差异，并导出可导入的 target/api/api-design.json' \
 	  '代码与接口验证' \
 	  '  make fmt              格式化 Rust 源码' \
 	  '  make check            依次检查格式、Clippy 和 OpenAPI' \
@@ -52,7 +53,13 @@ openapi:
 
 openapi-check:
 	cargo api-docs --check
+	python3 -B scripts/check-api-design.py
 	python3 -B scripts/check-api-docs-counts.py
+
+openapi-target:
+	cargo api-docs --check
+	python3 -B scripts/check-api-design.py --allow-drift
+	python3 -B scripts/render-api-json.py target/api/api-design.json
 
 docs: openapi-check
 	npx --yes @scalar/cli@latest document serve docs/api/openapi.json --watch --port "$$DOCS_PORT" --no-input

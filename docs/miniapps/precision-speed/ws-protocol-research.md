@@ -327,4 +327,4 @@ p.onmessage = (t) => {
 
 - 上游调研仓库：`common-test/speedtest-test` 的 `docs/speedtest-cn-reverse-engineering.md` 与 `scripts/health_check.py`（只读）。
 - 现有节点探测实现：[`probe.rs`](../../../src/miniapps/precision_speed/catalog/web_job/probe.rs)、[`node.rs`](../../../src/miniapps/precision_speed/catalog/web_job/node.rs)、[`publication_gate.rs`](../../../src/miniapps/precision_speed/catalog/publication_gate.rs)。
-- 产品与预算约束：[产品、配置与自维护测速节点规划](product-and-node-plan.md)、[OpenSpec 设计](../../../openspec/changes/add-precision-speed-testing/design.md)。
+- 产品与预算约束：[产品、配置与自维护测速节点规划](product-and-node-plan.md)、[OpenSpec 设计](../../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/design.md)。

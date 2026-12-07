@@ -6,7 +6,7 @@
 
 **先交付不依赖 Hub 的说明、导航、单位和本机工具；并行验证已有 Hub 会话的客户端接缝，不切旧云；排行先用合成登记验契约，真实接收等成绩口径签收和所有权裁决。** 不为历史、广告、网络详情新增 Hub API，不用测速候选目录替代成绩登记。
 
-基线为小程序 `dev@675aaac`、Hub `dev@94d5889`。路径未特别注明时指小程序仓库；本文及链接指向的 Hub 规格在本仓库。只读提交证据，不采用主工作树未提交配置。小程序 `docs/product/precision-speed.md` 描述产品体验；`openspec/changes/add-mini-program-experience/` 的六项规格、任务、云交付和视觉交付，以及 `add-content-ad-placements` 的规格和任务，说明既有约定及验收缺口。边界冲突以较新的 `add-network-speed-test` 和 `96ab9ef`、`675aaac` 同步后的规格为准。Hub 的[已归档会话](../../../openspec/specs/miniapp-sessions/spec.md)是已合入能力；[测速](../../../openspec/changes/add-precision-speed-testing/dispatch-plan.md)和[社区](../../../openspec/changes/add-precision-speed-community/dispatch-plan.md)是已派发变更，不等于实现、部署或发布。
+基线为小程序 `dev@675aaac`、Hub `dev@94d5889`。路径未特别注明时指小程序仓库；本文及链接指向的 Hub 规格在本仓库。只读提交证据，不采用主工作树未提交配置。小程序 `docs/product/precision-speed.md` 描述产品体验；`openspec/changes/add-mini-program-experience/` 的六项规格、任务、云交付和视觉交付，以及 `add-content-ad-placements` 的规格和任务，说明既有约定及验收缺口。边界冲突以较新的 `add-network-speed-test` 和 `96ab9ef`、`675aaac` 同步后的规格为准。Hub 的[已归档会话](../../../openspec/specs/miniapp-sessions/spec.md)是已合入能力；[测速](../../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/dispatch-plan.md)和[社区](../../../openspec/changes/archive/2026-12-07-add-precision-speed-community/dispatch-plan.md)是已派发变更，不等于实现、部署或发布。
 
 证据分层：下文「代码」表示基线可读行为，「契约」表示预期，「自动化」区分测试源和上游验收记录，「宿主」区分 DevTools 模拟与真机，「生产」需独立证明。R0 没有运行测试、编译、DevTools、真机、云端或生产请求；旧构建、实包/替身、体验版或公开版本号不证明当前线上配置、库存、成本或业务可用。未取证时写明缺证，不推定失败或没有存量。
 

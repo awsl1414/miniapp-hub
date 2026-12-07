@@ -1,9 +1,11 @@
 # Precision Speed API 定稿参考（面向实现）
 
-**唯一规范来源：** [`openspec/changes/finalize-precision-speed-api/contract.md`](../../../openspec/changes/finalize-precision-speed-api/contract.md)。
+> **已归档（2026-12-07）。** 本页记录的路径、分组和操作计数已被 [`docs/api/api-design.yaml`](../../api/api-design.yaml) 取代；现行契约以设计文件和 `cargo api-docs` 生成物为准。保留此页只为追溯当时的索引结构与平台规范问题清单。
+
+**唯一规范来源：** [`openspec/changes/finalize-precision-speed-api/contract.md`](../../../openspec/changes/archive/2026-12-07-finalize-precision-speed-api/contract.md)。
 本页只做索引、审计摘要、差距概览和盲接结论，不重定义行为；与契约冲突时以契约为准。
-设计动机与统一取舍见 [`design.md`](../../../openspec/changes/finalize-precision-speed-api/design.md)，
-实现批次见 [`gaps.md`](../../../openspec/changes/finalize-precision-speed-api/gaps.md)。
+设计动机与统一取舍见 [`design.md`](../../../openspec/changes/archive/2026-12-07-finalize-precision-speed-api/design.md)，
+实现批次见 [`gaps.md`](../../../openspec/changes/archive/2026-12-07-finalize-precision-speed-api/gaps.md)。
 
 ## 一、当前状态
 
@@ -75,7 +77,7 @@ AG=A+游客专用头、匿名、图票。
 
 ## 四、统一规范审计（摘要）
 
-完整表见 [`design.md`](../../../openspec/changes/finalize-precision-speed-api/design.md#统一规范审计)。摘要：
+完整表见 [`design.md`](../../../openspec/changes/archive/2026-12-07-finalize-precision-speed-api/design.md#统一规范审计)。摘要：
 
 | 维度 | 统一结果 |
 | --- | --- |
@@ -90,7 +92,7 @@ AG=A+游客专用头、匿名、图票。
 
 ## 五、实现差距（按批次）
 
-完整清单与文件行号见 [`gaps.md`](../../../openspec/changes/finalize-precision-speed-api/gaps.md#实施差距清单)。
+完整清单与文件行号见 [`gaps.md`](../../../openspec/changes/archive/2026-12-07-finalize-precision-speed-api/gaps.md#实施差距清单)。
 
 | 批次 | 主题 | 代表差距 |
 | --- | --- | --- |
@@ -140,5 +142,5 @@ AG=A+游客专用头、匿名、图票。
 
 - 使用说明：[`docs/wiki/precision-speed.md`](../../wiki/precision-speed.md)
 - 接口总览：[`docs/api/README.md`](../../api/README.md)
-- 现有接入报告：[`api-integration-audit.md`](api-integration-audit.md)
-- 设计决策记录：[`decisions-2026-12-02.md`](decisions-2026-12-02.md)
+- 现有接入报告：[`api-integration-audit.md`](../../miniapps/precision-speed/api-integration-audit.md)
+- 设计决策记录：[`decisions-2026-12-02.md`](../../miniapps/precision-speed/decisions-2026-12-02.md)

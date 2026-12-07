@@ -332,7 +332,7 @@ curl --noproxy '*' -i "$HUB/api/v1/apps/$APP/precision-speed/leaderboard?limit=2
 - 游客凭证签发：`POST /results/guest-credentials` 是匿名安全动作，不需要认证头，也不需要 `Idempotency-Key`（带动作头按 `422 invalid_input` 拒绝），成功返回 `201 {guestToken, expiresAtMs}`。签发按应用限流：同一应用每 60 秒最多 60 次，超配额返回 `429`，正文 `code` 为 `too_many_requests`，`Retry-After` 是 1–60 的整数秒，按它等待后再试；限流只作用于签发，已持有的 `PrecisionGuest` 令牌照常保存、读取与查回执。小程序 `guest-credential.ts` 已按该秒数退避，未带该头时退回 60 秒。
 - 游客认领（`claim-previews`、`claim`）已实现：游客以 `Authorization: PrecisionGuest <opaque>` 保存后，登录可凭短票认领到账号。首次绑定不可改绑；被他人认领返回 `409 conflict` + `details.kind="claim_conflict"`。短票过期时 `claim` 回执返回 `outcome: "unresolved"`，不断言未提交。放弃认领不影响账号会话。
 
-> **上报开关合同（2026-12-02 定稿）。** 私有上报属于履行服务所必需，默认接收、不逐次同意；只有公开上榜需逐条确认。**上报开关是部署配置，不是用户设置**：由运维在 `settings.products.precision_speed.results.reporting_enabled` 决定是否接收新轮次，客户端无权改写。旧的逐次同意合同（`consent-grant`／`consent-withdraw`、`consentRevision`、四张用途登记表与 `503` 闭锁）与用户级开关（`GET/PUT /me/results/reporting`、`precision_speed_result_reporting_prefs` 表、`receipts/reporting`）均已删除；`PUT /me/results/{resultId}` 的 `SaveBody` 只含 `summary`。设计依据见[成绩上报变更的设计](../../openspec/changes/add-precision-speed-result-reporting/design.md)。
+> **上报开关合同（2026-12-02 定稿）。** 私有上报属于履行服务所必需，默认接收、不逐次同意；只有公开上榜需逐条确认。**上报开关是部署配置，不是用户设置**：由运维在 `settings.products.precision_speed.results.reporting_enabled` 决定是否接收新轮次，客户端无权改写。旧的逐次同意合同（`consent-grant`／`consent-withdraw`、`consentRevision`、四张用途登记表与 `503` 闭锁）与用户级开关（`GET/PUT /me/results/reporting`、`precision_speed_result_reporting_prefs` 表、`receipts/reporting`）均已删除；`PUT /me/results/{resultId}` 的 `SaveBody` 只含 `summary`。设计依据见[成绩上报变更的设计](../../openspec/changes/archive/2026-12-07-add-precision-speed-result-reporting/design.md)。
 
 用隔离专库验证读路径与错误语义：按[隔离验证](local.md#postgresql-与隔离验证)注入 `TEST_DATABASE_URL` 后运行
 

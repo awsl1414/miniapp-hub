@@ -19,7 +19,7 @@
 
 - **节点与 API：** 核实探测额度、完整上下行口径（WS 延迟 + HTTP 下载实际字节 + 上传实收回执）、域名对账时效、失效退场、告警和作业监管。API 产品命名空间、路径、字段和主版本仍须定稿；设计示例不是现行接口。
 - **成绩：** 用户已确认最终决定（2026-12-02）：私有上报属于服务条款范围内、履行服务所必需，默认上报且不逐次同意；是否接收由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭；只有公开上榜需要逐条明确确认。用途/节点/方法登记与隐私告知从数据库表改为配置项或直接删除，旧的「有会话并获独立同意才上报」和「四表登记」设计就此作废。轮次资格、留存、匿名凭据、登录认领和跨账号拒绝仍按成绩变更的现行设计；匿名认领凭证是设计建议，不以 IP 或设备指纹猜归属。
-- **双仓规格入口：** Hub 的[测速](../../../openspec/changes/add-precision-speed-testing/proposal.md)、[社区](../../../openspec/changes/add-precision-speed-community/proposal.md)、[成绩](../../../openspec/changes/add-precision-speed-result-reporting/proposal.md)分别对账；小程序仓对应 `openspec/changes/add-network-speed-test/`、`adapt-community-to-miniapp-hub/` 和 `add-mini-program-experience/` 的消费行为。定稿后按受影响范围同步两仓使用说明、OpenAPI、Bruno 和验收；保留旧候选的负例和证据，不沿用其结论为新合同签收。
+- **双仓规格入口：** Hub 的[测速](../../../openspec/changes/archive/2026-12-07-add-precision-speed-testing/proposal.md)、[社区](../../../openspec/changes/archive/2026-12-07-add-precision-speed-community/proposal.md)、[成绩](../../../openspec/changes/archive/2026-12-07-add-precision-speed-result-reporting/proposal.md)分别对账；小程序仓对应 `openspec/changes/add-network-speed-test/`、`adapt-community-to-miniapp-hub/` 和 `add-mini-program-experience/` 的消费行为。定稿后按受影响范围同步两仓使用说明、OpenAPI、Bruno 和验收；保留旧候选的负例和证据，不沿用其结论为新合同签收。
 
 ## 迁移边界
 
@@ -205,7 +205,7 @@ Hub `dev@f024ee4` 的 `ps-b5a-r7-author-removal` 候选（Orca `task_101aef5155a
 
 `PS.COMMUNITY.B3.RESERVATION.Apply.Docs`：主编排已核 [4.1 原子预留报告](b3-reservation-verification.md)、固定组合树 `a920eb463c8e…`、7 路补丁 `112234eb9b77…ce6ca26d86c183beec90d309` 和最终独享库原日志 8/8；工位已撤装，仅留报告。确认整批槽与回执同事务、原键仅查原槽、精确取消阻断旧通用表单的新领取及最终权威追加；已发出的对象写不宣称被追回。未证实历史槽盘点与跨旧实例全局停写，不开图片 HTTP；永久占键和替换标记的清扫须证明不会让旧动作重新首做。前端活动夹具第 9 节登记，现行使用方式不变；4.1、F5/F8 不勾选。
 
-B3 停写协调（`msg_f8bbd09283c1`）：副线无已验同用途栅栏，也无并行实现。先按[活动变更的停写次序及验收门](../../../openspec/changes/add-precision-speed-community/dispatch-plan.md#b3--图片审核及读图一条-hub-提交)复用精确取消，真实部署方补旧写者退场及同权威盘点证据；保持待查项、活引用和旧动作键。未批准宿主或库存验证，不探查生产、不加通用开关、不派新的 F1 实现、不勾 4.1。前端 F5/F8 合同和使用方式不变，无需重复改文档。
+B3 停写协调（`msg_f8bbd09283c1`）：副线无已验同用途栅栏，也无并行实现。先按[活动变更的停写次序及验收门](../../../openspec/changes/archive/2026-12-07-add-precision-speed-community/dispatch-plan.md#b3--图片审核及读图一条-hub-提交)复用精确取消，真实部署方补旧写者退场及同权威盘点证据；保持待查项、活引用和旧动作键。未批准宿主或库存验证，不探查生产、不加通用开关、不派新的 F1 实现、不勾 4.1。前端 F5/F8 合同和使用方式不变，无需重复改文档。
 
 `PS.COMMUNITY.B3.Publish.Propose.Docs`：独立只读工位 `task_6e35ec895678`／`ctx_c58f2d69d65b` 的[裁定和 11 项待执行验证](b3-publication-boundary-decision.md)已核；报告指纹 `a6a11c2b6447…35b409af`，私有保全 3/3。采待审期间只登记精确未绑定代次；独立收敛确认当版全部通过后，才同事务完成 F1 全批绑定、M1 确认、帖子公开、B2 计数和 S1 最小事实。保留 R7 对旧字面 `pending` 的禁令，新类型必须有可核的同版出处。发布事实的业务时间不冒充物理提交时间；S1 独立读已提交事实，出站 24 小时按不可变数据库业务发生时刻保守起算，原意向较早则从其截止；提交延迟不延长窗口，可信时钟和真实出站仍另验。前端 `dev@fc3b7d7` 的 F5 已覆盖异步 `202`、原版 `200` 与停写；本轮仅确认后端边界，不改变客户端请求或用法，不重复改前端。仍需固定 F1／M1 窄端口、有效窗口及停写阻断、组合基线和独占注册窗，不派 4.2 实现、不勾任务、不启用。
 
@@ -270,7 +270,7 @@ Hub `dev@f024ee4` 的 B6b（Orca `task_0a902189fe8f`，`ps-b6b-session-loopback`
 以下是历史接线与终验计划，沿用当时的固定 CSV、独立门及有会话/同意才上报合同。C3 只完成准备；C4 未执行、未签收，本轮也不执行。现行实施与验收按[本轮安排](#两条任务线的最终验收)。
 
 1. **`PS.SCORE.C1` · 选站与成绩／排行。** 复用已完成的直连测速接线；B3 接收通过后，前端接告知、授权和合格结果的默认私下上报；B4 通过后接榜单、比较、逐条确认、撤回及本机删除联动。记录 Hub 与前端版本、合同及端到端证据，不把本机历史迁云。
-2. **`PS.COMMUNITY.C2` · 社区、媒体与维护。** [社区派发计划](../../../openspec/changes/add-precision-speed-community/dispatch-plan.md#c2--hub-only-客户端)给出首批两个独立产出：前端 `C2-TEXT-OWNER.Apply` 复用 B6、按 R7 目标夹具接文字与作者控制器；Hub `R7-TEXT-OWNER.Apply` 负责目标文字合同、标准启动／T1 与 R7-D 组合，写共享注册及生成物前领取独占窗口。两工位的专属准备可并行，不等 R4、富内容或真实原型；固定双方候选后才执行 `C2-TEXT-OWNER.Verify`。举报维护与清扫等正式 R7/R4，话题、媒体和附件等社区 B2/B3/B4；页面交互按适用原型单独验收。C1 与 C2 的共享身份、构建和宿主由 B6 所有者串行交接。目标候选只接 Hub，关闭、缺配置或故障时停受影响路径，未知动作只在原 Hub 授权查证。受控签收不代替正式 C2、C3/C4、生产、真机或迁移。
+2. **`PS.COMMUNITY.C2` · 社区、媒体与维护。** [社区派发计划](../../../openspec/changes/archive/2026-12-07-add-precision-speed-community/dispatch-plan.md#c2--hub-only-客户端)给出首批两个独立产出：前端 `C2-TEXT-OWNER.Apply` 复用 B6、按 R7 目标夹具接文字与作者控制器；Hub `R7-TEXT-OWNER.Apply` 负责目标文字合同、标准启动／T1 与 R7-D 组合，写共享注册及生成物前领取独占窗口。两工位的专属准备可并行，不等 R4、富内容或真实原型；固定双方候选后才执行 `C2-TEXT-OWNER.Verify`。举报维护与清扫等正式 R7/R4，话题、媒体和附件等社区 B2/B3/B4；页面交互按适用原型单独验收。C1 与 C2 的共享身份、构建和宿主由 B6 所有者串行交接。目标候选只接 Hub，关闭、缺配置或故障时停受影响路径，未知动作只在原 Hub 授权查证。受控签收不代替正式 C2、C3/C4、生产、真机或迁移。
 3. **`PS.CUTOVER.C3` · 收口为 Hub-only 目标包。** C1、C2 和 A4 所有需保留的功能均有替代或明确退役后，删除目标构建中旧云业务运行时、环境选择、SDK、云函数和旧媒体调用入口；核 Hub 和常驻运维作业无代理或运行时依赖。临时迁移产物与旧包过渡运维不进入目标发布包，不提前下线旧服务。
 4. **`PS.INTEGRATION.C4.Verify` · 历史双端受控终验计划（未执行，本轮不做）。** C3 交出可构建目标包后固定双端版本，并在同一约定环境验构建与依赖、回环 HTTP、替身请求记录和故障路径：正常或 Hub 不可用时均零 CloudBase 业务调用；不双写、不跨后端重放未知动作。覆盖游客测速、会话换号、私下上报／确认公开／撤回、发帖／媒体／举报维护和停写恢复。关闭或缺少 Hub 配置时明确不可用，不无声回落旧云。主编排同时核对通用线，但不要求无关平台工作停下来等 C4；两条线的约定交付和 C4 均通过才结束自动推进。
 

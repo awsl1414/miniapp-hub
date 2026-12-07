@@ -10,7 +10,7 @@ R0 的验证护栏、R1 平台统一装配和可选 Redis、R2 写入授权、R3
 
 路线图的 [A 契约与配置边界、B 平台基座](../miniapp-platform-roadmap.md#已收口阶段)已按各自验收门交付：A 段由 `2670302` 合入配置预检、AppID 严格校验、迁移与 HTTP 权限分离、应用—产品显式绑定、OpenAPI 两册和资料路径；B 段提供标准装配、会话、微信回调与客服收件、资料与隐私、内容审核与私有文件、可选 Redis 与三类告警。
 
-组合单仓验收由 `plat-close-a1-verify` 工位完成，报告存于本机 `.git/plat-close-compose-verify.9cefd2a5/`（含 `SHA256SUMS` 与 `logs/`，不入库、不可直接链接）：`cargo fmt`、严格 Clippy、`api-docs --check` 通过；全工作区 308 passed / 1 failed / 8 ignored，唯一失败是并行互扰下的 408（串行 16/16 通过、基线 `1fd00c6` 可复现）；Bruno 七套件 154 请求全过；配置预检零副作用、迁移与 HTTP 分工、资料路径、应用—产品绑定、OpenAPI 两册五项专项均有实测。逐条勾选与剩余缺口见 [`align-hub-api-and-config` 任务表](../../openspec/changes/align-hub-api-and-config/tasks.md#候选验收记录)。
+组合单仓验收由 `plat-close-a1-verify` 工位完成，报告存于本机 `.git/plat-close-compose-verify.9cefd2a5/`（含 `SHA256SUMS` 与 `logs/`，不入库、不可直接链接）：`cargo fmt`、严格 Clippy、`api-docs --check` 通过；全工作区 308 passed / 1 failed / 8 ignored，唯一失败是并行互扰下的 408（串行 16/16 通过、基线 `1fd00c6` 可复现）；Bruno 七套件 154 请求全过；配置预检零副作用、迁移与 HTTP 分工、资料路径、应用—产品绑定、OpenAPI 两册五项专项均有实测。逐条勾选与剩余缺口见 [`align-hub-api-and-config` 任务表](../../openspec/changes/archive/2026-12-07-align-hub-api-and-config/tasks.md#候选验收记录)。
 
 收口边界：A／B 的代码与验证不因下文未交付项重开；前端仓已由 `afef8d0` 对齐候选新路径（本轮 ff 合入，11 提交），双仓阶段仍待真实宿主与真机。外部硬门（R4 宿主、R8 SSH、K2／W1／W2／S1／S2 实现或前置）不受影响。
 
@@ -70,7 +70,7 @@ Git 当前只列 Hub 主树与 `r11-f1-native-verify`。后者有不同于原已
 ### W1 反馈同步
 
 - **状态**：`未实施`（`src/platform/feedback/` 只有 `.gitkeep`，`git ls-files src/platform/feedback/` 仅此一项）。
-- **证据**：窄列表适配 `task_459a5c09e28b` 用独享 PostgreSQL 6/6 验证同应用租约、失败页不推进、重投去重和有界留存；正式 `task_a9f22889f7fe` 待办。设计见[客服与反馈变更](../../openspec/changes/add-miniapp-support/design.md)，其 `tasks.md` 1.1 未勾。
+- **证据**：窄列表适配 `task_459a5c09e28b` 用独享 PostgreSQL 6/6 验证同应用租约、失败页不推进、重投去重和有界留存；正式 `task_a9f22889f7fe` 待办。设计见[客服与反馈变更](../../openspec/changes/archive/2026-12-07-add-miniapp-support/design.md)，其 `tasks.md` 1.1 未勾。
 - **阻塞门**：等 R4 的同应用同步、读、清三向分权；真实稳定 token 与可信作业身份。
 - **解锁条件**：R4 分权交付后正式验分页进度、撤权和有界清理，并验证反馈全程无公开 HTTP。
 
@@ -135,6 +135,6 @@ Git 当前只列 Hub 主树与 `r11-f1-native-verify`。后者有不同于原已
 | 第三方平台代运营与代收款 | 外部商家授权代运营、代登录或代收款时 | 第三方授权、权限集、应用与商户分别隔离及撤销；代收款另立服务商能力，不并入现有单应用凭证与 R5 回调 | `未实施`。现有稳定凭证只供内部消费，无第三方授权模型，无证据；参考[开放平台授权](https://developers.weixin.qq.com/doc/oplatform/Third-party_Platforms/2.0/getting_started/how_to_read.html)、[支付服务商指引](https://pay.wechatpay.cn/doc/v3/partner/4012069859) |
 | UnionID 关联 | 同一主体下多个小程序需要识别同一用户时 | 核对开放平台绑定，按 `UnionID` 的平台账号作用域设计关联、冲突和解除；不改变各应用的数据访问边界和会话作用域 | `未实施`。会话与资料均以单应用主体为界，无 `UnionID` 列或接口，无证据；参考[UnionID 机制](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/union-id.html) |
 | 客服回复的多轮会话 | K2 落地后需要跨轮次上下文、转人工、超时复访或主动撤回时 | 先有 K2 的真实回复资格与持久会话；多轮状态需独立会话模型、留存与撤回语义，不复用 K1 收件去重账本当会话 | `未实施`。客服主规格只定义文本收件；多轮、转人工与网页转发均无实现，无证据 |
-| 反馈的公开 HTTP 入口 | 任何要求客户端直接提交、查询或上传反馈的阶段 | **当前明确不做**：反馈全程走可信作业身份与微信侧接口，[客服与反馈设计](../../openspec/changes/add-miniapp-support/design.md)与规格均禁止公开 HTTP；若确需客户端入口，须先改规格并立新变更 | `未实施`（判定为不做）。`openspec/changes/add-miniapp-support/tasks.md` 1.1 要求「保持反馈全程无公开 HTTP」；[路线图](../miniapp-platform-roadmap.md#待交付与启用门)同向 |
+| 反馈的公开 HTTP 入口 | 任何要求客户端直接提交、查询或上传反馈的阶段 | **当前明确不做**：反馈全程走可信作业身份与微信侧接口，[客服与反馈设计](../../openspec/changes/archive/2026-12-07-add-miniapp-support/design.md)与规格均禁止公开 HTTP；若确需客户端入口，须先改规格并立新变更 | `未实施`（判定为不做）。`openspec/changes/add-miniapp-support/tasks.md` 1.1 要求「保持反馈全程无公开 HTTP」；[路线图](../miniapp-platform-roadmap.md#待交付与启用门)同向 |
 | 订阅消息的模板与额度逐应用资格 | 任一应用第一次真实申请订阅模板、提额或需要按类目换取模板时 | 逐应用核类目、字段、模板版本、一次性／长期类型与额度，登记受理 ID、回执形态、重投与留存；不把一次性意向当长期订阅额度 | `未实施`。`openspec/changes/add-miniapp-subscriptions/specs/miniapp-subscriptions/spec.md` 3.2 只立验收条目，无逐应用资格证据 |
 | Redis 的首个业务消费者 | 出现必须共享状态、限频或跨实例队列的业务时 | 先定一致性、失效与降级边界，再接线；当前 Redis 只是可选连接与就绪探针 | `未实施`。路线图「运维基础能力」行自述尚无业务消费者，无证据 |

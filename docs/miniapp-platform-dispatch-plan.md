@@ -34,7 +34,7 @@
 
 `PLAT.S1-PERSISTENCE.Apply.Docs`：Hub `dev@f024ee4` 的 `s1-subscription-persistence-current` 候选（Orca `task_d9b5146ad427`）通过 4 项独享 PostgreSQL 回归，覆盖业务提交或回滚、开送提交前零动作、竞争一次及未知或写回失败不补发。仅用合成业务事实和出站哨兵，未注册生产入口；真实生产者、R4 出站授权与撤销、正式迁移及本人观察 API 仍待交付。前端 `dev@fc3b7d7` 无合同变化，不改文档。S2 隔离补证可先用合成快照，不从现行策略或回执反猜历史模板、收件范围和发送时限；不解锁正式 S2 或订阅链审查。
 
-`PLAT.S1-IMAGE-PUBLICATION.Apply.Docs`（合成事实切片）：Hub `dev@f024ee4` 的 `s1-image-publication-fact-contract`（Orca `task_35ba23a1b253`、`ctx_750f7f33f4a5`）只消费可信同应用、作者、精确配图帖版本的异步审核后已提交公开事实，复用 S1 `admit`。主编排核保全 6/6、文件 7/7、报告与原日志；独享 PostgreSQL 1/1，零残留 schema、原 PID 和监听均已退出。发布提交未完成、失败、回滚、单图通过或错作用域均不排队；合格事实竞争或模板换版仅保留一个动作，订阅停用或写失败不倒转发布，零预算、尝试、意向消费与出站。见归档 `s1-image-publication-fact-contract` 内 `tests/fixtures/miniapp_subscriptions_publication_fact/verification.md`。没有真实 B3 生产者或意向签发，未改 S1 受理快照、撤回、S2/R5、共享注册或前端合同；Precision Speed 前端 OpenSpec 和用法无需更新。[社区 B3 接缝](../openspec/changes/add-precision-speed-community/dispatch-plan.md#b3--图片审核及读图一条-hub-提交)另以真实发布事务交付，不以合成事实代签 1.2／3.1、正式 S1、出站或订阅 Review。
+`PLAT.S1-IMAGE-PUBLICATION.Apply.Docs`（合成事实切片）：Hub `dev@f024ee4` 的 `s1-image-publication-fact-contract`（Orca `task_35ba23a1b253`、`ctx_750f7f33f4a5`）只消费可信同应用、作者、精确配图帖版本的异步审核后已提交公开事实，复用 S1 `admit`。主编排核保全 6/6、文件 7/7、报告与原日志；独享 PostgreSQL 1/1，零残留 schema、原 PID 和监听均已退出。发布提交未完成、失败、回滚、单图通过或错作用域均不排队；合格事实竞争或模板换版仅保留一个动作，订阅停用或写失败不倒转发布，零预算、尝试、意向消费与出站。见归档 `s1-image-publication-fact-contract` 内 `tests/fixtures/miniapp_subscriptions_publication_fact/verification.md`。没有真实 B3 生产者或意向签发，未改 S1 受理快照、撤回、S2/R5、共享注册或前端合同；Precision Speed 前端 OpenSpec 和用法无需更新。[社区 B3 接缝](../openspec/changes/archive/2026-12-07-add-precision-speed-community/dispatch-plan.md#b3--图片审核及读图一条-hub-提交)另以真实发布事务交付，不以合成事实代签 1.2／3.1、正式 S1、出站或订阅 Review。
 
 `PLAT.S2-PERSISTENCE.Verify.Docs`：Hub `dev@f024ee4` 的 `s2-receipt-persistence-current` 候选（Orca `task_f9ec99fdc862`）通过 6 项独享 PostgreSQL 用例，覆盖早到、精确 ID、无 ID 不猜配、错应用／模板／收件范围、冲突和取消，以及提交未确认前无成功返回、提交失败不留部分记录。输入为 R5 已验解析加合成尝试快照，不是实际 R5 HTTP 回调或 ACK 证据。正式接线仍需 S1 同次尝试的不可变快照及提交后释放、R4 权限与撤回锁序、迁移和回调注册。前端 `dev@fc3b7d7` 无契约或用法变化，不改文档；不签完整 S2 或订阅链审查。
 
@@ -92,7 +92,7 @@
 
 | 工作 | 开工条件与验收 |
 | --- | --- |
-| **R4 可信作业** | [正式 R4 规划](../openspec/changes/add-trusted-job-runtime/proposal.md)与[批次任务](../openspec/changes/add-trusted-job-runtime/tasks.md)为后续唯一实施入口。先 `R4-CLEAN`：隔离 Linux/systemd、两个独立受管进程、真实 PostgreSQL，验单次兑换、撤权与停收后同应用有界清理；再 `R4-READ`：验最终正文交付、失权及无安全输出时拒绝。完成固定候选回归和独立审查才签受控 R4。维护、读取、业务出站分别授权；不从 CLI 参数构造可信身份，不改微信回调协议。现有候选只作证据，未实现或启用此规划。 |
+| **R4 可信作业** | [正式 R4 规划](../openspec/changes/archive/2026-12-07-add-trusted-job-runtime/proposal.md)与[批次任务](../openspec/changes/archive/2026-12-07-add-trusted-job-runtime/tasks.md)为后续唯一实施入口。先 `R4-CLEAN`：隔离 Linux/systemd、两个独立受管进程、真实 PostgreSQL，验单次兑换、撤权与停收后同应用有界清理；再 `R4-READ`：验最终正文交付、失权及无安全输出时拒绝。完成固定候选回归和独立审查才签受控 R4。维护、读取、业务出站分别授权；不从 CLI 参数构造可信身份，不改微信回调协议。现有候选只作证据，未实现或启用此规划。 |
 | **K2 客服回复** | 等 R4 的可信操作者、独立回复权限和停发能力。消费 K1 已验收件；验错应用、撤权、48 小时临界、并发额度、未知不补发与回环只开送一次。无用户 HTTP；真实回复另验微信资格和人工回复冲突。 |
 | **W1 反馈同步** | 等 R4 的可信执行、持久留存与安全输出。只用同应用稳定凭证，验证失败页不当空页、重叠分页去重、应用隔离、撤权和停同步后有界清理，不新增用户 HTTP。 |
 | **W2 反馈附件** | 等 W1 的父记录与 R3 净化端口。验独立授权、过期、错父记录、坏字节、安全输出和撤权。不依赖私有持久盘或 M1，不新增用户 HTTP。 |

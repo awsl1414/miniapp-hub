@@ -50,7 +50,7 @@ use crate::{
         (name = "platform", description = "平台公共接口"),
         (name = "precision-speed", description = "Precision Speed 匿名候选；仅显式绑定且启用的应用"),
         (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用。部署可用 settings.products.precision_speed.community.enabled 整组关闭社区模块，关闭时本标签全部路径返回 404"),
-        (name = "precision-speed-results", description = "Precision Speed 成绩私存、公开、认领与匿名榜单；写入需已批准用途登记"),
+        (name = "precision-speed-results", description = "Precision Speed 成绩私存、公开、认领与匿名榜单；依赖 settings.products.precision_speed.results_deployment_env 引用的部署秘密，缺失时返回 503"),
         (name = "demo-b", description = "测试小程序 b 的条目增删改查；仅显式绑定且启用的应用，全部接口需要 Bearer 会话")
     )
 )]
@@ -457,7 +457,7 @@ impl Modify for ResultsContract {
                             "422",
                             "invalid_input；游标无效时 details.kind 为 cursor_invalid",
                         ),
-                        ("503", "service_unavailable；用途登记或依赖暂不可用"),
+                        ("503", "service_unavailable；部署秘密或依赖暂不可用"),
                     ]
                 };
                 if !anonymous {

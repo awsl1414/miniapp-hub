@@ -128,4 +128,4 @@ python3 tests/bruno/run.py demo-b
 - 恢复：改回 `true` 并重启。已创建的条目仍在；停用不删除表、条目或会话。
 - 清理：这是测试靶子，测试库可直接删除 `demo_b_items` 行或整库重建；生产不需要这张表。
 
-参考：[条目接口契约](../../openspec/changes/add-demo-b-crud/specs/demo-b-crud/spec.md) · [OpenAPI 条目接口](../api/README.md#客户端册测试小程序-demo-b-的条目)
+参考：[条目接口契约](../../openspec/changes/archive/2026-12-07-add-demo-b-crud/specs/demo-b-crud/spec.md) · [OpenAPI 条目接口](../api/README.md#客户端册测试小程序-demo-b-的条目)

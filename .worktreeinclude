@@ -5,4 +5,13 @@
 # 本机联调秘密。作业需要真实的微信凭证（domain_sync 读 getDomainInfo 双栏、图片审核、
 # 客服收件、手机号），缺它时这些作业报「已启用小程序缺少可用的微信秘密」直接停摆。
 # 只在本机工作树之间复制，不进版本库（.env 已在 .gitignore）。
+#
+# 含 BRUNO 实测所需：PRECISION_SPEED_WECHAT_SECRET、PRECISION_SPEED_CALLBACK_TOKEN、
+# PRECISION_SPEED_CALLBACK_AES、PRECISION_SPEED_PHONE_CLAIM、MINIAPP_RESULTS_DEPLOYMENT。
+# 工位用真实 AppID 调微信接口时缺这些会直接失败，不要删这一行。
 .env
+# 隔离测试库连接串与本机 PostgreSQL 口令；Bruno 实测与 Rust 集成测试从这里读，
+# 自带默认值会指向已存在的开发库，等于污染开发数据。
+.rulesync/postgres.local.env
+# Bark 推送设备密钥；任务失败告警用，缺少时告警静默失败但不影响主流程。
+.rulesync/bark-device-key.local.env

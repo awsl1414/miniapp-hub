@@ -26,7 +26,7 @@
 
 ## 客服回复、反馈与订阅消息
 
-程序客服可收规定的文本，不能用 Hub 回复。[R4-CLEAN 固定候选](../verification/r4-clean-fixed-runtime-verification.md)只验证本机数据库角色和入口闭锁，尚无可启用的受管清理、读取或出站权限。没有正式反馈入口、一次性订阅发送或订阅状态收件。参见[客服与反馈进展](../../openspec/changes/add-miniapp-support/proposal.md)、[订阅进展](../../openspec/changes/add-miniapp-subscriptions/proposal.md)。
+程序客服可收规定的文本，不能用 Hub 回复。[R4-CLEAN 固定候选](../verification/r4-clean-fixed-runtime-verification.md)只验证本机数据库角色和入口闭锁，尚无可启用的受管清理、读取或出站权限。没有正式反馈入口、一次性订阅发送或订阅状态收件。参见[客服与反馈进展](../../openspec/changes/archive/2026-12-07-add-miniapp-support/proposal.md)、[订阅进展](../../openspec/changes/archive/2026-12-07-add-miniapp-subscriptions/proposal.md)。
 
 ## Precision Speed 小程序
 
