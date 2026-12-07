@@ -2352,7 +2352,7 @@ dependencies = [
 
 [[package]]
 name = "migration"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "loco-rs",
  "sea-orm-migration",
@@ -2376,7 +2376,7 @@ dependencies = [
 
 [[package]]
 name = "miniapp-hub"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
