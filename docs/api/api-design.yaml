@@ -399,12 +399,6 @@ paths:
         required: true
         schema:
           type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
-        schema:
-          type: string
       responses:
         '201':
           description: 新会话已签发
@@ -1066,12 +1060,6 @@ paths:
         required: true
         schema:
           type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
-        schema:
-          type: string
       responses:
         '201':
           description: 已预留私有上传
@@ -1268,7 +1256,7 @@ paths:
                 $ref: '#/components/schemas/ApiError'
       security:
       - sessionBearer: []
-      description: 仅接受不超过 4096 字节的 JSON，不接受查询参数；带查询键返回 422，`details.issues[].key` 指明键名。返回的同源地址用于现有 F1 multipart 接口，先提交 uploadGrant 再提交 file。
+      description: 仅接受不超过 4096 字节的 JSON，不接受查询参数；带查询键返回 422，`details.issues[].key` 指明键名。返回的同源地址是 `PUT /platform/avatar/uploads/{uploadId}`，向该地址提交 multipart 表单（先 uploadGrant、再 file）即完成上传、净化封存与送审。
       requestBody:
         content:
           application/json:
@@ -1489,6 +1477,13 @@ paths:
       security:
       - sessionBearer: []
       description: 不接受正文或查询参数；带查询键返回 422，`details.issues[].key` 指明键名。同一有效完成重放返回原头像与修订快照，不重新提交审核。
+      requestBody:
+        required: true
+        description: 提交字节即完成：先 uploadGrant、再 file；暂存后净化封存并送审
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadMultipart'
   /api/v1/apps/{app}/platform/capabilities:
     get:
       tags:
@@ -1521,12 +1516,6 @@ paths:
         required: true
         schema:
           type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
-        schema:
-          type: string
       responses:
         '201':
           description: 已预留上传，返回 uploadId 与上传地址
@@ -1534,7 +1523,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FileReservation'
-      security: []
+      security:
+      - sessionBearer: []
   /api/v1/apps/{app}/platform/files/{uploadId}:
     put:
       tags:
@@ -1651,7 +1641,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
-      security: []
+      security:
+      - sessionBearer: []
       requestBody:
         required: true
         description: 按预留上传文件字节
@@ -1678,13 +1669,18 @@ paths:
           type: string
       responses:
         '200':
-          description: 已封存的私有文件字节
+          description: 净化后的私有文件字节
           content:
-            application/octet-stream:
+            image/jpeg:
               schema:
                 type: string
                 format: binary
-      security: []
+            image/png:
+              schema:
+                type: string
+                format: binary
+      security:
+      - sessionBearer: []
   /api/v1/apps/{app}/platform/phone:
     delete:
       tags:
@@ -1797,12 +1793,6 @@ paths:
       - name: app
         in: path
         required: true
-        schema:
-          type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -2106,12 +2096,6 @@ paths:
       - name: app
         in: path
         required: true
-        schema:
-          type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -2880,12 +2864,6 @@ paths:
       - name: app
         in: path
         required: true
-        schema:
-          type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -12273,7 +12251,7 @@ tags:
   description: 平台本人头像；预留、完成、读取、删除
   x-gate: profile_avatar
 - name: platform-files
-  description: 平台私有文件；预留、上传、读取三步统一
+  description: 平台私有文件；预留、上传、读取三步统一。当前受限于存储层的会话绑定（user_id/session_id 非空且外键到身份表），三步都要求 sessionBearer；匿名上传是后续批次的目标态
   x-gate: private_files
 - name: platform-capabilities
   description: 平台能力发现；返回当前应用启用的能力与模块

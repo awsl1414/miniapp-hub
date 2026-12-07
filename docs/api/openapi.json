@@ -423,12 +423,12 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/me": {
+    "/api/v1/apps/{app}/platform/auth/me": {
       "get": {
         "tags": [
-          "platform"
+          "platform-auth"
         ],
-        "operationId": "readSession",
+        "operationId": "platform.auth.readMe",
         "parameters": [
           {
             "name": "app",
@@ -594,177 +594,12 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/me/phone": {
-      "delete": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "unlinkPhone",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "本人手机号已解绑，重复解绑亦成功",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/apps/{app}/me/phone-verifications": {
+    "/api/v1/apps/{app}/platform/auth/sessions": {
       "post": {
         "tags": [
-          "platform"
+          "platform-auth"
         ],
-        "description": "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪。不接受查询参数：带查询键返回 422 并在 `details.issues[].key` 指明键名。失败后不得重发该码。",
-        "operationId": "verifyPhone",
+        "operationId": "platform.auth.createSession",
         "parameters": [
           {
             "name": "app",
@@ -781,15 +616,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VerifyPhone"
+                "$ref": "#/components/schemas/LoginRequest"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "已绑定，仅返回掩码及验证时点",
+          "201": {
+            "description": "新会话已签发",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -810,13 +645,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MaskedPhone"
+                  "$ref": "#/components/schemas/LoginResponse"
                 }
               }
             }
           },
           "400": {
-            "description": "bad_request",
+            "description": "bad_request / invalid_login_code",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -842,8 +677,8 @@
               }
             }
           },
-          "401": {
-            "description": "unauthorized",
+          "403": {
+            "description": "login_blocked",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -853,294 +688,6 @@
                   ]
                 },
                 "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflict",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "payload_too_large",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "unsupported_media_type",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "invalid_input / invalid_phone_code",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable；结果可能未知，不重发专用码",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/apps/{app}/me/privacy-consents": {
-      "get": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "listPrivacyConsents",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "本人对当前声明各用途的授权状态",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Consents"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
               },
               "x-request-id": {
                 "schema": {
@@ -1186,232 +733,6 @@
           },
           "408": {
             "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "grantPrivacyConsent",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GrantConsent"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "已同意当前声明用途",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            }
-          },
-          "400": {
-            "description": "bad_request",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflict",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -1518,6 +839,40 @@
               }
             }
           },
+          "429": {
+            "description": "too_many_requests",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "internal_error",
             "headers": {
@@ -1544,21 +899,106 @@
                 }
               }
             }
+          },
+          "502": {
+            "description": "bad_gateway",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "enum": [
+                    60
+                  ]
+                },
+                "description": "仅微信明确限流时返回 60 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "gateway_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
+        }
       }
     },
-    "/api/v1/apps/{app}/me/privacy-consents/{purpose}": {
+    "/api/v1/apps/{app}/platform/auth/sessions/current": {
       "delete": {
         "tags": [
-          "platform"
+          "platform-auth"
         ],
-        "operationId": "withdrawPrivacyConsent",
+        "operationId": "platform.auth.revokeSession",
         "parameters": [
           {
             "name": "app",
@@ -1568,21 +1008,12 @@
               "type": "string",
               "maxLength": 63,
               "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          },
-          {
-            "name": "purpose",
-            "in": "path",
-            "description": "已配置用途 nickname、phone 或 avatar",
-            "required": true,
-            "schema": {
-              "type": "string"
             }
           }
         ],
         "responses": {
           "204": {
-            "description": "对应处理用途未获授权",
+            "description": "当前会话已撤销",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -1693,545 +1124,6 @@
           },
           "500": {
             "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/apps/{app}/me/profile": {
-      "get": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "readProfile",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "本人资料，未设置时返回空态",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Profile"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "patchProfile",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchProfile"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "已保存的新资料",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Profile"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "bad_request",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflict",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "payload_too_large",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "unsupported_media_type",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "invalid_input / content_rejected",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -2265,437 +1157,13 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/me/profile-data": {
+    "/api/v1/apps/{app}/platform/avatar": {
       "get": {
         "tags": [
-          "platform"
+          "platform-avatar"
         ],
-        "operationId": "copyProfileData",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "同应用本人在此域的数据副本；合法绑定时才附完整手机号",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalData"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "eraseProfileData",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          },
-          {
-            "name": "X-Confirm-Erase",
-            "in": "header",
-            "description": "必须显式确认为 profile-privacy",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^profile-privacy$"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "本域数据已断读，不撤销会话",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "invalid_input",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/apps/{app}/me/profile/avatar": {
-      "get": {
-        "tags": [
-          "platform"
-        ],
-        "description": "仅经有效本人会话读取当前有权的净化图，最多 5 MiB。不接受查询参数，带查询键返回 422 并在 `details.issues[].key` 指明键名。无重定向，不支持 HEAD。",
-        "operationId": "readProfileAvatar",
+        "description": "仅经有效本人会话读取当前有权的净化图，最多 5 MiB。不接受查询参数，带查询键返回 422 并在 `details.issues[].key` 指明键名。有权限时带 Range 返回 416；无重定向，不支持 HEAD。",
+        "operationId": "platform.avatar.read",
         "parameters": [
           {
             "name": "app",
@@ -2704,18 +1172,6 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "Range",
-            "in": "header",
-            "description": "不支持部分读取；有权限时返回 416",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
             }
           }
         ],
@@ -2970,9 +1426,9 @@
       },
       "delete": {
         "tags": [
-          "platform"
+          "platform-avatar"
         ],
-        "operationId": "deleteProfileAvatar",
+        "operationId": "platform.avatar.delete",
         "parameters": [
           {
             "name": "app",
@@ -3158,9 +1614,9 @@
       },
       "head": {
         "tags": [
-          "platform"
+          "platform-avatar"
         ],
-        "operationId": "headProfileAvatar",
+        "operationId": "platform.avatar.head",
         "parameters": [
           {
             "name": "app",
@@ -3187,13 +1643,13 @@
         }
       }
     },
-    "/api/v1/apps/{app}/me/profile/avatar-uploads": {
+    "/api/v1/apps/{app}/platform/avatar/uploads": {
       "post": {
         "tags": [
-          "platform"
+          "platform-avatar"
         ],
         "description": "仅接受不超过 4096 字节的 JSON，不接受查询参数；带查询键返回 422，`details.issues[].key` 指明键名。返回的同源地址用于现有 F1 multipart 接口，先提交 uploadGrant 再提交 file。",
-        "operationId": "reserveAvatarUpload",
+        "operationId": "platform.avatar.reserveUpload",
         "parameters": [
           {
             "name": "app",
@@ -3530,13 +1986,13 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/me/profile/avatar-uploads/{id}/completion": {
-      "post": {
+    "/api/v1/apps/{app}/platform/avatar/uploads/{uploadId}": {
+      "put": {
         "tags": [
-          "platform"
+          "platform-avatar"
         ],
-        "description": "不接受正文或查询参数；带查询键返回 422，`details.issues[].key` 指明键名。同一有效完成重放返回原头像与修订快照，不重新提交审核。",
-        "operationId": "completeAvatarUpload",
+        "description": "提交字节即完成：暂存、净化封存并送审。不接受查询参数；带查询键返回 422，`details.issues[].key` 指明键名。同一有效完成重放返回原头像与修订快照，不重新提交审核。",
+        "operationId": "platform.avatar.completeUpload",
         "parameters": [
           {
             "name": "app",
@@ -3548,7 +2004,7 @@
             }
           },
           {
-            "name": "id",
+            "name": "uploadId",
             "in": "path",
             "description": "本人预留标识",
             "required": true,
@@ -3558,6 +2014,17 @@
             }
           }
         ],
+        "requestBody": {
+          "description": "先传 uploadGrant，再传唯一的 file",
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadMultipart"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "description": "精确净化代次已持久登记审核，仍不可读",
@@ -3786,6 +2253,2956 @@
           },
           "422": {
             "description": "invalid_input",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/platform/capabilities": {
+      "get": {
+        "tags": [
+          "platform-capabilities"
+        ],
+        "operationId": "platform.capabilities.read",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前应用启用的能力与模块清单",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{app}/platform/files": {
+      "post": {
+        "tags": [
+          "platform-files"
+        ],
+        "description": "受存储层的会话绑定约束：只有建立预留的同一会话能上传与读取。返回的 uploadId 是密码学随机的槽标识。",
+        "operationId": "platform.files.reserve",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "已预留上传，返回 uploadId 与上传地址",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReservation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：槽位不存在、跨应用或不属于本人",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/platform/files/{uploadId}": {
+      "get": {
+        "tags": [
+          "platform-files"
+        ],
+        "description": "只返回净化后的 JPEG/PNG 字节，不带存储路径与对象键；跨应用或不属本人一律 404。封存未绑定最多保留 60 分钟。",
+        "operationId": "platform.files.read",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "uploadId",
+            "in": "path",
+            "description": "预留返回的槽标识",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "净化后的文件字节",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：槽位不存在、跨应用或不属于本人",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "platform-files"
+        ],
+        "description": "写入字节并立即净化封存：读取只可能拿到净化后的图片。设计上没有独立的完成步骤，封存就在这一步。",
+        "operationId": "platform.files.upload",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "uploadId",
+            "in": "path",
+            "description": "预留返回的槽标识",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "按预留上传文件字节；超过上限返回 413",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "仅表示暂存完成",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：槽位不存在、跨应用或不属于本人",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflict：写入状态已变化",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input：图片格式无效",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/platform/phone": {
+      "delete": {
+        "tags": [
+          "platform-phone"
+        ],
+        "operationId": "platform.phone.unlink",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "本人手机号已解绑，重复解绑亦成功",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/platform/phone/verifications": {
+      "post": {
+        "tags": [
+          "platform-phone"
+        ],
+        "description": "仅接受单个合法 application/json，正文最多 4096 字节，专用码为 1–256 可见 ASCII 字节且不裁剪。不接受查询参数：带查询键返回 422 并在 `details.issues[].key` 指明键名。失败后不得重发该码。",
+        "operationId": "platform.phone.verify",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyPhone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "已绑定，仅返回掩码及验证时点",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaskedPhone"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflict",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input / invalid_phone_code",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable；结果可能未知，不重发专用码",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/platform/privacy/consents": {
+      "get": {
+        "tags": [
+          "platform-profile"
+        ],
+        "operationId": "platform.privacy.listConsents",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "本人对当前声明各用途的授权状态",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Consents"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "platform-profile"
+        ],
+        "operationId": "platform.privacy.grantConsent",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantConsent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "已同意当前声明用途",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflict",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/platform/privacy/consents/{purpose}": {
+      "delete": {
+        "tags": [
+          "platform-profile"
+        ],
+        "operationId": "platform.privacy.withdrawConsent",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "purpose",
+            "in": "path",
+            "description": "已配置用途 nickname、phone 或 avatar",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "对应处理用途未获授权",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/platform/privacy/data": {
+      "get": {
+        "tags": [
+          "platform-profile"
+        ],
+        "operationId": "platform.privacy.copyData",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "同应用本人在此域的数据副本；合法绑定时才附完整手机号",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalData"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "platform-profile"
+        ],
+        "operationId": "platform.privacy.eraseData",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "X-Confirm-Erase",
+            "in": "header",
+            "description": "必须显式确认为 profile-privacy",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^profile-privacy$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "本域数据已断读，不撤销会话",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/platform/privacy/notice": {
+      "get": {
+        "tags": [
+          "platform-profile"
+        ],
+        "operationId": "platform.privacy.readNotice",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前应用用途声明",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyNotice"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{app}/platform/profile": {
+      "get": {
+        "tags": [
+          "platform-profile"
+        ],
+        "operationId": "platform.profile.read",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "本人资料，未设置时返回空态",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "platform-profile"
+        ],
+        "operationId": "platform.profile.patch",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "已保存的新资料",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "bad_request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflict",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input / content_rejected",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -15347,140 +16764,10 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/privacy-notice": {
-      "get": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "readPrivacyNotice",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "当前应用用途声明",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PrivacyNotice"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/apps/{app}/private-file-uploads/{upload}": {
       "post": {
         "tags": [
-          "platform"
+          "platform-files"
         ],
         "operationId": "uploadPrivateFile",
         "parameters": [
@@ -15672,569 +16959,6 @@
             }
           }
         }
-      }
-    },
-    "/api/v1/apps/{app}/sessions": {
-      "post": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "createSession",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LoginRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "新会话已签发",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LoginResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "bad_request / invalid_login_code",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "login_blocked",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "payload_too_large",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "unsupported_media_type",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "invalid_input",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "too_many_requests",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "description": "重试前等待秒数，至少 1 秒"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "bad_gateway",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_unavailable",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "enum": [
-                    60
-                  ]
-                },
-                "description": "仅微信明确限流时返回 60 秒"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "gateway_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/apps/{app}/sessions/current": {
-      "delete": {
-        "tags": [
-          "platform"
-        ],
-        "operationId": "revokeSession",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "当前会话已撤销",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            }
-          },
-          "401": {
-            "description": "unauthorized",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "Bearer"
-                  ]
-                },
-                "description": "Bearer"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "request_timeout",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal_error",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "sessionBearer": []
-          }
-        ]
       }
     }
   },
@@ -16676,6 +17400,38 @@
             "format": "int32",
             "maximum": 1,
             "minimum": 1
+          }
+        }
+      },
+      "Capabilities": {
+        "type": "object",
+        "description": "当前应用实际装配的能力与模块。\n\n`capabilities` 是分组 `x-gate` 符号，`modules` 是 URL 第一段；两者都不含能力内容、\n密钥引用名或配置值，客户端只用它决定渲染哪些入口。",
+        "required": [
+          "app",
+          "capabilities",
+          "modules"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "product": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -17274,6 +18030,27 @@
           "scoreReport",
           "Idempotency-Key"
         ]
+      },
+      "FileReservation": {
+        "type": "object",
+        "description": "私有文件的上传预留。\n\n`uploadId` 是密码学随机的槽标识：它既是对象标识，也是 `PUT`/`GET` 的路径参数；\n读写仍受会话与应用归属校验，跨应用一律 `404`。",
+        "required": [
+          "uploadId",
+          "uploadUrl",
+          "expiresAtMs"
+        ],
+        "properties": {
+          "expiresAtMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uploadId": {
+            "type": "string"
+          },
+          "uploadUrl": {
+            "type": "string"
+          }
+        }
       },
       "GrantConsent": {
         "type": "object",
@@ -19213,8 +19990,28 @@
   },
   "tags": [
     {
-      "name": "platform",
-      "description": "平台公共接口"
+      "name": "platform-auth",
+      "description": "平台登录、会话与当前身份"
+    },
+    {
+      "name": "platform-profile",
+      "description": "平台本人资料与隐私；共用 profile_privacy 一个门"
+    },
+    {
+      "name": "platform-phone",
+      "description": "平台本人手机号"
+    },
+    {
+      "name": "platform-avatar",
+      "description": "平台本人头像；预留、完成、读取、删除"
+    },
+    {
+      "name": "platform-files",
+      "description": "平台私有文件；预留、上传、读取三步统一。当前受限于存储层的会话绑定（user_id/session_id 非空且外键到身份表），三步都要求 sessionBearer；匿名上传是后续批次的目标态"
+    },
+    {
+      "name": "platform-capabilities",
+      "description": "平台能力发现；返回当前应用启用的能力与模块"
     },
     {
       "name": "precision-speed",

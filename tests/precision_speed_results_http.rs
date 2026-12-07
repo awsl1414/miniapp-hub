@@ -139,7 +139,7 @@ async fn login_with(router: &axum::Router, code: &str) -> (Uuid, String) {
         .oneshot(
             Request::builder()
                 .method(Method::POST)
-                .uri(format!("/api/v1/apps/{APP}/sessions"))
+                .uri(format!("/api/v1/apps/{APP}/platform/auth/sessions"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({"code": code}).to_string()))
                 .unwrap(),

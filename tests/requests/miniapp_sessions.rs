@@ -127,13 +127,13 @@ fn server(boot: boot::BootResult) -> (TestServer, AppContext) {
 }
 
 fn login_path(app: &str) -> String {
-    format!("/api/v1/apps/{app}/sessions")
+    format!("/api/v1/apps/{app}/platform/auth/sessions")
 }
 fn me_path(app: &str) -> String {
-    format!("/api/v1/apps/{app}/me")
+    format!("/api/v1/apps/{app}/platform/auth/me")
 }
 fn revoke_path(app: &str) -> String {
-    format!("/api/v1/apps/{app}/sessions/current")
+    format!("/api/v1/apps/{app}/platform/auth/sessions/current")
 }
 
 fn assert_error<S: AsRef<str>>(
@@ -710,7 +710,7 @@ async fn framework_rejections_and_database_failure_keep_cache_and_request_header
     let addr = listener.local_addr().unwrap();
     let serve = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let mut connection = tokio::net::TcpStream::connect(addr).await.unwrap();
-    connection.write_all(b"POST /api/v1/apps/a/sessions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 20\r\nx-request-id: timeout-test\r\nConnection: close\r\n\r\n{").await.unwrap();
+    connection.write_all(b"POST /api/v1/apps/a/platform/auth/sessions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 20\r\nx-request-id: timeout-test\r\nConnection: close\r\n\r\n{").await.unwrap();
     let mut response = Vec::new();
     tokio::time::timeout(
         std::time::Duration::from_secs(2),

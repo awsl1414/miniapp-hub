@@ -150,7 +150,7 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
         let login = router
             .clone()
             .oneshot(
-                Request::post("/api/v1/apps/candidate-b/sessions")
+                Request::post("/api/v1/apps/candidate-b/platform/auth/sessions")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"code":"candidate-fixture-login"}"#))
                     .unwrap(),

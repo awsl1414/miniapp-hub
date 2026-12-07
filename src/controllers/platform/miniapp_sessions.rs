@@ -18,9 +18,10 @@ use crate::{
     platform::auth::{AuthError, Sessions, bearer},
 };
 
-pub(crate) const LOGIN_PATH: &str = "/api/v1/apps/{app}/sessions";
-pub(crate) const ME_PATH: &str = "/api/v1/apps/{app}/me";
-pub(crate) const REVOKE_PATH: &str = "/api/v1/apps/{app}/sessions/current";
+// 平台能力都在 `/platform` 命名空间下：第一段永远是模块名，`/me` 只在模块内。
+pub(crate) const LOGIN_PATH: &str = "/api/v1/apps/{app}/platform/auth/sessions";
+pub(crate) const ME_PATH: &str = "/api/v1/apps/{app}/platform/auth/me";
+pub(crate) const REVOKE_PATH: &str = "/api/v1/apps/{app}/platform/auth/sessions/current";
 
 pub fn routes() -> Routes {
     Routes::new()
@@ -29,7 +30,7 @@ pub fn routes() -> Routes {
         .add(REVOKE_PATH, delete(revoke))
 }
 
-#[utoipa::path(post, operation_id = "createSession", path = "/api/v1/apps/{app}/sessions", tag = "platform", request_body = LoginRequest,
+#[utoipa::path(post, operation_id = "platform.auth.createSession", path = "/api/v1/apps/{app}/platform/auth/sessions", tag = "platform-auth", request_body = LoginRequest,
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     responses((status = 201, description = "新会话已签发", body = LoginResponse)))]
 #[debug_handler]
@@ -65,7 +66,7 @@ async fn create(
     }
 }
 
-#[utoipa::path(get, operation_id = "readSession", path = "/api/v1/apps/{app}/me", tag = "platform",
+#[utoipa::path(get, operation_id = "platform.auth.readMe", path = "/api/v1/apps/{app}/platform/auth/me", tag = "platform-auth",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 200, description = "当前会话的用户", body = CurrentUser)))]
@@ -93,7 +94,7 @@ async fn me(
     }
 }
 
-#[utoipa::path(delete, operation_id = "revokeSession", path = "/api/v1/apps/{app}/sessions/current", tag = "platform",
+#[utoipa::path(delete, operation_id = "platform.auth.revokeSession", path = "/api/v1/apps/{app}/platform/auth/sessions/current", tag = "platform-auth",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63)),
     security(("sessionBearer" = [])),
     responses((status = 204, description = "当前会话已撤销")))]

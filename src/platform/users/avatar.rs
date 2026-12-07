@@ -91,7 +91,8 @@ async fn projection(
     }
     Ok(if active {
         Some(Avatar::Active {
-            read_path: format!("/api/v1/apps/{key}/me/profile/avatar"),
+            // 与 `platform-avatar` 分组的读取路径同源：平台能力都在 `/platform` 下。
+            read_path: format!("/api/v1/apps/{key}/platform/avatar"),
             candidate,
         })
     } else if let Some(candidate) = candidate {

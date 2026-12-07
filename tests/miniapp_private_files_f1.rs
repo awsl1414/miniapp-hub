@@ -481,7 +481,7 @@ async fn exercise(f: &wire::Fixture) {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     files.complete(&ctx, &actor, big.slot).await.unwrap();
-    let adjacent = Request::post("/api/v1/apps/alpha/sessions")
+    let adjacent = Request::post("/api/v1/apps/alpha/platform/auth/sessions")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(vec![b' '; 2_050_000]))
         .unwrap();
@@ -491,7 +491,7 @@ async fn exercise(f: &wire::Fixture) {
     );
     let delayed =
         Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>());
-    let adjacent = Request::post("/api/v1/apps/alpha/sessions")
+    let adjacent = Request::post("/api/v1/apps/alpha/platform/auth/sessions")
         .header(header::CONTENT_TYPE, "application/json")
         .body(delayed)
         .unwrap();

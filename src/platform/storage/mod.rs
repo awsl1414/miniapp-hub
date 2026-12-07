@@ -24,7 +24,9 @@ use crate::{
     telemetry::LogDomain,
 };
 use objects::ObjectKind;
-use sealing::{Completion, Upload};
+// 控制器按会话直接暂存字节时需要构造 Upload；其余内部类型仍不对外。
+use sealing::Completion;
+pub(crate) use sealing::Upload;
 
 pub mod images;
 pub(crate) mod objects;

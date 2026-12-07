@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::tasks::reconcile_profile_avatars::ReconcileProfileAvatars;
 
-const IMAGE_PATH: &str = "/me/profile/avatar";
-const RESERVE_PATH: &str = "/me/profile/avatar-uploads";
+const IMAGE_PATH: &str = "/platform/avatar";
+const RESERVE_PATH: &str = "/platform/avatar/uploads";
 
 struct Client {
     http: reqwest::Client,
@@ -23,7 +23,7 @@ impl Client {
 
     async fn grant(&self, app: &str, token: &str, version: &str) {
         let response = self
-            .request(Method::POST, app, "/me/privacy-consents", token)
+            .request(Method::POST, app, "/platform/privacy/consents", token)
             .header(header::CONTENT_TYPE, "application/json")
             .body(json!({"purpose":"avatar","noticeVersion":version}).to_string())
             .send()
@@ -45,32 +45,20 @@ impl Client {
         response_json(response).await
     }
 
-    async fn upload(&self, form: &Value) -> Response {
+    /// 完成端点直接收字节：上传即净化封存并送审，没有第二次调用。
+    async fn put(&self, app: &str, token: &str, form: &Value) -> Response {
         let grant = form["formFields"]["uploadGrant"].as_str().unwrap();
         let mut body = format!("--b\r\nContent-Disposition: form-data; name=\"uploadGrant\"\r\n\r\n{grant}\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n").into_bytes();
         body.extend_from_slice(JPEG);
         body.extend_from_slice(b"\r\n--b--\r\n");
-        self.http
-            .post(format!(
-                "{}{}",
-                self.base,
-                form["uploadUrl"].as_str().unwrap()
-            ))
-            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=b")
-            .body(body)
-            .send()
-            .await
-            .unwrap()
-    }
-
-    async fn complete(&self, token: &str, form: &Value) -> Response {
-        let id = form["id"].as_str().unwrap();
         self.request(
-            Method::POST,
-            "alpha",
-            &format!("{RESERVE_PATH}/{id}/completion"),
+            Method::PUT,
+            app,
+            &format!("{RESERVE_PATH}/{}", form["id"].as_str().unwrap()),
             token,
         )
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=b")
+        .body(body)
         .send()
         .await
         .unwrap()
@@ -79,8 +67,7 @@ impl Client {
     async fn candidate(&self, token: &str) -> (Value, Value) {
         let form = self.reserve("alpha", token, "image/jpeg").await;
         assert!(form["expiresAtMs"].as_i64().unwrap() > 0);
-        assert_eq!(self.upload(&form).await.status(), 204);
-        let r = self.complete(token, &form).await;
+        let r = self.put("alpha", token, &form).await;
         assert_eq!(r.status(), 202);
         (form, response_json(r).await)
     }
@@ -184,7 +171,7 @@ async fn p2_real_upload_review_projection_and_release() {
         let a_second = token(db,id(1),"same-id",72).await;
         let b = token(db,id(2),"same-id",73).await;
         let other = token(db,id(1),"other-id",74).await;
-        assert_eq!(client.own("alpha",&a,"/me/profile").await, json!({"nickname":null,"revision":0,"avatar":{"state":"none"}}));
+        assert_eq!(client.own("alpha",&a,"/platform/profile").await, json!({"nickname":null,"revision":0,"avatar":{"state":"none"}}));
         assert_eq!(client.request(Method::POST,"alpha",RESERVE_PATH,&a).header(header::CONTENT_TYPE,"application/json").body(json!({"sizeBytes":1,"mime":"image/jpeg","expectedRevision":0}).to_string()).send().await.unwrap().status(),409);
         client.grant("alpha",&a,"p2-v1").await;
         client.grant("alpha",&other,"p2-v1").await;
@@ -192,7 +179,7 @@ async fn p2_real_upload_review_projection_and_release() {
         // 三个头像入口都不接受查询参数：微信开发者工具 redirect=manual 追加的键必须回显。
         for (verb, path) in [
             (Method::POST, RESERVE_PATH),
-            (Method::POST, "/me/profile/avatar-uploads/00000000-0000-0000-0000-000000000000/completion"),
+            (Method::PUT, "/platform/avatar/uploads/00000000-0000-0000-0000-000000000000"),
             (Method::GET, IMAGE_PATH),
         ] {
             let response = client
@@ -210,13 +197,13 @@ async fn p2_real_upload_review_projection_and_release() {
                 "{path}"
             );
         }
+        // 预留声明 png 但提交 jpeg：净化阶段按声明的格式校验，直接 422。
         let wrong = client.reserve("alpha",&a,"image/png").await;
-        assert_eq!(client.upload(&wrong).await.status(),204);
-        assert_eq!(client.complete(&a,&wrong).await.status(),422);
+        assert_eq!(client.put("alpha", &a, &wrong).await.status(),422);
         let (first, receipt) = client.candidate(&a).await;
-        assert_eq!(client.complete(&other,&first).await.status(),404);
-        assert_eq!(client.complete(&a_second,&first).await.status(),404);
-        let same = response_json(client.complete(&a,&first).await).await;
+        assert_eq!(client.put("alpha", &other, &first).await.status(),404);
+        assert_eq!(client.put("alpha", &a_second, &first).await.status(),404);
+        let same = response_json(client.put("alpha", &a, &first).await).await;
         assert_eq!(same,receipt);
         assert_eq!(receipt["avatar"],json!({"state":"pending","candidate":{"review":"pending"}}));
         let bytes = decision(&client,&ctx,&upstream,"p2-first",Some(&stable)).await;
@@ -235,10 +222,10 @@ async fn p2_real_upload_review_projection_and_release() {
         assert_eq!(client.request(Method::GET,"beta",IMAGE_PATH,&b).send().await.unwrap().status(),404);
         assert_eq!(client.request(Method::GET,"beta",IMAGE_PATH,&a).send().await.unwrap().status(),401);
         let (second, _) = client.candidate(&a).await;
-        let profile = client.own("alpha",&a,"/me/profile").await;
+        let profile = client.own("alpha",&a,"/platform/profile").await;
         assert_eq!(profile["avatar"]["state"],"active");
         assert_eq!(profile["avatar"]["candidate"]["review"],"pending");
-        assert_eq!(client.request(Method::POST,"alpha","/me/privacy-consents",&a)
+        assert_eq!(client.request(Method::POST,"alpha","/platform/privacy/consents",&a)
             .header(header::CONTENT_TYPE,"application/json").body(r#"{"purpose":"phone","noticeVersion":"p2-v1"}"#).send().await.unwrap().status(),204);
         // 上游 future 放在前面：`join!` 按顺序 poll，先让上游进入 accept 等待，
         // 再发请求，消除「请求先到而 wechat 未就绪 → 503」的竞态。
@@ -248,24 +235,24 @@ async fn p2_real_upload_review_projection_and_release() {
             assert_eq!(request,json!({"code":"p2-phone-code","openid":"same-id"}));
             let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
             reply(stream,"200 OK",&json!({"errcode":0,"phone_info":{"phoneNumber":"2025550107","purePhoneNumber":"2025550107","countryCode":"1","watermark":{"appid":"wxFixtureM1App1","timestamp":timestamp}}}).to_string()).await;
-        }, client.request(Method::POST,"alpha","/me/phone-verifications",&a)
+        }, client.request(Method::POST,"alpha","/platform/phone/verifications",&a)
             .header(header::CONTENT_TYPE,"application/json").body(r#"{"code":"p2-phone-code"}"#).send());
         assert_eq!(bound.unwrap().status(),200);
-        let copy = client.own("alpha",&a,"/me/profile-data").await;
+        let copy = client.own("alpha",&a,"/platform/privacy/data").await;
         assert_eq!(copy["phone"]["number"],"+12025550107");
         assert_eq!(copy["phone"]["purpose"],"phone");
-        assert_eq!(copy["profile"]["avatar"],json!({"state":"active","readPath":"/api/v1/apps/alpha/me/profile/avatar"}));
+        assert_eq!(copy["profile"]["avatar"],json!({"state":"active","readPath":"/api/v1/apps/alpha/platform/avatar"}));
         assert_eq!(callback(&client.http,&client.base,1,"alpha","p2-first","risky",20001).await,200);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a).send().await.unwrap().status(),200);
         let _ = decision(&client,&ctx,&upstream,"p2-second",None).await;
         db.execute_unprepared("CREATE FUNCTION reject_avatar_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '合成提交失败'; END $$;
           CREATE CONSTRAINT TRIGGER reject_avatar_commit AFTER UPDATE ON miniapp_profile_avatars DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (new.state='active') EXECUTE FUNCTION reject_avatar_commit();").await?;
         assert!(ReconcileProfileAvatars.run(&ctx,&Vars::default()).await.is_err());
-        assert_eq!(client.own("alpha",&a,"/me/profile").await["avatar"]["candidate"]["review"],"pending");
+        assert_eq!(client.own("alpha",&a,"/platform/profile").await["avatar"]["candidate"]["review"],"pending");
         db.execute_unprepared("DROP TRIGGER reject_avatar_commit ON miniapp_profile_avatars").await?;
         reconcile(&ctx).await;
-        assert_eq!(client.complete(&a,&first).await.status(),404);
-        assert_eq!(client.complete(&a,&second).await.status(),202);
+        assert_eq!(client.put("alpha", &a, &first).await.status(),404);
+        assert_eq!(client.put("alpha", &a, &second).await.status(),202);
         let (rejected, _) = client.candidate(&a).await;
         let media = MediaReviews::get(&ctx).unwrap();
         let (count, ()) = tokio::join!(media.submit_batch("alpha"), async {
@@ -274,8 +261,8 @@ async fn p2_real_upload_review_projection_and_release() {
         });
         assert_eq!(count, Ok(1));
         reconcile(&ctx).await;
-        assert_eq!(client.own("alpha",&a,"/me/profile").await["avatar"]["candidate"]["review"],"rejected");
-        assert_eq!(client.complete(&a,&rejected).await.status(),202);
+        assert_eq!(client.own("alpha",&a,"/platform/profile").await["avatar"]["candidate"]["review"],"rejected");
+        assert_eq!(client.put("alpha", &a, &rejected).await.status(),202);
         let (_, _) = client.candidate(&a).await;
         let (count, ()) = tokio::join!(media.submit_batch("alpha"), async {
             let (stream, _, _) = upstream.request().await;
@@ -283,20 +270,20 @@ async fn p2_real_upload_review_projection_and_release() {
         });
         assert_eq!(count, Ok(1));
         reconcile(&ctx).await;
-        assert_eq!(client.own("alpha",&a,"/me/profile").await["avatar"]["candidate"]["review"],"unknown");
+        assert_eq!(client.own("alpha",&a,"/platform/profile").await["avatar"]["candidate"]["review"],"unknown");
         assert_eq!(media.submit_batch("alpha").await,Ok(0));
         let (old, _) = client.candidate(&a).await;
         let _ = decision(&client,&ctx,&upstream,"p2-withdrawn",None).await;
-        assert_eq!(client.request(Method::DELETE,"alpha","/me/privacy-consents/avatar",&a).send().await.unwrap().status(),204);
-        assert_eq!(client.complete(&a,&old).await.status(),404);
+        assert_eq!(client.request(Method::DELETE,"alpha","/platform/privacy/consents/avatar",&a).send().await.unwrap().status(),204);
+        assert_eq!(client.put("alpha", &a, &old).await.status(),404);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a).send().await.unwrap().status(),404);
-        let copy = client.own("alpha",&a,"/me/profile-data").await;
+        let copy = client.own("alpha",&a,"/platform/privacy/data").await;
         assert_eq!(copy["phone"]["number"],"+12025550107");
         assert!(copy["profile"].get("avatar").is_none());
         client.grant("alpha",&a,"p2-v1").await;
         assert_eq!(callback(&client.http,&client.base,1,"alpha","p2-withdrawn","pass",100).await,200);
         reconcile(&ctx).await;
-        assert_eq!(client.own("alpha",&a,"/me/profile").await["avatar"]["state"],"none");
+        assert_eq!(client.own("alpha",&a,"/platform/profile").await["avatar"]["state"],"none");
         let (_, _) = client.candidate(&a).await;
         let _ = decision(&client,&ctx,&upstream,"p2-before-erase",None).await;
         reconcile(&ctx).await;
@@ -304,11 +291,11 @@ async fn p2_real_upload_review_projection_and_release() {
         let (_, _) = client.candidate(&a).await;
         let _ = decision(&client,&ctx,&upstream,"p2-erased",None).await;
         let vars = Vars::default();
-        let (settled, erase) = tokio::join!(ReconcileProfileAvatars.run(&ctx,&vars),client.request(Method::DELETE,"alpha","/me/profile-data",&a).header("X-Confirm-Erase","profile-privacy").send());
+        let (settled, erase) = tokio::join!(ReconcileProfileAvatars.run(&ctx,&vars),client.request(Method::DELETE,"alpha","/platform/privacy/data",&a).header("X-Confirm-Erase","profile-privacy").send());
         settled.unwrap();
         assert_eq!(erase.unwrap().status(),204);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a).send().await.unwrap().status(),404);
-        let erased = client.own("alpha",&a,"/me/profile-data").await;
+        let erased = client.own("alpha",&a,"/platform/privacy/data").await;
         assert!(erased["profile"].get("avatar").is_none());
         assert!(erased.get("phone").is_none());
         assert_eq!(callback(&client.http,&client.base,1,"alpha","p2-erased","pass",100).await,200);
@@ -319,17 +306,17 @@ async fn p2_real_upload_review_projection_and_release() {
         reconcile(&ctx).await;
         let (revoked, _) = client.candidate(&a).await;
         let _ = decision(&client,&ctx,&upstream,"p2-revoked-session",None).await;
-        assert_eq!(client.request(Method::DELETE,"alpha","/sessions/current",&a).send().await.unwrap().status(),204);
-        assert_eq!(client.complete(&a,&revoked).await.status(),401);
+        assert_eq!(client.request(Method::DELETE,"alpha","/platform/auth/sessions/current",&a).send().await.unwrap().status(),204);
+        assert_eq!(client.put("alpha", &a, &revoked).await.status(),401);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a).send().await.unwrap().status(),401);
         reconcile(&ctx).await;
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a_second).send().await.unwrap().status(),200);
-        assert!(client.own("alpha",&a_second,"/me/profile").await["avatar"].get("candidate").is_none());
+        assert!(client.own("alpha",&a_second,"/platform/profile").await["avatar"].get("candidate").is_none());
         let prior_notice = client.reserve("alpha",&a_second,"image/jpeg").await;
         let next = boot(db,root.path(),stable.addr(),upstream.addr(),Some("https://media-fixture.example.invalid"),Some("p2-v2")).await;
-        assert_eq!(client.upload(&prior_notice).await.status(),404);
+        assert_eq!(client.put("alpha", &a, &prior_notice).await.status(),404);
         assert_eq!(client.request(Method::GET,"alpha",IMAGE_PATH,&a_second).send().await.unwrap().status(),404);
-        assert!(client.own("alpha",&a_second,"/me/profile-data").await["profile"].get("avatar").is_none());
+        assert!(client.own("alpha",&a_second,"/platform/privacy/data").await["profile"].get("avatar").is_none());
         db.execute_unprepared("UPDATE miniapp_profile_avatars SET next_check_at=clock_timestamp()").await?;
         reconcile(&next.app_context).await;
         db.execute_unprepared("DO $$ BEGIN IF EXISTS (SELECT FROM miniapp_profile_avatars) THEN RAISE EXCEPTION '未释放过版引用'; END IF; END $$;").await?;

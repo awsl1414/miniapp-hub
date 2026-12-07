@@ -223,6 +223,8 @@ impl Hooks for App {
         } else {
             None
         };
+        // 能力发现复用这一次装配的结果：请求期不重新推导依赖，否则日志与响应会脱节。
+        let capabilities = controllers::platform::capabilities::Catalog::from_assembly(&platform);
         let (community, results) =
             PlatformRuntime::assemble_app(ctx, platform, |secrets, clock, review, timeout| {
                 let results = product.results.prepare(secrets)?;
@@ -238,6 +240,8 @@ impl Hooks for App {
         if let Some(results) = results {
             results.install(ctx)?;
         }
+        // 装配成功才发布，避免把「没装上」的能力当成可用。
+        ctx.shared_store.insert(Arc::new(capabilities));
         if let Some(community) = community {
             ctx.shared_store.insert(community);
         }
@@ -308,6 +312,7 @@ impl Hooks for App {
             .add_route(controllers::platform::miniapp_sessions::routes())
             .add_route(controllers::platform::profile_privacy::routes())
             .add_route(controllers::platform::private_files::routes())
+            .add_route(controllers::platform::capabilities::routes())
             .add_route(controllers::webhooks::wechat_callback::routes())
     }
 

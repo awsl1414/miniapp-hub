@@ -20,14 +20,14 @@ async fn patch_and_revoke_serialize_at_final_authorization() {
             let (observer, same_user) = login(&srv, "a", "alpha").await;
             assert_eq!(same_user, user);
             grant(&srv, "a", &actor, "v2", 204).await;
-            let before = get(&srv, "a/me/profile-data", &observer).await;
+            let before = get(&srv, "a/platform/privacy/data", &observer).await;
             let control = scope.reconnect().await.unwrap();
             let blocker = control.begin().await.unwrap();
             let revoke = || {
                 wire(
                     &srv,
                     Method::DELETE,
-                    "a/sessions/current",
+                    "a/platform/auth/sessions/current",
                     Some(&actor),
                     None,
                     false,
@@ -95,7 +95,7 @@ async fn patch_and_revoke_serialize_at_final_authorization() {
             wire(
                 &srv,
                 Method::DELETE,
-                "a/me/privacy-consents/nickname",
+                "a/platform/privacy/consents/nickname",
                 Some(&actor),
                 None,
                 false,
@@ -103,7 +103,7 @@ async fn patch_and_revoke_serialize_at_final_authorization() {
             )
             .await;
             erase(&srv, &actor, true, 401).await;
-            let after = get(&srv, "a/me/profile-data", &observer).await;
+            let after = get(&srv, "a/platform/privacy/data", &observer).await;
             if revoke_first {
                 assert_eq!(after, before);
             } else {
@@ -266,7 +266,7 @@ async fn login(srv: &TestServer, app: &str, code: &str) -> (String, String) {
     let response = wire(
         srv,
         Method::POST,
-        &format!("{app}/sessions"),
+        &format!("{app}/platform/auth/sessions"),
         None,
         Some(json!({"code": code})),
         false,
@@ -287,7 +287,7 @@ async fn grant(srv: &TestServer, app: &str, token: &str, version: &str, status: 
     wire(
         srv,
         Method::POST,
-        &format!("{app}/me/privacy-consents"),
+        &format!("{app}/platform/privacy/consents"),
         Some(token),
         Some(json!({"purpose":"nickname", "noticeVersion":version})),
         false,
@@ -307,7 +307,7 @@ async fn patch(
     wire(
         srv,
         Method::PATCH,
-        &format!("{app}/me/profile"),
+        &format!("{app}/platform/profile"),
         Some(token),
         Some(json!({"expectedRevision":rev, "nickname":text})),
         false,
@@ -320,7 +320,7 @@ async fn erase(srv: &TestServer, token: &str, confirm: bool, status: u16) {
     wire(
         srv,
         Method::DELETE,
-        "a/me/profile-data",
+        "a/platform/privacy/data",
         Some(token),
         None,
         confirm,
@@ -370,7 +370,7 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
         wire(
             &srv,
             Method::GET,
-            "a/privacy-notice",
+            "a/platform/privacy/notice",
             None,
             None,
             false,
@@ -382,7 +382,7 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     wire(
         &srv,
         Method::GET,
-        "off/me/profile",
+        "off/platform/profile",
         Some(&off),
         None,
         false,
@@ -392,21 +392,21 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     wire(
         &srv,
         Method::GET,
-        "off/privacy-notice",
+        "off/platform/privacy/notice",
         None,
         None,
         false,
         404,
     )
     .await;
-    wire(&srv, Method::GET, "a/me/profile", None, None, false, 401).await;
+    wire(&srv, Method::GET, "a/platform/profile", None, None, false, 401).await;
     for method in [Method::GET, Method::DELETE] {
-        wire(&srv, method, "a/me/profile-data", None, None, true, 401).await;
+        wire(&srv, method, "a/platform/privacy/data", None, None, true, 401).await;
     }
     wire(
         &srv,
         Method::HEAD,
-        "a/me/profile",
+        "a/platform/profile",
         Some(&a),
         None,
         false,
@@ -416,7 +416,7 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     wire(
         &srv,
         Method::GET,
-        "b/me/profile-data",
+        "b/platform/privacy/data",
         Some(&a),
         None,
         false,
@@ -426,14 +426,14 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     wire(
         &srv,
         Method::DELETE,
-        "a/me/profile-data",
+        "a/platform/privacy/data",
         Some(&b),
         None,
         true,
         401,
     )
     .await;
-    assert_eq!(get(&srv, "a/me/profile", &a).await, profile(0, None));
+    assert_eq!(get(&srv, "a/platform/profile", &a).await, profile(0, None));
     assert_eq!(
         scalar(&iso.db, "SELECT count(*) FROM miniapp_profiles").await,
         0
@@ -458,7 +458,7 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
         wire(
             &srv,
             Method::PATCH,
-            "a/me/profile",
+            "a/platform/profile",
             Some(&a),
             Some(bad),
             false,
@@ -490,15 +490,15 @@ async fn scoped_copy_public_contract_and_fail_closed_review() {
     patch(&without_reviewer, "a", &a, 1, Some("没有审核端口"), 503).await;
     let expected = profile(1, Some("Café 👨‍👩‍👧"));
     assert_eq!(
-        get(&srv, "a/me/profile-data", &a).await,
+        get(&srv, "a/platform/privacy/data", &a).await,
         json!({"profile":expected, "consents":{"version":"v2","consents":[{"purpose":"nickname","granted":true}]}})
     );
-    assert_eq!(get(&srv, "a/me/profile", &a_other).await, profile(0, None));
-    assert_eq!(get(&srv, "b/me/profile", &b).await, profile(0, None));
+    assert_eq!(get(&srv, "a/platform/profile", &a_other).await, profile(0, None));
+    assert_eq!(get(&srv, "b/platform/profile", &b).await, profile(0, None));
     wire(
         &srv,
         Method::DELETE,
-        "a/me/privacy-consents/nickname",
+        "a/platform/privacy/consents/nickname",
         Some(&a),
         None,
         false,
@@ -545,7 +545,7 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
             wire(
                 &srv,
                 Method::DELETE,
-                "a/me/privacy-consents/nickname",
+                "a/platform/privacy/consents/nickname",
                 Some(&a),
                 None,
                 false,
@@ -554,14 +554,14 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
             .await;
         }
         assert_eq!(
-            get(&srv, "a/me/privacy-consents", &a).await["consents"][0]["granted"],
+            get(&srv, "a/platform/privacy/consents", &a).await["consents"][0]["granted"],
             false
         );
         grant(&srv, "a", &a, "v1", 204).await;
         reviewer.release.add_permits(1);
     });
     assert_eq!(
-        get(&srv, "a/me/profile", &a).await,
+        get(&srv, "a/platform/profile", &a).await,
         profile(1, Some("先成功"))
     );
     erase(&srv, &a, false, 422).await;
@@ -571,7 +571,7 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
         reviewer.entered().await;
         erase(&srv, &a, true, 204).await;
         assert_eq!(
-            get(&srv, "a/me/profile-data", &a).await,
+            get(&srv, "a/platform/privacy/data", &a).await,
             json!({"profile":profile(0,None),"consents":{"version":"v1","consents":[{"purpose":"nickname","granted":false}]}})
         );
         erase(&srv, &a, true, 204).await;
@@ -586,7 +586,7 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
         grant(&srv, "a", &a, "v1", 204).await;
         reviewer.release.add_permits(1);
     });
-    assert_eq!(get(&srv, "a/me/profile", &a).await, profile(0, None));
+    assert_eq!(get(&srv, "a/platform/profile", &a).await, profile(0, None));
     assert!(iso.start("v1", "不允许同版覆盖", None).await.is_err());
     let (_, next) = tokio::join!(patch(&srv, "a", &a, 0, Some("在途"), 409), async {
         reviewer.entered().await;
@@ -599,11 +599,11 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
         reviewer.release.add_permits(1);
         next
     });
-    assert_eq!(get(&next, "a/me/profile", &a).await, profile(0, None));
+    assert_eq!(get(&next, "a/platform/profile", &a).await, profile(0, None));
     wire(
         &srv,
         Method::GET,
-        "a/privacy-notice",
+        "a/platform/privacy/notice",
         None,
         None,
         false,
@@ -614,7 +614,7 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
     wire(
         &srv,
         Method::DELETE,
-        "a/me/privacy-consents/nickname",
+        "a/platform/privacy/consents/nickname",
         Some(&a),
         None,
         false,
@@ -622,12 +622,12 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
     )
     .await;
     assert_eq!(
-        get(&next, "a/me/privacy-consents", &a).await,
+        get(&next, "a/platform/privacy/consents", &a).await,
         json!({"version":"v2","consents":[{"purpose":"nickname","granted":false}]})
     );
     patch(&next, "a", &a, 0, Some("旧版同意不生效"), 409).await;
     assert_eq!(
-        get(&next, "a/me", &a).await["user"]["id"]
+        get(&next, "a/platform/auth/me", &a).await["user"]["id"]
             .as_str()
             .unwrap()
             .len(),
@@ -639,7 +639,7 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
         wire(
             &next,
             Method::DELETE,
-            "a/sessions/current",
+            "a/platform/auth/sessions/current",
             Some(&a),
             None,
             false,
@@ -649,7 +649,7 @@ async fn competing_revisions_withdrawal_regrant_erasure_and_new_notice() {
         reviewer.release.add_permits(1);
     });
     let (fresh, _) = login(&next, "a", "alpha").await;
-    assert_eq!(get(&next, "a/me/profile", &fresh).await, profile(0, None));
+    assert_eq!(get(&next, "a/platform/profile", &fresh).await, profile(0, None));
         Ok(())
     }).await.unwrap();
 }
@@ -673,7 +673,7 @@ async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
         grant(&srv, app, token, "v1", 204).await;
         patch(&srv, app, token, 0, Some(nickname), 200).await;
     }
-    let copy = get(&srv, "a/me/profile-data", &a).await;
+    let copy = get(&srv, "a/platform/privacy/data", &a).await;
     assert_eq!(copy["profile"], profile(1, Some("甲资料")));
     assert_eq!(copy["consents"]["consents"][0]["granted"], true);
     for method in [Method::GET, Method::DELETE] {
@@ -686,9 +686,9 @@ async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
         assert!(!retired.headers().contains_key(header::LOCATION));
         assert!(!retired.text().contains("甲资料"));
     }
-    assert_eq!(get(&srv, "a/me/profile-data", &a).await, copy);
+    assert_eq!(get(&srv, "a/platform/privacy/data", &a).await, copy);
     assert_eq!(
-        get(&srv, "a/me/profile-data", &other).await["profile"],
+        get(&srv, "a/platform/privacy/data", &other).await["profile"],
         profile(1, Some("乙资料"))
     );
     iso.db.execute_unprepared("INSERT INTO precision_speed_community_text_profiles(app_id, user_id, nickname)
@@ -696,11 +696,11 @@ async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
         ALTER TABLE miniapp_privacy_erase_fences ADD CONSTRAINT reject_fixture CHECK (false)").await.unwrap();
     erase(&srv, &a, true, 500).await;
     assert_eq!(
-        get(&srv, "a/me/profile-data", &a).await["profile"],
+        get(&srv, "a/platform/privacy/data", &a).await["profile"],
         profile(1, Some("甲资料"))
     );
     assert_eq!(
-        get(&srv, "a/me/privacy-consents", &a).await["consents"][0]["granted"],
+        get(&srv, "a/platform/privacy/consents", &a).await["consents"][0]["granted"],
         true
     );
     iso.db
@@ -710,13 +710,13 @@ async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
         .await
         .unwrap();
     erase(&srv, &a, true, 204).await;
-    assert_eq!(get(&srv, "a/me/profile", &a).await, profile(0, None));
+    assert_eq!(get(&srv, "a/platform/profile", &a).await, profile(0, None));
     assert_eq!(
-        get(&srv, "a/me/profile", &other).await,
+        get(&srv, "a/platform/profile", &other).await,
         profile(1, Some("乙资料"))
     );
     assert_eq!(
-        get(&srv, "b/me/profile", &b).await,
+        get(&srv, "b/platform/profile", &b).await,
         profile(1, Some("丙资料"))
     );
     assert_eq!(scalar(&iso.db, "SELECT count(*) FROM precision_speed_community_text_profiles WHERE nickname = '独立社区名'").await, 2);
@@ -729,7 +729,7 @@ async fn erase_registration_is_atomic_and_cannot_clear_other_domains() {
         App::routes(&ctx)
             .collect()
             .iter()
-            .any(|route| route.uri.ends_with("/me/profile-data"))
+            .any(|route| route.uri.ends_with("/platform/privacy/data"))
     );
     MiniappPrivacyPurge.run(&ctx, &vars).await.unwrap();
     assert_eq!(

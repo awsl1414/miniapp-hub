@@ -39,9 +39,9 @@ use tracing::instrument::WithSubscriber;
 #[path = "precision_speed_public_egress.rs"]
 mod precision_speed_public_egress;
 
-const LOGIN: &str = "/api/v1/apps/trace-app/sessions";
-const ME: &str = "/api/v1/apps/trace-app/me";
-const REVOKE: &str = "/api/v1/apps/trace-app/sessions/current";
+const LOGIN: &str = "/api/v1/apps/trace-app/platform/auth/sessions";
+const ME: &str = "/api/v1/apps/trace-app/platform/auth/me";
+const REVOKE: &str = "/api/v1/apps/trace-app/platform/auth/sessions/current";
 const APP_ID: &str = "acf10000-0000-4000-8000-000000000001";
 const WX_APP: &str = "sensitive-wechat-app";
 const SECRET: &str = "sensitive-wechat-secret";

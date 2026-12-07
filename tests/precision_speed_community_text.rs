@@ -38,7 +38,7 @@ async fn reply_and_revoke_serialize_at_final_authorization() {
             let revoke = async {
                 let response = t
                     .server
-                    .delete("/api/v1/apps/precision-speed/sessions/current")
+                    .delete("/api/v1/apps/precision-speed/platform/auth/sessions/current")
                     .authorization_bearer(token(&actor))
                     .await;
                 assert_eq!(response.status_code().as_u16(), 204);
@@ -201,7 +201,7 @@ impl Test {
     async fn login(&self, app: &str, code: &str) -> Value {
         let response = self
             .server
-            .post(&format!("/api/v1/apps/{app}/sessions"))
+            .post(&format!("/api/v1/apps/{app}/platform/auth/sessions"))
             .json(&json!({"code":code}))
             .await;
         assert_eq!(response.status_code().as_u16(), 201);
@@ -1158,7 +1158,7 @@ async fn session_revoked_during_review_cannot_commit() {
             t.reviewer.ready.notified().await;
             let response = t
                 .server
-                .delete("/api/v1/apps/precision-speed/sessions/current")
+                .delete("/api/v1/apps/precision-speed/platform/auth/sessions/current")
                 .authorization_bearer(token(&a))
                 .await;
             assert_eq!(response.status_code().as_u16(), 204);

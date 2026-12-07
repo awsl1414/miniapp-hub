@@ -14,13 +14,21 @@
 
 ## 2. 平台下移与能力发现（W2）
 
-- [ ] 2.1 平台路由迁到 `/api/v1/apps/{app}/platform/{auth,profile,privacy,phone,avatar,files}`，`/me` 不再出现在应用根；同步 `#[utoipa::path]` 的 path 与 tag。
-- [ ] 2.2 分组按 `x-gate` 拆成 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`，`operationId` 改点号命名空间（`platform.auth.me` 等），`security` 逐操作声明、匿名写 `[]`。
-- [ ] 2.3 私有文件改「预留—上传—读取」：`POST /platform/files`、`PUT /platform/files/{uploadId}`、`GET /platform/files/{uploadId}`；`uploadId` 密码学随机、跨应用 `404`、读取只返回净化字节。更新 `miniapp-private-files` 主规格的路径与「不可猜测即授权」前提。
-- [ ] 2.4 头像完成改 `PUT /platform/avatar/uploads/{uploadId}`；`platform.avatar.head` 保留为显式操作。
-- [ ] 2.5 新增 `GET /platform/capabilities`，复用启动装配结果，响应形状见 `capability-discovery` 规格。
-- [ ] 2.6 退役旧路径（`/me`、`/sessions`、`/privacy-notice`、`/private-file-uploads/{upload}`）返回 `404`，无别名。
+- [x] 2.1 平台路由迁到 `/api/v1/apps/{app}/platform/{auth,profile,privacy,phone,avatar,files}`，`/me` 不再出现在应用根；同步 `#[utoipa::path]` 的 path 与 tag。
+- [x] 2.2 分组按 `x-gate` 拆成 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`，`operationId` 改点号命名空间（`platform.auth.me` 等），`security` 逐操作声明、匿名写 `[]`。
+- [x] 2.3 私有文件改「预留—上传—读取」：`POST /platform/files`、`PUT /platform/files/{uploadId}`、`GET /platform/files/{uploadId}`；`uploadId` 密码学随机、跨应用 `404`、读取只返回净化字节。更新 `miniapp-private-files` 主规格的路径与授权前提。**偏差**：三步按会话绑定交付（存储层的 `user_id`/`session_id` 非空且外键到身份表），匿名化见 2.8。
+- [x] 2.4 头像完成改 `PUT /platform/avatar/uploads/{uploadId}`；`platform.avatar.head` 保留为显式操作。
+- [x] 2.5 新增 `GET /platform/capabilities`，复用启动装配结果，响应形状见 `capability-discovery` 规格。
+- [x] 2.6 退役旧路径：`/me`、`/sessions`、`/privacy-notice` 已 `404` 且无别名。**未退役**：`/private-file-uploads/{upload}` 仍在服务社区配图字节上传（其 `uploadUrl` 由存储层 `PrivateFiles::form` 生成，改造属 3.2），所以本批保留，随 3.2 一起 `404`。
 - [ ] 2.7 验收：`make openapi` 后 `platform-*` 分组与设计一致；`GET /platform/capabilities` 在关闭若干域后仍 `200` 且内容随装配变化；旧路径 `404`。
+
+## 2.8 后续：私有文件匿名化与旧直传入口退役（不阻塞第 2 批）
+
+- [ ] 2.8.1 `migration/**` 去掉 `miniapp_private_files` 的 `user_id`/`session_id` 绑定（含复合外键与唯一约束重建），为匿名槽位留出可写形状。
+- [ ] 2.8.2 `src/platform/storage/**` 在 `lock_live_session` 之外增加不依赖会话的授权分支，并提供「按槽读取已封存代次」的公开入口；逐项复核封存、租约、回收与头像联动。
+- [ ] 2.8.3 `platform.files` 三条操作改回 `security: []`，删除 `platform-files` 分组描述里的会话绑定说明；`design.md` 决策 9 的「实施偏差」随之删除。
+- [ ] 2.8.4 3.2 落地社区配图资源路径后，删除 `/private-file-uploads/{upload}` 与 `UploadMultipart`，让 2.6 的退役清单完整。
+- [ ] 2.8.5 验收：匿名三步可跑通（无会话预留、上传、读取），跨应用 `404`，读取只返回净化字节；`make openapi-check` 归零。
 
 ## 3. precision-speed 重排（W3）
 

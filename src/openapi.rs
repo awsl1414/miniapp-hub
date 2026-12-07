@@ -13,10 +13,10 @@ use crate::{
             demo_b, precision_speed as candidates, precision_speed_community as community,
             precision_speed_results as results,
         },
-        platform::{miniapp_sessions, private_files, profile_privacy},
+        platform::{capabilities, miniapp_sessions, private_files, profile_privacy},
         webhooks::wechat_callback,
     },
-    dtos::common::ApiError,
+    dtos::common::{ApiError, Capabilities, FileReservation},
 };
 
 #[derive(OpenApi)]
@@ -24,7 +24,9 @@ use crate::{
     version = "3.1.0",
     info(title = "Miniapp Hub 小程序客户端 API", description = "标准装配提供的小程序客户端接口；按应用启用相应能力。"),
     paths(
-        private_files::upload, miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
+        private_files::stage_upload, private_files::reserve, private_files::upload, private_files::read,
+        miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
+        capabilities::read,
         profile_privacy::notice, profile_privacy::read_profile, profile_privacy::patch_profile,
         profile_privacy::consents, profile_privacy::grant, profile_privacy::withdraw,
         profile_privacy::copy, profile_privacy::erase, profile_privacy::verify_phone, profile_privacy::unlink_phone,
@@ -44,10 +46,15 @@ use crate::{
         results::claim_preview, results::claim, results::receipt,
         results::leaderboard, results::comparison
     ),
-    components(schemas(ApiError, candidates::PublicEgressResponse)),
+    components(schemas(ApiError, FileReservation, Capabilities, candidates::PublicEgressResponse)),
     modifiers(&SessionBearer, &PrivateFilesContract, &SessionContract, &ProfilePrivacyContract, &CandidateContract, &CommunityContract, &ImageBytesContract, &ResultsContract),
     tags(
-        (name = "platform", description = "平台公共接口"),
+        (name = "platform-auth", description = "平台登录、会话与当前身份"),
+        (name = "platform-profile", description = "平台本人资料与隐私；共用 profile_privacy 一个门"),
+        (name = "platform-phone", description = "平台本人手机号"),
+        (name = "platform-avatar", description = "平台本人头像；预留、完成、读取、删除"),
+        (name = "platform-files", description = "平台私有文件；预留、上传、读取三步统一。当前受限于存储层的会话绑定（user_id/session_id 非空且外键到身份表），三步都要求 sessionBearer；匿名上传是后续批次的目标态"),
+        (name = "platform-capabilities", description = "平台能力发现；返回当前应用启用的能力与模块"),
         (name = "precision-speed", description = "Precision Speed 匿名候选；仅显式绑定且启用的应用"),
         (name = "precision-speed-community", description = "Precision Speed 社区文字、回复及作者接口；仅显式绑定且启用的应用。部署可用 settings.products.precision_speed.community.enabled 整组关闭社区模块，关闭时本标签全部路径返回 404"),
         (name = "precision-speed-results", description = "Precision Speed 成绩私存、公开、认领与匿名榜单；依赖 settings.products.precision_speed.results_deployment_env 引用的部署秘密，缺失时返回 503"),
@@ -91,14 +98,16 @@ struct PrivateFilesContract;
 
 impl Modify for PrivateFilesContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
-        let op = api
+        // 旧 multipart 直传入口（社区配图仍在用）与「预留—上传—读取」三步共用同一套无线索错误面。
+        let legacy = api
             .paths
             .paths
             .get_mut(private_files::UPLOAD_PATH)
             .and_then(|item| item.post.as_mut())
             .expect("私有上传已登记");
         for code in ["404", "409", "413", "422", "503"] {
-            if let Some(utoipa::openapi::RefOr::T(response)) = op.responses.responses.get_mut(code)
+            if let Some(utoipa::openapi::RefOr::T(response)) =
+                legacy.responses.responses.get_mut(code)
             {
                 response.content.insert(
                     "application/json".into(),
@@ -106,7 +115,55 @@ impl Modify for PrivateFilesContract {
                 );
             }
         }
-        response_headers(op);
+        response_headers(legacy);
+
+        if let Some(reserve) = api
+            .paths
+            .paths
+            .get_mut(private_files::FILES_PATH)
+            .and_then(|item| item.post.as_mut())
+        {
+            file_errors(reserve, &["401", "404", "408", "413", "500", "503"]);
+        }
+        if let Some(item) = api.paths.paths.get_mut(private_files::FILE_PATH) {
+            if let Some(upload) = item.put.as_mut() {
+                file_errors(upload, &["401", "404", "409", "413", "422", "503"]);
+            }
+            if let Some(read) = item.get.as_mut() {
+                file_errors(read, &["401", "404", "408", "500", "503"]);
+            }
+        }
+    }
+}
+
+/// 私有文件入口的错误面：认证失败带挑战头，其余走公共信封。
+fn file_errors(operation: &mut Operation, codes: &[&str]) {
+    for code in codes {
+        let mut response = ResponseBuilder::new().description(code_note(code)).content(
+            "application/json",
+            Content::new(Some(Ref::from_schema_name("ApiError"))),
+        );
+        if *code == "401" {
+            response = response.header("WWW-Authenticate", header("Bearer", Some("Bearer")));
+        }
+        operation
+            .responses
+            .responses
+            .insert((*code).into(), response.build().into());
+    }
+    response_headers(operation);
+}
+
+fn code_note(code: &str) -> &'static str {
+    match code {
+        "401" => "unauthorized",
+        "404" => "not_found：槽位不存在、跨应用或不属于本人",
+        "409" => "conflict：写入状态已变化",
+        "413" => "payload_too_large",
+        "422" => "invalid_input：图片格式无效",
+        "408" => "request_timeout",
+        "500" => "internal_error",
+        _ => "service_unavailable",
     }
 }
 
@@ -143,6 +200,7 @@ impl Modify for ProfilePrivacyContract {
                 ("get", &mut item.get),
                 ("patch", &mut item.patch),
                 ("post", &mut item.post),
+                ("put", &mut item.put),
                 ("delete", &mut item.delete),
             ] {
                 let Some(op) = operation else {
@@ -156,7 +214,7 @@ impl Modify for ProfilePrivacyContract {
                 if path != NOTICE_PATH {
                     errors.push(("401", "unauthorized"));
                 }
-                if matches!(method, "patch" | "post") {
+                if matches!(method, "patch" | "post" | "put") {
                     errors.extend([
                         ("400", "bad_request"),
                         ("409", "conflict"),
@@ -165,7 +223,7 @@ impl Modify for ProfilePrivacyContract {
                     ]);
                 }
                 match (path.as_str(), method) {
-                    (RESERVE_PATH | COMPLETE_PATH, "post") => {
+                    (RESERVE_PATH, "post") | (COMPLETE_PATH, "put") => {
                         errors.extend([("422", "invalid_input"), ("503", "service_unavailable")])
                     }
                     (AVATAR_PATH, "get") => errors.extend([

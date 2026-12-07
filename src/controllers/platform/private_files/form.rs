@@ -20,7 +20,7 @@ const MAX_BODY: usize = MAX_INPUT_BYTES + OVERHEAD;
 const INVALID: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 const LARGE: StatusCode = StatusCode::PAYLOAD_TOO_LARGE;
 
-pub(super) async fn stage(
+pub(crate) async fn stage(
     files: &PrivateFiles,
     app: AppId,
     upload: Uuid,

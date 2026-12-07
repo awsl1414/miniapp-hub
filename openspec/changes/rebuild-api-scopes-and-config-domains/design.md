@@ -94,6 +94,16 @@
 
 **约束**：`uploadId` 必须是密码学随机、不可枚举；读取只返回净化后的字节，不暴露存储路径与对象键；跨应用视为 `404`。W2 实施 `miniapp-private-files` 时必须把「不可猜测即授权」写进规格与验收，否则匿名读就是越权读。
 
+#### 实施偏差（W2 批次 2 记录）
+
+本条在本批未能按「三步全匿名」落地，实施改成了会话绑定：
+
+- **原因**：现有存储层无法表达匿名槽位。`miniapp_private_files` 的 `user_id`、`session_id` 都是 `NOT NULL`，`user_id` 还有外键到 `miniapp_identities(app_id, id)`；`sealed`/`staged`/`lease` 的复合外键都把 `user_id` 当作键的一部分；封存、暂存、完成、回收的每一次状态转换都调 `lock_live_session`。没有会话与身份行就写不出槽位，也没有可用的读入口。
+- **本批做法**：`platform.files` 三条操作声明 `security: sessionBearer`，复用既有槽位、租约与封存机制，`uploadId` 仍是密码学随机标识；跨应用与跨会话一律 `404`，读取只返回净化后的 JPEG/PNG。
+- **副作用**：封存未绑定的代次仍按既有规则最多保留 60 分钟（到期由回收任务异步回收），所以三步目前是「临时存取」而非长期存储。
+- **匿名化需要的改造范围**：去掉 `user_id`/`session_id` 绑定（含复合外键与唯一约束的重建）、在 `lock_live_session` 之外引入不依赖会话的授权分支、给存储层增加按槽读取已封存代次的公开入口，并相应复核封存/回收/租约与 `miniapp_profile_avatars` 的联动；集中在 `migration/**` 与 `src/platform/storage/**`。
+- **归属**：不阻塞本批，已记入 `tasks.md` 的后续任务。
+
 ## Risks / Trade-offs
 
 - **一次性大改**：65 个操作全部换 `operationId`、62 个路径落位、5 个分组拆成 10 个。前端与 Bruno 必须同批改；中途状态不可上线，只能整体切换。

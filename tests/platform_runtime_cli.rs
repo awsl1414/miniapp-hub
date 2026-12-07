@@ -330,7 +330,7 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
             let settings = json!({"platform":{"apps":apps}});
             cli.configure(&settings.to_string(), false, None)?;
             let (child, url) = cli.start().await;
-            assert_eq!(http().post(format!("{url}/api/v1/apps/r1-3/sessions")).send().await.unwrap().status(), 404);
+            assert_eq!(http().post(format!("{url}/api/v1/apps/r1-3/platform/auth/sessions")).send().await.unwrap().status(), 404);
             child.stop()?;
         }
         assert_eq!(counts(scope.db()).await, (1, 0, 0));
@@ -402,7 +402,7 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
         }
         cli.configure(&settings.to_string(), true, None)?;
         let (child, url) = cli.start().await;
-        assert_eq!(http().get(format!("{url}/api/v1/apps/r1-2/me")).bearer_auth(SESSION).send().await.unwrap().status(), 200);
+        assert_eq!(http().get(format!("{url}/api/v1/apps/r1-2/platform/auth/me")).bearer_auth(SESSION).send().await.unwrap().status(), 200);
         child.stop()?;
         assert_eq!(counts(scope.db()).await, original);
         let both = json!({"platform":{"apps":[first,existing]}});
@@ -416,7 +416,7 @@ async fn real_start_validates_settings_and_commits_bindings_and_notices_together
         assert_eq!(counts(&scope.reconnect().await?).await, original);
         scope.db().execute_unprepared("DROP TRIGGER r1_fail_commit ON miniapp_privacy_notices; DROP FUNCTION r1_fail_commit()").await.unwrap();
         let (child, url) = cli.start().await;
-        assert_eq!(http().get(format!("{url}/api/v1/apps/r1-1/me")).bearer_auth(SESSION).send().await.unwrap().status(), 401);
+        assert_eq!(http().get(format!("{url}/api/v1/apps/r1-1/platform/auth/me")).bearer_auth(SESSION).send().await.unwrap().status(), 401);
         child.stop()?;
         assert_eq!(counts(scope.db()).await, (3, 2, 1));
         Ok(())

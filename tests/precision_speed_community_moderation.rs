@@ -72,7 +72,7 @@ impl Test {
     async fn login(&self, app: &str, code: &str) -> Value {
         let response = self
             .server
-            .post(&format!("/api/v1/apps/{app}/sessions"))
+            .post(&format!("/api/v1/apps/{app}/platform/auth/sessions"))
             .json(&json!({"code":code}))
             .await;
         assert_eq!(response.status_code().as_u16(), 201);

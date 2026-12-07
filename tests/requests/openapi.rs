@@ -84,7 +84,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
     // 包含游客凭证签发在内的公开客户端操作总数；增删路径时同步修正。
-    assert_eq!(client.len(), 62);
+    assert_eq!(client.len(), 66);
     assert!(
         client
             .iter()
@@ -162,7 +162,7 @@ fn operations_tags_and_components_are_consistent_in_all_documents() {
 }
 
 #[test]
-fn every_client_operation_uses_explicit_camel_case_domain_naming() {
+fn every_client_operation_uses_explicit_module_namespaced_naming() {
     let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
     let ids = operations(&doc)
         .map(|(method, path, op)| {
@@ -176,15 +176,23 @@ fn every_client_operation_uses_explicit_camel_case_domain_naming() {
     // 数量由操作清单决定，新增接口不应让本断言失败；这里只保证非空。
     assert!(!ids.is_empty());
     for (method, path, id) in ids {
-        let mut chars = id.chars();
-        assert!(
-            matches!(chars.next(), Some(first) if first.is_ascii_lowercase()),
-            "操作 ID 必须以小写字母开头：{method} {path} ({id})"
-        );
-        assert!(
-            chars.all(|character| character.is_ascii_alphanumeric()),
-            "操作 ID 只允许 ASCII 字母和数字：{method} {path} ({id})"
-        );
+        // 平台操作已按设计改成点号命名空间（如 `platform.auth.readMe`）；未重排的产品
+        // 操作仍是扁平驼峰。两段都必须以模块名开头、只用 ASCII 字母数字，不得用下划线。
+        for segment in id.split('.') {
+            assert!(
+                !segment.is_empty(),
+                "操作 ID 不得有空段：{method} {path} ({id})"
+            );
+            let mut chars = segment.chars();
+            assert!(
+                matches!(chars.next(), Some(first) if first.is_ascii_lowercase()),
+                "操作 ID 每段必须以小写字母开头：{method} {path} ({id})"
+            );
+            assert!(
+                chars.all(|character| character.is_ascii_alphanumeric()),
+                "操作 ID 只允许 ASCII 字母和数字与点号分隔：{method} {path} ({id})"
+            );
+        }
         assert!(
             !id.contains('_'),
             "操作 ID 不得使用下划线：{method} {path} ({id})"
@@ -647,7 +655,7 @@ async fn profile_data_replaces_retired_path_in_standard_router() {
     let boot = crate::common::boot(sea_orm::DatabaseConnection::default())
         .await
         .unwrap();
-    let current = "/api/v1/apps/{app}/me/profile-data";
+    let current = "/api/v1/apps/{app}/platform/privacy/data";
     let retired = "/api/v1/apps/{app}/me/personal-data";
     let routes = App::routes(&boot.app_context).collect();
     assert!(routes.iter().all(|route| route.uri != retired));
@@ -666,10 +674,119 @@ async fn profile_data_replaces_retired_path_in_standard_router() {
         assert_eq!(retired.status_code(), StatusCode::NOT_FOUND);
         assert!(!retired.headers().contains_key(header::LOCATION));
         let disabled = server
-            .method(method, "/api/v1/apps/example/me/profile-data")
+            .method(method, "/api/v1/apps/example/platform/privacy/data")
             .await;
         assert_eq!(disabled.status_code(), StatusCode::NOT_FOUND);
         assert_eq!(disabled.headers()[header::CACHE_CONTROL], "no-store");
+    }
+}
+
+#[test]
+fn documents_private_files_as_three_session_bound_steps() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let files = "/api/v1/apps/{app}/platform/files";
+    let file = "/api/v1/apps/{app}/platform/files/{uploadId}";
+    let reserve = &doc["paths"][files]["post"];
+    assert_eq!(reserve["operationId"], "platform.files.reserve");
+    assert_eq!(reserve["tags"], json!(["platform-files"]));
+    assert_eq!(reserve["security"], json!([{"sessionBearer": []}]));
+    assert_eq!(
+        reserve["responses"]["201"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/FileReservation"
+    );
+    for method in ["put", "get"] {
+        let op = &doc["paths"][file][method];
+        assert_eq!(op["tags"], json!(["platform-files"]));
+        // 存储层要求 slot 绑定到会话，因此三步都是会话绑定，不是匿名。
+        assert_eq!(op["security"], json!([{"sessionBearer": []}]));
+    }
+    let upload = &doc["paths"][file]["put"];
+    assert_eq!(upload["operationId"], "platform.files.upload");
+    assert!(
+        upload["requestBody"]["content"]
+            .get("application/octet-stream")
+            .is_some()
+    );
+    let read = &doc["paths"][file]["get"];
+    assert_eq!(read["operationId"], "platform.files.read");
+    assert!(
+        read["responses"]["200"]["content"]
+            .get("image/jpeg")
+            .is_some()
+    );
+    let schema = &doc["components"]["schemas"]["FileReservation"];
+    assert_eq!(
+        schema["required"],
+        json!(["uploadId", "uploadUrl", "expiresAtMs"])
+    );
+}
+
+#[test]
+fn documents_capabilities_as_anonymous_app_scoped_discovery() {
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let op = &doc["paths"]["/api/v1/apps/{app}/platform/capabilities"]["get"];
+    assert_eq!(op["operationId"], "platform.capabilities.read");
+    assert_eq!(op["tags"], json!(["platform-capabilities"]));
+    // 匿名即不声明 security：OAS 里缺失等同于无认证要求。
+    assert!(op.get("security").is_none());
+    assert_eq!(
+        op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/Capabilities"
+    );
+    let schema = &doc["components"]["schemas"]["Capabilities"];
+    assert_eq!(
+        schema["required"],
+        json!(["app", "capabilities", "modules"])
+    );
+    assert_eq!(
+        schema["properties"]["product"]["type"],
+        json!(["string", "null"])
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn retired_app_root_paths_are_gone_without_redirects() {
+    let boot = crate::common::boot(sea_orm::DatabaseConnection::default())
+        .await
+        .unwrap();
+    let server = TestServer::builder()
+        .mock_transport()
+        .build(boot.router.unwrap())
+        .unwrap();
+    for (method, suffix) in [
+        (Method::GET, "/me"),
+        (Method::POST, "/sessions"),
+        (Method::DELETE, "/sessions/current"),
+        (Method::GET, "/privacy-notice"),
+    ] {
+        let retired = server
+            .method(method, &format!("/api/v1/apps/example{suffix}"))
+            .await;
+        assert_eq!(retired.status_code(), StatusCode::NOT_FOUND, "{suffix}");
+        // 退役就是不存在：不重定向、不指向新路径。
+        assert!(
+            !retired.headers().contains_key(header::LOCATION),
+            "{suffix}"
+        );
+    }
+    // 新路径确实登记在标准路由上；没有装配时运行态仍是 404，故对照路由表而不是响应。
+    let boot = crate::common::boot(sea_orm::DatabaseConnection::default())
+        .await
+        .unwrap();
+    let routes = App::routes(&boot.app_context).collect();
+    for (method, suffix) in [
+        (Method::GET, "/platform/auth/me"),
+        (Method::POST, "/platform/auth/sessions"),
+        (Method::GET, "/platform/privacy/notice"),
+    ] {
+        let uri = format!("/api/v1/apps/{{app}}{suffix}");
+        assert!(
+            routes.iter().any(|route| {
+                route.uri == uri && route.actions.iter().any(|action| action == method.as_str())
+            }),
+            "{suffix}"
+        );
     }
 }
 
@@ -700,7 +817,7 @@ fn documents_profile_privacy_scope_and_erasure() {
         schemas["Profile"]["required"],
         json!(["revision", "nickname"])
     );
-    let avatar = &paths[path("me/profile/avatar")];
+    let avatar = &paths[path("platform/avatar")];
     let read = &avatar["get"];
     assert_eq!(read["security"], json!([{"sessionBearer": []}]));
     assert!(
@@ -724,22 +841,22 @@ fn documents_profile_privacy_scope_and_erasure() {
             .len(),
         2
     );
-    let verify = &paths[path("me/phone-verifications")]["post"];
-    let unlink = &paths[path("me/phone")]["delete"];
+    let verify = &paths[path("platform/phone/verifications")]["post"];
+    let unlink = &paths[path("platform/phone")]["delete"];
     assert!(
         verify["responses"]["503"]["headers"]
             .get("Retry-After")
             .is_none()
     );
     assert!(unlink["responses"]["204"].get("content").is_none());
-    let notice = &paths[path("privacy-notice")]["get"];
+    let notice = &paths[path("platform/privacy/notice")]["get"];
     assert!(notice.get("security").is_none());
     assert!(notice["responses"].get("401").is_none());
-    let profile = &paths[path("me/profile")];
-    let consents = &paths[path("me/privacy-consents")];
+    let profile = &paths[path("platform/profile")];
+    let consents = &paths[path("platform/privacy/consents")];
     assert!(paths.get(path("me/personal-data")).is_none());
-    let data = &paths[path("me/profile-data")];
-    let purpose = &paths[path("me/privacy-consents/{purpose}")]["delete"];
+    let data = &paths[path("platform/privacy/data")];
+    let purpose = &paths[path("platform/privacy/consents/{purpose}")]["delete"];
     for op in [
         &profile["get"],
         &profile["patch"],
@@ -812,9 +929,9 @@ fn documents_session_input_bearer_and_every_public_result() {
         "date-time"
     );
 
-    let login = &spec["paths"]["/api/v1/apps/{app}/sessions"]["post"];
-    let me = &spec["paths"]["/api/v1/apps/{app}/me"]["get"];
-    let revoke = &spec["paths"]["/api/v1/apps/{app}/sessions/current"]["delete"];
+    let login = &spec["paths"]["/api/v1/apps/{app}/platform/auth/sessions"]["post"];
+    let me = &spec["paths"]["/api/v1/apps/{app}/platform/auth/me"]["get"];
+    let revoke = &spec["paths"]["/api/v1/apps/{app}/platform/auth/sessions/current"]["delete"];
     assert!(login.get("security").is_none());
     assert_eq!(login["requestBody"]["required"], true);
     assert_eq!(

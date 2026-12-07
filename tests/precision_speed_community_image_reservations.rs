@@ -134,7 +134,7 @@ async fn login(router: &Router) -> String {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/apps/{APP}/sessions"))
+                .uri(format!("/api/v1/apps/{APP}/platform/auth/sessions"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({"code": LOGIN_CODE}).to_string()))
                 .unwrap(),

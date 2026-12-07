@@ -53,6 +53,31 @@ pub struct ApiError {
     pub details: Option<serde_json::Value>,
 }
 
+/// 当前应用实际装配的能力与模块。
+///
+/// `capabilities` 是分组 `x-gate` 符号，`modules` 是 URL 第一段；两者都不含能力内容、
+/// 密钥引用名或配置值，客户端只用它决定渲染哪些入口。
+#[derive(serde::Serialize, TS, utoipa::ToSchema)]
+pub struct Capabilities {
+    pub app: String,
+    pub product: Option<String>,
+    pub capabilities: Vec<String>,
+    pub modules: Vec<String>,
+}
+
+/// 私有文件的上传预留。
+///
+/// `uploadId` 是密码学随机的槽标识：它既是对象标识，也是 `PUT`/`GET` 的路径参数；
+/// 读写仍受会话与应用归属校验，跨应用一律 `404`。
+#[derive(serde::Serialize, TS, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileReservation {
+    pub upload_id: String,
+    pub upload_url: String,
+    #[ts(type = "number")]
+    pub expires_at_ms: i64,
+}
+
 #[derive(Clone)]
 pub(crate) struct PublicApiError;
 

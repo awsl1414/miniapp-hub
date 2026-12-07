@@ -103,7 +103,7 @@ fn item_path(app: &str, id: &str) -> String {
 
 async fn login(server: &TestServer, app: &str, code: &str) -> String {
     let response = server
-        .post(&format!("/api/v1/apps/{app}/sessions"))
+        .post(&format!("/api/v1/apps/{app}/platform/auth/sessions"))
         .json(&json!({"code": code}))
         .await;
     response.assert_status(StatusCode::CREATED);

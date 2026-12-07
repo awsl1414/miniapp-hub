@@ -6,9 +6,62 @@
 
 ## Requirements
 
-### Requirement: 用途绑定的有界上传
+### Requirement: 预留—上传—读取三步
 
-平台 SHALL 提供 POST /api/v1/apps/{app}/private-file-uploads/{upload}，仅接受先 uploadGrant 后 file 各一的有界 multipart 表单。内部签发绑定应用、主体、会话、用途、槽位、字节上限及五分钟期限；上传不另需 Bearer，提交复验槽位与会话。默认关闭；仅此方法和路径使用 60 秒上传预算及独立限体。
+平台 SHALL 提供三步私有文件接口：`POST /api/v1/apps/{app}/platform/files` 预留、`PUT /api/v1/apps/{app}/platform/files/{uploadId}` 上传、`GET /api/v1/apps/{app}/platform/files/{uploadId}` 读取。`uploadId` SHALL 是密码学随机的槽标识，作为对象标识出现在后两步路径中。
+
+三步当前都要求 `sessionBearer`：存储层的槽位绑定到应用、身份与建立预留的会话，`user_id`/`session_id` 非空且外键到身份表，因此匿名槽位尚不可表达。同一 `uploadId` 只对建立它的应用与会话有效。
+
+#### Scenario: 三步主链路
+
+- **WHEN** 同一会话依次预留、上传、读取
+- **THEN** 预留返回 `201` 与 `uploadId`/`uploadUrl`/`expiresAtMs`；上传返回 `204`；读取返回净化后的 JPEG 或 PNG 字节。上传超过预留上限 `413`，图片格式无效 `422`，槽位不存在、已封存或过期 `409`/`404`，暂态故障 `503`。
+
+#### Scenario: 跨应用与跨会话读取
+
+- **WHEN** 另一应用，或同一应用的另一会话请求同一 `uploadId`
+- **THEN** 返回 `404`，不区分「不存在」「不属于本应用」与「不属于本人」，不泄露槽位是否存在。
+
+#### Scenario: 无会话访问
+
+- **WHEN** 三步中任一步不带 `Authorization: Bearer`
+- **THEN** 返回 `401` 并带 `WWW-Authenticate: Bearer`，不返回 `404`；路径存在与否不作为越权探测手段。
+
+### Requirement: 上传即净化封存
+
+平台 SHALL 在上传步骤完成净化与不可变封存，读取端口只输出净化后的 JPEG/PNG，不返回原图、存储路径或对象键。读取端口 SHALL 带 `private, no-store` 与 `nosniff`，不发通用下载令牌，不支持重定向。
+
+#### Scenario: 只读净化字节
+
+- **WHEN** 上传任意受支持图片后读取
+- **THEN** 返回的字节是重新编码的净化图，响应头 `Content-Type` 为 `image/jpeg` 或 `image/png`，`Cache-Control` 为 `private, no-store`。
+
+#### Scenario: 不合格输入
+
+- **WHEN** 上传空正文、超限正文或非图片字节
+- **THEN** 分别返回 `422`、`413`、`422`，不登记新的封存代次。
+
+### Requirement: 不可猜测标识不等于匿名授权
+
+`uploadId` 不可枚举只降低猜中概率，不构成授权。三步的授权前提是「会话 + 应用归属 + 槽位归属」三者同时成立；跨应用或跨会话一律 `404`。
+
+#### Scenario: 拿到他人 uploadId
+
+- **WHEN** 攻击者持有他人的 `uploadId` 但没有该应用的有效会话
+- **THEN** 无法读取或写入，返回 `401` 或 `404`，不返回字节。
+
+### Requirement: 封存未绑定的保留期
+
+没有业务引用绑定的封存代次 SHALL 按既有规则最多保留 60 分钟，到期由回收任务异步回收。因此本三步当前是临时存取通道：超过保留期的 `uploadId` 读取返回 `404`。
+
+#### Scenario: 过期读取
+
+- **WHEN** 封存后超过未绑定保留期再读取
+- **THEN** 返回 `404`，不返回字节，也不复活代次。
+
+### Requirement: 用途绑定的社区直传入口
+
+社区配图的字节上传仍使用 `POST /api/v1/apps/{app}/private-file-uploads/{upload}`，仅接受先 `uploadGrant` 后 `file` 各一的有界 multipart 表单。该入口随社区配图改成资源生命周期路径（`POST|PUT|DELETE /community/me/drafts/{draftId}/images[/{imageId}]`）一并退役，退役后旧路径返回 `404`。
 
 #### Scenario: 只写暂存及失败
 
