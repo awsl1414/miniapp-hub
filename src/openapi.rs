@@ -24,7 +24,8 @@ use crate::{
     version = "3.1.0",
     info(title = "Miniapp Hub 小程序客户端 API", description = "标准装配提供的小程序客户端接口；按应用启用相应能力。"),
     paths(
-        private_files::reserve, private_files::upload, private_files::read,
+        private_files::reserve, private_files::upload, private_files::upload_via_post,
+        private_files::read,
         miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
         capabilities::read,
         profile_privacy::notice, profile_privacy::read_profile, profile_privacy::patch_profile,
@@ -135,7 +136,11 @@ impl Modify for PrivateFilesContract {
             file_errors(reserve, &["401", "404", "408", "413", "500", "503"]);
         }
         if let Some(item) = api.paths.paths.get_mut(private_files::FILE_PATH) {
-            if let Some(upload) = item.put.as_mut() {
+            // 上传的 PUT 与 POST 是同一个实现，错误面必须一致，否则客户端按方法选型会被误导。
+            for upload in [item.put.as_mut(), item.post.as_mut()]
+                .into_iter()
+                .flatten()
+            {
                 file_errors(upload, &["401", "404", "409", "413", "422", "503"]);
             }
             if let Some(read) = item.get.as_mut() {

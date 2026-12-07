@@ -17,8 +17,10 @@ use tower_http::timeout::TimeoutLayer;
 use crate::controllers::platform::private_files::FILE_PATH;
 
 /// 字节上传是唯一吃 60 秒预算的请求：multer 表单带整张图，不能用普通读写的全局超时。
+/// 小程序通道用 POST（`wx.uploadFile` 固定 multipart POST），与 PUT 共用同一个 handler，
+/// 因此两者都必须拿到同一预算，否则小程序上传会落到全局超时。
 pub(crate) fn is_upload(request: &Request) -> bool {
-    request.method() == Method::PUT
+    matches!(*request.method(), Method::PUT | Method::POST)
         && request
             .extensions()
             .get::<MatchedPath>()

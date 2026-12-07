@@ -180,7 +180,7 @@ Hub SHALL 以 `settings.products.precision_speed.community.enabled`（环境变�
 #### Scenario: 预留、完成与 `ready` 语义
 
 - **WHEN** 作者为同一草稿预留两张配图，分别写入字节并对其中一张提交完成，依次尝试空正文、带成员的对象正文与合法空对象
-- **THEN** 预留返回 `200`，`slots` 顺序与输入严格一致，只有 `uploaded:false` 带同应用可信上传地址与表单字段；空正文得 `400 bad_request`，带成员的正文得 `422 invalid_input`，`{}` 得 `200 {imageId,state:"ready",expiresAtMs}`。`ready` 只表示精确代次已封存且未绑定，客户端不据此显示已发布；上传表单的 `204` 只表示字节已暂存并封存，不是审核通过、发布或绑定的事实。上传地址是平台通用入口 `PUT /platform/files/{uploadId}`（与 `formFields.uploadGrant` 一并使用），旧的 `POST /private-file-uploads/{upload}` 已退役且不保留别名。
+- **THEN** 预留返回 `200`，`slots` 顺序与输入严格一致，只有 `uploaded:false` 带同应用可信上传地址与表单字段；空正文得 `400 bad_request`，带成员的正文得 `422 invalid_input`，`{}` 得 `200 {imageId,state:"ready",expiresAtMs}`。`ready` 只表示精确代次已封存且未绑定，客户端不据此显示已发布；上传表单的 `204` 只表示字节已暂存并封存，不是审核通过、发布或绑定的事实。上传地址是平台通用入口 `/platform/files/{uploadId}`，`PUT` 与 `POST` 同义（与 `formFields.uploadGrant` 一并使用），小程序端用 `POST`，旧的 `POST /private-file-uploads/{upload}` 已退役且不保留别名。
 
 #### Scenario: 传输、封存竞争与失败恢复
 

@@ -16,7 +16,7 @@ settings:
       enabled: true
 ```
 
-重启后向业务签发方取得该应用、上传槽位、用途对应的有效上传 grant。没有已接入的签发方时，单靠开关不能签发：当前没有通用的完成或列表 HTTP，目前仅[本人头像](privacy.md#设置和清除本人头像)已接入图片业务。不要把存储路径拼成 URL。字节上传走 `PUT /platform/files/{uploadId}`：先 `uploadGrant` 后 `file` 的两段 multipart，除表单凭据外还要带同应用会话 Bearer：
+重启后向业务签发方取得该应用、上传槽位、用途对应的有效上传 grant。没有已接入的签发方时，单靠开关不能签发：当前没有通用的完成或列表 HTTP，目前仅[本人头像](privacy.md#设置和清除本人头像)已接入图片业务。不要把存储路径拼成 URL。字节上传走 `/platform/files/{uploadId}`，`PUT` 与 `POST` 同义；小程序只能用 `wx.uploadFile` 发出的 `POST`。表单是先 `uploadGrant` 后 `file` 的两段 multipart，除表单凭据外还要带同应用会话 Bearer：
 
 ```sh
 API=http://127.0.0.1:5150/api/v1/apps/example
@@ -28,7 +28,7 @@ printf '%s' "$GRANT" | curl -sSi -X PUT "$API/platform/files/$UPLOAD" \
   -F 'uploadGrant=<-' -F "file=@$FILE;type=image/jpeg"
 ```
 
-`204` 表示暂存，不能用它证明封存成功或访问获准。可放心试用的离线方式：准备[隔离专库](local.md#postgresql-与隔离验证)，运行 `python3 tests/bruno/run.py files`。它替你签发当轮 grant、准备临时目录和合成图片，然后执行[有效上传](../../tests/bruno/platform/private_files/valid.bru)等请求；不导出 grant。
+小程序端把 `-X PUT` 换成默认的 `POST`（`wx.uploadFile` 只能发 POST multipart），表单与响应完全相同。`204` 表示暂存，不能用它证明封存成功或访问获准。可放心试用的离线方式：准备[隔离专库](local.md#postgresql-与隔离验证)，运行 `python3 tests/bruno/run.py files`。它替你签发当轮 grant、准备临时目录和合成图片，然后执行[有效上传](../../tests/bruno/platform/private_files/valid.bru)等请求；不导出 grant。
 
 `404` 核应用、grant 和期限；`413` 核大小；`422` 核字段顺序与格式；`409` 查是否已封存；`503` 查私有根和权限。结果不明由签发方核对原槽位，不盲目开新槽位或删文件。生产另验网关限体/超时、容器挂载、独占盘及盘库恢复。
 

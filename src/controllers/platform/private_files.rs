@@ -29,8 +29,12 @@ pub const FILE_PATH: &str = "/api/v1/apps/{app}/platform/files/{uploadId}";
 pub fn routes() -> Routes {
     Routes::new()
         .add(FILES_PATH, post(reserve))
-        .add(FILE_PATH, get(read).put(upload))
+        .add(FILE_PATH, get(read).put(upload).post(upload_via_post))
 }
+
+// 微信小程序的上传 API 固定为 POST multipart（`wx.uploadFile` 没有 method 参数），
+// 所以同一路径同时接受 PUT 与 POST，两者只在这里登记操作差异，行为由
+// `stage_and_seal` 一段逻辑承担，不按方法分叉。
 
 #[utoipa::path(put, operation_id = "platform.files.upload", path = "/api/v1/apps/{app}/platform/files/{uploadId}", tag = "platform-files",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("uploadId" = String, Path, format = "uuid", description = "预留返回的槽标识")),
@@ -43,11 +47,34 @@ async fn upload(
     State(ctx): State<AppContext>,
     request: Request,
 ) -> Wire<([(axum::http::HeaderName, &'static str); 1], StatusCode)> {
+    stage_and_seal(extracted, &ctx, request).await
+}
+
+#[utoipa::path(post, operation_id = "platform.files.uploadViaPost", path = "/api/v1/apps/{app}/platform/files/{uploadId}", tag = "platform-files",
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("uploadId" = String, Path, format = "uuid", description = "预留返回的槽标识")),
+    security(("sessionBearer" = [])),
+    request_body(content = crate::dtos::private_files::UploadMultipart, content_type = "multipart/form-data", description = "先传 uploadGrant，再传唯一的 file；凭据是预留时签发的表单凭据，会话 Bearer 另行校验。"),
+    description = "与 `platform.files.upload` 语义、校验与响应完全一致，为 `wx.uploadFile` 固定 POST 的小程序通道登记；两者共用同一段实现。",
+    responses((status = 204, description = "仅表示暂存完成")))]
+async fn upload_via_post(
+    extracted: std::result::Result<Path<(String, Uuid)>, PathRejection>,
+    State(ctx): State<AppContext>,
+    request: Request,
+) -> Wire<([(axum::http::HeaderName, &'static str); 1], StatusCode)> {
+    stage_and_seal(extracted, &ctx, request).await
+}
+
+/// 两个方法共用的上传实现：认证、准入、表单暂存与封存都不看请求方法。
+async fn stage_and_seal(
+    extracted: std::result::Result<Path<(String, Uuid)>, PathRejection>,
+    ctx: &AppContext,
+    request: Request,
+) -> Wire<([(axum::http::HeaderName, &'static str); 1], StatusCode)> {
     let (key, id) = path(extracted)?;
-    let (sessions, files, app) = resolve(&ctx, &key)?;
+    let (sessions, files, app) = resolve(ctx, &key)?;
     let headers = request.headers().clone();
     no_query(request.uri())?;
-    let actor = authenticate(&ctx, &sessions, &key, &headers).await?;
+    let actor = authenticate(ctx, &sessions, &key, &headers).await?;
     let _permit = files.admit_request(app).map_err(|error| error.status())?;
     // 表单凭据给出的是预留的那个槽（含用途）；封存必须封同一个槽，
     // 而认人认会话由会话 Bearer 与存储层的会话绑定共同保证。
@@ -58,7 +85,7 @@ async fn upload(
         return Err(FileError::Missing.into());
     }
     files
-        .complete_as(&ctx, &actor, slot.slot, None)
+        .complete_as(ctx, &actor, slot.slot, None)
         .await
         .map_err(WireError::from)?;
     Ok((

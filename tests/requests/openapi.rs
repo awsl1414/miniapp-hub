@@ -84,7 +84,7 @@ async fn each_openapi_matches_its_actual_route_scope() {
     let client = documented(&json!(ApiDoc::openapi()));
     let service = documented(&json!(ServiceApiDoc::openapi()));
     // 包含游客凭证签发在内的公开客户端操作总数；增删路径时同步修正。
-    assert_eq!(client.len(), 66);
+    assert_eq!(client.len(), 67);
     assert!(
         client
             .iter()
@@ -727,7 +727,7 @@ fn documents_private_files_as_three_session_bound_steps() {
         reserve["responses"]["201"]["content"]["application/json"]["schema"]["$ref"],
         "#/components/schemas/FileReservation"
     );
-    for method in ["put", "get"] {
+    for method in ["put", "post", "get"] {
         let op = &doc["paths"][file][method];
         assert_eq!(op["tags"], json!(["platform-files"]));
         // 存储层要求 slot 绑定到会话，因此三步都是会话绑定，不是匿名。
@@ -735,6 +735,17 @@ fn documents_private_files_as_three_session_bound_steps() {
     }
     let upload = &doc["paths"][file]["put"];
     assert_eq!(upload["operationId"], "platform.files.upload");
+    // 小程序的上传 API 固定 POST multipart，同一路径必须再有一个同义操作；
+    // 两者除 operationId 与描述外逐字段相同，实现也共用一段代码。
+    let via_post = &doc["paths"][file]["post"];
+    assert_eq!(via_post["operationId"], "platform.files.uploadViaPost");
+    let mut documented_upload = upload.clone();
+    let mut documented_post = via_post.clone();
+    for op in [&mut documented_upload, &mut documented_post] {
+        op["operationId"] = json!("platform.files.upload");
+        op.as_object_mut().unwrap().remove("description");
+    }
+    assert_eq!(documented_post, documented_upload);
     // 字节上传就是先 grant 后 file 的有界 multipart，没有独立的完成步骤。
     assert_eq!(
         upload["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"],

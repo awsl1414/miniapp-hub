@@ -1,0 +1,30 @@
+meta {
+  name: post-file-upload-missing-grant
+  type: http
+  seq: 69
+}
+
+post {
+  url: {{baseUrl}}{{filePostUploadUrl}}
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{fileTokenA}}
+}
+
+body:multipart-form {
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("缺 uploadGrant 的 POST 是表单错误，不是方法不允许", function () {
+    expect(res.getBody().code).to.equal("invalid_input");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

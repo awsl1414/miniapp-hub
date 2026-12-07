@@ -81,14 +81,15 @@ use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
     extract::Request,
-    http::{StatusCode, header},
+    http::{Method, StatusCode, header},
     response::Response,
 };
 use futures_util::StreamExt;
+use loco_rs::app::AppContext;
 use miniapp_hub::{
     models::miniapp_sessions::Model,
     platform::{
-        auth::Sessions,
+        auth::{Authenticated, Sessions},
         storage::{FileError, FileReference, PrivateFiles, Purpose, SealedFile, UploadForm},
     },
 };
@@ -105,13 +106,48 @@ fn multipart(grant: &str, field: &str, file: &[u8]) -> Vec<u8> {
     body.extend_from_slice(b"\r\n--f1--\r\n");
     body
 }
-/// 字节上传就是资源成员上的 `PUT`：先 grant 后 file 的 multipart，另需同应用会话 Bearer。
-fn upload(path: &str, data: Body) -> Request {
-    Request::put(path)
+/// 字节上传是资源成员上的 `PUT` 或 `POST`：先 grant 后 file 的 multipart，另需同应用会话 Bearer。
+/// 小程序的上传 API 固定 POST multipart，所以两条方法走同一个 handler。
+fn upload_with(method: Method, path: &str, data: Body) -> Request {
+    Request::builder()
+        .method(method)
+        .uri(path)
         .header(header::CONTENT_TYPE, "multipart/form-data; boundary=f1")
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .body(data)
         .unwrap()
+}
+
+fn upload(path: &str, data: Body) -> Request {
+    upload_with(Method::PUT, path, data)
+}
+
+/// 只有 `file` 字段的表单：第一个字段不是 `uploadGrant`，用于验证表单形状校验先于其他判断。
+fn file_only(file: &[u8]) -> Vec<u8> {
+    let mut body =
+        b"--f1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n\r\n"
+            .to_vec();
+    body.extend_from_slice(file);
+    body.extend_from_slice(b"\r\n--f1--\r\n");
+    body
+}
+
+/// 同一条请求的完整可观察结果：状态码、缓存头与正文。两条通道必须给出同一份。
+async fn observed(
+    router: &Router,
+    method: &Method,
+    path: &str,
+    body: Vec<u8>,
+) -> (StatusCode, String) {
+    let response = router
+        .clone()
+        .oneshot(upload_with(method.clone(), path, Body::from(body)))
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 async fn send(
     router: &Router,
@@ -186,6 +222,189 @@ async fn authorized_upload_seal_private_reads_and_revoke() {
     common::db::Scope::run(async |scope| {
         let f = wire::Fixture::new(scope).unwrap();
         exercise(&f).await;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 同一条上传请求在 `PUT` 与 `POST` 上的可观察结果，按顺序：缺 `uploadGrant`、未知表单字段、
+/// 凭据不符、正常上传、已封存槽重复提交、另一槽正常上传、换字节重放。
+async fn channel_observations(
+    router: &Router,
+    ctx: &AppContext,
+    files: &PrivateFiles,
+    actor: &Authenticated,
+    method: Method,
+) -> Vec<(StatusCode, String)> {
+    let method = &method;
+    let slot = files
+        .issue(ctx, "alpha", actor, Purpose::Feedback, 1024)
+        .await
+        .unwrap();
+    let url = slot.upload_url.clone();
+    let mut observations = vec![
+        observed(router, method, &url, file_only(JPEG)).await,
+        observed(
+            router,
+            method,
+            &url,
+            multipart(&slot.upload_grant, "userId", JPEG),
+        )
+        .await,
+        observed(
+            router,
+            method,
+            &url,
+            multipart(&"B".repeat(43), "file", JPEG),
+        )
+        .await,
+        observed(
+            router,
+            method,
+            &url,
+            multipart(&slot.upload_grant, "file", JPEG),
+        )
+        .await,
+        observed(
+            router,
+            method,
+            &url,
+            multipart(&slot.upload_grant, "file", JPEG),
+        )
+        .await,
+    ];
+    // 换字节重放要用另一个槽：上面的槽已经封存了同一份字节。
+    let other = files
+        .issue(ctx, "alpha", actor, Purpose::Feedback, 1024)
+        .await
+        .unwrap();
+    observations.push(
+        observed(
+            router,
+            method,
+            &other.upload_url,
+            multipart(&other.upload_grant, "file", JPEG),
+        )
+        .await,
+    );
+    observations.push(
+        observed(
+            router,
+            method,
+            &other.upload_url,
+            multipart(&other.upload_grant, "file", &[0xff, 0xd8, 0xff, 0x00]),
+        )
+        .await,
+    );
+    observations
+}
+
+/// 小程序只能发 POST（`wx.uploadFile` 固定 multipart POST），两条通道必须给出同一份结果。
+#[tokio::test]
+async fn post_and_put_share_one_upload_channel() {
+    common::db::Scope::run(async |scope| {
+        let f = wire::Fixture::new(scope).unwrap();
+        let boot = f.start(true, 5000).await.unwrap();
+        let ctx = boot.app_context;
+        let router = boot.router.unwrap();
+        let files = PrivateFiles::get(&ctx).unwrap();
+        let sessions = Sessions::get(&ctx).unwrap();
+        let alpha = sessions.resolve("alpha").unwrap();
+        Model::issue(
+            &ctx.db,
+            alpha.id(),
+            "wire-upload-channel",
+            Sha256::digest(TOKEN).into(),
+        )
+        .await
+        .unwrap();
+        let actor = alpha.authenticate(&ctx.db, TOKEN).await.unwrap();
+        let put = channel_observations(&router, &ctx, &files, &actor, Method::PUT).await;
+        let post = channel_observations(&router, &ctx, &files, &actor, Method::POST).await;
+        let expected = [
+            // 缺 `uploadGrant` 先倒的是表单形状，不是方法：422 而不是 405。
+            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::NOT_FOUND,
+            StatusCode::NO_CONTENT,
+            // 同一槽已封存：重复提交是封存冲突，两条通道给同一份结果。
+            StatusCode::CONFLICT,
+            StatusCode::NO_CONTENT,
+            StatusCode::CONFLICT,
+        ];
+        assert_eq!(post[0].0, StatusCode::UNPROCESSABLE_ENTITY);
+        for (index, expected) in expected.into_iter().enumerate() {
+            assert_eq!(put[index].0, expected, "PUT 第 {index} 项状态码不符");
+            assert_eq!(
+                post[index], put[index],
+                "POST 与 PUT 的状态码或正文不一致（第 {index} 项）"
+            );
+        }
+        assert!(
+            put[0].1.contains("\"invalid_input\""),
+            "缺少 uploadGrant 的正文应是 invalid_input 信封：{}",
+            put[0].1
+        );
+        assert!(
+            put[1].1.contains("\"invalid_input\""),
+            "未知表单字段的正文应是 invalid_input 信封：{}",
+            put[1].1
+        );
+        assert!(
+            put[2].1.contains("\"not_found\""),
+            "凭据不符应是 404 信封，且不泄露槽位是否存在：{}",
+            put[2].1
+        );
+        assert_eq!(put[3].1, "", "204 不回吐字节");
+        for index in [4, 6] {
+            assert!(
+                put[index].1.contains("\"conflict\""),
+                "第 {index} 项应是封存冲突信封：{}",
+                put[index].1
+            );
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 全局超时 80ms 下延迟 200ms 的正文仍要拿到上传预算 60 秒：小程序通道不能落到全局超时。
+#[tokio::test]
+async fn post_upload_keeps_the_upload_budget() {
+    common::db::Scope::run(async |scope| {
+        let f = wire::Fixture::new(scope).unwrap();
+        let boot = f.start(true, 80).await.unwrap();
+        let ctx = boot.app_context;
+        let router = boot.router.unwrap();
+        let files = PrivateFiles::get(&ctx).unwrap();
+        let sessions = Sessions::get(&ctx).unwrap();
+        let alpha = sessions.resolve("alpha").unwrap();
+        Model::issue(
+            &ctx.db,
+            alpha.id(),
+            "wire-upload-budget",
+            Sha256::digest(TOKEN).into(),
+        )
+        .await
+        .unwrap();
+        let actor = alpha.authenticate(&ctx.db, TOKEN).await.unwrap();
+        let form = files
+            .issue(&ctx, "alpha", &actor, Purpose::Feedback, 1024)
+            .await
+            .unwrap();
+        let body = multipart(&form.upload_grant, "file", JPEG);
+        let delayed = Body::from_stream(futures_util::stream::once(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            Ok::<_, std::io::Error>(Bytes::from(body))
+        }));
+        let response = router
+            .clone()
+            .oneshot(upload_with(Method::POST, &form.upload_url, delayed))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
         Ok(())
     })
     .await
