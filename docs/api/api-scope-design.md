@@ -1,8 +1,6 @@
 # API 作用域设计（提案）
 
-**状态：设计提案，未实施。** 本页定义作用域、命名与能力分类，不改变任何请求/响应字段或状态码。
-实施前按项目规则建立 OpenSpec 变更，再同步改控制器、生成物、Bruno 用例与前端调用。
-能力清单与实现状态见[平台能力路线图](../platform-capability-roadmap.md)。
+**状态：已冻结目标态，待实施。** 契约以 [`api-design.yaml`](api-design.yaml) 为唯一真相源，由 OpenSpec 变更 `rebuild-api-scopes-and-config-domains` 冻结，实施批次见其 `tasks.md`。本页解释作用域的划分理由；路径、操作计数与 `operationId` 以设计文件为准。能力清单与实现状态见[平台能力路线图](../platform-capability-roadmap.md)。
 
 ## 一、模型：三条正交的轴
 
@@ -61,39 +59,43 @@
   analytics/         数据分析（规划）
 ```
 
-### 3.1 已实现：契约内的平台操作
+### 3.1 契约内（目标态）：平台操作
 
-路径相对 `/api/v1/apps/{app}/platform`。分组 = 门。
+路径相对 `/api/v1/apps/{app}/platform`。分组 = 门；`operationId` 用点号命名空间，与 URL 模块和门一一对齐
 
-| 分组 | 门 | 操作 | 路径 | 方法 |
+| 分组 | 门（`x-gate`） | 操作 | 路径 | 方法 |
 | --- | --- | --- | --- | --- |
-| `platform-auth` | 应用启用 | createSession | `/auth/sessions` | POST |
-| | | readSession | `/auth/me` | GET |
-| | | revokeSession | `/auth/sessions/current` | DELETE |
-| `platform-profile` | `capabilities.profile_privacy` | readPrivacyNotice | `/privacy/notice` | GET |
-| | | readProfile | `/profile` | GET |
-| | | patchProfile | `/profile` | PATCH |
-| | | listPrivacyConsents | `/privacy/consents` | GET |
-| | | grantPrivacyConsent | `/privacy/consents` | POST |
-| | | withdrawPrivacyConsent | `/privacy/consents/{purpose}` | DELETE |
-| | | copyProfileData | `/privacy/data` | GET |
-| | | eraseProfileData | `/privacy/data` | DELETE |
-| `platform-phone` | `capabilities.phone_verification` | verifyPhone | `/phone/verifications` | POST |
-| | | unlinkPhone | `/phone` | DELETE |
-| `platform-avatar` | `capabilities.profile_avatar` | reserveAvatarUpload | `/avatar/uploads` | POST |
-| | | completeAvatarUpload | `/avatar/uploads/{uploadId}` | PUT |
-| | | readProfileAvatar | `/avatar` | GET |
-| | | headProfileAvatar | `/avatar` | HEAD |
-| | | deleteProfileAvatar | `/avatar` | DELETE |
-| `platform-files` | `platform.private_files.enabled` | uploadPrivateFile | `/files/{upload}` | POST |
+| `platform-auth` | 应用启用 | platform.auth.createSession | `/auth/sessions` | POST |
+| | | platform.auth.readMe | `/auth/me` | GET |
+| | | platform.auth.revokeSession | `/auth/sessions/current` | DELETE |
+| `platform-profile` | `profile_privacy` | platform.privacy.readNotice | `/privacy/notice` | GET |
+| | | platform.profile.read | `/profile` | GET |
+| | | platform.profile.patch | `/profile` | PATCH |
+| | | platform.privacy.listConsents | `/privacy/consents` | GET |
+| | | platform.privacy.grantConsent | `/privacy/consents` | POST |
+| | | platform.privacy.withdrawConsent | `/privacy/consents/{purpose}` | DELETE |
+| | | platform.privacy.copyData | `/privacy/data` | GET |
+| | | platform.privacy.eraseData | `/privacy/data` | DELETE |
+| `platform-phone` | `phone_verification` | platform.phone.verify | `/phone/verifications` | POST |
+| | | platform.phone.unlink | `/phone` | DELETE |
+| `platform-avatar` | `profile_avatar` | platform.avatar.reserveUpload | `/avatar/uploads` | POST |
+| | | platform.avatar.completeUpload | `/avatar/uploads/{uploadId}` | PUT |
+| | | platform.avatar.read | `/avatar` | GET |
+| | | platform.avatar.head | `/avatar` | HEAD |
+| | | platform.avatar.delete | `/avatar` | DELETE |
+| `platform-files` | `private_files` | platform.files.reserve | `/files` | POST |
+| | | platform.files.upload | `/files/{uploadId}` | PUT |
+| | | platform.files.read | `/files/{uploadId}` | GET |
+| `platform-capabilities` | 应用启用 | platform.capabilities.read | `/capabilities` | GET |
 
 `platform-profile` 把资料与隐私合并为一组，因为两者共用 `profile_privacy` 一个门；URL 仍按资源分 `/profile` 与 `/privacy`。分组合并、URL 不合并，是「分组 = 门」而不是「分组 = 资源」的直接体现。
+
+私有文件在目标态是「预留—上传—读取」三步，全部匿名访问：`uploadId` 既是对象标识，也是不可猜测的读权限。字节读写不转交通用签发令牌，也不暴露存储路径。
 
 ### 3.2 规划中：预留命名空间
 
 | 能力 | 预留前缀 | 客户端接口（规划） | 微信服务端 API |
 | --- | --- | --- | --- |
-| 能力发现 | `/platform/capabilities` | `GET` 返回当前应用启用的能力清单 | — |
 | 微信支付 | `/platform/payments` | 下单、查单、退款、回调 | 微信支付 APIv3 |
 | 订阅消息 | `/platform/subscriptions` | 发送一次性订阅、查询回执 | `subscribeMessage.send` |
 | 客服回复 | `/platform/customer-service` | 回复、查询会话窗口 | 客服消息接口 |
@@ -150,7 +152,7 @@
 | `imageTicket` | 社区配图字节读取 |
 | 匿名 `[]` | 会话创建、隐私声明、私有文件上传、候选、公网自查、游客凭证签发、榜单、比较、能力发现 |
 
-## 六、能力发现（规划，但决定作用域能否自描述）
+## 六、能力发现（已进入契约，W2 交付）
 
 `GET /platform/capabilities` 返回当前应用启用的能力清单：
 
@@ -163,7 +165,7 @@
 }
 ```
 
-这是作用域设计的关键补全：客户端不必靠试错判断某个入口是否可用。没有它，「分组 = 门」只是文档约定；有了它，客户端可以在启动时一次取回门状态，据此渲染入口。它放在 `platform-auth` 的同一个门（应用启用）下，不额外增加开关。
+这是作用域设计的关键补全：客户端不必靠试错判断某个入口是否可用。没有它，「分组 = 门」只是文档约定；有了它，客户端可以在启动时一次取回门状态，据此渲染入口。它与 `platform-auth` 共用应用启用门（`x-gate: app_enabled`），不额外增加开关；因依赖缺失被跳过的域不出现在返回清单里，所以响应描述的是**实际装配**结果，不是配置声明。
 
 ## 七、可机器校验的不变量
 

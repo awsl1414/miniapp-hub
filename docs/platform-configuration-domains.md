@@ -108,20 +108,24 @@ warn  platform  capability_skipped      app=precision-speed domain=customer_serv
 
 ## 五、与 API 分组的对应
 
-| 配置域 | API 分组 | 关闭时 |
-| --- | --- | --- |
-| `platform.auth` | `platform-auth` | 404 |
-| `platform.content_safety.*` | 无客户端入口 | —— |
-| `platform.customer_service` | 无客户端入口 | —— |
-| `platform.profile.privacy` | `platform-profile` | 404 |
-| `platform.profile.phone` | `platform-phone` | 404 |
-| `platform.profile.avatar` | `platform-avatar` | 404 |
-| `files` | `platform-files` | 404 |
-| `product: precision-speed` + `community.enabled` | `precision-speed-community` | 404 |
-| `product` + 部署秘密 | `precision-speed-results` | 503 |
-| `product: miniprogram-demo` | `miniprogram-demo` | 404 |
+| 配置域 | API 分组 | `x-gate` 符号 | 关闭时 |
+| --- | --- | --- | --- |
+| `platform.auth` | `platform-auth` | `app_enabled` | 404 |
+| `platform.content_safety.*` | 无客户端入口 | —— | —— |
+| `platform.customer_service` | 无客户端入口 | —— | —— |
+| `platform.profile.privacy` | `platform-profile` | `profile_privacy` | 404 |
+| `platform.profile.phone` | `platform-phone` | `phone_verification` | 404 |
+| `platform.profile.avatar` | `platform-avatar` | `profile_avatar` | 404 |
+| `platform.private_files.enabled` + `files` | `platform-files` | `private_files` | 404 |
+| `product: precision-speed` | `precision-speed-candidates` | `product_precision_speed` | 404 |
+| `product: precision-speed` + `community.enabled` | `precision-speed-community` | `community_enabled` | 404 |
+| `product: precision-speed` + `results_deployment_env` | `precision-speed-results` | `results_deployment` | 503 |
+| `product: miniprogram-demo` | `miniprogram-demo` | `product_miniprogram_demo` | 404 |
+| 应用登记（无域开关） | `platform-capabilities` | `app_enabled` | 无（随应用存在） |
 
-**一个域可能对应多个分组**（`platform.profile` 对应 profile/privacy 两个分组），但**一个分组只属于一个域**。这保证「看分组就知道开哪个配置」。
+`x-gate` 是 `api-design.yaml` 里分组的固定标注，闭集只有上表的十个符号；新增分组必须同时新增一个门，不能只加 tag。
+
+**一个域可能对应多个分组**（`platform.profile` 对应 profile/privacy 两个分组），但**一个分组只属于一个域**。这保证「看分组就知道开哪个配置」。`platform-auth` 与 `platform-capabilities` 共用 `app_enabled`：两者都应随应用存在而可用，但后者不因任何域的关闭而 404，否则客户端无法得知哪些域被关。
 
 ## 六、与现有配置的差异
 

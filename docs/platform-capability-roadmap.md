@@ -4,6 +4,10 @@
 [API 作用域设计](api/api-scope-design.md)定义这些能力在 URL 与 OpenAPI 分组中的位置；
 本页回答「它现在能不能用、还差什么」。两者必须同时更新。
 
+目标态契约（模块化 URL、分组 = 门、配置域方案 D）已由 OpenSpec 变更
+`rebuild-api-scopes-and-config-domains` 冻结，见 [`api-design.yaml`](api/api-design.yaml)。
+下文第二节以后的状态描述的是 **HEAD 的实现**：路径与门名以设计文件为准，W2–W5 实施时逐批改回本页。
+
 状态含义：
 
 | 状态 | 含义 |
@@ -36,7 +40,7 @@
 | 安全风控 | `/platform/risk-control` | **内部** | 恶意注册、营销作弊检测 |
 | 数据分析 | `/platform/analytics` | **规划** | 访问趋势、留存 |
 | 用户反馈 | `/platform/feedback` | **规划** | 反馈提交与同步 |
-| 能力发现 | `/platform/capabilities` | **规划** | 返回当前应用启用的能力清单 |
+| 能力发现 | `/platform/capabilities` | **契约已冻结** | 返回当前应用实际启用的能力与模块；待 W2 实施 |
 
 ## 二、已实现能力详情
 
@@ -81,7 +85,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 客户端接口 | `POST /platform/files/{upload}` |
+| 客户端接口 | `POST /platform/files`、`PUT /platform/files/{uploadId}`、`GET /platform/files/{uploadId}` |
 | 门 | `platform.private_files.enabled`（需独占私有 Local 根） |
 | 规格 | [miniapp-private-files](../openspec/specs/miniapp-private-files/spec.md) |
 | 验收 | [文件生命周期验收](private-file-lifecycle-verification.md) |
@@ -113,10 +117,11 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 预留 | `GET /platform/capabilities` |
+| 契约 | `GET /platform/capabilities`，响应 schema `Capabilities` |
 | 价值 | 客户端一次取回门状态，不必试错判断入口可用性 |
-| 硬门 | 无；可在平台下移阶段一并交付 |
+| 门 | 应用启用（`x-gate: app_enabled`）；不因其他域关闭而 404 |
 | 依赖 | 无 |
+| 交付 | W2 与平台下移一并实施，见变更 `rebuild-api-scopes-and-config-domains` 的 `tasks.md` |
 
 ### 3.2 微信支付
 
