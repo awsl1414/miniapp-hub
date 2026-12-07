@@ -1,0 +1,27 @@
+meta {
+  name: get-list-invalid-token
+  type: http
+  seq: 21
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b/miniprogram-demo/items
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-list-invalid-token
+  Authorization: Bearer not-a-session
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("无效令牌与缺失令牌同样处理", function () {
+    expect(res.getBody().code).to.equal("unauthorized");
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+  });
+}

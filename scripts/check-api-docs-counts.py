@@ -47,10 +47,26 @@ GROUP_KEYWORDS = (
     ("community", ("community", "社区")),
     ("precision_speed_results", ("成绩榜单", "precision-speed-results")),
     ("precision_speed", ("精准测速", "precision-speed")),
-    ("demo_b", ("demo-b",)),
+    ("demo_b", ("miniprogram-demo", "demo-b")),
     ("platform", ("平台能力", "platform")),
     ("client", ("客户端", "openapi.json")),
 )
+
+# 分组由展示标签决定。平台能力按域拆成多个标签，计数时合并成一组。
+GROUP_TAGS = {
+    "platform": (
+        "platform-auth",
+        "platform-profile",
+        "platform-phone",
+        "platform-avatar",
+        "platform-files",
+        "platform-capabilities",
+    ),
+    "precision_speed": ("precision-speed-candidates",),
+    "precision_speed_results": ("precision-speed-results",),
+    "community": ("precision-speed-community",),
+    "demo_b": ("miniprogram-demo",),
+}
 
 
 class Failure(Exception):
@@ -95,6 +111,15 @@ def tag_paths(doc: dict, tag: str) -> dict[str, list[str]]:
     return selected
 
 
+def tag_group_paths(doc: dict, tags: tuple[str, ...]) -> dict[str, list[str]]:
+    """一个分组由多个标签组成时合并计数；同一条路径挂多个标签只算一次。"""
+    merged: dict[str, set[str]] = {}
+    for tag in tags:
+        for path, methods in tag_paths(doc, tag).items():
+            merged.setdefault(path, set()).update(methods)
+    return {path: sorted(methods) for path, methods in merged.items()}
+
+
 def summarize(paths: dict[str, list[str]]) -> tuple[int, int]:
     return len(paths), sum(len(methods) for methods in paths.values())
 
@@ -128,11 +153,13 @@ def groups(client: dict, service: dict) -> dict[str, tuple[int, int]]:
             client_total[0] + service_total[0],
             client_total[1] + service_total[1],
         ),
-        "platform": summarize(tag_paths(client, "platform")),
-        "precision_speed": summarize(tag_paths(client, "precision-speed")),
-        "precision_speed_results": summarize(tag_paths(client, "precision-speed-results")),
-        "community": summarize(tag_paths(client, "precision-speed-community")),
-        "demo_b": summarize(tag_paths(client, "demo-b")),
+        "platform": summarize(tag_group_paths(client, GROUP_TAGS["platform"])),
+        "precision_speed": summarize(tag_group_paths(client, GROUP_TAGS["precision_speed"])),
+        "precision_speed_results": summarize(
+            tag_group_paths(client, GROUP_TAGS["precision_speed_results"])
+        ),
+        "community": summarize(tag_group_paths(client, GROUP_TAGS["community"])),
+        "demo_b": summarize(tag_group_paths(client, GROUP_TAGS["demo_b"])),
     }
 
 

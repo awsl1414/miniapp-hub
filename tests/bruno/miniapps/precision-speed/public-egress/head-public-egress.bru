@@ -1,0 +1,29 @@
+meta {
+  name: head-public-egress
+  type: http
+  seq: 2
+}
+
+head {
+  url: {{baseUrl}}/api/v1/apps/candidate-a/precision-speed/public-egress
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-synthetic-request
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("自查返回约定的响应头和正文", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+    expect(res.getHeader("etag") == null).to.equal(true);
+    expect(res.getHeader("retry-after") == null).to.equal(true);
+    expect(res.getBody()).to.be.empty;
+  });
+}

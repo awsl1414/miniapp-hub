@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/api/v1/apps/avatar/me/profile/avatar-uploads
+  url: {{baseUrl}}/api/v1/apps/avatar/platform/avatar/uploads
   body: json
   auth: none
 }
@@ -27,7 +27,7 @@ tests {
     expect(res.getHeader("cache-control")).to.equal("no-store");
     const body = res.getBody();
     expect(Object.keys(body).sort()).to.deep.equal(["expiresAtMs", "formFields", "id", "uploadUrl"]);
-    expect(body.uploadUrl).to.equal("/api/v1/apps/avatar/private-file-uploads/" + body.id);
+    expect(body.uploadUrl).to.equal("/api/v1/apps/avatar/platform/avatar/uploads/" + body.id);
     expect(body.expiresAtMs).to.be.above(Date.now());
     bru.setVar("avatarId", body.id);
     bru.setVar("avatarUploadPath", body.uploadUrl);

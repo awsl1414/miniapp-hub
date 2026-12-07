@@ -123,7 +123,7 @@ async fn exhaust(router: &Router, app: &str) -> loco_rs::Result<()> {
         let request = Request::builder()
             .method(Method::POST)
             .uri(format!(
-                "/api/v1/apps/{app}/precision-speed/results/guest-credentials"
+                "/api/v1/apps/{app}/precision-speed/guest-credentials"
             ))
             .body(Body::empty())
             .map_err(|_| Error::string("合成签发请求构造失败"))?;

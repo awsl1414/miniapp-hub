@@ -1,0 +1,26 @@
+meta {
+  name: post-file-login
+  type: http
+  seq: 62
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/a/platform/auth/sessions
+  body: json
+  auth: none
+}
+
+body:json {
+  {"code":"alpha"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("为平台私有文件主链路签发独立会话", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    bru.setVar("fileTokenA", res.getBody().token);
+  });
+}

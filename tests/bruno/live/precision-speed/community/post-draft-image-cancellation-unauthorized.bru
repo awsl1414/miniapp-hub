@@ -4,19 +4,10 @@ meta {
   seq: 15
 }
 
-post {
-  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/me/drafts/bruno-live-draft/image-cancellations
-  body: json
+delete {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/me/drafts/bruno-live-draft/images/00000000-0000-4000-8000-000000000001
+  body: none
   auth: none
-}
-
-headers {
-  content-type: application/json
-  Idempotency-Key: 6d0f2f0e-6a2b-4f1c-9d38-3f3d2b1a4c71
-}
-
-body:json {
-  {"imageIds":["00000000-0000-4000-8000-000000000001"]}
 }
 
 assert {

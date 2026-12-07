@@ -1,0 +1,31 @@
+meta {
+  name: post-file-reserve
+  type: http
+  seq: 63
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/a/platform/files
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{fileTokenA}}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("预留返回密码学随机的 uploadId 与同源上传地址", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["expiresAtMs", "uploadId", "uploadUrl"]);
+    expect(body.uploadId).to.match(/^[0-9a-f-]{36}$/);
+    expect(body.uploadUrl).to.equal("/api/v1/apps/a/platform/files/" + body.uploadId);
+    expect(body.expiresAtMs).to.be.above(Date.now());
+    bru.setVar("fileUploadId", body.uploadId);
+    bru.setVar("fileUploadUrl", body.uploadUrl);
+  });
+}

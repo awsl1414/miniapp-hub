@@ -1,0 +1,32 @@
+meta {
+  name: delete-current-session-a
+  type: http
+  seq: 11
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/bruno-a/platform/auth/sessions/current
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-delete-current-session-a
+  Authorization: Bearer {{brunoTokenA}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("禁止缓存并回传请求 ID", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-delete-current-session-a");
+  });
+
+  test("撤销成功且不返回正文", function () {
+    expect(res.getBody()).to.equal("");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+  });
+}

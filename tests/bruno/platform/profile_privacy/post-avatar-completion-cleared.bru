@@ -4,9 +4,9 @@ meta {
   seq: 60
 }
 
-post {
-  url: {{baseUrl}}/api/v1/apps/avatar/me/profile/avatar-uploads/{{avatarId}}/completion
-  body: none
+put {
+  url: {{baseUrl}}{{avatarUploadPath}}
+  body: multipartForm
   auth: none
 }
 
@@ -14,12 +14,17 @@ headers {
   Authorization: Bearer {{avatarToken}}
 }
 
+body:multipart-form {
+  uploadGrant: {{avatarUploadGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
 assert {
   res.status: eq 404
 }
 
 tests {
-  test("核对本人头像契约", function () {
+  test("已清除的预留重放按 404 失败关闭", function () {
     expect(res.getHeader("cache-control")).to.equal("no-store");
     expect(res.getBody().code).to.equal("not_found");
   });

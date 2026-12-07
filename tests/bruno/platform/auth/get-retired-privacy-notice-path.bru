@@ -1,0 +1,22 @@
+meta {
+  name: get-retired-privacy-notice-path
+  type: http
+  seq: 27
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/bruno-a/privacy-notice
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("旧 /privacy-notice 已退役且不重定向", function () {
+    expect(res.getHeader("location") == null).to.equal(true);
+    expect(res.getBody().code).to.equal("not_found");
+  });
+}

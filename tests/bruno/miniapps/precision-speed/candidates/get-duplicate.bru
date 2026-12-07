@@ -5,7 +5,7 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/api/v1/apps/candidate-b/precision-speed/speed-tests/candidates?use_ip_hint=true&use%5fip_hint=false
+  url: {{baseUrl}}/api/v1/apps/candidate-b/precision-speed/candidates?useIpHint=true&use%49pHint=false
   body: none
   auth: none
 }
@@ -30,6 +30,6 @@ tests {
     expect(body.code).to.equal("invalid_input");
     expect(body.message).to.be.a("string").and.not.be.empty;
     // 重复的已知键按 invalid 回显，客户端能看到是哪个键重复。
-    expect(body.details).to.deep.equal({issues:[{field:"query",key:"use_ip_hint",reason:"invalid"}]});
+    expect(body.details).to.deep.equal({issues:[{field:"query",key:"useIpHint",reason:"invalid"}]});
   });
 }

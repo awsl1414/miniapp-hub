@@ -4,10 +4,14 @@ meta {
   seq: 53
 }
 
-post {
+put {
   url: {{baseUrl}}{{avatarUploadPath}}
   body: multipartForm
   auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
 }
 
 body:multipart-form {
@@ -16,12 +20,13 @@ body:multipart-form {
 }
 
 assert {
-  res.status: eq 204
+  res.status: eq 202
 }
 
 tests {
-  test("核对本人头像契约", function () {
+  test("暂存即完成：封存并登记审核", function () {
     expect(res.getHeader("cache-control")).to.equal("no-store");
-    expect(res.getBody()).to.equal("");
+    expect(res.getBody()).to.deep.equal({revision:0,avatar:{state:"pending",candidate:{review:"pending"}}});
+    bru.setVar("avatarReceipt", res.getBody());
   });
 }

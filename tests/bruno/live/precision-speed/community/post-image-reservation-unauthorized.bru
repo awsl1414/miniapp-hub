@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/me/drafts/bruno-live-draft/image-reservations
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/me/drafts/bruno-live-draft/images
   body: json
   auth: none
 }
@@ -15,7 +15,7 @@ headers {
 }
 
 body:json {
-  {"count":1}
+  {"images":[{"localImageId":"live-a","sizeBytes":1024,"mime":"image/jpeg"}]}
 }
 
 assert {

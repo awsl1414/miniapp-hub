@@ -1,0 +1,30 @@
+meta {
+  name: put-file-upload
+  type: http
+  seq: 64
+}
+
+put {
+  url: {{baseUrl}}{{fileUploadUrl}}
+  body: file
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{fileTokenA}}
+}
+
+body:file {
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+  contentType: image/jpeg
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("写入即封存，正文不回吐字节", function () {
+    expect(res.getBody()).to.equal("");
+  });
+}

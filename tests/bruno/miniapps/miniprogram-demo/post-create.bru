@@ -1,0 +1,36 @@
+meta {
+  name: post-create
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/demo-b/miniprogram-demo/items
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-create
+  Authorization: Bearer {{demoBToken}}
+}
+
+body:json {
+  {"title":"  第一条  ","done":true}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("服务端生成条目并裁剪标题", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["done", "id", "title"]);
+    expect(body.title).to.equal("第一条");
+    expect(body.done).to.equal(true);
+    expect(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.id)).to.equal(true);
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    bru.setVar("demoBItemId", body.id);
+  });
+}

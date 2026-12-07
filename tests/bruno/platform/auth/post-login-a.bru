@@ -1,0 +1,43 @@
+meta {
+  name: post-login-a
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/bruno-a/platform/auth/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-post-login-a
+}
+
+body:json {
+  {"code":"bruno-login-a"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("禁止缓存并回传请求 ID", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-post-login-a");
+  });
+
+  test("签发不透明会话并保存本次运行凭据", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["expires_at", "token", "token_type", "user"]);
+    expect(/^[A-Za-z0-9_-]{43}$/.test(body.token)).to.equal(true);
+    expect(body.token_type).to.equal("Bearer");
+    expect(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(body.expires_at) && Date.parse(body.expires_at) > Date.now()).to.equal(true);
+    expect(Object.keys(body.user)).to.deep.equal(["id"]);
+    expect(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.user.id)).to.equal(true);
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+    bru.setVar("brunoTokenA", body.token);
+    bru.setVar("brunoUserA", body.user.id);
+  });
+}

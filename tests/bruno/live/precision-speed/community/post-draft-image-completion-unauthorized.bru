@@ -4,15 +4,14 @@ meta {
   seq: 16
 }
 
-post {
-  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/me/drafts/bruno-live-draft/image-reservations/00000000-0000-4000-8000-000000000001/completion
+put {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/me/drafts/bruno-live-draft/images/00000000-0000-4000-8000-000000000001
   body: json
   auth: none
 }
 
 headers {
   content-type: application/json
-  Idempotency-Key: 8c1a5b64-2e77-4a90-b3d5-1f6c9e0a72d8
 }
 
 body:json {

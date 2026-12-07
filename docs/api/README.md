@@ -18,13 +18,13 @@ make docs
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 48 条路径、64 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-design.py`](../../scripts/check-api-design.py) 逐条核对方法、路径、分组、认证与设计文件是否一致，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 50 条路径、68 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-design.py`](../../scripts/check-api-design.py) 逐条核对方法、路径、分组、认证与设计文件是否一致，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
 | 册 | 文件 | 面向 | 规模 |
 | --- | --- | --- | --- |
-| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 47 条路径、62 个操作 |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 49 条路径、66 个操作 |
 | 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
@@ -49,24 +49,27 @@ make docs
 
 ### 客户端册：标准启动注册（平台能力）
 
-路径相对 `/api/v1/apps/{app}`，带 `platform` 标签。本组共 14 条路径、19 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
+路径相对 `/api/v1/apps/{app}`，带 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`、`platform-capabilities` 标签。本组共 17 条路径、23 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
-| `/me` | GET | 1 |
-| `/me/phone` | DELETE | 1 |
-| `/me/phone-verifications` | POST | 1 |
-| `/me/privacy-consents` | GET, POST | 2 |
-| `/me/privacy-consents/{purpose}` | DELETE | 1 |
-| `/me/profile` | GET, PATCH | 2 |
-| `/me/profile-data` | DELETE, GET | 2 |
-| `/me/profile/avatar` | DELETE, GET, HEAD | 3 |
-| `/me/profile/avatar-uploads` | POST | 1 |
-| `/me/profile/avatar-uploads/{id}/completion` | POST | 1 |
-| `/privacy-notice` | GET | 1 |
+| `/platform/auth/me` | GET | 1 |
+| `/platform/auth/sessions` | POST | 1 |
+| `/platform/auth/sessions/current` | DELETE | 1 |
+| `/platform/avatar` | DELETE, GET, HEAD | 3 |
+| `/platform/avatar/uploads` | POST | 1 |
+| `/platform/avatar/uploads/{uploadId}` | PUT | 1 |
+| `/platform/capabilities` | GET | 1 |
+| `/platform/files` | POST | 1 |
+| `/platform/files/{uploadId}` | GET, PUT | 2 |
+| `/platform/phone` | DELETE | 1 |
+| `/platform/phone/verifications` | POST | 1 |
+| `/platform/privacy/consents` | GET, POST | 2 |
+| `/platform/privacy/consents/{purpose}` | DELETE | 1 |
+| `/platform/privacy/data` | DELETE, GET | 2 |
+| `/platform/privacy/notice` | GET | 1 |
+| `/platform/profile` | GET, PATCH | 2 |
 | `/private-file-uploads/{upload}` | POST | 1 |
-| `/sessions` | POST | 1 |
-| `/sessions/current` | DELETE | 1 |
 
 - 资料副本与擦除只走 `/me/profile-data`。旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不重定向，也不保留别名。[本人资料用法](../wiki/privacy.md)
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。
@@ -76,41 +79,40 @@ make docs
 
 ### 客户端册：精准测速公开读取
 
-路径相对 `/api/v1/apps/{app}`，带 `precision-speed` 标签。本组共 2 条路径、2 个操作，都只有显式声明的匿名 GET；框架隐式 HEAD 不计入导出操作。两个入口都只对显式绑定并启用 `product: precision-speed` 的应用挂载；候选不再有独立能力开关，自查另有自己的启用开关。
+路径相对 `/api/v1/apps/{app}`，带 `precision-speed-candidates` 标签。本组共 2 条路径、2 个操作，都只有显式声明的匿名 GET；框架隐式 HEAD 不计入导出操作。两个入口都只对显式绑定并启用 `product: precision-speed` 的应用挂载；候选不再有独立能力开关，自查另有自己的启用开关。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
-| `/precision-speed/network-info/public-egress` | GET | 1 |
-| `/precision-speed/speed-tests/candidates` | GET | 1 |
+| `/precision-speed/candidates` | GET | 1 |
+| `/precision-speed/public-egress` | GET | 1 |
 
 - 匿名选站的应用门与社区相同：应用键必须显式声明并启用 `product: precision-speed`。旧的 `capabilities.speed_test_candidates` 已退役，配置里再写会被预检拒绝。只接受 `use_ip_hint`、`has_system_proxy` 两个可选布尔查询键，各键至多一次。没有合格发布源时 `503` 且不带 `Retry-After`；`429` 只按正秒 `Retry-After` 等待。旧 `/speed-test-candidates` 已退役并返回 `404`，无别名。[候选入口与部署约束](../miniapps/precision-speed/ingress.md)
 - 公网出口自查没有独立启用开关：可信来源可确认时按限额返回 `ipAddress`，否则 `503`；畸形查询 `400`、提供任何查询字段 `422`、限额 `429` 带正秒 `Retry-After`，其他方法 `405` 带 `Allow`。它报告 Hub 本次观测到的连接地址，既不是设备网卡地址，也不代表节点可达。[自查用法及入口前提](../wiki/precision-speed.md#自查本次连接的公网出口)
 
 ### 客户端册：标准装配的文字社区
 
-路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 19 条路径、23 个操作，随标准启动挂载。社区是部署级模块：`settings.products.precision_speed.community.enabled=false` 时整组路由不注册，这些路径返回 `404`（不是 `503`）。OpenAPI 是静态生成的，仍列出全部路径；以部署配置为准。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；社区不需要任何部署秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
+路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 18 条路径、23 个操作，随标准启动挂载。社区是部署级模块：`settings.products.precision_speed.community.enabled=false` 时整组路由不注册，这些路径返回 `404`（不是 `503`）。OpenAPI 是静态生成的，仍列出全部路径；以部署配置为准。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；社区不需要任何部署秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
+| `/images/{imageId}/{variant}` | GET | 1 |
 | `/me/context` | GET | 1 |
-| `/me/drafts/{draftId}/image-cancellations` | POST | 1 |
-| `/me/drafts/{draftId}/image-reservations` | POST | 1 |
-| `/me/drafts/{draftId}/image-reservations/{imageId}/completion` | POST | 1 |
+| `/me/drafts/{draftId}/images` | POST | 1 |
+| `/me/drafts/{draftId}/images/{imageId}` | DELETE, PUT | 2 |
 | `/me/drafts/{draftId}/submission` | GET | 1 |
 | `/me/posts` | GET | 1 |
 | `/me/posts/{postId}` | GET | 1 |
 | `/posts` | GET, POST | 2 |
 | `/posts/{postId}` | DELETE, GET | 2 |
+| `/posts/{postId}/image-grants` | POST | 1 |
 | `/posts/{postId}/replies` | GET, POST | 2 |
-| `/posts/{postId}/submissions` | POST | 1 |
+| `/posts/{postId}/revisions` | POST | 1 |
 | `/replies/{replyId}` | DELETE | 1 |
 | `/reports` | GET, POST | 2 |
 | `/reports/{reportId}` | GET | 1 |
 | `/reports/{reportId}/resolution` | POST | 1 |
 | `/topics` | GET | 1 |
 | `/topics/{topicId}/posts` | GET | 1 |
-| `/posts/{postId}/image-grants` | POST | 1 |
-| `/images/{imageId}/{variant}` | GET | 1 |
 
 - 已交付的是文字帖、回复、作者状态、删除与修订，以及话题搜索与话题聚合读。话题只能随发帖提交（`topics` 最多 5 条，可给已有 `topicId` 或新名字），在帖子摘要里最多返回 2 条、详情里最多 5 条；没有独立的话题创建、改名或删除 HTTP。
 - 首提与重提的提交 DTO 里，`imageIds` 是有序图片槽清单（0–9 个互不相同且属于同草稿、同会话且已 `ready` 的 `imageId`），形状与归属非法时按零基 `index` 回 `422 invalid_input`，不再返回 `not_implemented`。`scoreReport` 已交付：请求体形如 `{resultId, expectedRevision}`，只接受同应用、当前已登录本人、未删除未过期的私存成绩；修订时省略表示继承、`null` 清空、对象替换。公开投影只带 `attachment` 快照 `{source:"userShare", downloadBps, uploadBps, latencyMs}`，不含 `resultId`、节点、IP 或原报告。快照不可变：成绩撤榜、到期或删除都不回写帖子。
@@ -122,16 +124,16 @@ make docs
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
+| `/comparisons` | POST | 1 |
+| `/guest-credentials` | POST | 1 |
 | `/leaderboard` | GET | 1 |
-| `/leaderboard/comparisons` | POST | 1 |
 | `/me/results` | GET | 1 |
 | `/me/results/receipts/{action}/{key}` | GET | 1 |
-| `/me/results/{resultId}` | GET, DELETE, PUT | 3 |
+| `/me/results/{resultId}` | DELETE, GET, PUT | 3 |
 | `/me/results/{resultId}/claim` | PUT | 1 |
-| `/me/results/{resultId}/claim-previews` | POST | 1 |
+| `/me/results/{resultId}/claim-preview` | POST | 1 |
 | `/me/results/{resultId}/publication` | DELETE, PUT | 2 |
 | `/me/results/{resultId}/publication-preview` | GET | 1 |
-| `/results/guest-credentials` | POST | 1 |
 
 - 本人结果读、删、公开与撤回复用应用会话和 `CredentialFacts`；未认证、跨应用或撤权按既有错误语义拒绝，不回退成匿名或游客。本人列表 `GET /me/results` 按完成时间与结果 ID 倒序；匿名榜单按下载速率排序（见下条）；两者排序口径不同，游标也不可互换。本人列表 `limit` 1–50，`cursor` 为不签名的不透明游标，换账号重放只看到自己的行。
 - 部署前置：应用需在 `settings.products.precision_speed.results_deployment_env` 引用一个独立的部署秘密（内容为「部署 UUID」）；缺失时不装配成绩路由，本人读写与榜单返回 `503 service_unavailable`。这不涉及任何数据库用途登记。

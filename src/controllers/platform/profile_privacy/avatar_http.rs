@@ -53,7 +53,12 @@ pub(crate) async fn reserve(
     }
     let mut form = avatar::reserve(&ctx, &key, &actor, input).await?;
     // 字节直接提交到本组的完成端点；旧 F1 multipart 路径要退役，不再回给它。
-    form.upload_url = format!("{RESERVE_PATH}/{}", form.slot.id);
+    // 不能拿 `RESERVE_PATH` 拼响应：它是路由模板常量，含 `{app}` 占位符，客户端拿到
+    // 不可用的地址。这里用实际应用键，与 `platform.files.reserve` 的拼法一致。
+    form.upload_url = format!(
+        "/api/v1/apps/{key}/platform/avatar/uploads/{}",
+        form.slot.id
+    );
     Ok((StatusCode::CREATED, Json(form.into())))
 }
 

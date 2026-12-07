@@ -1,0 +1,26 @@
+meta {
+  name: get-retired-product-path
+  type: http
+  seq: 25
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b/demo-b/items
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{demoBToken}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("旧产品路径段 demo-b 已退役且不重定向", function () {
+    expect(res.getHeader("location") == null).to.equal(true);
+    expect(res.getBody().code).to.equal("not_found");
+  });
+}

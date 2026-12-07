@@ -16,17 +16,17 @@ COLLECTION = ROOT / 'tests' / 'bruno'
 DEFAULT_LIVE_BASE_URL = 'http://127.0.0.1:5150'
 # 夹具套件：示例进程自建 schema 并自选回环端口，验证受控的失败码、隔离与配额。
 SUITES = {
-    'sessions': ('bruno_sessions', ['smoke', 'platform/sessions'], 24),
+    'auth': ('bruno_sessions', ['smoke', 'platform/auth'], 28),
     'callback': ('bruno_wechat_callback', ['platform/wechat_callback'], 5),
-    'privacy': ('bruno_profile_privacy', ['platform/profile_privacy'], 61),
+    'privacy': ('bruno_profile_privacy', ['platform/profile_privacy'], 66),
     'files': ('bruno_private_files', ['platform/private_files'], 7),
     'topics': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/topics'], 10),
     'text': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/text'], 28),
     'moderation': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/moderation'], 22),
-    'candidates': ('bruno_precision_speed_candidates', ['miniapps/precision-speed/candidates'], 13),
-    'public-egress': ('bruno_precision_speed_public_egress', ['miniapps/precision-speed/network-info'], 6),
+    'candidates': ('bruno_precision_speed_candidates', ['miniapps/precision-speed/candidates'], 14),
+    'public-egress': ('bruno_precision_speed_public_egress', ['miniapps/precision-speed/public-egress'], 7),
     'results': ('bruno_precision_speed_results', ['miniapps/precision-speed/results'], 2),
-    'demo-b': ('bruno_demo_b', ['miniapps/demo-b'], 24),
+    'miniprogram-demo': ('bruno_demo_b', ['miniapps/miniprogram-demo'], 25),
 }
 # 真实环境套件：直连已部署实例，只覆盖不需要微信凭证的客户端可观察行为。
 # `bru run` 不递归子目录，因此每套都必须落到叶子目录。
@@ -37,7 +37,7 @@ LIVE_SUITES = {
     'live-leaderboard': (['live/precision-speed/leaderboard'], 12),
     'live-public-egress': (['live/precision-speed/public-egress'], 4),
     'live-community': (['live/precision-speed/community'], 16),
-    'live-auth': (['live/platform/auth'], 18),
+    'live-auth': (['live/platform/auth'], 19),
 }
 SCOPE = {'fixture': SUITES, 'live': LIVE_SUITES}
 

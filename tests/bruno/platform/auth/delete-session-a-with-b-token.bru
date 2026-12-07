@@ -1,0 +1,36 @@
+meta {
+  name: delete-session-a-with-b-token
+  type: http
+  seq: 7
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/bruno-a/platform/auth/sessions/current
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-delete-session-a-with-b-token
+  Authorization: Bearer {{brunoTokenB}}
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("禁止缓存并回传请求 ID", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-delete-session-a-with-b-token");
+  });
+
+  test("返回稳定错误与正确的认证挑战", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("unauthorized");
+    expect(typeof body.message === "string" && body.message.length > 0).to.equal(true);
+    expect(body.details).to.equal(null);
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+  });
+}

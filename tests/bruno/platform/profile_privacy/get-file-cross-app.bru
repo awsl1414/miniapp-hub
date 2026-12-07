@@ -1,0 +1,28 @@
+meta {
+  name: get-file-cross-app
+  type: http
+  seq: 66
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/b/platform/files/{{fileUploadId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{profileTokenB}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("跨应用读取按 404 失败关闭，不泄露槽位存在性", function () {
+    expect(res.getBody().code).to.equal("not_found");
+    expect(res.getHeader("location") == null).to.equal(true);
+    // 错误响应不回吐任何字节或存储键：正文只有公共错误信封三字段。
+    expect(Object.keys(res.getBody()).sort()).to.deep.equal(["code", "details", "message"]);
+  });
+}

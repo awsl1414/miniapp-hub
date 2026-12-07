@@ -1,0 +1,39 @@
+meta {
+  name: post-login-invalid-code
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/bruno-a/platform/auth/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-post-login-invalid-code
+}
+
+body:json {
+  {"code":"bruno-invalid"}
+}
+
+assert {
+  res.status: eq 400
+}
+
+tests {
+  test("禁止缓存并回传请求 ID", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-post-login-invalid-code");
+  });
+
+  test("返回稳定错误与正确的认证挑战", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_login_code");
+    expect(typeof body.message === "string" && body.message.length > 0).to.equal(true);
+    expect(body.details).to.equal(null);
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+  });
+}
