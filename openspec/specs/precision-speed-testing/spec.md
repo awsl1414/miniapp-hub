@@ -4,7 +4,7 @@
 
 为已启用的 Precision Speed 应用提供匿名国内测速候选。Hub 只发布已准入且健康的节点元数据，不转发手机测速流量。
 
-本规格记录现行候选契约：响应字段是 `version`、`snapshotVersion`、`asOfMs` 和 `expiresAtMs`，每个候选含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 和 `budget`，查询键只有 `has_system_proxy` 和 `use_ip_hint`。旧的 `snapshot_version`、`ping_url` 与 `network_type` 已退役：前两者不再是响应字段，`network_type` 携带即 `422`。字段、状态码与示例以 [`docs/api/README.md`](../../docs/api/README.md) 和 [`docs/api/openapi.json`](../../docs/api/openapi.json) 为准。
+本规格记录现行候选契约：响应字段是 `version`、`snapshotVersion`、`asOfMs` 和 `expiresAtMs`，每个候选含 `id`、`label`、`operator`、`province`、`city`、`adapterId`、`expiresAtMs`、`socketUrl`、`downloadUrl`、`uploadUrl`、`control` 和 `budget`，查询键只有 `hasSystemProxy` 和 `useIpHint`。查询键按客户端与设计文件的 camelCase 拼写，旧 snake_case 键 `has_system_proxy`、`use_ip_hint` 不保留别名，携带即按未知键 `422`。旧的 `snapshot_version`、`ping_url` 与 `network_type` 已退役：前两者不再是响应字段，`network_type` 携带即 `422`。字段、状态码与示例以 [`docs/api/README.md`](../../docs/api/README.md) 和 [`docs/api/openapi.json`](../../docs/api/openapi.json) 为准。
 
 ## Requirements
 
@@ -118,7 +118,7 @@ GET /api/v1/apps/{app}/precision-speed/candidates MUST 纯匿名；旧路由不�
 #### Scenario: 默认关闭与严格查询
 
 - **WHEN** 应用未知、停用或无产品绑定，或启用应用收到旧查询键、重复键或坏编码
-- **THEN** 分别为 404、422 或坏编码 400；无额外功能开关。
+- **THEN** 分别为 404、422 或坏编码 400；无额外功能开关。旧 snake_case 键按未知键处理：`details.issues[].key` 回显客户端原始键名，`reason` 为 `unknown`。
 
 #### Scenario: 无候选和异常请求
 

@@ -4111,13 +4111,7 @@ paths:
                 $ref: '#/components/schemas/ApiError'
       security:
       - sessionBearer: []
-      description: 批量关闭仍可关闭的精确未绑定槽。被占用、错归属、清单为空或批内重复整单返回 422，`details.issues[].field` 为 `imageIds`，不返回部分 `cancelledImageIds`。
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CancelImages'
-        required: true
+      description: 取消一个仍可取消的未绑定槽，不带正文。被占用、错归属或跨草稿的槽不关闭，不做部分关闭；重复取消已关闭的槽仍 `200` 并返回同一份关闭结果，`cancelledImageIds` 至多一项。
   /api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/submission:
     get:
       tags:
@@ -5157,6 +5151,18 @@ paths:
         required: true
         schema:
           type: string
+      - name: unpublishedOnly
+        in: query
+        required: false
+        description: 为 true 时只删除未发布帖；已公开帖仍存在时返回 409 conflict
+        schema:
+          type: boolean
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
+        schema:
+          type: string
       - name: X-Expected-Revision
         in: header
         required: true
@@ -5346,12 +5352,6 @@ paths:
       - name: postId
         in: path
         required: true
-        schema:
-          type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -6241,10 +6241,10 @@ paths:
         required: true
         schema:
           type: string
-      - name: X-Expected-Revision
+      - name: Idempotency-Key
         in: header
         required: true
-        description: 当前版本；与资源版本不符返回 409 revision_conflict
+        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -6684,6 +6684,12 @@ paths:
         required: true
         schema:
           type: string
+      - name: state
+        in: query
+        required: false
+        description: 按案件状态筛选：`pending` 只看未处理，`processed` 只看已处理；缺省返回全部状态
+        schema:
+          $ref: '#/components/schemas/ReportState'
       - name: limit
         in: query
         required: false
@@ -7512,12 +7518,6 @@ paths:
         required: true
         schema:
           type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
-        schema:
-          type: string
       responses:
         '200':
           description: 匿名比较结果
@@ -7678,12 +7678,6 @@ paths:
       - name: app
         in: path
         required: true
-        schema:
-          type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -8728,10 +8722,16 @@ paths:
         required: true
         schema:
           type: string
-      - name: X-Expected-Revision
+      - name: X-Expected-Result-Revision
         in: header
         required: true
-        description: 当前版本；与资源版本不符返回 409 revision_conflict
+        description: 当前成绩版本；与资源版本不符返回 409 revision_conflict
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -8939,6 +8939,12 @@ paths:
         in: header
         required: true
         description: 原游客凭证，用于认领
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -9156,12 +9162,6 @@ paths:
         description: 原游客凭证，用于认领
         schema:
           type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
-        schema:
-          type: string
       responses:
         '201':
           description: 认领预览
@@ -9363,6 +9363,12 @@ paths:
       - name: resultId
         in: path
         required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -9572,10 +9578,16 @@ paths:
         required: true
         schema:
           type: string
-      - name: X-Expected-Revision
+      - name: X-Expected-Publication-Revision
         in: header
         required: true
-        description: 当前版本；与资源版本不符返回 409 revision_conflict
+        description: 当前公开版本；与资源版本不符返回 409 revision_conflict
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -10293,19 +10305,6 @@ components:
           format: int64
           maximum: 10000
           minimum: 1
-    CancelImages:
-      type: object
-      required:
-      - imageIds
-      properties:
-        imageIds:
-          type: array
-          items:
-            type: string
-          description: 1–9 个互不相同的槽标识；顺序无关，服务端按标识排序加锁。
-          maxItems: 9
-          minItems: 1
-      additionalProperties: false
     Candidate:
       type: object
       required:

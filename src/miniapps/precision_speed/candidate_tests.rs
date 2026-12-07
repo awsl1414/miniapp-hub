@@ -18,11 +18,11 @@ fn rejected_keys(case: &str) -> Vec<String> {
 #[test]
 fn query_syntax_is_checked_before_semantics_and_decoded_keys_are_unique() {
     for case in [
-        "use_ip_hint=%",
-        "use_ip_hint=%FF",
-        "use_ip_hint=%XY",
-        "use_ip_hint",
-        "use_ip_hint=true&",
+        "useIpHint=%",
+        "useIpHint=%FF",
+        "useIpHint=%XY",
+        "useIpHint",
+        "useIpHint=true&",
         "unknown=x&broken=%0",
     ] {
         assert_eq!(
@@ -31,18 +31,18 @@ fn query_syntax_is_checked_before_semantics_and_decoded_keys_are_unique() {
         );
     }
     for case in [
-        "use_ip_hint=1",
-        "has_system_proxy=False",
+        "useIpHint=1",
+        "hasSystemProxy=False",
         "network_type=wifi",
-        "use_ip_hint=true&use%5fip_hint=true",
-        "has_system_proxy=false&has_system_proxy=true",
+        "useIpHint=true&use%49pHint=true",
+        "hasSystemProxy=false&hasSystemProxy=true",
     ] {
         assert!(!rejected(case).is_empty(), "{case} 应带回显的查询键问题");
     }
     let general = Selection::parse(None).unwrap();
     assert_eq!(general.has_system_proxy, None);
     assert!(!general.use_ip_hint);
-    let explicit = Selection::parse(Some("use_ip_hint=%74rue&has_system_proxy=false")).unwrap();
+    let explicit = Selection::parse(Some("useIpHint=%74rue&hasSystemProxy=false")).unwrap();
     assert_eq!(explicit.has_system_proxy, Some(false));
     assert!(explicit.use_ip_hint);
 }
@@ -65,18 +65,18 @@ fn rejected_query_keys_are_echoed_with_their_own_reason() {
     );
     // 已声明的键取非法值与重复出现都算 invalid，仍然带键名。
     assert_eq!(
-        rejected("has_system_proxy=yes&use_ip_hint=1"),
+        rejected("hasSystemProxy=yes&useIpHint=1"),
         [
-            ("has_system_proxy".to_owned(), KeyReason::Invalid),
-            ("use_ip_hint".to_owned(), KeyReason::Invalid),
+            ("hasSystemProxy".to_owned(), KeyReason::Invalid),
+            ("useIpHint".to_owned(), KeyReason::Invalid),
         ]
     );
     assert_eq!(
-        rejected("use_ip_hint=true&use_ip_hint=false"),
-        [("use_ip_hint".to_owned(), KeyReason::Invalid)]
+        rejected("useIpHint=true&useIpHint=false"),
+        [("useIpHint".to_owned(), KeyReason::Invalid)]
     );
     // 编码后的键名回显解码结果，调用方能和客户端发的键对上。
-    assert_eq!(rejected_keys("use%5fip_hint=1"), ["use_ip_hint"]);
+    assert_eq!(rejected_keys("use%49pHint=1"), ["useIpHint"]);
     // 回显配额：最多 16 个键，键名最多 64 字节，非可打印字符换成 `?`。
     let raw = (0..20)
         .map(|index| format!("k{index}=1"))
@@ -122,10 +122,10 @@ async fn only_consent_and_non_proxy_requests_with_trusted_sources_reach_offline_
         headers.insert("x-precision-speed-client-ip", address.parse().unwrap());
         for (query, permitted) in [
             ("", false),
-            ("has_system_proxy=false&use_ip_hint=false", false),
-            ("has_system_proxy=true&use_ip_hint=true", false),
-            ("has_system_proxy=false&use_ip_hint=true", true),
-            ("use_ip_hint=true", true),
+            ("hasSystemProxy=false&useIpHint=false", false),
+            ("hasSystemProxy=true&useIpHint=true", false),
+            ("hasSystemProxy=false&useIpHint=true", true),
+            ("useIpHint=true", true),
         ] {
             assert_eq!(
                 Selection::parse(Some(query))
@@ -145,7 +145,7 @@ async fn only_consent_and_non_proxy_requests_with_trusted_sources_reach_offline_
     ] {
         headers.insert("x-precision-speed-client-ip", address.parse().unwrap());
         assert!(
-            Selection::parse(Some("use_ip_hint=true"))
+            Selection::parse(Some("useIpHint=true"))
                 .unwrap()
                 .hint(&ingress, &regions, Some(peer), &headers)
                 .await

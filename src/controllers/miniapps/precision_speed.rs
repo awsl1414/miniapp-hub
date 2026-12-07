@@ -41,8 +41,8 @@ pub fn routes() -> Routes {
     security(()),
     params(
         ("app" = String, Path, description = "显式绑定 Precision Speed 的启用应用键"),
-        ("has_system_proxy" = Option<bool>, Query, description = "已知系统代理时为 true；缺省表示未知"),
-        ("use_ip_hint" = Option<bool>, Query, description = "获得用户同意时为 true；缺省为 false")
+        ("hasSystemProxy" = Option<bool>, Query, description = "已知系统代理时为 true；缺省表示未知"),
+        ("useIpHint" = Option<bool>, Query, description = "获得用户同意时为 true；缺省为 false")
     ),
     responses(
         (status = 200, description = "同一有效发布代中按目录成员顺序返回的合格候选，最多 6 条，并按实际 WSS 目的地去重。Hub 只过滤不排序，选站由客户端完成。仅下发已获准且受支持的适配器。", body = CandidatePublication),

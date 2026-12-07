@@ -286,7 +286,7 @@ fn documents_candidates_as_anonymous_with_conditional_retry_headers() {
         .collect();
     assert_eq!(
         names,
-        BTreeSet::from(["app", "has_system_proxy", "use_ip_hint"])
+        BTreeSet::from(["app", "hasSystemProxy", "useIpHint"])
     );
     for status in ["200", "400", "404", "422", "429", "503"] {
         let headers = &get["responses"][status]["headers"];

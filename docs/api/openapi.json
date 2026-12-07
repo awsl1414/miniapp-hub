@@ -5309,7 +5309,7 @@
             }
           },
           {
-            "name": "has_system_proxy",
+            "name": "hasSystemProxy",
             "in": "query",
             "description": "已知系统代理时为 true；缺省表示未知",
             "required": false,
@@ -5318,7 +5318,7 @@
             }
           },
           {
-            "name": "use_ip_hint",
+            "name": "useIpHint",
             "in": "query",
             "description": "获得用户同意时为 true；缺省为 false",
             "required": false,

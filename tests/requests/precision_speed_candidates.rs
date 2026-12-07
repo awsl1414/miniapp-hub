@@ -87,9 +87,9 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
             }
         };
         for (request, expected, code, keys) in [
-            ("candidate-a?use_ip_hint=%FF", 400, "bad_request", &[][..]),
+            ("candidate-a?useIpHint=%FF", 400, "bad_request", &[][..]),
             (
-                "candidate-a?unknown=x&use_ip_hint=%",
+                "candidate-a?unknown=x&useIpHint=%",
                 400,
                 "bad_request",
                 &[][..],
@@ -101,16 +101,23 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
                 &[("network_type", "unknown")][..],
             ),
             (
-                "candidate-a?use_ip_hint=true&use%5fip_hint=false",
+                "candidate-a?useIpHint=true&use%49pHint=false",
                 422,
                 "invalid_input",
-                &[("use_ip_hint", "invalid")][..],
+                &[("useIpHint", "invalid")][..],
             ),
             (
-                "candidate-a?has_system_proxy=False",
+                "candidate-a?hasSystemProxy=False",
                 422,
                 "invalid_input",
-                &[("has_system_proxy", "invalid")][..],
+                &[("hasSystemProxy", "invalid")][..],
+            ),
+            // 旧 snake_case 键不保留别名：按未知键回显后拒绝。
+            (
+                "candidate-a?use_ip_hint=true&has_system_proxy=true",
+                422,
+                "invalid_input",
+                &[("use_ip_hint", "unknown"), ("has_system_proxy", "unknown")][..],
             ),
             // 微信开发者工具在 redirect=manual 时自动追加的参数，真机不带。
             (
@@ -125,17 +132,12 @@ async fn standard_candidates_anonymous_closed_and_isolated() {
                 "invalid_input",
                 &[("_wx_redirect", "unknown"), ("network_type", "unknown")][..],
             ),
-            (
-                "candidate-platform?use_ip_hint=%",
-                404,
-                "not_found",
-                &[][..],
-            ),
+            ("candidate-platform?useIpHint=%", 404, "not_found", &[][..]),
             ("candidate-disabled", 404, "not_found", &[][..]),
             ("candidate-unknown", 404, "not_found", &[][..]),
             ("candidate-a", 503, "service_unavailable", &[][..]),
             (
-                "candidate-a?use_ip_hint=true&has_system_proxy=false",
+                "candidate-a?useIpHint=true&hasSystemProxy=false",
                 503,
                 "service_unavailable",
                 &[][..],

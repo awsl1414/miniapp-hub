@@ -287,8 +287,8 @@ impl Selection {
             parser.next().map_err(|_| CandidateError::BadRequest)?
         {
             match (key.as_str(), value.as_str()) {
-                ("has_system_proxy" | "use_ip_hint", "true" | "false") => {
-                    let slot = if key == "has_system_proxy" {
+                ("hasSystemProxy" | "useIpHint", "true" | "false") => {
+                    let slot = if key == "hasSystemProxy" {
                         &mut proxy
                     } else {
                         &mut hint
@@ -297,7 +297,7 @@ impl Selection {
                         parser.invalid(&key);
                     }
                 }
-                ("has_system_proxy" | "use_ip_hint", _) => parser.invalid(&key),
+                ("hasSystemProxy" | "useIpHint", _) => parser.invalid(&key),
                 _ => parser.unknown(&key),
             }
         }
