@@ -170,10 +170,31 @@ def scope_invariants(design: dict, operations: dict[str, dict]) -> list[str]:
     return problems
 
 
+def service_snapshot(service: dict) -> dict[str, dict[str, list[str]]]:
+    """服务间册的路径 → 方法集合。
+
+    设计文件只覆盖客户端册，服务间回调不进设计。这里留一份基线快照，
+    保证服务间册不会被悄悄改动：路径或方法集合一变就失败，要求显式更新
+    本函数的期望值。
+    """
+    return {
+        path: sorted(
+            method
+            for method in item
+            if method in HTTP_METHODS
+        )
+        for path, item in service["paths"].items()
+    }
+
+
+SERVICE_BASELINE = {
+    "/webhooks/wechat/apps/{app}": ["get", "post"],
+}
+
+
 def compare(design: dict, client: dict, service: dict) -> list[str]:
     designed = design_operations(design)
     client_ops = doc_operations(client)
-    service_ops = doc_operations(service)
     problems = scope_invariants(design, designed)
 
     design_tag_names = set(design_tags(design))
@@ -182,7 +203,16 @@ def compare(design: dict, client: dict, service: dict) -> list[str]:
         if tag["name"] not in design_tag_names:
             problems.append(f"生成物有设计未登记的分组 {tag['name']}")
 
-    actual = {**client_ops, **service_ops}
+    snapshot = service_snapshot(service)
+    if snapshot != SERVICE_BASELINE:
+        problems.append(
+            "服务间册与基线不一致：\n"
+            f"  基线：{SERVICE_BASELINE}\n"
+            f"  实际：{snapshot}"
+        )
+
+    # 只与客户端册比对：设计文件明确不含服务间回调操作。
+    actual = dict(client_ops)
     missing = sorted(set(designed) - set(actual))
     extra = sorted(set(actual) - set(designed))
     if missing:
