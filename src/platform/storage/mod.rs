@@ -152,7 +152,9 @@ impl CommunityFiles<'_> {
 
 pub(crate) struct FormAdmission<'a> {
     _scoped: Permit<'a, (AppId, Uuid)>,
-    upload: Upload,
+    /// 表单授权的那个槽本身（含用途与会话）：上传入口据此封存同一槽，
+    /// 不能按调用方的假设另拼一个用途。
+    pub(crate) upload: Upload,
     pub limit: usize,
 }
 
@@ -269,7 +271,7 @@ impl PrivateFiles {
 
     fn form(app_key: &str, slot: Slot, upload_grant: String, expires_at_ms: i64) -> UploadForm {
         UploadForm {
-            upload_url: format!("/api/v1/apps/{app_key}/private-file-uploads/{}", slot.id),
+            upload_url: format!("/api/v1/apps/{app_key}/platform/files/{}", slot.id),
             upload_grant,
             slot,
             expires_at_ms,

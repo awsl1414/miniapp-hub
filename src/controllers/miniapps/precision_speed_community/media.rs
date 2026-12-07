@@ -1,6 +1,9 @@
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 
+use serde::Serialize;
+use utoipa::ToSchema;
+
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
@@ -18,6 +21,8 @@ use crate::{
 /// 配图是草稿的子资源：预留落在集合上，就绪与取消落在同一成员上。
 pub(crate) const IMAGES: &str = "/me/drafts/{draftId}/images";
 pub(crate) const IMAGE: &str = "/me/drafts/{draftId}/images/{imageId}";
+/// 释放落在「本人的配图」这一层：一张图绑定到哪个帖子是服务端查出来的事实，不由路径指定。
+pub(crate) const RELEASE: &str = "/me/images/{imageId}";
 pub(crate) const GRANTS: &str = "/posts/{postId}/image-grants";
 pub(crate) const BYTES: &str = "/images/{imageId}/{variant}";
 
@@ -44,6 +49,19 @@ async fn bound_image(
     Ok((app, app_id, draft, image))
 }
 
+/// 释放只用两个要素：应用绑定与配图标识（草稿与帖子由服务端按绑定记录查）。
+async fn bound_release(
+    ctx: &AppContext,
+    parts: &mut Parts,
+) -> Result<(String, AppId, Uuid), HttpError> {
+    let Path((app, image)) = Path::<(String, String)>::from_request_parts(parts, ctx)
+        .await
+        .map_err(|_| HttpError::from(Error::NotFound))?;
+    let app_id = resolve_binding(ctx, parts, &app)?;
+    let image = Uuid::parse_str(&image).map_err(|_| HttpError::from(Error::NotFound))?;
+    Ok((app, app_id, image))
+}
+
 fn resolve_binding(ctx: &AppContext, parts: &Parts, app: &str) -> Result<AppId, HttpError> {
     let binding = parts
         .extensions
@@ -62,7 +80,7 @@ fn private_files(ctx: &AppContext) -> Result<Arc<PrivateFiles>, HttpError> {
 #[utoipa::path(post, operation_id = "precisionSpeed.community.me.images.reserve", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/images", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
     request_body = ReserveImages,
-    description = "一次签发 0–9 个私有上传槽，`slots` 顺序与输入严格一致。字段级非法返回 422，`details.issues[].index` 是 `images` 零基位置；槽或上传窗已过返回 409 `upload_expired`；已写入未封存的重放返回 409 与 `details.kind=\"reservation_not_replayable\"`。",
+    description = "一次签发 0–9 个私有上传槽，`slots` 顺序与输入严格一致。字段级非法返回 422，`details.issues[].index` 是 `images` 零基位置；槽或上传窗已过返回 409 `upload_expired`；已写入未封存的重放返回 409 与 `details.kind=\"reservation_not_replayable\"`。未封存槽的 `uploadUrl` 指向平台通用上传入口（`PUT /platform/files/{uploadId}`），与 `formFields.uploadGrant` 一起使用。",
     responses(
         (status = 201, description = "首次签发", body = ReservationSlots),
         (status = 200, description = "可复用原批次", body = ReservationSlots)))]
@@ -183,6 +201,49 @@ pub(crate) async fn cancel(
 /// 图票里的字节地址必须用已登记的应用键拼装：不采信 `Host`/转发头，也不含主机名。
 pub(crate) fn bytes_base(app: &str) -> String {
     PREFIX.replace("{app}", app)
+}
+
+/// 释放回执：只有这张图本身的标识。
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ImageRelease {
+    /// 服务端实际释放的配图标识；同一动作键重放同一份回执。
+    pub(crate) released_image_id: String,
+}
+
+impl ImageRelease {
+    pub(crate) fn released(id: Uuid) -> Self {
+        Self {
+            released_image_id: id.to_string(),
+        }
+    }
+}
+
+/// 释放一张已绑定到本人帖子的配图，不删帖；重复释放同键重放同一份回执。
+///
+/// 未知、非本人、已释放后换新动作键（不再有绑定可释放）与从未绑定的槽一律 `404`，
+/// 不区分「不存在」与「不是你的」；待审在途的版本 `409`：整组正在按连续位置受理与收敛。
+#[utoipa::path(delete, operation_id = "precisionSpeed.community.me.images.release", path = "/api/v1/apps/{app}/precision-speed/community/me/images/{imageId}", tag = "precision-speed-community",
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("imageId" = String, Path, format = "uuid", description = "要释放的已绑定配图槽标识"), ("Idempotency-Key" = String, Header, format = "uuid", pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")), security(("sessionBearer" = [])),
+    description = "只释放引用与这张图在当版清单中的位置，不删除帖子、不改帖版；该图此后不再计入帖子也不再占草稿配额，字节按回收策略回收。同一动作键重放同一份回执，换新动作键且已无绑定可释放时回 `404`。",
+    responses((status = 200, description = "已释放引用；`releasedImageId` 就是请求的配图标识", body = ImageRelease)))]
+pub(crate) async fn release(
+    State(ctx): State<AppContext>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let (mut parts, body) = request.into_parts();
+    let (app, app_id, image) = bound_release(&ctx, &mut parts).await?;
+    let access = Access::resolve(&ctx, app_id, &app, &parts.headers, true).await?;
+    let action = action(&parts.headers)?;
+    query::<NoQuery>(&parts)?;
+    empty_body(&ctx, Request::from_parts(parts, body)).await?;
+    let files = private_files(&ctx)?;
+    let env = access.file_env(&ctx, &files);
+    access
+        .writes(&ctx)?
+        .release_image(&env, &action, image)
+        .await?;
+    Ok(ok(ImageRelease::released(image)))
 }
 
 #[utoipa::path(post, operation_id = "precisionSpeed.community.imageGrants.create", path = "/api/v1/apps/{app}/precision-speed/community/posts/{postId}/image-grants", tag = "precision-speed-community",

@@ -1394,3 +1394,185 @@ async fn pending_projection_and_driver_settle_whole_group() {
     .await
     .unwrap();
 }
+
+/// 释放单张已绑定配图：只释放引用与该图在当版清单中的位置，帖子与其余配图不动。
+#[tokio::test]
+async fn release_frees_one_bound_image_without_deleting_the_post() {
+    Scope::run(async |scope| {
+        let db = scope.db();
+        let observer = scope.reconnect().await?;
+        let root = tempfile::tempdir().unwrap();
+        let harness = Harness::boot(db, root.path()).await;
+        let author = Author {
+            app: app_id(),
+            user: harness.actor.user_id(),
+        };
+        let post = pending_post(&harness, "release", 2).await;
+        claim_all(&harness, post, "release", "pass").await;
+        converge(db, harness.files, harness.app, post, 1)
+            .await
+            .unwrap();
+        assert!(published_post(&observer, post).await);
+
+        let images = version_slots(&observer, post).await;
+        assert_eq!(images.len(), 2, "公开当版有两张图");
+        let target = images[0];
+        let keep = images[1];
+
+        // 本人释放第一张：回执就是这张图本身。
+        let released = harness
+            .writes()
+            .release_image(&harness.env, &action("release-one"), target)
+            .await
+            .unwrap();
+        assert_eq!(released, target);
+        // 同一动作键重放同一份回执，不第二次改动业务事实。
+        assert_eq!(
+            harness
+                .writes()
+                .release_image(&harness.env, &action("release-one"), target)
+                .await
+                .unwrap(),
+            target
+        );
+        // 换新动作键而该图已无绑定可释放：按不存在处理，不暴露它曾经存在。
+        assert!(matches!(
+            harness
+                .writes()
+                .release_image(&harness.env, &action("release-again"), target)
+                .await,
+            Err(Error::NotFound)
+        ));
+        // 非本人释放同一张图同样 NotFound（另一个同应用主体）。
+        let other = other_author(&harness, db).await;
+        assert!(matches!(
+            other
+                .writes()
+                .release_image(&harness.env, &action("release-other"), keep)
+                .await,
+            Err(Error::NotFound)
+        ));
+        // 未知标识 NotFound。
+        assert!(matches!(
+            harness
+                .writes()
+                .release_image(&harness.env, &action("release-unknown"), Uuid::new_v4())
+                .await,
+            Err(Error::NotFound)
+        ));
+
+        // 帖子还在、仍是公开版，读投影只剩另一张图。
+        assert!(published_post(&observer, post).await);
+        assert_eq!(version_slots(&observer, post).await, vec![keep]);
+        // 释放掉的那一代次留下了「引用已释放」这一持久事实；留下的那张仍绑着引用。
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM miniapp_private_file_generations g
+                     WHERE g.slot_id='{target}' AND g.reference_released_at IS NOT NULL"
+                )
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM miniapp_private_file_generations g
+                     WHERE g.slot_id='{keep}' AND g.reference_id IS NOT NULL
+                       AND g.reference_released_at IS NULL"
+                )
+            )
+            .await,
+            1
+        );
+        // 预留槽转成已关闭：不再占草稿配额，也不再当可复用就绪代次。
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM precision_speed_community_media_reservations
+                     WHERE id='{target}' AND closed AND NOT occupied"
+                )
+            )
+            .await,
+            1
+        );
+        // 有序清单本身不能被改：它是审核组证据，释放只靠代次的引用释放退出投影。
+        assert_eq!(
+            count(
+                &observer,
+                &format!(
+                    "SELECT count(*) FROM precision_speed_community_media_private_images
+                     WHERE slot_id='{target}'"
+                )
+            )
+            .await,
+            1
+        );
+        assert!(
+            Post::owner_post(&observer, author, post).await.is_ok(),
+            "释放不删帖：本人仍能读到该帖"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 当版有序配图槽：读投影与释放都认这一份清单。
+async fn version_slots(db: &impl ConnectionTrait, post: Uuid) -> Vec<Uuid> {
+    db.query_all_raw(sql(
+        "SELECT i.slot_id FROM precision_speed_community_media_admissions a
+         JOIN precision_speed_community_media_private_images i USING (work_id)
+         JOIN miniapp_private_file_generations g ON g.id = i.generation
+         WHERE a.post_id=$1 AND a.approved AND i.approved
+           AND g.reference_released_at IS NULL
+         ORDER BY i.position",
+        [post.into()],
+    ))
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|row| row.try_get("", "slot_id").unwrap())
+    .collect()
+}
+
+/// 同应用另一个主体：用来断言「不是你的」与「不存在」同一出口。
+async fn other_author<'a>(harness: &'a Harness<'a>, db: &'a DatabaseConnection) -> Owner<'a> {
+    Session::issue(
+        db,
+        app_id(),
+        "synthetic-open-id-release-other",
+        Sha256::digest(b"release-other-author").into(),
+    )
+    .await
+    .unwrap();
+    Owner {
+        harness,
+        actor: harness
+            .app
+            .authenticate(db, "release-other-author")
+            .await
+            .unwrap(),
+    }
+}
+
+struct Owner<'a> {
+    harness: &'a Harness<'a>,
+    actor: Authenticated,
+}
+
+impl Owner<'_> {
+    fn writes(&self) -> Writes<'_> {
+        Writes {
+            db: self.harness.db,
+            community: self.harness.community,
+            app: self.harness.app,
+            session: self.actor,
+            results: results(),
+        }
+    }
+}

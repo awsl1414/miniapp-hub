@@ -229,13 +229,19 @@ async fn first_issuance_is_created_and_sealed_replay_is_ok() {
             .to_owned();
 
         // 上传字节后再封存：只有全部槽就绪，原批次才可复用。
+        // 上传地址就是平台通用入口，客户端只认这个前缀，表单凭据与会话 Bearer 一起用。
+        assert!(
+            upload_url.starts_with(&format!("/api/v1/apps/{APP}/platform/files/")),
+            "community uploadUrl 指向平台通用上传入口：{upload_url}"
+        );
         let uploaded = router
             .clone()
             .oneshot(
                 Request::builder()
-                    .method("POST")
+                    .method("PUT")
                     .uri(&upload_url)
                     .header(header::CONTENT_TYPE, "multipart/form-data; boundary=f1")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
                     .body(Body::from(multipart(&grant)))
                     .unwrap(),
             )

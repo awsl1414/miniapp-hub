@@ -24,7 +24,7 @@ use crate::{
     version = "3.1.0",
     info(title = "Miniapp Hub 小程序客户端 API", description = "标准装配提供的小程序客户端接口；按应用启用相应能力。"),
     paths(
-        private_files::stage_upload, private_files::reserve, private_files::upload, private_files::read,
+        private_files::reserve, private_files::upload, private_files::read,
         miniapp_sessions::create, miniapp_sessions::me, miniapp_sessions::revoke,
         capabilities::read,
         profile_privacy::notice, profile_privacy::read_profile, profile_privacy::patch_profile,
@@ -38,6 +38,7 @@ use crate::{
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
         community::media::reserve, community::media::complete, community::media::cancel,
+        community::media::release,
         community::media::grant, community::media::bytes,
         community::topics::search, community::topics::posts,
         community::moderation::report, community::moderation::reports,
@@ -125,25 +126,6 @@ struct PrivateFilesContract;
 
 impl Modify for PrivateFilesContract {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
-        // 旧 multipart 直传入口（社区配图仍在用）与「预留—上传—读取」三步共用同一套无线索错误面。
-        let legacy = api
-            .paths
-            .paths
-            .get_mut(private_files::UPLOAD_PATH)
-            .and_then(|item| item.post.as_mut())
-            .expect("私有上传已登记");
-        for code in ["404", "409", "413", "422", "503"] {
-            if let Some(utoipa::openapi::RefOr::T(response)) =
-                legacy.responses.responses.get_mut(code)
-            {
-                response.content.insert(
-                    "application/json".into(),
-                    Content::new(Some(Ref::from_schema_name("ApiError"))).into(),
-                );
-            }
-        }
-        response_headers(legacy);
-
         if let Some(reserve) = api
             .paths
             .paths

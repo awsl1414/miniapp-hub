@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use axum::{body::Body, extract::Request};
+use axum::{body::Body, extract::Request, http::header};
 use loco_rs::Result;
 use miniapp_hub::{
     models::miniapp_sessions::Model,
@@ -532,14 +532,20 @@ async fn real_reap_is_storage_only_and_keeps_neighbor_files() {
         let mut multipart = format!("--f1\r\nContent-Disposition: form-data; name=\"uploadGrant\"\r\n\r\n{}\r\n--f1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n\r\n",form.upload_grant).into_bytes();
         multipart.extend_from_slice(jpeg);
         multipart.extend_from_slice(b"\r\n--f1--\r\n");
-        let response = boot.router.unwrap().oneshot(Request::post(&form.upload_url).header("content-type", "multipart/form-data; boundary=f1").body(Body::from(multipart)).unwrap()).await.unwrap();
+        let response = boot.router.unwrap().oneshot(Request::put(&form.upload_url).header("content-type", "multipart/form-data; boundary=f1").header(header::AUTHORIZATION, format!("Bearer {SESSION}")).body(Body::from(multipart)).unwrap()).await.unwrap();
         assert_eq!(response.status(), 204);
+        // 上传即封存：封存而未绑定的代次必须保持 reap_at = unbound_until，
+        // 把两者一起推到过去就能让回收作业把它当成到期。
         let expired = Statement::from_sql_and_values(DbBackend::Postgres,
-            "UPDATE miniapp_private_file_generations SET reap_at=0 WHERE slot_id=$1", [form.slot.id.into()]);
+            "UPDATE miniapp_private_file_generations SET unbound_until=1, reap_at=1 WHERE slot_id=$1 AND is_pair", [form.slot.id.into()]);
         db.execute_raw(expired).await.unwrap();
         let root = fixture.root.path();
         let prefix = format!("miniapp-private/v1/{}/{}/{}", alpha.id().as_uuid().simple(), session.user_id.simple(), form.slot.id.simple());
-        let target = std::fs::read_dir(root.join(&prefix))?.next().unwrap()?.path().join("staging");
+        // 上传即封存，所以回收对象落在某个代次目录的 `full` 下；`staging` 中不再留字节。
+        let target = std::fs::read_dir(root.join(&prefix))?
+            .map(|entry| entry.unwrap().path().join("full"))
+            .find(|path| path.exists())
+            .expect("封存后的 full 对象");
         let sibling = tempfile::tempdir()?;
         let sibling_target = sibling.path().join(target.strip_prefix(root).unwrap());
         std::fs::create_dir_all(sibling_target.parent().unwrap())?;
@@ -559,9 +565,10 @@ async fn real_reap_is_storage_only_and_keeps_neighbor_files() {
             assert_eq!(target.exists(), !ok);
             if ok {
                 // 任务的可见性来自结构化事件：事件名、域与计数都要在 CLI 输出里。
+                // 上传即封存，一代次含净化原图与缩略图两个对象，所以计数是 2。
                 let reaped = task_event(&result.stdout, "private_files_reaped")
                     .expect("任务完成必须落结构化事件");
-                assert_eq!(reaped["confirmed"], json!(1));
+                assert_eq!(reaped["confirmed"], json!(2));
                 assert_eq!(reaped["needs_recheck"], json!(0));
                 assert_eq!(reaped["failed"], json!(0));
                 assert_eq!(reaped["domain"], json!("task::miniapp_private_file_reap"));

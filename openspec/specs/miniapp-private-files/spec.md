@@ -59,14 +59,14 @@
 - **WHEN** 封存后超过未绑定保留期再读取
 - **THEN** 返回 `404`，不返回字节，也不复活代次。
 
-### Requirement: 用途绑定的社区直传入口
+### Requirement: 用途绑定的通用字节上传入口
 
-社区配图的字节上传仍使用 `POST /api/v1/apps/{app}/private-file-uploads/{upload}`，仅接受先 `uploadGrant` 后 `file` 各一的有界 multipart 表单。该入口随社区配图改成资源生命周期路径（`POST|PUT|DELETE /community/me/drafts/{draftId}/images[/{imageId}]`）一并退役，退役后旧路径返回 `404`。
+私有文件的字节上传由 `PUT /api/v1/apps/{app}/platform/files/{uploadId}` 承担：先 `uploadGrant` 后 `file` 各一的有界 multipart 表单，另需同应用会话 Bearer。旧的 `POST /api/v1/apps/{app}/private-file-uploads/{upload}` 已退役并返回 `404`，不重定向、不保留别名；同一份表单语义只在这个资源成员上表达，用途与大小上限都取自预留槽本身。
 
 #### Scenario: 只写暂存及失败
 
 - **WHEN** 正常上传，或凭据无效、过期、跨应用，或超限、坏格式、已封存、发生暂态故障
-- **THEN** 204 只表示暂存；无效凭据 404，超限 413，坏格式 422，已封存 409，暂态故障 503。不覆盖封存版本。
+- **THEN** 204 只表示字节已暂存并封存；无效凭据 404，超限 413，坏格式 422，已封存 409，暂态故障 503。不覆盖封存版本。
 
 #### Scenario: 上传提交应答未收到
 

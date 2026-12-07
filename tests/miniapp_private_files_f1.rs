@@ -105,9 +105,11 @@ fn multipart(grant: &str, field: &str, file: &[u8]) -> Vec<u8> {
     body.extend_from_slice(b"\r\n--f1--\r\n");
     body
 }
+/// 字节上传就是资源成员上的 `PUT`：先 grant 后 file 的 multipart，另需同应用会话 Bearer。
 fn upload(path: &str, data: Body) -> Request {
-    Request::post(path)
+    Request::put(path)
         .header(header::CONTENT_TYPE, "multipart/form-data; boundary=f1")
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .body(data)
         .unwrap()
 }
@@ -138,14 +140,27 @@ async fn disabled_upload_has_no_write_or_reap_entry() {
         let f = wire::Fixture::new(scope).unwrap();
         let boot = f.start(false, 5000).await.unwrap();
         assert!(PrivateFiles::get(&boot.app_context).is_none());
+        let router = boot.router.unwrap();
+        // 旧 multipart 直传入口已退役：同一形状的请求打旧路径只会得到框架的 404，没有别名。
+        let retired = router
+            .clone()
+            .oneshot(upload(
+                &format!(
+                    "/api/v1/apps/alpha/private-file-uploads/{}",
+                    sea_orm::prelude::Uuid::new_v4()
+                ),
+                Body::empty(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(retired.status(), StatusCode::NOT_FOUND);
+        // 现存的字节入口在停用时同样不提供写入。
         let path = format!(
-            "/api/v1/apps/alpha/private-file-uploads/{}",
+            "/api/v1/apps/alpha/platform/files/{}",
             sea_orm::prelude::Uuid::new_v4()
         );
-        let response = boot
-            .router
-            .unwrap()
-            .oneshot(upload(&path, Body::empty()))
+        let response = router
+            .oneshot(Request::put(&path).body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -285,7 +300,16 @@ async fn exercise(f: &wire::Fixture) {
         .unwrap();
     verify_form_limits_and_cancellation(&router, &form).await;
     let wrong = form.upload_url.replace("/alpha/", "/beta/");
-    send(&router, &wrong, &form, "file", JPEG, StatusCode::NOT_FOUND).await;
+    // 换到别的应用：先倒的是凭据（会话 Bearer 绑定到应用），不是槽位归属。
+    send(
+        &router,
+        &wrong,
+        &form,
+        "file",
+        JPEG,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
     send(
         &router,
         &form.upload_url,
@@ -530,7 +554,8 @@ async fn exercise(f: &wire::Fixture) {
         &live,
         "file",
         JPEG,
-        StatusCode::NOT_FOUND,
+        // 会话已撤销：凭据先失效，回 401 而不是到存储层才失败。
+        StatusCode::UNAUTHORIZED,
     )
     .await;
     assert_eq!(

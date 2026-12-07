@@ -65,6 +65,7 @@ pub fn routes(resolve_binding: ResolveBinding) -> Routes {
         .add("/me/drafts/{draftId}/submission", get(draft_status))
         .add(media::IMAGES, post(media::reserve))
         .add(media::IMAGE, put(media::complete).delete(media::cancel))
+        .add(media::RELEASE, axum::routing::delete(media::release))
         .add(media::GRANTS, post(media::grant))
         .add(media::BYTES, get(media::bytes))
         .add("/me/context", get(context))

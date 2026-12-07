@@ -11,7 +11,7 @@ use sea_orm::prelude::Uuid;
 
 use crate::platform::{
     applications::AppId,
-    storage::{PrivateFiles, images::MAX_INPUT_BYTES},
+    storage::{PrivateFiles, Upload, images::MAX_INPUT_BYTES},
 };
 
 const GRANT_MAX: usize = 6 * 1024;
@@ -20,12 +20,16 @@ const MAX_BODY: usize = MAX_INPUT_BYTES + OVERHEAD;
 const INVALID: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 const LARGE: StatusCode = StatusCode::PAYLOAD_TOO_LARGE;
 
+/// 先 grant 后 file 的有界 multipart 表单：校验凭据、计量字节、核对图片魔数后暂存。
+///
+/// 返回表单授权的那个槽（用途来自槽记录本身），调用方据此决定后续封存，
+/// 不按入口自己的假设另拼用途。
 pub(crate) async fn stage(
     files: &PrivateFiles,
     app: AppId,
     upload: Uuid,
     req: Request,
-) -> Result<(), StatusCode> {
+) -> Result<Upload, StatusCode> {
     let declared = length(req.headers())?;
     if declared.is_some_and(|n| n > MAX_BODY) {
         return Err(LARGE);
@@ -146,10 +150,12 @@ pub(crate) async fn stage(
     {
         return Err(INVALID);
     }
+    let slot = form.upload;
     files
         .stage_form(form, bytes.into())
         .await
-        .map_err(|e| e.status())
+        .map_err(|e| e.status())?;
+    Ok(slot)
 }
 
 fn length(headers: &HeaderMap) -> Result<Option<usize>, StatusCode> {
