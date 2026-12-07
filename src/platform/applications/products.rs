@@ -5,28 +5,51 @@ use super::{AppId, Binding, BindingError, validate_binding_iter};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Product {
     PrecisionSpeed,
-    /// 测试小程序 b：只提供 CRUD 靶子，不参与任何产品能力。
-    DemoB,
+    /// 示例小程序：只提供 CRUD 靶子，不参与任何产品能力。
+    MiniprogramDemo,
+}
+
+impl Product {
+    /// 产品键。配置取值、URL 第一段与 `operationId` 命名空间共用它，只在这里定义一次。
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::PrecisionSpeed => "precision-speed",
+            Self::MiniprogramDemo => "miniprogram-demo",
+        }
+    }
+
+    /// 合法取值全集。配置拒启时的报错与 OpenAPI 的 `x-modules` 都指向它，
+    /// 新增产品只改这里。
+    pub const ALL: &'static [Self] = &[Self::PrecisionSpeed, Self::MiniprogramDemo];
 }
 
 impl TryFrom<&str> for Product {
     type Error = UnknownProduct;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        match value {
-            "precision-speed" => Ok(Self::PrecisionSpeed),
-            "demo-b" => Ok(Self::DemoB),
-            _ => Err(UnknownProduct),
-        }
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|product| product.key() == value)
+            .ok_or(UnknownProduct)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnknownProduct;
 
+/// 拒启信息必须写出合法取值：部署方看到的就是这一行，不该再去翻文档。
 impl fmt::Display for UnknownProduct {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("应用产品声明无效")
+        f.write_str("应用产品声明无效：合法取值为 ")?;
+        for (index, product) in Product::ALL.iter().enumerate() {
+            if index > 0 {
+                f.write_str("、")?;
+            }
+            f.write_str(product.key())?;
+        }
+        Ok(())
     }
 }
 
@@ -126,16 +149,24 @@ mod tests {
 
     #[test]
     fn product_names_are_exact_and_errors_do_not_echo_input() {
+        for product in Product::ALL {
+            assert_eq!(Product::try_from(product.key()), Ok(*product));
+        }
         for invalid in [
             "",
             "unknown-product",
             "PrecisionSpeed",
             "precision-speed ",
             "community",
+            // 改名前后的旧键都不再是合法取值，改名不保留别名。
+            "demo-b",
         ] {
             let error = Product::try_from(invalid).unwrap_err();
             assert_eq!(error, UnknownProduct);
-            assert_eq!(error.to_string(), "应用产品声明无效");
+            assert_eq!(
+                error.to_string(),
+                "应用产品声明无效：合法取值为 precision-speed、miniprogram-demo"
+            );
             assert_eq!(format!("{error:?}"), "UnknownProduct");
         }
     }

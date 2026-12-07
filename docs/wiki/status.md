@@ -18,7 +18,7 @@
 | [私有文件](content.md#私有文件) | 标准暂存默认关闭，启用需独占私有 Local 根和业务签发；封存与授权读取不提供通用 HTTP。 |
 | [Redis](local.md#可选-redis) | 可选启动连接，无业务读写。 |
 | [API 与 Bruno](local.md#api-契约与-bruno) | 可用 `make docs` 独立预览客户端册 `docs/api/openapi.json` 与服务间册 `docs/api/openapi-service.json`；Bruno 离线演练仍需隔离专库。 |
-| [测试小程序 b](demo-b.md) | 标准入口，按 `product: demo-b` 登记后提供条目 CRUD；只用于 Bruno 与联调，不发布给小程序客户端，不进生产。 |
+| [示例小程序](miniprogram-demo.md) | 标准入口，按 `product: miniprogram-demo` 登记后提供条目 CRUD；只用于 Bruno 与联调，不发布给小程序客户端，不进生产。 |
 
 ## 手机号、头像与图片审核
 

@@ -32,13 +32,26 @@
 
 ### 3. 配置域方案 D：域 = API 模块，每域一个 `enabled`
 
-域清单：`platform.auth`、`platform.content_safety`、`platform.customer_service`、`platform.profile.privacy`、`platform.profile.phone`、`platform.profile.avatar`、`files`。产品侧沿用产品块（`products.precision_speed.community` 等）。
+域清单：`platform.auth`、`platform.content_safety`、`platform.customer_service`、`platform.profile.privacy`、`platform.profile.phone`、`platform.profile.avatar`、`files`。产品侧沿用产品块（`products.precision_speed.community` 等）。`files` 是应用级域（`apps[].files.enabled`），与平台级 `platform.private_files.enabled` 分工见下。
 
 **理由**：读配置即可知道对客户端暴露哪些模块，`x-gate` 与配置键一一对应，`scripts/check-api-design.py` 能机械校验「分组都有门」。每个域只有一个 `enabled`，「开关」与「内容」分开：`privacy` 的 `version`/`purposes` 是内容，写错内容报内容错误，不再是「关掉整个域」。
 
 **被否**：一个总开关加若干子开关。同一件事由两层控制，两层不一致时无法判断谁说了算。
 
-**观察（待 W4 决策）**：`files` 域与既有的平台级 `platform.private_files.enabled` 仍并存。前者是「本应用是否暴露文件接口」，后者是「本部署是否配好独占私有存储」。二者风险不同（暴露 vs 存储未就绪），暂保留两层，但实施时必须保证：`files.enabled=true` 而存储未配好时走「跳过 + `warn`」，而不是拒启。若 W4 认定二者可合并，应删除 `files.enabled` 并同步本表与 `x-gate`。
+**决策（W4）：保留两层，不合并。** 两者回答的问题不同，且 `platform.private_files.enabled` 已不止服务文件接口：
+
+| 键 | 回答的问题 | 谁改它 | 关掉的具体后果 |
+| --- | --- | --- | --- |
+| `apps[].files.enabled` | 本应用是否暴露 `/platform/files/**` | 接应用的人 | 该应用的预留/上传/读取三个入口不挂载（`404`），存储与已存字节不动 |
+| `platform.private_files.enabled` | 本部署是否备好独占私有存储 | 部署方 | `files` 与 `content_safety.media` 同时跳过（`warn missing_private_files`），封存回收任务拒绝运行（「私有文件未启用」） |
+
+**依据**：
+
+- 合并只能删 `files.enabled`，因为 `platform.private_files.enabled` 同时是图片审核的回源前提（`media_skip_reason`）与回收任务的启动前提（`validate_reap_with_products`）。删掉它等于把「本部署有没有私有盘」这件事重新塞进每个应用的配置里，同一事实要写多份。
+- 删 `files.enabled` 会让 `files` 成为唯一没有 `enabled` 的域，直接违反本条「每个域一个 `enabled`」与「`x-gate` 与配置键一一对应」；`platform-files` 分组的门会变成一个部署事实一次性决定所有应用，任何应用都不能单独不暴露文件接口。
+- 「两层不一致」在这里有确定答案，不是二义：应用要开 × 部署没盘 = 跳过 + `warn`，绝不拒启（`assemble` 的 `files` 分支）。这与决策 4 的「缺依赖降级」同一条规则。
+
+**残余风险（仅记录）**：`platform-files` 的 `x-gate` 现写作 `private_files`，与部署键同名、与应用域键 `files` 不同名，读者容易以为门就是 `platform.private_files.enabled`。门实际由 `apps[].files.enabled` 决定，部署键只在门内造成跳过。若要消歧，改的是 `x-gate` 符号（例如 `files`），不是删开关；本批不动设计文件的门名。
 
 ### 4. 默认全开 + 缺依赖降级，不拒启
 
@@ -108,7 +121,7 @@
 
 - **一次性大改**：65 个操作全部换 `operationId`、62 个路径落位、5 个分组拆成 10 个。前端与 Bruno 必须同批改；中途状态不可上线，只能整体切换。
 - **默认全开的安全面**：新应用接入即暴露资料、手机号、头像、私有文件接口。缓解：文件域仍要求独占私有存储；手机号要求独立密钥引用；依赖不全时跳过并告警。
-- **两个开关的残余风险**：见决策 3 的 `files` 观察，W4 需给出结论。
+- **两个开关的残余风险**：决策 3 已裁定保留两层，风险收敛为 `x-gate` 符号与部署键同名的读法歧义。
 - **设计文件与实现不同步的窗口**：`make openapi-target` 会持续报差异直到 W2–W5 完成，这是预期状态；CI 只在 `make openapi-check` 上要求零差异，不要在实施中途把它改成宽松断言。
 
 ## Migration

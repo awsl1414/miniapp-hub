@@ -144,12 +144,12 @@ pub(crate) async fn complete(
 /// 取消一个仍可关闭的未绑定槽。
 ///
 /// `DELETE` 的幂等性由槽标识本身保证：回执键直接取槽标识，因此同一槽重复取消重放同一份
-/// 关闭结果（仍 `200`），不需要客户端另给动作键。被占用、错归属或跨草稿一律不关闭，
-/// 结果就是服务端实际关闭的集合。
+/// 关闭结果（仍 `200`），不需要客户端另给动作键。被占用、错归属或跨草稿的槽不关闭，
+/// 结果就是服务端实际关闭的那个槽。
 #[utoipa::path(delete, operation_id = "precisionSpeed.community.me.images.cancel", path = "/api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/images/{imageId}", tag = "precision-speed-community",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("draftId" = String, Path, description = "不透明草稿标识"), ("imageId" = String, Path, format = "uuid", description = "要取消的预留槽标识")), security(("sessionBearer" = [])),
-    description = "关闭指定槽位，不删除已绑定证据，也不带正文。被占用、错归属或跨草稿的槽不关闭，返回 `422 invalid_input` 且 `details.issues[].field` 为 `imageIds`；重复取消已关闭的槽仍 `200` 并返回同一份关闭集合。",
-    responses((status = 200, description = "服务端实际关闭的集合", body = ImageCancellation)))]
+    description = "取消一个仍可取消的未绑定槽，不删除已绑定证据，也不带正文。被占用、错归属或跨草稿的槽不关闭，也不做部分关闭，返回 `422 invalid_input` 且 `details.issues[].field` 为 `imageIds`；重复取消已关闭的槽仍 `200` 并返回同一份关闭结果，`cancelledImageIds` 至多一项。",
+    responses((status = 200, description = "服务端实际关闭的槽，`cancelledImageIds` 至多一项", body = ImageCancellation)))]
 pub(crate) async fn cancel(
     State(ctx): State<AppContext>,
     request: Request,

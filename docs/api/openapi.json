@@ -9,19 +9,19 @@
     "version": "1.0.0"
   },
   "paths": {
-    "/api/v1/apps/{app}/demo-b/items": {
+    "/api/v1/apps/{app}/miniprogram-demo/items": {
       "get": {
         "tags": [
-          "demo-b"
+          "miniprogram-demo"
         ],
         "summary": "列出本应用的条目",
         "description": "只接受无查询键的请求；返回按 id 升序排列的全部条目。需要 Bearer 会话。",
-        "operationId": "demoBListItems",
+        "operationId": "miniprogramDemo.items.list",
         "parameters": [
           {
             "name": "app",
             "in": "path",
-            "description": "显式绑定 demo-b 的启用应用键",
+            "description": "显式绑定 miniprogram-demo 的启用应用键",
             "required": true,
             "schema": {
               "type": "string"
@@ -78,16 +78,16 @@
       },
       "post": {
         "tags": [
-          "demo-b"
+          "miniprogram-demo"
         ],
         "summary": "创建条目",
         "description": "标题裁剪后须为 1–80 个字符；未知字段一律 422。需要 Bearer 会话。",
-        "operationId": "demoBCreateItem",
+        "operationId": "miniprogramDemo.items.create",
         "parameters": [
           {
             "name": "app",
             "in": "path",
-            "description": "显式绑定 demo-b 的启用应用键",
+            "description": "显式绑定 miniprogram-demo 的启用应用键",
             "required": true,
             "schema": {
               "type": "string"
@@ -173,26 +173,26 @@
         ]
       }
     },
-    "/api/v1/apps/{app}/demo-b/items/{id}": {
+    "/api/v1/apps/{app}/miniprogram-demo/items/{itemId}": {
       "get": {
         "tags": [
-          "demo-b"
+          "miniprogram-demo"
         ],
         "summary": "读取单条条目",
         "description": "id 必须是本应用条目的 UUID；格式不合法与不存在都返回 404。需要 Bearer 会话。",
-        "operationId": "demoBShowItem",
+        "operationId": "miniprogramDemo.items.read",
         "parameters": [
           {
             "name": "app",
             "in": "path",
-            "description": "显式绑定 demo-b 的启用应用键",
+            "description": "显式绑定 miniprogram-demo 的启用应用键",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "id",
+            "name": "itemId",
             "in": "path",
             "description": "条目 UUID",
             "required": true,
@@ -251,23 +251,23 @@
       },
       "delete": {
         "tags": [
-          "demo-b"
+          "miniprogram-demo"
         ],
         "summary": "删除条目",
         "description": "删除后同一 id 再读返回 404。需要 Bearer 会话。",
-        "operationId": "demoBDeleteItem",
+        "operationId": "miniprogramDemo.items.delete",
         "parameters": [
           {
             "name": "app",
             "in": "path",
-            "description": "显式绑定 demo-b 的启用应用键",
+            "description": "显式绑定 miniprogram-demo 的启用应用键",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "id",
+            "name": "itemId",
             "in": "path",
             "description": "条目 UUID",
             "required": true,
@@ -319,23 +319,23 @@
       },
       "patch": {
         "tags": [
-          "demo-b"
+          "miniprogram-demo"
         ],
         "summary": "部分更新条目",
         "description": "只写请求给出的字段；两个字段都不给、给出 null 或未知字段都是 422。需要 Bearer 会话。",
-        "operationId": "demoBUpdateItem",
+        "operationId": "miniprogramDemo.items.update",
         "parameters": [
           {
             "name": "app",
             "in": "path",
-            "description": "显式绑定 demo-b 的启用应用键",
+            "description": "显式绑定 miniprogram-demo 的启用应用键",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "id",
+            "name": "itemId",
             "in": "path",
             "description": "条目 UUID",
             "required": true,
@@ -6309,7 +6309,7 @@
           "precision-speed-community"
         ],
         "summary": "取消一个仍可关闭的未绑定槽。",
-        "description": "关闭指定槽位，不删除已绑定证据，也不带正文。被占用、错归属或跨草稿的槽不关闭，返回 `422 invalid_input` 且 `details.issues[].field` 为 `imageIds`；重复取消已关闭的槽仍 `200` 并返回同一份关闭集合。",
+        "description": "取消一个仍可取消的未绑定槽，不删除已绑定证据，也不带正文。被占用、错归属或跨草稿的槽不关闭，也不做部分关闭，返回 `422 invalid_input` 且 `details.issues[].field` 为 `imageIds`；重复取消已关闭的槽仍 `200` 并返回同一份关闭结果，`cancelledImageIds` 至多一项。",
         "operationId": "precisionSpeed.community.me.images.cancel",
         "parameters": [
           {
@@ -6344,7 +6344,7 @@
         ],
         "responses": {
           "200": {
-            "description": "服务端实际关闭的集合",
+            "description": "服务端实际关闭的槽，`cancelledImageIds` 至多一项",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -17753,7 +17753,7 @@
             "items": {
               "type": "string"
             },
-            "description": "服务端实际关闭的集合，客户端据此重算还能复用哪些图。"
+            "description": "服务端实际关闭的槽标识，单槽取消时至多一项；客户端据此重算还能复用哪些图。"
           }
         }
       },
@@ -19625,8 +19625,9 @@
       "x-gate": "results_deployment"
     },
     {
-      "name": "demo-b",
-      "description": "测试小程序 b 的条目增删改查；仅显式绑定且启用的应用，全部接口需要 Bearer 会话"
+      "name": "miniprogram-demo",
+      "description": "示例小程序；仅用于联调与参考，不用于生产",
+      "x-gate": "product_miniprogram_demo"
     }
   ]
 }

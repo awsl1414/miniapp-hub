@@ -1,29 +1,27 @@
-# demo-b-crud Specification
+# miniprogram-demo-crud Specification
 
 ## Purpose
 
-演示应用 B 的条目增删改查能力，用于验证多应用绑定的通用 CRUD 路径：列表、创建、读取、更新与删除各自的作用域、幂等与冲突语义，以及未绑定或已停用应用一律不可达的隔离边界。
+示例小程序的条目增删改查能力，用于验证多应用绑定的通用 CRUD 路径：列表、创建、读取、更新与删除各自的作用域、幂等与冲突语义，以及未绑定或已停用应用一律不可达的隔离边界。
 
 ## Requirements
 
-### Requirement: 测试小程序 `demo-b` 的条目接口
+### Requirement: 示例小程序 `miniprogram-demo` 的条目接口
 
-服务端 SHALL 只为已启用且显式声明 `product: demo-b` 的应用提供条目接口：
+服务端 SHALL 只为已启用且显式声明 `product: miniprogram-demo` 的应用提供条目接口：
 
-- `GET /api/v1/apps/{app}/demo-b/items` 列表
-- `POST /api/v1/apps/{app}/demo-b/items` 创建
-- `GET /api/v1/apps/{app}/demo-b/items/{id}` 单条
-- `PATCH /api/v1/apps/{app}/demo-b/items/{id}` 更新
-- `DELETE /api/v1/apps/{app}/demo-b/items/{id}` 删除
+- `GET /api/v1/apps/{app}/miniprogram-demo/items` 列表
+- `POST /api/v1/apps/{app}/miniprogram-demo/items` 创建
+- `GET /api/v1/apps/{app}/miniprogram-demo/items/{itemId}` 单条
+- `PATCH /api/v1/apps/{app}/miniprogram-demo/items/{itemId}` 更新
+- `DELETE /api/v1/apps/{app}/miniprogram-demo/items/{itemId}` 删除
 
-所有接口 MUST 要求同一应用的 Bearer 会话。应用门 MUST 先于会话判定：未登记、停用或未声明 `product: demo-b` 的应用键，无论请求是否带令牌，均返回 `404 not_found`。
-
-条目 MUST 由服务端生成 UUID，字段为 `id`、`title`、`done`。列表 MUST 按 `id` 升序返回本应用的全部条目；写入 MUST 只落在路径解析出的应用上。
+所有接口 MUST 要求同一应用的 Bearer 会话。应用门 MUST 先于会话判定：未登记、停用或未声明 `product: miniprogram-demo` 的应用键，无论请求是否带令牌，均返回 `404 not_found`。
 
 #### Scenario: 增删改查闭环
 
 - **WHEN** 已认证客户端依次创建、列表、读取单条、更新、删除
-- **THEN** 创建返回 `201` 与服务端生成的条目，列表返回 `200` 且只含本应用条目，读取与更新返回 `200`，删除返回 `204` 且无正文；删除后再读取同一 id 返回 `404 not_found`
+- **THEN** 创建返回 `201` 与服务端生成的条目，列表返回 `200` 且只含本应用条目，读取与更新返回 `200`，删除返回 `204` 且无正文；删除后再读取同一 `itemId` 返回 `404 not_found`
 
 #### Scenario: 未认证或跨应用会话
 
@@ -39,6 +37,20 @@
 
 - **WHEN** 应用 A 创建条目后，应用 B（同产品）列出、读取、更新或删除该条目
 - **THEN** 列表不包含该条目，其余操作返回 `404 not_found`，A 的条目保持不变
+
+#### Scenario: 旧名称不保留别名
+
+- **WHEN** 客户端请求 `/api/v1/apps/{app}/demo-b/items` 或其单条路径，或用 `product: demo-b` 启动
+- **THEN** 路径返回 `404 not_found`，不重定向、不回落到 `miniprogram-demo`；启动被拒，错误信息列出合法取值 `precision-speed`、`miniprogram-demo`
+
+### Requirement: 条目身份与写入作用域
+
+条目 MUST 由服务端生成 UUID，字段为 `id`、`title`、`done`。列表 MUST 按 `id` 升序返回本应用的全部条目；写入 MUST 只落在路径解析出的应用上。
+
+#### Scenario: 列表顺序与写入作用域
+
+- **WHEN** 同一应用先后创建多条条目，再以另一个同产品应用令牌执行任何写操作
+- **THEN** 列表按 `id` 升序返回本应用全部条目，不以创建先后排序；跨应用的写不落行，返回 `404 not_found`
 
 ### Requirement: 条目字段校验与错误形状
 
@@ -68,5 +80,5 @@
 
 #### Scenario: 路径 id 不是 UUID
 
-- **WHEN** `{id}` 不是 UUID 文本，或 UUID 在本应用中不存在
+- **WHEN** `{itemId}` 不是 UUID 文本，或 UUID 在本应用中不存在
 - **THEN** 两者都返回 `404 not_found`，客户端无法区分格式错误与不存在

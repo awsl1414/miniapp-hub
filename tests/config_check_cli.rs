@@ -343,7 +343,8 @@ fn common_config_errors_fail_preflight_and_real_entries_before_connections() {
                 "        enabled: true",
                 "        enabled: true\n        product: wrong-product",
             ),
-            "平台设置格式无效",
+            // 产品键写错时直接给出合法取值，不停在笼统的「格式无效」。
+            "应用产品声明无效：合法取值为 precision-speed、miniprogram-demo",
         ),
         (
             VALID.replace(APP_ID, &format!("' {APP_ID}'")),

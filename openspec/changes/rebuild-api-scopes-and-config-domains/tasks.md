@@ -40,10 +40,10 @@
 
 ## 4. demo-b → miniprogram-demo（W4）
 
-- [ ] 4.1 产品键、URL 第一段、`operationId`（`miniprogramDemo.*`）、`{id}` → `{itemId}` 全部改名；旧键与旧路径 `404`。
-- [ ] 4.2 配置预检的合法产品取值改为 `precision-speed`、`miniprogram-demo`；`config/*.yaml` 与参考文档同步。
-- [ ] 4.3 确认 `files` 域与 `platform.private_files.enabled` 的两层关系：给出合并或保留的结论并更新 `design.md` 决策 3 与分组表。
-- [ ] 4.4 验收：`product: demo-b` 拒启并列出合法取值；`/miniprogram-demo/items` 五个操作可用；旧路径 `404`。
+- [x] 4.1 产品键、URL 第一段、`operationId`（`miniprogramDemo.*`）、`{id}` → `{itemId}` 全部改名；旧键与旧路径 `404`。
+- [x] 4.2 配置预检的合法产品取值改为 `precision-speed`、`miniprogram-demo`；`config/*.yaml` 与参考文档同步。
+- [x] 4.3 确认 `files` 域与 `platform.private_files.enabled` 的两层关系：给出合并或保留的结论并更新 `design.md` 决策 3 与分组表。**结论：保留两层**（依据见决策 3）。
+- [x] 4.4 验收：`product: demo-b` 拒启并列出合法取值；`/miniprogram-demo/items` 五个操作可用；旧路径 `404`。
 
 ## 5. Bruno 用例与实测（W5）
 

@@ -62,10 +62,10 @@ impl CodeSessionExchange for Exchange {
 fn settings() -> serde_json::Value {
     json!({"platform": {"apps": [
         {"key": "demo-b", "id": "b0000000-0000-4000-8000-000000000001", "enabled": true,
-         "product": "demo-b",
+         "product": "miniprogram-demo",
          "wechat": {"app_id": "wx-demo-b", "secret_env": "BRUNO_DEMO_B_SECRET"}},
         {"key": "demo-b-other", "id": "b0000000-0000-4000-8000-000000000002", "enabled": true,
-         "product": "demo-b",
+         "product": "miniprogram-demo",
          "wechat": {"app_id": "wx-demo-b-other", "secret_env": "BRUNO_DEMO_B_OTHER_SECRET"}},
         {"key": "precision-speed", "id": "b0000000-0000-4000-8000-000000000003", "enabled": true,
          "product": "precision-speed",

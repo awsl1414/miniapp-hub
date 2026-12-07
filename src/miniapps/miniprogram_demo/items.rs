@@ -1,7 +1,7 @@
-//! 测试小程序 b 的条目规则与表读写。
+//! 示例小程序的条目规则与表读写。
 //!
 //! 这里只放这个测试靶子自己的约束：标题裁剪与长度、缺失资源的判定。状态码由
-//! `crate::controllers::miniapps::demo_b` 映射，其他小程序不共用这些规则。
+//! `crate::controllers::miniapps::miniprogram_demo` 映射，其他小程序不共用这些规则。
 
 use sea_orm::{ActiveValue::Set, ConnectionTrait, QueryFilter, QueryOrder, prelude::*};
 

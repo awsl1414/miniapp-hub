@@ -1,6 +1,6 @@
 # 后端架构
 
-Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前有两个：Precision Speed 提供真实业务，测试小程序 b 只提供条目 CRUD 靶子。Rust 模块名为 `precision_speed` 和 `demo_b`，接口文档和业务事件使用 `precision-speed` 和 `demo-b`。
+Miniapp Hub 使用一个 Loco 应用承载多个微信小程序。当前有两个：Precision Speed 提供真实业务，示例小程序 `miniprogram-demo` 只提供条目 CRUD 靶子。Rust 模块名为 `precision_speed` 和 `miniprogram_demo`，接口文档和业务事件使用 `precision-speed` 和 `miniprogram-demo`。
 
 标准启动注册 Loco 探针、微信回调、应用会话、本人资料与隐私、手机号、头像、私有暂存、精准测速候选入口、文字社区和测试小程序 b 的条目接口。按应用开启能力或声明 `product` 后才可使用；默认应用清单为空。文字社区另有一个部署级模块开关（见[运行与配置](#运行与配置)）。图片审核另有仅供微信抓取的内部路由。接口分两册导出：小程序客户端册与服务间微信回调册。见[接口清单](api/README.md#接口范围)和[功能状态](wiki/status.md)。
 

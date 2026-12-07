@@ -10,8 +10,8 @@ use utoipa::{Modify, OpenApi};
 use crate::{
     controllers::{
         miniapps::{
-            demo_b, precision_speed as candidates, precision_speed_community as community,
-            precision_speed_results as results,
+            miniprogram_demo, precision_speed as candidates,
+            precision_speed_community as community, precision_speed_results as results,
         },
         platform::{capabilities, miniapp_sessions, private_files, profile_privacy},
         webhooks::wechat_callback,
@@ -32,7 +32,8 @@ use crate::{
         profile_privacy::copy, profile_privacy::erase, profile_privacy::verify_phone, profile_privacy::unlink_phone,
         profile_privacy::avatar_http::reserve, profile_privacy::avatar_http::complete, profile_privacy::avatar_http::read, profile_privacy::avatar_http::head, profile_privacy::avatar_http::delete,
         candidates::candidates, candidates::public_egress,
-        demo_b::list, demo_b::create, demo_b::show, demo_b::update, demo_b::destroy,
+        miniprogram_demo::list, miniprogram_demo::create, miniprogram_demo::show,
+        miniprogram_demo::update, miniprogram_demo::destroy,
         community::feed, community::show, community::replies, community::submit, community::revise,
         community::reply, community::remove_post, community::remove_reply, community::mine,
         community::owner_post, community::draft_status, community::context,
@@ -58,7 +59,7 @@ use crate::{
         (name = "precision-speed-candidates", description = "精准测速匿名候选与公网自查"),
         (name = "precision-speed-community", description = "精准测速文字社区；product: precision-speed，部署开关关闭时整组 404"),
         (name = "precision-speed-results", description = "精准测速成绩私存、公开、认领与匿名榜单"),
-        (name = "demo-b", description = "测试小程序 b 的条目增删改查；仅显式绑定且启用的应用，全部接口需要 Bearer 会话")
+        (name = "miniprogram-demo", description = "示例小程序；仅用于联调与参考，不用于生产")
     )
 )]
 pub struct ApiDoc;
@@ -78,13 +79,14 @@ struct ProductGates;
 /// 产品分组的启停门与 `docs/api/api-design.yaml` 的 `x-gate` 一一对应。
 ///
 /// 生成物带上 `x-gate`，导入 ApiFox / Scalar 后能直接看出「哪条配置决定这组可用」。
-/// 平台分组的门在平台批次定稿，本批只标注 precision-speed 的三组。
+/// 平台分组的门在平台批次定稿，本批标注 precision-speed 的三组与 miniprogram-demo。
 impl Modify for ProductGates {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
         for (name, gate) in [
             ("precision-speed-candidates", "product_precision_speed"),
             ("precision-speed-community", "community_enabled"),
             ("precision-speed-results", "results_deployment"),
+            ("miniprogram-demo", "product_miniprogram_demo"),
         ] {
             let tag = api
                 .tags

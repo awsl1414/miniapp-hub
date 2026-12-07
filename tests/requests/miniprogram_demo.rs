@@ -1,7 +1,7 @@
-//! 测试小程序 b 的 CRUD 入口：成功、鉴权、404、422 与跨应用隔离。
+//! 示例小程序的 CRUD 入口：成功、鉴权、404、422 与跨应用隔离。
 //!
 //! 这里只验证这个测试靶子自己的契约。条目规则的单元测试留在
-//! `src/miniapps/demo_b/`，Bruno 套件覆盖真实 HTTP 客户端视角。
+//! `src/miniapps/miniprogram_demo/`，Bruno 套件覆盖真实 HTTP 客户端视角。
 
 use std::sync::Arc;
 
@@ -63,11 +63,11 @@ impl CodeSessionExchange for Exchange {
 fn settings() -> Value {
     json!({"platform": {"apps": [
         {"key": "demo-a", "id": "b0000000-0000-4000-8000-000000000001", "enabled": true,
-         "product": "demo-b", "wechat": {"app_id": "wx-demo-a", "secret_env": "DEMO_A_SECRET"}},
+         "product": "miniprogram-demo", "wechat": {"app_id": "wx-demo-a", "secret_env": "DEMO_A_SECRET"}},
         {"key": "demo-b-other", "id": "b0000000-0000-4000-8000-000000000002", "enabled": true,
-         "product": "demo-b", "wechat": {"app_id": "wx-demo-b", "secret_env": "DEMO_B_SECRET"}},
+         "product": "miniprogram-demo", "wechat": {"app_id": "wx-demo-b", "secret_env": "DEMO_B_SECRET"}},
         {"key": "demo-off", "id": "b0000000-0000-4000-8000-000000000003", "enabled": false,
-         "product": "demo-b", "wechat": {"app_id": "wx-demo-off", "secret_env": "DEMO_OFF_SECRET"}},
+         "product": "miniprogram-demo", "wechat": {"app_id": "wx-demo-off", "secret_env": "DEMO_OFF_SECRET"}},
         {"key": "precision-speed", "id": "b0000000-0000-4000-8000-000000000004", "enabled": true,
          "product": "precision-speed", "wechat": {"app_id": "wx-precision", "secret_env": "PRECISION_SECRET"}}
     ]},
@@ -94,11 +94,11 @@ async fn start(scope: &crate::common::db::Scope) -> loco_rs::Result<(TestServer,
 }
 
 fn items_path(app: &str) -> String {
-    format!("/api/v1/apps/{app}/demo-b/items")
+    format!("/api/v1/apps/{app}/miniprogram-demo/items")
 }
 
-fn item_path(app: &str, id: &str) -> String {
-    format!("/api/v1/apps/{app}/demo-b/items/{id}")
+fn item_path(app: &str, item_id: &str) -> String {
+    format!("/api/v1/apps/{app}/miniprogram-demo/items/{item_id}")
 }
 
 async fn login(server: &TestServer, app: &str, code: &str) -> String {
@@ -441,6 +441,63 @@ async fn rejects_missing_session_invalid_input_and_foreign_apps() {
                 .await
                 .unwrap(),
             1
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// 改名不保留别名：旧路径整段消失，路由不会回落到新路径，也不会重定向。
+#[tokio::test]
+#[serial]
+async fn retired_paths_are_gone() {
+    crate::common::db::Scope::run(async |scope| {
+        let (server, _ctx) = start(scope).await?;
+        let auth = login(&server, "demo-a", "demo-a-login").await;
+        for path in [
+            "/api/v1/apps/demo-a/demo-b/items".to_owned(),
+            "/api/v1/apps/demo-a/demo-b/items/b0000000-0000-4000-8000-0000000000ff".to_owned(),
+        ] {
+            let response = server.get(&path).add_header("authorization", &auth).await;
+            assert_eq!(
+                response.status_code().as_u16(),
+                404,
+                "{path} 已退役：{}",
+                response.text()
+            );
+        }
+        let created = server
+            .post("/api/v1/apps/demo-a/demo-b/items")
+            .add_header("authorization", &auth)
+            .json(&json!({"title": "旧路径不该创建"}))
+            .await;
+        assert_eq!(created.status_code().as_u16(), 404, "{}", created.text());
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// `product: demo-b` 是已删除的产品键：启动必须失败，并写出当前合法取值。
+#[tokio::test]
+#[serial]
+async fn retired_product_key_refuses_to_boot_and_lists_legal_values() {
+    crate::common::db::Scope::run(async |scope| {
+        let mut config = App::load_config(&Environment::Test).await?;
+        // 只把产品键换回旧值：解析应用清单时先失败，其余字段保持有效，失败原因不会混。
+        let mut settings = settings();
+        settings["platform"]["apps"][0]["product"] = json!("demo-b");
+        config.settings = Some(settings);
+        let ctx = crate::common::db::context::<App>(config, scope.db().clone()).await?;
+        let error = match boot::run_app::<App>(&StartMode::ServerOnly, ctx).await {
+            Ok(_) => panic!("product: demo-b 必须拒启"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("应用产品声明无效"), "{error}");
+        assert!(
+            error.contains("precision-speed、miniprogram-demo"),
+            "{error}"
         );
         Ok(())
     })

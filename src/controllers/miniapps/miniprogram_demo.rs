@@ -1,8 +1,8 @@
-//! 测试小程序 b 的条目 CRUD 入口。
+//! 示例小程序的条目 CRUD 入口。
 //!
 //! 只做请求解析、会话校验和状态码映射；条目规则在
-//! [`crate::miniapps::demo_b::items`]。五个入口都要求 Bearer 会话，且都只对显式
-//! 声明 `product: demo-b` 的启用应用挂载——用别的应用键访问一律 `404`。
+//! [`crate::miniapps::miniprogram_demo::items`]。五个入口都要求 Bearer 会话，且都只对显式
+//! 声明 `product: miniprogram-demo` 的启用应用挂载——用别的应用键访问一律 `404`。
 
 use axum::{
     Json,
@@ -16,9 +16,9 @@ use serde::de::DeserializeOwned;
 use crate::{
     dtos::{
         common::{ApiError, RoutePolicy},
-        demo_b::{CreateItem, Item, Items, UpdateItem},
+        miniprogram_demo::{CreateItem, Item, Items, UpdateItem},
     },
-    miniapps::demo_b::items::{self, ItemError},
+    miniapps::miniprogram_demo::items::{self, ItemError},
     models::demo_b_items::Model,
     platform::{
         applications::{AppId, Product},
@@ -28,9 +28,9 @@ use crate::{
     },
 };
 
-pub(crate) const ITEMS_PATH: &str = "/api/v1/apps/{app}/demo-b/items";
-pub(crate) const ITEM_PATH: &str = "/api/v1/apps/{app}/demo-b/items/{id}";
-const TAG: &str = "demo-b";
+pub(crate) const ITEMS_PATH: &str = "/api/v1/apps/{app}/miniprogram-demo/items";
+pub(crate) const ITEM_PATH: &str = "/api/v1/apps/{app}/miniprogram-demo/items/{itemId}";
+const TAG: &str = "miniprogram-demo";
 
 /// 条目响应只属于当前应用与会话，不得进入任何缓存；数据库等待超时按依赖不可用
 /// 返回，与服务端把存储故障映射成 `503` 保持一致。请求 ID 不强制重发：这是登录后
@@ -148,10 +148,10 @@ fn no_query(raw: Option<&str>) -> Http<()> {
     }
 }
 
-/// 应用绑定：只有启用的、显式声明 `product: demo-b` 的应用才解析得到。
+/// 应用绑定：只有启用的、显式声明 `product: miniprogram-demo` 的应用才解析得到。
 fn binding(ctx: &AppContext, key: &str) -> Http<AppId> {
     PlatformRuntime::get(ctx)
-        .and_then(|runtime| runtime.products.resolve(key, Product::DemoB))
+        .and_then(|runtime| runtime.products.resolve(key, Product::MiniprogramDemo))
         .ok_or(HttpError::NotFound)
 }
 
@@ -184,11 +184,11 @@ fn view(row: &Model) -> Item {
     }
 }
 
-#[utoipa::path(get, path = ITEMS_PATH, tag = TAG, operation_id = "demoBListItems",
+#[utoipa::path(get, path = ITEMS_PATH, tag = TAG, operation_id = "miniprogramDemo.items.list",
     summary = "列出本应用的条目",
     description = "只接受无查询键的请求；返回按 id 升序排列的全部条目。需要 Bearer 会话。",
     security(("sessionBearer" = [])),
-    params(("app" = String, Path, description = "显式绑定 demo-b 的启用应用键")),
+    params(("app" = String, Path, description = "显式绑定 miniprogram-demo 的启用应用键")),
     responses(
         (status = 200, description = "本应用的全部条目", body = Items),
         (status = 401, description = "unauthorized：缺少或无效的 Bearer 会话", body = ApiError),
@@ -213,11 +213,11 @@ async fn list(
     }))
 }
 
-#[utoipa::path(post, path = ITEMS_PATH, tag = TAG, operation_id = "demoBCreateItem",
+#[utoipa::path(post, path = ITEMS_PATH, tag = TAG, operation_id = "miniprogramDemo.items.create",
     summary = "创建条目",
     description = "标题裁剪后须为 1–80 个字符；未知字段一律 422。需要 Bearer 会话。",
     security(("sessionBearer" = [])),
-    params(("app" = String, Path, description = "显式绑定 demo-b 的启用应用键")),
+    params(("app" = String, Path, description = "显式绑定 miniprogram-demo 的启用应用键")),
     request_body = CreateItem,
     responses(
         (status = 201, description = "已创建，响应体为服务端生成的条目", body = Item),
@@ -245,13 +245,13 @@ async fn create(
     Ok((StatusCode::CREATED, Json(view(&row))))
 }
 
-#[utoipa::path(get, path = ITEM_PATH, tag = TAG, operation_id = "demoBShowItem",
+#[utoipa::path(get, path = ITEM_PATH, tag = TAG, operation_id = "miniprogramDemo.items.read",
     summary = "读取单条条目",
     description = "id 必须是本应用条目的 UUID；格式不合法与不存在都返回 404。需要 Bearer 会话。",
     security(("sessionBearer" = [])),
     params(
-        ("app" = String, Path, description = "显式绑定 demo-b 的启用应用键"),
-        ("id" = String, Path, description = "条目 UUID")
+        ("app" = String, Path, description = "显式绑定 miniprogram-demo 的启用应用键"),
+        ("itemId" = String, Path, description = "条目 UUID")
     ),
     responses(
         (status = 200, description = "条目内容", body = Item),
@@ -274,13 +274,13 @@ async fn show(
     Ok(Json(view(&items::find(&ctx.db, app, id).await?)))
 }
 
-#[utoipa::path(patch, path = ITEM_PATH, tag = TAG, operation_id = "demoBUpdateItem",
+#[utoipa::path(patch, path = ITEM_PATH, tag = TAG, operation_id = "miniprogramDemo.items.update",
     summary = "部分更新条目",
     description = "只写请求给出的字段；两个字段都不给、给出 null 或未知字段都是 422。需要 Bearer 会话。",
     security(("sessionBearer" = [])),
     params(
-        ("app" = String, Path, description = "显式绑定 demo-b 的启用应用键"),
-        ("id" = String, Path, description = "条目 UUID")
+        ("app" = String, Path, description = "显式绑定 miniprogram-demo 的启用应用键"),
+        ("itemId" = String, Path, description = "条目 UUID")
     ),
     request_body = UpdateItem,
     responses(
@@ -315,13 +315,13 @@ async fn update(
     Ok(Json(view(&row)))
 }
 
-#[utoipa::path(delete, path = ITEM_PATH, tag = TAG, operation_id = "demoBDeleteItem",
+#[utoipa::path(delete, path = ITEM_PATH, tag = TAG, operation_id = "miniprogramDemo.items.delete",
     summary = "删除条目",
     description = "删除后同一 id 再读返回 404。需要 Bearer 会话。",
     security(("sessionBearer" = [])),
     params(
-        ("app" = String, Path, description = "显式绑定 demo-b 的启用应用键"),
-        ("id" = String, Path, description = "条目 UUID")
+        ("app" = String, Path, description = "显式绑定 miniprogram-demo 的启用应用键"),
+        ("itemId" = String, Path, description = "条目 UUID")
     ),
     responses(
         (status = 204, description = "已删除，无正文"),

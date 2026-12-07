@@ -142,16 +142,16 @@ make docs
 - 原动作回执的 `action` 取 `save|delete|claim|publish|unpublish`，`save` 的键为轮次 UUID，其余为原动作键。命中原动作返回 `applied`，查不到返回 `unresolved`，不据此判定「未写入」。未列出的动作返回 `422 invalid_input`：用户开关作废后 `reporting` 也在其中，`consent-grant`／`consent-withdraw` 不保留。
 - 该接口的正式启用仍需真实配置开关与生产部署输入；当前 `cargo api-docs` 只声明契约，派生自控制器签名与上述配置。
 
-### 客户端册：测试小程序 `demo-b` 的条目
+### 客户端册：示例小程序 `miniprogram-demo` 的条目
 
-路径相对 `/api/v1/apps/{app}/demo-b`，带 `demo-b` 标签，共 2 条路径、5 个操作，随标准启动挂载。应用键必须显式声明并启用 `product: demo-b`，否则返回 `404`；五个入口都要求同应用 Bearer 会话。它是给 Bruno 与联调用的 CRUD 靶子，不提供分页、批量或审计字段。[用法](../wiki/demo-b.md)
+路径相对 `/api/v1/apps/{app}/miniprogram-demo`，带 `miniprogram-demo` 标签，共 2 条路径、5 个操作，随标准启动挂载。应用键必须显式声明并启用 `product: miniprogram-demo`，否则返回 `404`；五个入口都要求同应用 Bearer 会话。它是给 Bruno 与联调用的 CRUD 靶子，不提供分页、批量或审计字段。[用法](../wiki/miniprogram-demo.md)
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
 | `/items` | GET, POST | 2 |
-| `/items/{id}` | DELETE, GET, PATCH | 3 |
+| `/items/{itemId}` | DELETE, GET, PATCH | 3 |
 
-- 列表按 `id` 升序返回本应用全部条目；创建由服务端生成 UUID。标题裁剪后须为 1–80 个字符，`done` 缺省 `false`；未知字段、空 `PATCH` 与多余查询键均为 `422 invalid_input`，非 UUID 的 `id` 与不存在的条目同为 `404`。
+- 列表按 `id` 升序返回本应用全部条目；创建由服务端生成 UUID。标题裁剪后须为 1–80 个字符，`done` 缺省 `false`；未知字段、空 `PATCH` 与多余查询键均为 `422 invalid_input`，非 UUID 的 `itemId` 与不存在的条目同为 `404`。旧路径 `/demo-b/items` 与旧产品键 `demo-b` 已退役，均无别名。
 - 响应一律 `Cache-Control: no-store`；跨应用访问不区分「别人的 id」与「不存在的 id」。
 
 ### 候选契约现状

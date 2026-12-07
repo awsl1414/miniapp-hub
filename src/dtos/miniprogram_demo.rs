@@ -1,4 +1,4 @@
-//! 测试小程序 b 的条目 DTO。字段名与查询参数都用 camelCase。
+//! 示例小程序的条目 DTO。字段名与查询参数都用 camelCase。
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

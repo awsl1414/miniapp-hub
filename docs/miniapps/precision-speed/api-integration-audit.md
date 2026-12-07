@@ -100,7 +100,7 @@ Hub 侧接口都已导出到标准册；小程序按受信门控接入了一部�
 
 **文档滞后已同步：** [`docs/wiki/precision-speed.md:5`](../../wiki/precision-speed.md#L5) 的基线已更新到 `Hub dev@b17444b / 小程序 dev@afef8d0`，改为网页采集作业与产品绑定门；[`docs/wiki/status.md:41`](../../wiki/status.md#L41) 的话题已改为「随 `77bd97b` 合入标准册」，不再列为未合入候选；[`stage-handoff.md`](stage-handoff.md) 第三节是 2026-12-01 的冻结快照，保持原样，引用前须按本文对账。
 
-**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 47 路径/62 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取、文字社区、成绩榜单和测试小程序 `demo-b` 五组；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
+**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 47 路径/62 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取、文字社区、成绩榜单和示例小程序五组（示例小程序 2026-12-07 由 `demo-b` 改名为 `miniprogram-demo`）；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
 
 ## 六、核对方式与通过项
 

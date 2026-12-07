@@ -86,6 +86,11 @@ settings:
 | `platform.profile.avatar` | `content_safety.media.enabled` + `privacy.enabled` | 跳过，`warn` |
 | `files` | `platform.private_files.enabled` | 跳过，`warn` |
 
+`files` 与 `platform.private_files.enabled` 是两层，不合并（W4 裁定，见[设计](../openspec/changes/rebuild-api-scopes-and-config-domains/design.md)决策 3）：
+`apps[].files.enabled` 决定本应用是否暴露 `/platform/files/**`；`platform.private_files.enabled` 决定本部署是否备好独占私有存储。
+后者还同时是图片审核的回源前提与封存回收任务的启动前提，所以它不能退化成应用级开关。
+应用要开而部署没盘时按上表跳过并 `warn`（`missing_private_files`），不拒启。
+
 `platform.profile.privacy` 的 `purposes` 数量仍受 phone/avatar 影响：声明用途必须精确覆盖启用中的能力。phone/avatar 因依赖缺失被跳过时，`purposes` 按**实际装配**的能力校验，不按配置声明的。
 
 ## 四、启动日志

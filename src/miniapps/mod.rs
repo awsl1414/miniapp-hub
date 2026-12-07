@@ -13,7 +13,7 @@
 //! | `src/models/`、`migration/` | 表结构和行映射；`Model` 的业务方法实现留在 `src/miniapps/<name>/`。 |
 //!
 //! `src/miniapps/<name>/` 内部按这个应用自己的业务切分，跨应用同名同层不是目标。
-//! Precision Speed 按 catalog / community / ip_region / results 分，测试小程序 b
+//! Precision Speed 按 catalog / community / ip_region / results 分，示例小程序
 //! 只有 items，两者形状不同是正常的。
 //!
 //! # 接入一个新小程序的登记点
@@ -42,5 +42,5 @@
 //! 请求解析、路径与错误映射形状相近，但错误信封和状态码各应用不同，因此留在
 //! 各自控制器，不合并成通用提取器。
 
-pub(crate) mod demo_b;
+pub(crate) mod miniprogram_demo;
 pub mod precision_speed;

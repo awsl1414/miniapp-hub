@@ -22,21 +22,6 @@ paths:
         required: true
         schema:
           type: string
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 1
-          maximum: 50
-          default: 20
-        description: 每页条数，1–50，默认 20
-      - name: cursor
-        in: query
-        required: false
-        schema:
-          type: string
-        description: 上一页返回的 nextCursor；不签名，绑定列表作用域，30 分钟有效
       responses:
         '200':
           description: 本应用的全部条目
@@ -74,12 +59,6 @@ paths:
       - name: app
         in: path
         required: true
-        schema:
-          type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -187,12 +166,6 @@ paths:
       - name: itemId
         in: path
         required: true
-        schema:
-          type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
         schema:
           type: string
       responses:
@@ -6677,7 +6650,7 @@ paths:
       tags:
       - precision-speed-community
       operationId: precisionSpeed.community.reports.list
-      summary: 列出待处理举报（维护者）
+      summary: 列出本应用举报队列（维护者）
       parameters:
       - name: app
         in: path

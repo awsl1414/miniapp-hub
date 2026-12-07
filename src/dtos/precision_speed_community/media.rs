@@ -169,7 +169,7 @@ impl ImageCompletion {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ImageCancellation {
-    /// 服务端实际关闭的集合，客户端据此重算还能复用哪些图。
+    /// 服务端实际关闭的槽标识，单槽取消时至多一项；客户端据此重算还能复用哪些图。
     pub(crate) cancelled_image_ids: Vec<String>,
 }
 

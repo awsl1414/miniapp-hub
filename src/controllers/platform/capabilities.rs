@@ -90,10 +90,7 @@ fn capability_symbol(domain_name: &str) -> Option<&'static str> {
 
 /// 产品键就是 URL 第一段，所以模块名直接取产品键。
 fn module_name(product: Product) -> &'static str {
-    match product {
-        Product::PrecisionSpeed => "precision-speed",
-        Product::DemoB => "demo-b",
-    }
+    product.key()
 }
 
 #[utoipa::path(get, operation_id = "platform.capabilities.read", path = "/api/v1/apps/{app}/platform/capabilities", tag = "platform-capabilities",

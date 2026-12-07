@@ -370,6 +370,7 @@ impl<P: Default + DeserializeOwned> Settings<P> {
                 // 旧键在类型化解析前就拦下：`deny_unknown_fields` 只说「未知字段」，
                 // 而部署方需要的是「这个词已经搬到哪」。
                 reject_legacy_capabilities(raw)?;
+                reject_unknown_product(raw)?;
                 object(raw).map_err(|_| Error::string("平台设置格式无效"))?
             }
         };
@@ -536,6 +537,38 @@ fn reject_legacy_capabilities(settings: &serde_json::Value) -> Result<()> {
         "旧配置键 capabilities 已退役，按以下路径改写后重启：{}",
         found.join("；")
     )))
+}
+
+/// 在类型化解析前核对 `apps[].product`，把合法取值直接写进拒启信息。
+///
+/// 类型化解析的错误会被下面的 `object` 统一成「平台设置格式无效」，部署方看不到
+/// 该填什么；产品键是每个应用都要写的字段，写错必须当场知道合法取值。逐应用收集
+/// 后一次报全，不留「重启才发现第二个应用也写错」。
+fn reject_unknown_product(settings: &serde_json::Value) -> Result<()> {
+    let Some(apps) = settings
+        .get("platform")
+        .and_then(|platform| platform.get("apps"))
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Ok(());
+    };
+    let mut found: Vec<String> = Vec::new();
+    for app in apps {
+        let Some(product) = app.get("product").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if let Err(error) = Product::try_from(product) {
+            let key = app
+                .get("key")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("（未知应用键）");
+            found.push(format!("应用 {key}：{error}"));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(Error::string(&found.join("；")))
 }
 
 /// 安全回调的凭据必须与微信 Secret 独立，且写成大写引用。

@@ -1,5 +1,5 @@
-mod demo_b;
 mod miniapp_tracing;
+mod miniprogram_demo;
 mod openapi;
 mod runtime;
 
