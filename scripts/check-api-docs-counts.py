@@ -26,6 +26,15 @@ SERVICE_DOC = Path("docs/api/openapi-service.json")
 DOCUMENTS = [
     Path("docs/api/README.md"),
     Path("docs/miniapps/precision-speed/api-integration-audit.md"),
+    # wiki 是操作者照抄命令的地方，计数漂移会直接变成错的排查步骤。
+    # 只收现行文档；docs/archive 是冻结快照，docs/miniapps 下其余页多为带基线的验证记录，
+    # 它们描述的是当时事实，纳入扫描会逼着把历史改成当前值。
+    Path("docs/wiki/applications.md"),
+    Path("docs/wiki/configuration.md"),
+    Path("docs/wiki/local.md"),
+    Path("docs/wiki/miniprogram-demo.md"),
+    Path("docs/wiki/precision-speed.md"),
+    Path("docs/wiki/status.md"),
 ]
 
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
@@ -33,6 +42,8 @@ HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "tra
 # 声明形态。前三个同时给出路径数与操作数，后两个只给操作数。
 DECLARATIONS = (
     re.compile(r"(\d+)\s*条路径[、,]\s*(\d+)\s*个操作"),
+    # wiki 的行文用空格分隔、全程带「条」「个」量词，与上面 README 的顿号写法不同。
+    re.compile(r"(\d+)\s*条路径\s*(\d+)\s*个操作"),
     re.compile(r"(\d+)\s*路径\s*/\s*(\d+)\s*操作"),
     re.compile(r"(\d+)\s*路径\s*[、,]\s*(\d+)\s*操作"),
     re.compile(r"(\d+)\s*个社区操作"),
