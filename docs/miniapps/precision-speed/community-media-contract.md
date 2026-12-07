@@ -335,7 +335,7 @@
 
 ---
 
-### 共用：`PUT /api/v1/apps/{app}/platform/files/{uploadId}`
+### 共用：`PUT`/`POST /api/v1/apps/{app}/platform/files/{uploadId}`
 
 沿用 F1 原合同，不因社区新增字段：
 

@@ -18,13 +18,13 @@ make docs
 
 ## 接口范围
 
-本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 50 条路径、68 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-design.py`](../../scripts/check-api-design.py) 逐条核对方法、路径、分组、认证与设计文件是否一致，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
+本节以两册生成物为唯一事实来源：[客户端册 `openapi.json`](openapi.json) 与[服务间册 `openapi-service.json`](openapi-service.json)。两册都由 `cargo api-docs` 从源码导出，合计 50 条路径、69 个操作；`cargo api-docs --check` 校验它们是否与源码同步，[`scripts/check-api-design.py`](../../scripts/check-api-design.py) 逐条核对方法、路径、分组、认证与设计文件是否一致，[`scripts/check-api-docs-counts.py`](../../scripts/check-api-docs-counts.py) 再核对本页与[接入报告](../miniapps/precision-speed/api-integration-audit.md)声明的路径、操作计数是否仍与本页表格和生成物一致。
 
 ### 两册分工
 
 | 册 | 文件 | 面向 | 规模 |
 | --- | --- | --- | --- |
-| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 49 条路径、66 个操作 |
+| 小程序客户端 | [`openapi.json`](openapi.json) | 小程序直接请求的 `/api/v1/apps/{app}/**` | 49 条路径、67 个操作 |
 | 服务间回调 | [`openapi-service.json`](openapi-service.json) | 微信服务器安全模式回调 `/webhooks/wechat/apps/{app}` | 1 条路径、2 个操作 |
 
 - 两册路径集合不相交，`operationId` 在全部文档内全局唯一。[路由请求测试](../../tests/requests/openapi.rs)断言标准启动注册的方法/路径集合恰为两册之并集，并检查每个 `operationId` 不重复、每个展示标签至少挂一个实际操作。因此不存在「装了没导出」或「导出了没装」的标准路由。
@@ -49,7 +49,7 @@ make docs
 
 ### 客户端册：标准启动注册（平台能力）
 
-路径相对 `/api/v1/apps/{app}`，带 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`、`platform-capabilities` 标签。本组共 16 条路径、22 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
+路径相对 `/api/v1/apps/{app}`，带 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`、`platform-capabilities` 标签。本组共 16 条路径、23 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ make docs
 | `/platform/avatar/uploads/{uploadId}` | PUT | 1 |
 | `/platform/capabilities` | GET | 1 |
 | `/platform/files` | POST | 1 |
-| `/platform/files/{uploadId}` | GET, PUT | 2 |
+| `/platform/files/{uploadId}` | GET, POST, PUT | 3 |
 | `/platform/phone` | DELETE | 1 |
 | `/platform/phone/verifications` | POST | 1 |
 | `/platform/privacy/consents` | GET, POST | 2 |
@@ -73,7 +73,7 @@ make docs
 - 资料副本与擦除只走 `/platform/privacy/data`。旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不重定向，也不保留别名。[本人资料用法](../wiki/privacy.md)
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。
 - 资料功能要求应用显式配置声明，声明可匿名读取；其余本人接口需同应用 Bearer。普通资料返回昵称和修订；启用头像时，`avatar` 分别表达当前有效图和在途候选。手机号验证与解绑、头像默认关闭；完整手机号只在有合法绑定的本人副本中返回。
-- F1 默认关闭，启用要求独占私有 Local 根。签发、上传、读取分别是 `POST /platform/files`、`PUT /platform/files/{uploadId}`、`GET /platform/files/{uploadId}`，上传用先 grant 后 file 的 multipart，除表单凭据外还要求同应用会话 Bearer；`204` 仅表示暂存。没有通用的完成或列表 HTTP。
+- F1 默认关闭，启用要求独占私有 Local 根。签发、上传、读取分别是 `POST /platform/files`、`PUT`/`POST /platform/files/{uploadId}`、`GET /platform/files/{uploadId}`；上传用先 grant 后 file 的 multipart，除表单凭据外还要求同应用会话 Bearer，`204` 仅表示暂存。同一成员同时接受 `PUT` 与 `POST`，两者语义、校验与响应完全相同——小程序的上传 API 固定为 POST multipart，没有方法可选项。没有通用的完成或列表 HTTP。
 - K2 客服回复、W1/W2 反馈、S1/S2 订阅尚未正式接线。M1 的审核图字节入口只供微信，不属于小程序客户端路由。
 
 ### 客户端册：精准测速公开读取

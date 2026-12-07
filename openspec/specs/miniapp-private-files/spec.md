@@ -8,7 +8,7 @@
 
 ### Requirement: 预留—上传—读取三步
 
-平台 SHALL 提供三步私有文件接口：`POST /api/v1/apps/{app}/platform/files` 预留、`PUT /api/v1/apps/{app}/platform/files/{uploadId}` 上传、`GET /api/v1/apps/{app}/platform/files/{uploadId}` 读取。`uploadId` SHALL 是密码学随机的槽标识，作为对象标识出现在后两步路径中。
+平台 SHALL 提供三步私有文件接口：`POST /api/v1/apps/{app}/platform/files` 预留、`PUT` 或 `POST /api/v1/apps/{app}/platform/files/{uploadId}` 上传、`GET /api/v1/apps/{app}/platform/files/{uploadId}` 读取。`uploadId` SHALL 是密码学随机的槽标识，作为对象标识出现在后两步路径中。
 
 三步当前都要求 `sessionBearer`：存储层的槽位绑定到应用、身份与建立预留的会话，`user_id`/`session_id` 非空且外键到身份表，因此匿名槽位尚不可表达。同一 `uploadId` 只对建立它的应用与会话有效。
 
@@ -61,7 +61,12 @@
 
 ### Requirement: 用途绑定的通用字节上传入口
 
-私有文件的字节上传 SHALL 由 `PUT /api/v1/apps/{app}/platform/files/{uploadId}` 承担：先 `uploadGrant` 后 `file` 各一的有界 multipart 表单，另需同应用会话 Bearer。旧的 `POST /api/v1/apps/{app}/private-file-uploads/{upload}` 已退役，SHALL 返回 `404`，不重定向、不保留别名；同一份表单语义只在这个资源成员上表达，用途与大小上限都取自预留槽本身。
+私有文件的字节上传 SHALL 由 `/api/v1/apps/{app}/platform/files/{uploadId}` 这一资源成员承担：先 `uploadGrant` 后 `file` 各一的有界 multipart 表单，另需同应用会话 Bearer。该成员 MUST 同时接受 `PUT` 与 `POST`，两种方法共用同一段实现，语义、校验、状态码与响应正文完全一致；小程序的上传 API 固定为 `POST` multipart 且不能选择方法，只登记 `PUT` 会让小程序端无法上传。旧的 `POST /api/v1/apps/{app}/private-file-uploads/{upload}` 已退役，SHALL 返回 `404`，不重定向、不保留别名；同一份表单语义只在这个资源成员上表达，用途与大小上限都取自预留槽本身。
+
+#### Scenario: 两种方法同义
+
+- **WHEN** 同一份表单分别以 `PUT` 与 `POST` 提交同一路径
+- **THEN** 两者返回相同状态码与相同正文：正常 `204` 且不吐字节，无效凭据 `404`，超限 `413`，坏格式或未知表单字段 `422`，已封存 `409`，暂态故障 `503`；缺失 `uploadGrant` 的 `POST` 返回 `422`，不返回 `405`，也不按方法分叉校验顺序。
 
 #### Scenario: 只写暂存及失败
 

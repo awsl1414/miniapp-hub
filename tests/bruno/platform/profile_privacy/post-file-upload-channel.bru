@@ -1,0 +1,31 @@
+meta {
+  name: post-file-upload-channel
+  type: http
+  seq: 70
+}
+
+post {
+  url: {{baseUrl}}{{filePostUploadUrl}}
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{fileTokenA}}
+}
+
+body:multipart-form {
+  uploadGrant: {{filePostUploadGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("POST 与 PUT 同义：写入即封存回 204，正文不回吐字节", function () {
+    expect(res.getBody()).to.equal("");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

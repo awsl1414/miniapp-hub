@@ -85,7 +85,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 客户端接口 | `POST /platform/files`、`PUT /platform/files/{uploadId}`、`GET /platform/files/{uploadId}` |
+| 客户端接口 | `POST /platform/files`、`PUT`/`POST /platform/files/{uploadId}`、`GET /platform/files/{uploadId}` |
 | 门 | `platform.private_files.enabled`（需独占私有 Local 根） |
 | 规格 | [miniapp-private-files](../openspec/specs/miniapp-private-files/spec.md) |
 | 验收 | [文件生命周期验收](private-file-lifecycle-verification.md) |

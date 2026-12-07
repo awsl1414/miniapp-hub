@@ -14,7 +14,7 @@
 
 以 [`openapi.json`](../../api/openapi.json)（标准小程序客户端册）、[`openapi-service.json`](../../api/openapi-service.json)（微信服务间回调册）和 [`routes()`](../../../src/app.rs#L219) 为准。两册均已通过 `cargo api-docs --check`（输出 `docs/api/openapi.json 已同步。` / `docs/api/openapi-service.json 已同步。`）。
 
-- 客户端册：**49 条路径、66 个操作**，全部以 `/api/v1/apps/` 开头，由 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs) 断言 `client.len() == 66`。
+- 客户端册：**49 条路径、67 个操作**，全部以 `/api/v1/apps/` 开头，由 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs) 断言 `client.len() == 67`。
 - 服务间册：**1 条路径、2 个操作**，即 `GET/POST /webhooks/wechat/apps/{app}`（[`wechat_callback.rs:17`](../../../src/controllers/webhooks/wechat_callback.rs#L17)）。
 - 同一测试断言标准启动注册的方法/路径集合恰等于两册之并集（[`tests/requests/openapi.rs:100`](../../../tests/requests/openapi.rs#L100)），因此不存在「装了但没导出」或「导出了但没装」的标准路由。唯一不导出的已注册路由是微信取图内部路径 `/internal/wechat-media-review/`（[`review_url.rs:10`](../../../src/integrations/wechat/media_safety/review_url.rs#L10)，测试显式禁止导出 `/internal/` 前缀）。
 
@@ -23,7 +23,7 @@
 | 会话 | `POST /platform/auth/sessions`、`GET /platform/auth/me`、`DELETE /platform/auth/sessions/current` | [`miniapp_sessions.rs:22-24`](../../../src/controllers/platform/miniapp_sessions.rs#L22) |
 | 资料与隐私 | `GET /platform/privacy/notice`、`GET/PATCH /platform/profile`、`GET/POST /platform/privacy/consents`、`DELETE /platform/privacy/consents/{purpose}`、`GET/DELETE /platform/privacy/data`、`POST /platform/phone/verifications`、`DELETE /platform/phone` | 路径常量 [`profile_privacy.rs:36-43`](../../../src/controllers/platform/profile_privacy.rs#L36)、装配 [`routes()`](../../../src/controllers/platform/profile_privacy.rs#L50) |
 | 头像 | `POST /platform/avatar/uploads`、`PUT /platform/avatar/uploads/{uploadId}`、`GET/DELETE/HEAD /platform/avatar` | [`avatar_http.rs:14-16`](../../../src/controllers/platform/profile_privacy/avatar_http.rs#L14) |
-| 私有暂存 | `POST /platform/files`、`PUT/GET /platform/files/{uploadId}` | [`private_files.rs:28-34`](../../../src/controllers/platform/private_files.rs#L28) |
+| 私有暂存 | `POST /platform/files`、`GET/PUT/POST /platform/files/{uploadId}` | [`private_files.rs:28-34`](../../../src/controllers/platform/private_files.rs#L28) |
 | 精准测速公开读取 | `GET /precision-speed/candidates`、`GET /precision-speed/public-egress` | [`precision_speed.rs:20-54`](../../../src/controllers/miniapps/precision_speed.rs#L20) |
 | 文字社区与配图（19 路径 / 24 操作） | `GET/POST /precision-speed/community/posts`、`GET/DELETE /precision-speed/community/posts/{postId}`、`GET/POST /precision-speed/community/posts/{postId}/replies`、`POST /precision-speed/community/posts/{postId}/revisions`、`DELETE /precision-speed/community/replies/{replyId}`、`GET/POST /precision-speed/community/reports`、`GET /precision-speed/community/reports/{reportId}`、`POST /precision-speed/community/reports/{reportId}/resolution`、`GET /precision-speed/community/me/posts`、`GET /precision-speed/community/me/posts/{postId}`、`GET /precision-speed/community/me/drafts/{draftId}/submission`、`GET /precision-speed/community/me/context`、`GET /precision-speed/community/topics`、`GET /precision-speed/community/topics/{topicId}/posts`、`POST /precision-speed/community/me/drafts/{draftId}/images`、`PUT /precision-speed/community/me/drafts/{draftId}/images/{imageId}`、`DELETE /precision-speed/community/me/drafts/{draftId}/images/{imageId}`、`POST /precision-speed/community/posts/{postId}/image-grants`、`GET /precision-speed/community/images/{imageId}/{variant}`、`DELETE /precision-speed/community/me/images/{imageId}` | [`precision_speed_community.rs:37-60`](../../../src/controllers/miniapps/precision_speed_community.rs#L37) |
 
@@ -100,13 +100,13 @@ Hub 侧接口都已导出到标准册；小程序按受信门控接入了一部�
 
 **文档滞后已同步：** [`docs/wiki/precision-speed.md:5`](../../wiki/precision-speed.md#L5) 的基线已更新到 `Hub dev@b17444b / 小程序 dev@afef8d0`，改为网页采集作业与产品绑定门；[`docs/wiki/status.md:41`](../../wiki/status.md#L41) 的话题已改为「随 `77bd97b` 合入标准册」，不再列为未合入候选；[`stage-handoff.md`](stage-handoff.md) 第三节是 2026-12-01 的冻结快照，保持原样，引用前须按本文对账。
 
-**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 49 路径/66 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取、文字社区、成绩榜单和示例小程序五组（平台能力按域再拆成 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`、`platform-capabilities`）（示例小程序 2026-12-07 由 `demo-b` 改名为 `miniprogram-demo`）；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
+**后续同步结果：** `docs/api/README.md` 已改为两册清单（客户端册 49 路径/67 操作、服务间册 1 路径/2 操作），并按展示标签拆成平台能力、精准测速公开读取、文字社区、成绩榜单和示例小程序五组（平台能力按域再拆成 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`、`platform-capabilities`）（示例小程序 2026-12-07 由 `demo-b` 改名为 `miniprogram-demo`）；`docs/architecture.md` 与 `docs/wiki/local.md` 同步去掉了「社区只在受控装配中注册」的说法。`stage-handoff.md` 第三节作为冻结快照保持原样。
 
 ## 六、核对方式与通过项
 
 | 核对项 | 本轮做法与结果 |
 | --- | --- |
-| Hub OpenAPI 与服务端一致 | `cargo api-docs --check` 通过，两册均报已同步；静态枚举 `openapi.json` 得到 49 路径 / 66 操作、`openapi-service.json` 得到 1 路径 / 2 操作，与 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs) 的断言数字一致。 |
+| Hub OpenAPI 与服务端一致 | `cargo api-docs --check` 通过，两册均报已同步；静态枚举 `openapi.json` 得到 49 路径 / 67 操作、`openapi-service.json` 得到 1 路径 / 2 操作，与 [`tests/requests/openapi.rs`](../../../tests/requests/openapi.rs) 的断言数字一致。 |
 | 文档计数与生成物对账 | `python3 -B scripts/check-api-docs-counts.py` 解析 `docs/api/README.md` 与本报告的「N 条路径、M 个操作」类声明和路径表，逐项与两册生成物比对，不一致即非零退出；已接入 `make check` 与 CI。 |
 | Hub 路由装配 | 逐个读 [`src/app.rs`](../../../src/app.rs#L219) 的 `routes()` 与各控制器 `PREFIX`/`*_PATH` 常量，与标准册逐条对齐；旧社区根、受控举报前缀、`/internal/` 取图前缀单独确认为未导出。 |
 | 前端接入面 | 静态读已提交代码：`api/v1` 命中候选与第三方公网 IP，另在 Hub 传输层与历史客户端出现；`cloud-runtime` 仍被 `community`、`community-author`（未门控时的回退）、`community-media`、`moderation` 模块与页面的旧云路径引用；Hub Bearer/JSON 客户端已存在（`src/platform/hub/`），门控开启时历史、话题与社区文字/作者切到 Hub R7。 |

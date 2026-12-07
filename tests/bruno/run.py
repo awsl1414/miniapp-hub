@@ -18,7 +18,7 @@ DEFAULT_LIVE_BASE_URL = 'http://127.0.0.1:5150'
 SUITES = {
     'auth': ('bruno_sessions', ['smoke', 'platform/auth'], 28),
     'callback': ('bruno_wechat_callback', ['platform/wechat_callback'], 5),
-    'privacy': ('bruno_profile_privacy', ['platform/profile_privacy'], 66),
+    'privacy': ('bruno_profile_privacy', ['platform/profile_privacy'], 70),
     'files': ('bruno_private_files', ['platform/private_files'], 7),
     'topics': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/topics'], 10),
     'text': ('bruno_precision_speed_community', ['miniapps/precision-speed/community/text'], 28),
