@@ -320,7 +320,10 @@ async fn rejects_bad_wire_before_dispatch_and_does_not_ack_unknown_customer_serv
         let customer =
             br#"{"ToUserName":"gh_fixture","MsgType":"text","Content":"unknown customer flow"}"#;
         let (query, payload) = encrypt(customer, OFFICIAL_APP, [0; 32], "AAAAA");
-        assert_wire(send(&router, MAIN, &query, payload).await, 503, b"").await;
+        // 文本消费者已登记，`parse_text` 会判这条缺 FromUserName/MsgId/CreateTime 的
+        // 伪客服文本为 Malformed → 400（微信侧不视为协议确认）；只有未登记的事件类别
+        // 才落到 `DispatchOutcome::Unknown` → 503，不确认收件。
+        assert_wire(send(&router, MAIN, &query, payload).await, 400, b"").await;
         for kind in ["synthetic_ignore", "synthetic_other"] {
             let message = event(kind, "按应用和事件类别分流");
             let (query, payload) = encrypt(
@@ -522,7 +525,24 @@ async fn enabled_bad_settings_fail_closed() {
     common::db::Scope::run(async |scope| {
         let fixture = Isolation::open(scope).await.unwrap();
         let good = fixture::settings();
-        assert!(fixture.router(Some(good.clone()), None).await.is_err());
+        // 仍然真实的 fail-closed：回调应用引用的 EncodingAESKey 读不到就不启动。
+        let mut missing_key = good.clone();
+        missing_key["platform"]["apps"][0]["wechat"]["callback"]["encoding_aes_key_env"] =
+            json!("A2_KEY_MISSING");
+        assert!(fixture.router(Some(missing_key), None).await.is_err());
+        // 客服域默认启用，启动时自动登记文本消费者：「没显式给消费者」不再是坏设置。
+        // 只留第一个应用，末段的 key 改名仍发生在该应用首次登记之前。
+        let mut program_consumers_only = good.clone();
+        program_consumers_only["platform"]["apps"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        assert!(
+            fixture
+                .router(Some(program_consumers_only), None)
+                .await
+                .is_ok()
+        );
         let cases = [
             (1, "/key", json!(MAIN)),
             (1, "/enabled", json!(false)),
@@ -577,6 +597,9 @@ async fn enabled_bad_settings_fail_closed() {
             .as_array_mut()
             .unwrap()
             .truncate(1);
+        // 只剩显式 Ignore 的处理器时，程序消费者必须补位；这里把客服域关掉，
+        // 让「已启用的回调应用没有任何消费者」仍然成立，继续守住拒启分支。
+        single["platform"]["apps"][0]["platform"]["customer_service"]["enabled"] = json!(false);
         assert!(
             fixture
                 .router(Some(single), Some(ignore_only))
