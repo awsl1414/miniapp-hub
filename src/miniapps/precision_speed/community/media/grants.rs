@@ -582,10 +582,12 @@ async fn basis(
                 LEAST(a.deadline_ms,r.expires_at_ms) AS deadline_ms
          FROM precision_speed_community_media_admissions a
          JOIN precision_speed_community_media_private_images i USING (work_id)
+         JOIN miniapp_private_file_generations g ON g.id = i.generation
          JOIN precision_speed_community_media_reservations r
               ON (r.id,r.app_id,r.user_id,r.draft_id,r.session_id,r.generation)
                = (i.slot_id,i.app_id,i.user_id,i.draft_id,i.session_id,i.generation)
          WHERE (a.app_id,a.post_id,a.revision)=($1,$2,$3)
+           AND g.reference_released_at IS NULL
          ORDER BY i.position",
         [scope.app.as_uuid().into(), post.id.into(), revision.into()],
     ))

@@ -2825,7 +2825,7 @@
         "tags": [
           "platform-files"
         ],
-        "description": "写入字节并立即净化封存：读取只可能拿到净化后的图片。设计上没有独立的完成步骤，封存就在这一步。",
+        "description": "写入字节并立即净化封存：读取只可能拿到净化后的图片。设计上没有独立的完成步骤，封存就在这一步。用途与大小上限都取自预留槽本身，同一入口服务所有签发方。",
         "operationId": "platform.files.upload",
         "parameters": [
           {
@@ -2850,16 +2850,11 @@
           }
         ],
         "requestBody": {
-          "description": "按预留上传文件字节；超过上限返回 413",
+          "description": "先传 uploadGrant，再传唯一的 file；凭据是预留时签发的表单凭据，会话 Bearer 另行校验。",
           "content": {
-            "application/octet-stream": {
+            "multipart/form-data": {
               "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
+                "$ref": "#/components/schemas/UploadMultipart"
               }
             }
           },
@@ -5846,7 +5841,7 @@
         "tags": [
           "precision-speed-community"
         ],
-        "description": "一次签发 0–9 个私有上传槽，`slots` 顺序与输入严格一致。字段级非法返回 422，`details.issues[].index` 是 `images` 零基位置；槽或上传窗已过返回 409 `upload_expired`；已写入未封存的重放返回 409 与 `details.kind=\"reservation_not_replayable\"`。",
+        "description": "一次签发 0–9 个私有上传槽，`slots` 顺序与输入严格一致。字段级非法返回 422，`details.issues[].index` 是 `images` 零基位置；槽或上传窗已过返回 409 `upload_expired`；已写入未封存的重放返回 409 与 `details.kind=\"reservation_not_replayable\"`。未封存槽的 `uploadUrl` 指向平台通用上传入口（`PUT /platform/files/{uploadId}`），与 `formFields.uploadGrant` 一起使用。",
         "operationId": "precisionSpeed.community.me.images.reserve",
         "parameters": [
           {
@@ -6730,6 +6725,314 @@
           },
           "408": {
             "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_input",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_requests",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "重试前等待秒数，至少 1 秒"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/apps/{app}/precision-speed/community/me/images/{imageId}": {
+      "delete": {
+        "tags": [
+          "precision-speed-community"
+        ],
+        "summary": "释放一张已绑定到本人帖子的配图，不删帖；重复释放同键重放同一份回执。",
+        "description": "只释放引用与这张图在当版清单中的位置，不删除帖子、不改帖版；该图此后不再计入帖子也不再占草稿配额，字节按回收策略回收。同一动作键重放同一份回执，换新动作键且已无绑定可释放时回 `404`。",
+        "operationId": "precisionSpeed.community.me.images.release",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "imageId",
+            "in": "path",
+            "description": "要释放的已绑定配图槽标识",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已释放引用；`releasedImageId` 就是请求的配图标识",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageRelease"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "Bearer"
+                  ]
+                },
+                "description": "Bearer"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "request_timeout",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflict",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "description": "不缓存响应"
+              },
+              "x-request-id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "用于关联请求日志的标识"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -16377,203 +16680,6 @@
           {}
         ]
       }
-    },
-    "/api/v1/apps/{app}/private-file-uploads/{upload}": {
-      "post": {
-        "tags": [
-          "platform-files"
-        ],
-        "operationId": "uploadPrivateFile",
-        "parameters": [
-          {
-            "name": "app",
-            "in": "path",
-            "description": "已登记的小程序",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "upload",
-            "in": "path",
-            "description": "写入槽位",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "description": "先传 uploadGrant，再传唯一的 file；不使用 Bearer。",
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/UploadMultipart"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "仅表示暂存完成",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            }
-          },
-          "404": {
-            "description": "槽位或写入授权无效",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "封存冲突",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "上传超限",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "表单或图片无效",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "暂不可用或结果不明",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "enum": [
-                    "no-store"
-                  ]
-                },
-                "description": "不缓存响应"
-              },
-              "x-request-id": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "用于关联请求日志的标识"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -17801,6 +17907,19 @@
           "token": {
             "type": "string",
             "description": "一次性不透明能力位；服务端只存摘要与截止，过期后不再授权。"
+          }
+        }
+      },
+      "ImageRelease": {
+        "type": "object",
+        "description": "释放回执：只有这张图本身的标识。",
+        "required": [
+          "releasedImageId"
+        ],
+        "properties": {
+          "releasedImageId": {
+            "type": "string",
+            "description": "服务端实际释放的配图标识；同一动作键重放同一份回执。"
           }
         }
       },

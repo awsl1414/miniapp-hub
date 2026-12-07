@@ -10,13 +10,17 @@ use crate::platform::applications::AppId;
 ///
 /// 只按 `(应用, 帖子, 版本)` 取候选。帖子行原地升版，所以「当前公开版」「本人待审/失败版」
 /// 都读同一个 `revision`；换版或删除时旧候选已被受理生命周期撤走，自然查不到。
+/// 已释放引用（`reference_released_at`）的代次退出版投影：作者可以释放单张已绑定的图，
+/// 而不改动那份不可变的有序清单（它是审核组证据）。
 pub(crate) async fn version_images(db: &impl ConnectionTrait, post: &Post) -> Result<Vec<Uuid>> {
     let rows = db
         .query_all_raw(statement(
             "SELECT i.slot_id
              FROM precision_speed_community_media_admissions a
              JOIN precision_speed_community_media_private_images i USING (work_id)
+             JOIN miniapp_private_file_generations g ON g.id = i.generation
              WHERE (a.app_id,a.post_id,a.revision)=($1,$2,$3) AND a.approved AND i.approved
+               AND g.reference_released_at IS NULL
              ORDER BY i.position",
             [post.app_id.into(), post.id.into(), post.revision.into()],
         ))
@@ -49,7 +53,8 @@ pub(crate) async fn versions_images<'a>(
              JOIN precision_speed_community_media_admissions a
                ON (a.app_id,a.post_id,a.revision)=($1,k.post_id,k.revision)
              JOIN precision_speed_community_media_private_images i USING (work_id)
-             WHERE a.approved AND i.approved
+             JOIN miniapp_private_file_generations g ON g.id = i.generation
+             WHERE a.approved AND i.approved AND g.reference_released_at IS NULL
              ORDER BY k.post_id, i.position",
             [app.as_uuid().into(), ids.into(), revisions.into()],
         ))

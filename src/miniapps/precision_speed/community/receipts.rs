@@ -42,6 +42,7 @@ pub(crate) enum Operation {
     ResolveReport,
     ReserveImages,
     CancelImages,
+    ReleaseImage,
 }
 
 impl Operation {
@@ -55,6 +56,7 @@ impl Operation {
             Self::ResolveReport => "resolveReport",
             Self::ReserveImages => "reserveImages",
             Self::CancelImages => "cancelImages",
+            Self::ReleaseImage => "releaseImage",
         }
     }
 }
@@ -82,6 +84,10 @@ pub(crate) enum Recorded {
     CancelledImages {
         session: i64,
         slots: Vec<Uuid>,
+    },
+    /// 已绑定配图被释放：槽标识是回执的全部内容，重复动作键重放同一份回执。
+    ReleasedImage {
+        slot: Uuid,
     },
 }
 

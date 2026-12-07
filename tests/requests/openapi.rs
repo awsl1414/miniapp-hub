@@ -321,23 +321,34 @@ fn documents_public_egress_as_anonymous_with_implicit_head() {
 
 #[test]
 fn documents_upload_as_write_only_multipart() {
+    use miniapp_hub::controllers::platform::private_files::{FILE_PATH, FILES_PATH};
     let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
-    let path = miniapp_hub::controllers::platform::private_files::UPLOAD_PATH;
-    let item = &doc["paths"][path];
-    assert!(item.get("get").is_none());
-    let op = &item["post"];
-    assert!(op.get("security").is_none());
+    // 字节上传就在资源成员上：预留、上传、读取三个操作归同一个入口。
+    assert!(
+        doc["paths"]
+            .get("/api/v1/apps/{app}/private-file-uploads/{upload}")
+            .is_none()
+    );
+    let item = &doc["paths"][FILE_PATH];
+    let put = &item["put"];
+    assert_eq!(put["operationId"], "platform.files.upload");
+    assert_eq!(put["security"], json!([{"sessionBearer": []}]));
     assert_eq!(
-        op["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"],
+        put["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"],
         "#/components/schemas/UploadMultipart"
+    );
+    assert_eq!(item["get"]["operationId"], "platform.files.read");
+    assert_eq!(
+        doc["paths"][FILES_PATH]["post"]["operationId"],
+        "platform.files.reserve"
     );
     let schema = &doc["components"]["schemas"]["UploadMultipart"];
     assert_eq!(schema["required"], json!(["uploadGrant", "file"]));
     assert_eq!(schema["properties"]["file"]["format"], "binary");
     assert_eq!(schema["properties"]["uploadGrant"]["maxLength"], 6144);
-    assert!(op["responses"]["204"].get("content").is_none());
-    for code in ["404", "409", "413", "422", "503"] {
-        assert!(op["responses"][code]["content"]["application/json"].is_object());
+    assert!(put["responses"]["204"].get("content").is_none());
+    for code in ["401", "404", "409", "413", "422", "503"] {
+        assert!(put["responses"][code]["content"]["application/json"].is_object());
     }
 }
 
@@ -384,7 +395,7 @@ fn documents_community_scope_mutations_and_private_confirmation() {
                 .map(move |method| (key.as_str(), method.as_str()))
         })
         .collect::<Vec<_>>();
-    assert_eq!(operations.len(), 23);
+    assert_eq!(operations.len(), 24);
     // 配图能力已交付为三个草稿/帖子锚定的写入口；仍然没有独立的附件上传或
     // `/community/media/*` 平行路由根，也没有对象键或签名地址出口。
     assert!(
@@ -403,6 +414,13 @@ fn documents_community_scope_mutations_and_private_confirmation() {
     for method in ["put", "delete"] {
         assert!(image[method].is_object(), "缺少配图 {method} 入口");
     }
+    // 释放落在「本人的配图」上：一张图绑到哪个帖子由服务端查，不由路径指定。
+    let release = &paths[path("/me/images/{imageId}")]["delete"];
+    assert_eq!(
+        release["operationId"],
+        "precisionSpeed.community.me.images.release"
+    );
+    assert_eq!(release["security"], json!([{"sessionBearer": []}]));
     assert!(
         paths
             .get(path("/posts/{postId}/image-grants"))
@@ -717,13 +735,31 @@ fn documents_private_files_as_three_session_bound_steps() {
     }
     let upload = &doc["paths"][file]["put"];
     assert_eq!(upload["operationId"], "platform.files.upload");
+    // 字节上传就是先 grant 后 file 的有界 multipart，没有独立的完成步骤。
+    assert_eq!(
+        upload["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"],
+        "#/components/schemas/UploadMultipart"
+    );
     assert!(
         upload["requestBody"]["content"]
             .get("application/octet-stream")
-            .is_some()
+            .is_none()
+    );
+    // 三条响应都不该被中间层缓存：201 带 uploadId/uploadUrl，204 是写入完成，200 是私密字节。
+    assert_eq!(
+        reserve["responses"]["201"]["headers"]["Cache-Control"]["schema"]["enum"],
+        json!(["no-store"])
+    );
+    assert_eq!(
+        upload["responses"]["204"]["headers"]["Cache-Control"]["schema"]["enum"],
+        json!(["no-store"])
     );
     let read = &doc["paths"][file]["get"];
     assert_eq!(read["operationId"], "platform.files.read");
+    assert_eq!(
+        read["responses"]["200"]["headers"]["Cache-Control"]["schema"]["enum"],
+        json!(["no-store"])
+    );
     assert!(
         read["responses"]["200"]["content"]
             .get("image/jpeg")
@@ -1080,6 +1116,7 @@ fn every_precision_speed_operation_carries_the_product_prefix() {
         "precisionSpeed.community.me.drafts.read",
         "precisionSpeed.community.me.images.cancel",
         "precisionSpeed.community.me.images.complete",
+        "precisionSpeed.community.me.images.release",
         "precisionSpeed.community.me.images.reserve",
         "precisionSpeed.community.me.posts.list",
         "precisionSpeed.community.me.posts.read",

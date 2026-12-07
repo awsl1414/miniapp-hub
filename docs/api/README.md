@@ -49,7 +49,7 @@ make docs
 
 ### 客户端册：标准启动注册（平台能力）
 
-路径相对 `/api/v1/apps/{app}`，带 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`、`platform-capabilities` 标签。本组共 17 条路径、23 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
+路径相对 `/api/v1/apps/{app}`，带 `platform-auth`、`platform-profile`、`platform-phone`、`platform-avatar`、`platform-files`、`platform-capabilities` 标签。本组共 16 条路径、22 个操作。默认环境的应用列表为空，未启用应用或能力的入口拒绝请求。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -69,7 +69,6 @@ make docs
 | `/platform/privacy/data` | DELETE, GET | 2 |
 | `/platform/privacy/notice` | GET | 1 |
 | `/platform/profile` | GET, PATCH | 2 |
-| `/private-file-uploads/{upload}` | POST | 1 |
 
 - 资料副本与擦除只走 `/me/profile-data`。旧 `/me/personal-data` 的 GET 和 DELETE 都返回 `404`，不重定向，也不保留别名。[本人资料用法](../wiki/privacy.md)
 - 会话提供登录、当前身份及当前会话撤销；本人查询和撤销要求同应用 Bearer。
@@ -91,7 +90,7 @@ make docs
 
 ### 客户端册：标准装配的文字社区
 
-路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 18 条路径、23 个操作，随标准启动挂载。社区是部署级模块：`settings.products.precision_speed.community.enabled=false` 时整组路由不注册，这些路径返回 `404`（不是 `503`）。OpenAPI 是静态生成的，仍列出全部路径；以部署配置为准。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；社区不需要任何部署秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
+路径相对 `/api/v1/apps/{app}/precision-speed/community`，带 `precision-speed-community` 标签，共 19 条路径、24 个操作，随标准启动挂载。社区是部署级模块：`settings.products.precision_speed.community.enabled=false` 时整组路由不注册，这些路径返回 `404`（不是 `503`）。OpenAPI 是静态生成的，仍列出全部路径；以部署配置为准。应用键必须声明 `product: precision-speed`，否则返回 `not_found`；社区不需要任何部署秘密。旧社区根 `/api/v1/apps/{app}/community/**` 已返回 `404`，不保留别名。
 
 | 路径 | 方法 | 操作数 |
 | --- | --- | --- |
@@ -100,6 +99,7 @@ make docs
 | `/me/drafts/{draftId}/images` | POST | 1 |
 | `/me/drafts/{draftId}/images/{imageId}` | DELETE, PUT | 2 |
 | `/me/drafts/{draftId}/submission` | GET | 1 |
+| `/me/images/{imageId}` | DELETE | 1 |
 | `/me/posts` | GET | 1 |
 | `/me/posts/{postId}` | GET | 1 |
 | `/posts` | GET, POST | 2 |

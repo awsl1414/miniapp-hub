@@ -174,13 +174,15 @@ async fn fixture_image(
     body.extend_from_slice(JPEG);
     body.extend_from_slice(b"\r\n--b--\r\n");
     let response = client
-        .post(format!("{base}{}", form.upload_url))
+        .put(format!("{base}{}", form.upload_url))
         .header(header::CONTENT_TYPE, "multipart/form-data; boundary=b")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .body(body)
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    // 上传入口已在那一步封存；这里再调完成是重放，回同一代次。
     let generation = files.complete(ctx, &actor, form.slot).await.unwrap();
     let file = SealedFile {
         slot: form.slot,

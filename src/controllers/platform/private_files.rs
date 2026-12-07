@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::{
     Json,
-    body::{Body, Bytes, to_bytes},
+    body::Body,
     extract::{Path, Request, State, rejection::PathRejection},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
@@ -17,54 +17,54 @@ use crate::{
     platform::{
         auth::{Authenticated, Sessions, bearer},
         query,
-        storage::{
-            FileError, PrivateFiles, Purpose, SealedFile, Slot, Upload, images::MAX_INPUT_BYTES,
-        },
+        storage::{FileError, PrivateFiles, Purpose, SealedFile, Slot, images::MAX_INPUT_BYTES},
     },
 };
 
 mod form;
 
-/// 旧的 multipart 直传入口。
-///
-/// 社区配图仍用它暂存字节；3.2 把社区配图改成自己的资源路径与 `PUT` 后就删除本入口。
-pub const UPLOAD_PATH: &str = "/api/v1/apps/{app}/private-file-uploads/{upload}";
-
-pub(crate) const FILES_PATH: &str = "/api/v1/apps/{app}/platform/files";
-pub(crate) const FILE_PATH: &str = "/api/v1/apps/{app}/platform/files/{uploadId}";
+pub const FILES_PATH: &str = "/api/v1/apps/{app}/platform/files";
+pub const FILE_PATH: &str = "/api/v1/apps/{app}/platform/files/{uploadId}";
 
 pub fn routes() -> Routes {
     Routes::new()
         .add(FILES_PATH, post(reserve))
         .add(FILE_PATH, get(read).put(upload))
-        .add(UPLOAD_PATH, post(stage_upload))
 }
 
-#[utoipa::path(post, operation_id = "uploadPrivateFile", path = UPLOAD_PATH, tag = "platform-files",
-    params(("app" = String, Path, description = "已登记的小程序"), ("upload" = String, Path, format = "uuid", description = "写入槽位")),
-    request_body(content = crate::dtos::private_files::UploadMultipart, content_type = "multipart/form-data", description = "先传 uploadGrant，再传唯一的 file；不使用 Bearer。"),
-    responses((status=204, description="仅表示暂存完成"), (status=404, description="槽位或写入授权无效"),
-    (status=409, description="封存冲突"), (status=413, description="上传超限"),
-    (status=422, description="表单或图片无效"), (status=503, description="暂不可用或结果不明"))
-)]
-pub async fn stage_upload(
+#[utoipa::path(put, operation_id = "platform.files.upload", path = "/api/v1/apps/{app}/platform/files/{uploadId}", tag = "platform-files",
+    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("uploadId" = String, Path, format = "uuid", description = "预留返回的槽标识")),
+    security(("sessionBearer" = [])),
+    request_body(content = crate::dtos::private_files::UploadMultipart, content_type = "multipart/form-data", description = "先传 uploadGrant，再传唯一的 file；凭据是预留时签发的表单凭据，会话 Bearer 另行校验。"),
+    description = "写入字节并立即净化封存：读取只可能拿到净化后的图片。设计上没有独立的完成步骤，封存就在这一步。用途与大小上限都取自预留槽本身，同一入口服务所有签发方。",
+    responses((status = 204, description = "仅表示暂存完成")))]
+async fn upload(
+    extracted: std::result::Result<Path<(String, Uuid)>, PathRejection>,
     State(ctx): State<AppContext>,
-    path: Result<Path<(String, Uuid)>, axum::extract::rejection::PathRejection>,
-    req: Request,
-) -> impl IntoResponse {
-    let result = async {
-        let Path((key, id)) = path.map_err(|_| StatusCode::NOT_FOUND)?;
-        let files = PrivateFiles::get(&ctx).ok_or(StatusCode::NOT_FOUND)?;
-        let sessions = Sessions::get(&ctx).ok_or(StatusCode::NOT_FOUND)?;
-        let app = sessions.resolve(&key).ok_or(StatusCode::NOT_FOUND)?.id();
-        let _permit = files.admit_request(app).map_err(|e| e.status())?;
-        form::stage(&files, app, id, req).await
+    request: Request,
+) -> Wire<([(axum::http::HeaderName, &'static str); 1], StatusCode)> {
+    let (key, id) = path(extracted)?;
+    let (sessions, files, app) = resolve(&ctx, &key)?;
+    let headers = request.headers().clone();
+    no_query(request.uri())?;
+    let actor = authenticate(&ctx, &sessions, &key, &headers).await?;
+    let _permit = files.admit_request(app).map_err(|error| error.status())?;
+    // 表单凭据给出的是预留的那个槽（含用途）；封存必须封同一个槽，
+    // 而认人认会话由会话 Bearer 与存储层的会话绑定共同保证。
+    let slot = form::stage(&files, app, id, request)
+        .await
+        .map_err(WireError::from_status)?;
+    if slot.slot.subject != actor.user_id() || slot.slot.app != actor.app_id() {
+        return Err(FileError::Missing.into());
     }
-    .await;
-    (
+    files
+        .complete_as(&ctx, &actor, slot.slot, None)
+        .await
+        .map_err(WireError::from)?;
+    Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        result.err().unwrap_or(StatusCode::NO_CONTENT),
-    )
+        StatusCode::NO_CONTENT,
+    ))
 }
 
 #[utoipa::path(post, operation_id = "platform.files.reserve", path = "/api/v1/apps/{app}/platform/files", tag = "platform-files",
@@ -76,7 +76,10 @@ async fn reserve(
     extracted: std::result::Result<Path<String>, PathRejection>,
     State(ctx): State<AppContext>,
     headers: HeaderMap,
-) -> Wire<(StatusCode, Json<FileReservation>)> {
+) -> Wire<(
+    [(axum::http::HeaderName, &'static str); 1],
+    (StatusCode, Json<FileReservation>),
+)> {
     let key = path(extracted)?;
     let (sessions, files, _) = resolve(&ctx, &key)?;
     let actor = authenticate(&ctx, &sessions, &key, &headers).await?;
@@ -86,48 +89,19 @@ async fn reserve(
         .await?;
     let upload_id = form.slot.id.to_string();
     Ok((
-        StatusCode::CREATED,
-        Json(FileReservation {
-            upload_url: format!("/api/v1/apps/{key}/platform/files/{upload_id}"),
-            upload_id,
-            expires_at_ms: form.expires_at_ms,
-        }),
+        [(header::CACHE_CONTROL, "no-store")],
+        (
+            StatusCode::CREATED,
+            Json(FileReservation {
+                upload_url: format!("/api/v1/apps/{key}/platform/files/{upload_id}"),
+                upload_id,
+                expires_at_ms: form.expires_at_ms,
+            }),
+        ),
     ))
 }
 
-#[utoipa::path(put, operation_id = "platform.files.upload", path = "/api/v1/apps/{app}/platform/files/{uploadId}", tag = "platform-files",
-    params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("uploadId" = String, Path, format = "uuid", description = "预留返回的槽标识")),
-    security(("sessionBearer" = [])),
-    request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "按预留上传文件字节；超过上限返回 413"),
-    description = "写入字节并立即净化封存：读取只可能拿到净化后的图片。设计上没有独立的完成步骤，封存就在这一步。",
-    responses((status = 204, description = "仅表示暂存完成")))]
-async fn upload(
-    extracted: std::result::Result<Path<(String, Uuid)>, PathRejection>,
-    State(ctx): State<AppContext>,
-    request: Request,
-) -> Wire<StatusCode> {
-    let (key, id) = path(extracted)?;
-    let (sessions, files, app) = resolve(&ctx, &key)?;
-    let (headers, uri, body) = split(request);
-    no_query(&uri)?;
-    let actor = authenticate(&ctx, &sessions, &key, &headers).await?;
-    let _permit = files.admit_request(app).map_err(|error| error.status())?;
-    let slot = Slot {
-        app,
-        subject: actor.user_id(),
-        id,
-        purpose: Purpose::Feedback,
-    };
-    let session_id = actor
-        .session_reference(&ctx.db)
-        .await
-        .map_err(|_| FileError::Missing)?
-        .row_id();
-    let bytes = read_bytes(body).await?;
-    files.stage(Upload { slot, session_id }, bytes).await?;
-    files.complete(&ctx, &actor, slot).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
+// 「预留—上传—读取」三步：凭证都是同应用 Bearer 会话；上传另需预留签发的表单凭据。
 
 #[utoipa::path(get, operation_id = "platform.files.read", path = "/api/v1/apps/{app}/platform/files/{uploadId}", tag = "platform-files",
     params(("app" = String, Path, pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 63), ("uploadId" = String, Path, format = "uuid", description = "预留返回的槽标识")),
@@ -204,34 +178,6 @@ fn no_query(uri: &axum::http::Uri) -> Wire<()> {
     }
 }
 
-async fn read_bytes(body: Body) -> Wire<Bytes> {
-    match to_bytes(body, MAX_INPUT_BYTES).await {
-        Ok(bytes) if bytes.is_empty() => Err(WireError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_input",
-            "上传正文为空",
-        )),
-        Ok(bytes) => Ok(bytes),
-        Err(error) => {
-            if std::error::Error::source(&error)
-                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
-            {
-                Err(WireError::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "payload_too_large",
-                    "上传超过大小上限",
-                ))
-            } else {
-                Err(WireError::new(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    "上传正文读取失败",
-                ))
-            }
-        }
-    }
-}
-
 /// 头像完成端点复用同一套 grant 表单暂存：限体、流式计量与图片格式校验只在一处。
 pub(crate) async fn stage_bytes(
     files: &PrivateFiles,
@@ -239,7 +185,7 @@ pub(crate) async fn stage_bytes(
     id: Uuid,
     request: Request,
 ) -> Result<(), StatusCode> {
-    form::stage(files, app, id, request).await
+    form::stage(files, app, id, request).await.map(|_| ())
 }
 
 fn resolve(
@@ -282,17 +228,6 @@ struct WireError {
 }
 
 impl WireError {
-    fn new(status: StatusCode, code: &str, message: &str) -> Self {
-        Self {
-            status,
-            error: Some(ApiError {
-                code: code.to_owned(),
-                message: message.to_owned(),
-                details: None,
-            }),
-        }
-    }
-
     fn unauthorized() -> Self {
         Self {
             status: StatusCode::UNAUTHORIZED,

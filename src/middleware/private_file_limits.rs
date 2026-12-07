@@ -14,14 +14,15 @@ use loco_rs::{
 use tower::{Layer, ServiceExt};
 use tower_http::timeout::TimeoutLayer;
 
-use crate::controllers::platform::private_files::UPLOAD_PATH;
+use crate::controllers::platform::private_files::FILE_PATH;
 
+/// 字节上传是唯一吃 60 秒预算的请求：multer 表单带整张图，不能用普通读写的全局超时。
 pub(crate) fn is_upload(request: &Request) -> bool {
-    request.method() == Method::POST
+    request.method() == Method::PUT
         && request
             .extensions()
             .get::<MatchedPath>()
-            .is_some_and(|path| path.as_str() == UPLOAD_PATH)
+            .is_some_and(|path| path.as_str() == FILE_PATH)
 }
 
 pub(crate) struct PrivateFileTimeout(pub TimeOut);

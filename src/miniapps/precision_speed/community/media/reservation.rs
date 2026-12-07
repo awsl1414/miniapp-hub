@@ -2,7 +2,8 @@ use super::*;
 use crate::platform::{
     auth::Sessions,
     storage::{
-        CommunityFiles, FileError, PrivateFiles, Purpose, Slot, UploadForm,
+        CommunityFiles, FileError, FileReference, PrivateFiles, Purpose, SealedFile, Slot,
+        UploadForm,
         images::{InputFormat, MAX_INPUT_BYTES},
     },
 };
@@ -749,6 +750,140 @@ impl Writes<'_> {
             })
         })
         .await
+    }
+
+    /// 释放一张已绑定到本人帖子的配图：只释放引用，不删帖、不改帖版与其余配图。
+    ///
+    /// 「已绑定」指 F1 已为这个代次写下稳定引用；释放把该引用交回回收，同时把这张图从
+    /// 当版有序清单里摘掉并关掉它的预留槽，于是它不再计入帖子、也不再占配额。
+    /// 待审在途的版本拒绝释放：受理、领取与末图收敛都按连续位置复核整组，
+    /// 中途少一格会让整版判为冲突。
+    pub(crate) async fn release_image(
+        &self,
+        env: &FileEnv<'_>,
+        action: &Action,
+        id: Uuid,
+    ) -> Result<Uuid> {
+        if id.is_nil() {
+            return Err(Error::NotFound);
+        }
+        let author = self.author();
+        self.transaction(Authorization::Write, |tx| {
+            Box::pin(async move {
+                env.fence(&tx, &self.session).await?;
+                // 会话引用只为在取锁前确认当前会话仍有效，这里不需要它的行号。
+                let _session = self
+                    .session
+                    .session_reference(tx.as_ref())
+                    .await
+                    .map_err(|_| Error::Unauthorized)?;
+                let receipt = action.receipt(author, Operation::ReleaseImage, &id)?;
+                let released = match receipt.lock(&tx).await? {
+                    Some(Recorded::ReleasedImage { slot }) if slot == id => slot,
+                    Some(_) => return Err(Error::Conflict),
+                    None => {
+                        let bound = bound_images(&tx, author, id).await?;
+                        if bound.is_empty() {
+                            return Err(Error::NotFound);
+                        }
+                        for draft in bound.iter().map(|row| row.draft_id.as_str()).collect::<HashSet<_>>() {
+                            lock_key(&tx, author, "draft", draft.as_bytes()).await?;
+                        }
+                        for post in bound.iter().map(|row| row.post_id).collect::<HashSet<_>>() {
+                            let locked = Post::lock(&tx, author.app, post).await?;
+                            locked.require_owner(author)?;
+                            // 位置连续性是受理与收敛复复核的前提；解析在途时不许挪。
+                            if locked.state == "media_pending_v1" {
+                                return Err(Error::Conflict);
+                            }
+                        }
+                        for row in &bound {
+                            release_reference(&tx, author, id, row).await?;
+                        }
+                        // 预留槽转成已关闭：不再占草稿配额，也不再被当作可复用就绪代次。
+                        //
+                        // 当版的有序清单本身不能改：私图行自引用 `(work_id, previous_position)`，
+                        // 删中间一格会断链，且那份清单就是审核组证据。它靠代次的
+                        // `reference_released_at` 退出读投影与图票（见 `posts::media` 与 `media::grants`）。
+                        tx.execute_raw(sql(
+                            format!("UPDATE {TABLE} SET occupied=false, closed=true WHERE (app_id,user_id,id)=($1,$2,$3)"),
+                            [author.app.as_uuid().into(), author.user.into(), id.into()],
+                        ))
+                        .await?;
+                        receipt
+                            .remember(&tx, now(&tx).await?, Recorded::ReleasedImage { slot: id })
+                            .await?;
+                        id
+                    }
+                };
+                self.session
+                    .lock_for_write(&tx, author.app, author.user)
+                    .await
+                    .map_err(|_| Error::Unauthorized)?;
+                Ok(released)
+            })
+        })
+        .await
+    }
+}
+
+#[derive(FromQueryResult)]
+pub(super) struct BoundImage {
+    post_id: Uuid,
+    draft_id: String,
+    work_id: Uuid,
+    generation: Uuid,
+}
+
+/// 这个槽仍在作者本人哪些当版清单里。已删除、已下架与历史版不算。
+///
+/// 「已绑定」的判据必须与读投影一致：引用已释放的代次虽然仍留在不可变的有序清单里，
+/// 但对客户端已经不算绑定（否则换新动作键重放会被当成又一次释放）。
+///
+/// 同一槽可能被后续修订版原样复用，所以命中可以不止一行；每一行的 `work_id`
+/// 各自对应一个稳定引用标识，而 F1 一个代次只记一个引用，未绑定的行会自然报缺失。
+async fn bound_images(
+    tx: &DatabaseTransaction,
+    author: Author,
+    id: Uuid,
+) -> Result<Vec<BoundImage>> {
+    Ok(BoundImage::find_by_statement(sql(
+        "SELECT p.id post_id,p.draft_id,a.work_id,i.generation
+         FROM precision_speed_community_media_private_images i
+         JOIN precision_speed_community_media_admissions a USING (work_id)
+         JOIN miniapp_private_file_generations g ON g.id = i.generation
+         JOIN precision_speed_community_text_posts p ON (p.app_id,p.id,p.revision)=(a.app_id,a.post_id,a.revision)
+         WHERE i.slot_id=$1 AND i.app_id=$2 AND i.user_id=$3 AND a.approved AND i.approved
+           AND g.reference_released_at IS NULL
+           AND p.state IN ('published','rejected','reviewUnavailable','media_pending_v1')",
+        [id.into(), author.app.as_uuid().into(), author.user.into()],
+    ))
+    .all(tx)
+    .await?)
+}
+
+/// 释放该行对应工作版上的稳定引用。未绑定的代次本来就没有引用可释放，按无操作处理。
+async fn release_reference(
+    tx: &DatabaseTransaction,
+    author: Author,
+    id: Uuid,
+    row: &BoundImage,
+) -> Result<()> {
+    let reference = FileReference {
+        file: SealedFile {
+            slot: Slot {
+                app: author.app,
+                subject: author.user,
+                purpose: Purpose::Community,
+                id,
+            },
+            generation: row.generation,
+        },
+        id: super::reference::stable(row.work_id, id, row.generation),
+    };
+    match PrivateFiles::release_reference_in(tx, reference).await {
+        Ok(()) | Err(FileError::Missing) => Ok(()),
+        Err(_) => Err(Error::Storage),
     }
 }
 

@@ -1492,6 +1492,17 @@ paths:
       responses:
         '201':
           description: 已预留上传，返回 uploadId 与上传地址
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                - no-store
+              description: 不缓存响应
+            x-request-id:
+              schema:
+                type: string
+              description: 用于关联请求日志的标识
           content:
             application/json:
               schema:
@@ -1618,12 +1629,11 @@ paths:
       - sessionBearer: []
       requestBody:
         required: true
-        description: 按预留上传文件字节
+        description: 先传 uploadGrant，再传唯一的 file；凭据是预留时签发的表单凭据，会话 Bearer 另行校验。
         content:
-          application/octet-stream:
+          multipart/form-data:
             schema:
-              type: string
-              format: binary
+              $ref: '#/components/schemas/UploadMultipart'
     get:
       tags:
       - platform-files
@@ -1643,6 +1653,17 @@ paths:
       responses:
         '200':
           description: 净化后的私有文件字节
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                - no-store
+              description: 不缓存响应
+            x-request-id:
+              schema:
+                type: string
+              description: 用于关联请求日志的标识
           content:
             image/jpeg:
               schema:
@@ -4085,6 +4106,81 @@ paths:
       security:
       - sessionBearer: []
       description: 取消一个仍可取消的未绑定槽，不带正文。被占用、错归属或跨草稿的槽不关闭，不做部分关闭；重复取消已关闭的槽仍 `200` 并返回同一份关闭结果，`cancelledImageIds` 至多一项。
+  /api/v1/apps/{app}/precision-speed/community/me/images/{imageId}:
+    delete:
+      tags:
+      - precision-speed-community
+      operationId: precisionSpeed.community.me.images.release
+      summary: 释放一张已绑定到本人帖子的配图
+      parameters:
+      - name: app
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: imageId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: UUID v4；同键同摘要重放原效果，异摘要返回 409 idempotency_conflict
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 已释放引用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageRelease'
+        '400':
+          description: bad_request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '408':
+          description: request_timeout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: invalid_input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: service_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      security:
+      - sessionBearer: []
+      description: 只释放引用与这张图在当版清单中的位置，不删除帖子、不改帖版；释放后该图不再计入帖子也不再占草稿配额，字节按回收策略回收。同一动作键重放同一份回执；未知、非本人、从未绑定与已释放后换新动作键一律 `404`，不区分存在性；待审在途的版本 `409`。
   /api/v1/apps/{app}/precision-speed/community/me/drafts/{draftId}/submission:
     get:
       tags:
@@ -10920,6 +11016,16 @@ components:
         token:
           type: string
           description: 一次性不透明能力位；服务端只存摘要与截止，过期后不再授权。
+    ImageRelease:
+      type: object
+      description: 释放回执；释放是幂等的，同一动作键重放同一份回执。
+      required:
+      - releasedImageId
+      properties:
+        releasedImageId:
+          type: string
+          format: uuid
+          description: 服务端实际释放的配图槽标识。
     InputFormat:
       type: string
       enum:
