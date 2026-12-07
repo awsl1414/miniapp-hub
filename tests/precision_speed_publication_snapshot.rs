@@ -233,7 +233,7 @@ impl EvidenceReader for Fixture<'_> {
             | "expired-meter"
             | "wrong-meter-fingerprint"
             | "wrong-endpoint-fingerprint"
-            | "old-health"
+            | "stale-revisions"
             | "wrong-budget" => {
                 Eligibility::Certified(Box::new(certify(app, binding, &mode, now_ms)))
             }
@@ -253,6 +253,13 @@ fn evidence<T>(app: AppId, record: T) -> AppEvidence<T> {
 }
 
 fn certify(app: AppId, mut binding: MeasurementBinding, mode: &str, now_ms: u64) -> CertifiedNode {
+    // 修订号只是证据来源的追溯标识，不参与归属（`MeasurementBinding::same_target`）。
+    // 一起改旧三个戳，用来断言换版不会否定端点未变的测量。
+    if mode == "stale-revisions" {
+        binding.snapshot_version = "superseded".into();
+        binding.catalog_revision = "superseded".into();
+        binding.domain_revision = "superseded".into();
+    }
     let mut metering_binding = binding.clone();
     let mut metering_budget = BUDGET;
     if mode == "wrong-budget" {
@@ -290,12 +297,7 @@ fn certify(app: AppId, mut binding: MeasurementBinding, mode: &str, now_ms: u64)
         health: evidence(
             app,
             Health {
-                binding: if mode == "old-health" {
-                    binding.catalog_revision = "superseded".into();
-                    binding
-                } else {
-                    binding
-                },
+                binding,
                 completed_at_ms: if mode == "late" { now_ms + 1 } else { 120 },
                 expires_at_ms: DEADLINE,
                 current_round: "round".into(),
@@ -402,7 +404,7 @@ async fn fail_closed_without_current_qualified_evidence() {
         assert!(project(read(&a, NOW).await.unwrap(), &a, 250).is_none());
         assert!(read(&b, NOW).await.unwrap().is_none());
         persist(db, &b, "other-app", &member("old")).await?;
-        for mode in ["unknown", "wrong-app", "late", "one-way", "exhausted", "unknown-meter", "expired-endpoint-facts", "expired-meter", "wrong-meter-fingerprint", "wrong-endpoint-fingerprint", "old-health", "wrong-budget"] {
+        for mode in ["unknown", "wrong-app", "late", "one-way", "exhausted", "unknown-meter", "expired-endpoint-facts", "expired-meter", "wrong-meter-fingerprint", "wrong-endpoint-fingerprint", "wrong-budget"] {
             set_mode(db, &a, mode).await?;
             assert!(project(read(&a, NOW).await.unwrap(), &a, NOW).is_none(), "{mode}");
             assert!(project(read(&b, NOW).await.unwrap(), &b, NOW).is_some(), "{mode}");
@@ -430,6 +432,51 @@ async fn fail_closed_without_current_qualified_evidence() {
         reader.close().await?;
         Ok(())
     }).await.unwrap();
+}
+
+/// 目录换版只改修订号、不动端点时，同一测量目标上的旧证据仍然成立。
+///
+/// 这是 `MeasurementBinding::same_target` 的核心承诺：换版前测得的健康与计量证据
+/// 不因为是上一份目录内容采集的就失去归属，候选不会在「换版 → 下一轮重测」之间
+/// 恒为 503。反方向的对照（端点指纹变了，同一份证据不再归属于该节点）用
+/// `wrong-meter-fingerprint` 就地断言，避免这条用例只证明「一律放行」。
+#[tokio::test]
+async fn stale_revision_stamps_stay_attached_to_the_same_target() {
+    db::Scope::run_with::<migrations::PublicationFacts, _>(async |scope| {
+        let db = scope.db();
+        let reader = scope.reconnect().await?;
+        let a = bind(1);
+        let src = source();
+        let fixture = Fixture {
+            between: None,
+            view_pid: None,
+        };
+        let projected = async |now| {
+            project(
+                current(&reader, &src, &fixture, &a, None, now)
+                    .await
+                    .unwrap(),
+                &a,
+                now,
+            )
+        };
+        seed(db).await?;
+        publish_first(db, &a).await?;
+        persist(db, &a, "old", &member("old")).await?;
+        let current = projected(NOW).await.unwrap();
+        assert_eq!(
+            current["candidates"][0]["socketUrl"],
+            "wss://node.example.invalid:8443/old"
+        );
+        set_mode(db, &a, "stale-revisions").await?;
+        assert_eq!(projected(NOW).await.unwrap(), current);
+        set_mode(db, &a, "wrong-meter-fingerprint").await?;
+        assert!(projected(NOW).await.is_none());
+        reader.close().await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
