@@ -12360,7 +12360,7 @@ components:
           format: uuid
         uploadUrl:
           type: string
-          description: 同应用相对地址，指向 `PUT /platform/files/{uploadId}`
+          description: 同应用相对地址，指向 `/platform/files/{uploadId}`；该端点接受 `PUT` 与 `POST` 且语义相同，小程序端用固定 POST 的 `wx.uploadFile` 即可直接提交
         uploadGrant:
           type: string
           maxLength: 6144
