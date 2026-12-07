@@ -164,7 +164,7 @@ fn app_settings(product: bool, text_safety: bool, results: bool) -> serde_json::
             app["product"] = json!("precision-speed");
             if *enabled && text_safety {
                 app["wechat"]["stable_token"] = json!(true);
-                app["capabilities"] = json!({"text_safety": true});
+                app["platform"]["content_safety"]["text"]["enabled"] = json!(true);
             }
         }
         app

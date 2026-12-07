@@ -234,7 +234,7 @@ fn candidate_config_accepts_only_the_product_namespace() {
     for (settings, error) in [
         (VALID.replace("    apps:", "    speed_test_candidates: {ingress: unknown}\n    apps:"), "平台设置格式无效"),
         (VALID.replace("  products:", "  precision_speed_catalog: {sync_enabled: false}\n  products:"), "平台设置格式无效"),
-        (VALID.replace("  products:", "        capabilities: {speed_test_candidates: false}\n  products:"), "平台设置格式无效"),
+        (VALID.replace("  products:", "        capabilities: {speed_test_candidates: false}\n  products:"), "旧配置键 capabilities 已退役"),
         (
             VALID.replace(
                 "      candidates:\n        download_source: node\n        xdb_directory: '/synthetic-preflight-xdb'",
@@ -408,10 +408,14 @@ fn preflight_and_start_reject_static_semantics_without_reading_app_secrets() {
     let fixture = Fixture::new();
     for (settings, category) in [
         (VALID.replace("xdb_directory:", "query_timeout_ms: 0\n        xdb_directory:"), "精准测速候选设置无效"),
-        (VALID.replace(&format!("secret_env: {APP_REF}}}"), &format!("secret_env: {APP_REF}, callback: {{token_env: FIXTURE_TOKEN, encoding_aes_key_env: FIXTURE_AES}}}}")), "缺少消费者"),
+        // 域默认全开，所以「有回调却没有消费者」必须由配置显式关掉两个消费方才成立。
+        (VALID
+            .replace(&format!("secret_env: {APP_REF}}}"), &format!("secret_env: {APP_REF}, callback: {{token_env: FIXTURE_TOKEN, encoding_aes_key_env: FIXTURE_AES}}}}"))
+            .replace("  products:", "        platform: {content_safety: {media: {enabled: false}}, customer_service: {enabled: false}}\n  products:"),
+            "缺少消费者"),
         (VALID.replace("  platform:", "  telemetry: {synthetic-preflight-unknown-key: 1}\n  platform:"), "链路追踪配置格式无效"),
         (VALID.replace("secret_env: SYNTHETIC_PREFLIGHT_APP_REF}", "secret_env: SYNTHETIC_PREFLIGHT_APP_REF, stable_token: true}").replace("  products:",
-            "        capabilities:\n          profile_privacy:\n            version: v1\n            purposes:\n              - {id: nickname, description: 合成昵称, dataTypes: [nickname]}\n              - {id: phone, description: 合成号码, dataTypes: [phone]}\n          phone_verification:\n            claim_key_env: FIXTURE_CLAIM_KEY\n            current_key_version: 2\n            encryption_keys: [{version: 1, key_env: FIXTURE_PHONE_KEY}]\n  products:"),
+            "        platform:\n          profile:\n            privacy:\n              version: v1\n              purposes:\n                - {id: nickname, description: 合成昵称, dataTypes: [nickname]}\n                - {id: phone, description: 合成号码, dataTypes: [phone]}\n            phone:\n              claim_key_env: FIXTURE_CLAIM_KEY\n              current_key_version: 2\n              encryption_keys: [{version: 1, key_env: FIXTURE_PHONE_KEY}]\n  products:"),
             "手机号能力密钥配置无效"),
     ] {
         fixture.configure(&settings);

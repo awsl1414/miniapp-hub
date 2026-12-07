@@ -298,38 +298,65 @@
 #     #       encoding_aes_key_env: EXAMPLE_CALLBACK_AES
 #     #                                 两者必须都是大写引用，且与 secret_env 三者互不相同
 #     #                                 （src/platform/settings.rs:356-364）。
-#     #   capabilities:                 可选。逐应用开启的平台通用能力，默认全关。
-#     #                                 ⚠ 这是**平台通用能力**，不是精准测速业务配置；
-#     #                                 「当前这个应用没开」不是删除它的理由。
-#     #     text_safety: true           布尔。微信文本审核。依赖 stable_token。
-#     #     media_review:               可选块。图片审核。启用即必须提供 origin，
-#     #                                 且依赖 private_files + stable_token + 安全回调。
-#     #       origin: 'https://review.example'   必须是无端口、无路径、无查询片段的
-#     #                                          HTTPS 域名（不接受 IP 字面量）。
-#     #     customer_service_inbox: true  布尔。程序客服收件。依赖安全回调绑定。
-#     #     profile_privacy:            可选块。隐私声明。启用即必须给出完整内容。
-#     #       version: notice-v1        必填。声明版本，非空、≤上限长度。
-#     #       purposes:                 必填。用途清单，数量必须精确等于
-#     #                                 1 + (有手机号 ? 1 : 0) + (有头像 ? 1 : 0)，
-#     #                                 且 id 必须恰好覆盖 nickname / phone / avatar
-#     #                                 （src/platform/users/privacy.rs:26-56）。
-#     #         - id: nickname
-#     #           description: 展示本人昵称     必填，非空，≤1024 字节
-#     #           dataTypes: [nickname]         必填，1-8 项，每项 ≤64 字节
-#     #                                         （键名是 camelCase）
-#     #     profile_avatar: true        布尔。头像。依赖同应用的图片审核与隐私声明。
-#     #     phone_verification:         可选块。手机号。
-#     #       claim_key_env: EXAMPLE_PHONE_CLAIM   必填，大写独立引用
-#     #       current_key_version: 1               必填，必须在 encryption_keys 中出现
-#     #       encryption_keys:                     必填，1-8 项，version 不得重复
-#     #         - version: 1
-#     #           key_env: EXAMPLE_PHONE_KEY_1     大写独立引用，且与其他认证秘密不同
+#     #   platform:                     可选。平台域声明。域 = API 模块，每个域一个
+    #                                 enabled，**缺省全开**；不写 `enabled` 不等于关闭。
+    #                                 ⚠ 这是**平台通用能力**，不是精准测速业务配置；
+    #                                 「当前这个应用没开」不是删除它的理由。
+    #     auth:
+    #       enabled: true             布尔，默认 true。/platform/auth/**。
+    #     content_safety:
+    #       enabled: true             布尔，默认 true。文本与图片审核整组。
+    #       text:
+    #         enabled: true           布尔，默认 true。微信文本审核。依赖 stable_token。
+    #       media:
+    #         enabled: true           布尔，默认 true。图片审核。依赖 stable_token、
+    #                                 安全回调、private_files 与合法 origin。
+    #         origin: 'https://review.example'
+    #                                 媒体审核启用时必填。必须是无端口、无路径、
+    #                                 无查询片段的 HTTPS 域名（不接受 IP 字面量）。
+    #     customer_service:
+    #       enabled: true             布尔，默认 true。程序客服收件。依赖安全回调。
+    #     profile:
+    #       privacy:
+    #         enabled: true           布尔，默认 true。资料与隐私整组。
+    #         version: notice-v1      隐私域启用时必填。声明版本，非空。
+    #         purposes:               隐私域启用时必填。用途清单，数量必须精确等于
+    #                                 1 + (手机号已装配 ? 1 : 0) + (头像已装配 ? 1 : 0)，
+    #                                 且 id 恰好覆盖 nickname / phone / avatar。
+    #           - id: nickname
+    #             description: 展示本人昵称   必填，非空，≤1024 字节
+    #             dataTypes: [nickname]       必填，1-8 项，每项 ≤64 字节（camelCase）
+    #       phone:
+    #         enabled: true           布尔，默认 true。手机号域。
+    #         claim_key_env: EXAMPLE_PHONE_CLAIM   启用时必填，大写独立引用
+    #         current_key_version: 1               必填，必须在 encryption_keys 中出现
+    #         encryption_keys:                     必填，1-8 项，version 不得重复
+    #           - version: 1
+    #             key_env: EXAMPLE_PHONE_KEY_1     大写独立引用，且与其他认证秘密不同
+    #       avatar:
+    #         enabled: true           布尔，默认 true。头像。依赖图片审核与隐私声明。
+    #   files:
+    #     enabled: true               布尔，默认 true。本应用是否暴露 /platform/files/**。
+    #                                 需要 private_files.enabled；未配好时跳过并告警。
 #
-#     # 依赖关系是强制的（src/platform/settings.rs:340-386）：
-#     #   图片审核 → 私有文件 + 稳定凭证 + 安全回调 + 专用 HTTPS 源
-#     #   头像     → 同应用图片审核 + 隐私声明
-#     #   手机号   → 同应用稳定凭证 + 隐私声明 + 独立秘密引用
-#     # 每个开关都对应具体风险：关掉则该路由不注册、相应外呼不发生。
+#     # 旧键 capabilities.* 已删除：写入即拒启，错误信息逐项列出新键路径。
+#     #   capabilities.text_safety            → platform.content_safety.text.enabled
+#     #   capabilities.media_review           → platform.content_safety.media
+#     #   capabilities.customer_service_inbox → platform.customer_service.enabled
+#     #   capabilities.profile_privacy        → platform.profile.privacy
+#     #   capabilities.phone_verification     → platform.profile.phone
+#     #   capabilities.profile_avatar         → platform.profile.avatar.enabled
+#
+#     # 依赖不满足时**跳过并告警**，不拒启（src/platform/settings.rs）：
+#     #   文本审核  → missing_stable_token
+#     #   图片审核  → missing_stable_token / missing_callback / missing_private_files
+#     #               / invalid_origin
+#     #   客服收件  → missing_callback
+#     #   手机号    → missing_stable_token / missing_secret
+#     #   头像      → 沿用图片审核缺失的原因
+#     #   files     → missing_private_files
+#     # 拒启只留给配置本身写错：未知键、旧键、非法取值、开关互相矛盾、
+#     # 隐私声明内容不匹配实际装配的能力。
 
 # ── private_files ───────────────────────────────────────────────────────────
 # 键 settings.platform.private_files.enabled

@@ -486,7 +486,7 @@ impl MediaReviews {
     ) -> loco_rs::Result<Option<Arc<Self>>> {
         let mut origins = HashMap::new();
         for app in settings {
-            if let Some(media) = &app.capabilities.media_review {
+            if let Some(media) = app.domains().media_review.as_ref() {
                 let id = app.binding.id();
                 let origin = ReviewOrigin::from_system_config(&media.origin)
                     .map_err(|_| loco_rs::Error::string("图片审核 HTTPS 源无效"))?;

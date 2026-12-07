@@ -46,7 +46,51 @@ pub(crate) struct PhoneSettings {
     encryption_keys: Vec<Object<EncryptionKey>>,
 }
 
-#[derive(Deserialize)]
+/// 手机号域的配置声明：开关与内容（密钥引用）分开。
+///
+/// 密钥引用缺失属于「依赖没配齐」，按 `missing_secret` 跳过；引用的**形状**写错
+/// （小写、重复版本）仍拒启，因为那是配了但配错。
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct PhoneDomains {
+    pub enabled: Option<bool>,
+    claim_key_env: Option<SecretRef>,
+    current_key_version: Option<i32>,
+    encryption_keys: Vec<Object<EncryptionKey>>,
+}
+
+impl PhoneDomains {
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+
+    pub(crate) fn is_declared(&self) -> bool {
+        self.enabled.is_some()
+            || self.claim_key_env.is_some()
+            || self.current_key_version.is_some()
+            || !self.encryption_keys.is_empty()
+    }
+
+    /// 只在本域真正装配时才调用：内容不齐时返回 `None`，由装配按 `missing_secret` 跳过。
+    pub(crate) fn content(&self) -> Option<PhoneSettings> {
+        Some(PhoneSettings {
+            claim_key_env: self.claim_key_env.clone()?,
+            current_key_version: self.current_key_version?,
+            encryption_keys: self.encryption_keys.clone(),
+        })
+    }
+
+    /// 所有秘密引用，用于平台级的跨能力复用检查。
+    pub(crate) fn secret_refs(&self) -> Vec<SecretRef> {
+        self.claim_key_env
+            .iter()
+            .chain(self.encryption_keys.iter().map(|Object(key)| &key.key_env))
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EncryptionKey {
     version: i32,
@@ -100,7 +144,7 @@ impl Phones {
         let mut configured = HashMap::new();
         let mut used_keys = Vec::new();
         for app in apps {
-            let Some(settings) = &app.capabilities.phone_verification else {
+            let Some(settings) = &app.domains().phone_verification else {
                 continue;
             };
             let unavailable = || Error::string("手机号能力密钥配置无效");
@@ -135,7 +179,7 @@ impl Phones {
                 })
                 .collect();
             let notice = app
-                .capabilities
+                .domains()
                 .profile_privacy
                 .as_ref()
                 .ok_or_else(unavailable)?;

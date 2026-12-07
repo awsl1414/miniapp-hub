@@ -196,6 +196,34 @@ impl PlatformRuntime {
             .map(|deps| deps.0);
         let settings = settings()?;
         settings.validate_start(&ctx.config)?;
+        // 装配结果只在这里说一次：配置校验各调用点都会跑，日志只该出现在真正装配时。
+        // 三种结果互斥，靠事件名就能分流告警：装好了 info、缺依赖 warn、显式关闭 debug。
+        for app in &settings.enabled {
+            let app_id = app.binding.key();
+            for (domain, reason) in &app.assembly.skipped {
+                crate::log_warn!(
+                    LogDomain::PLATFORM,
+                    app_id = %app_id,
+                    domain = *domain,
+                    reason = reason.as_str(),
+                    "capability_skipped"
+                );
+            }
+            for domain in &app.assembly.disabled {
+                crate::log_debug!(
+                    LogDomain::PLATFORM,
+                    app_id = %app_id,
+                    domain = *domain,
+                    "capability_disabled"
+                );
+            }
+            crate::log_info!(
+                LogDomain::PLATFORM,
+                app_id = %app_id,
+                domains = ?app.assembly.assembled,
+                "app_assembled"
+            );
+        }
         let timeout = request_timeout(&ctx.config);
         let private_files = PrivateFiles::prepare(ctx, settings.private_files)?;
         let env = EnvSecretReader;
@@ -266,8 +294,10 @@ impl PlatformRuntime {
             .enabled
             .into_iter()
             .filter_map(|app| {
-                app.capabilities.profile_privacy.map(|notice| {
-                    notice.into_publication(app.binding.id(), app.capabilities.profile_avatar)
+                app.domains().profile_privacy.as_ref().map(|notice| {
+                    notice
+                        .clone()
+                        .into_publication(app.binding.id(), app.domains().profile_avatar)
                 })
             })
             .collect();

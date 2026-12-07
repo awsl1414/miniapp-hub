@@ -216,6 +216,11 @@ fn settings(stable_apps: &[&str]) -> Value {
     });
     for app in config["platform"]["apps"].as_array_mut().unwrap() {
         app["wechat"]["stable_token"] = json!(stable_apps.contains(&app["key"].as_str().unwrap()));
+        // 域默认开启，所以「不装文本审核」要显式关掉，而不是靠不写。
+        // 停用条目不能声明任何域，所以只对启用的应用写这个开关。
+        if app["enabled"] == json!(true) {
+            app["platform"]["content_safety"]["text"]["enabled"] = json!(false);
+        }
     }
     config
 }
@@ -253,227 +258,238 @@ async fn verify_foundation(mut config: Config, db: DatabaseConnection) {
     let writer = logs.clone();
     let (dispatch, _provider) = build_subscriber(&config, move || writer.clone()).unwrap();
 
-    let sensitive = async {
-        let default_ctx = context(config.clone(), &db, server.addr).await;
-        App::before_run(&default_ctx).await.unwrap();
-        assert!(TextReviewers::get(&default_ctx).is_none());
+    let sensitive =
+        async {
+            let default_ctx = context(config.clone(), &db, server.addr).await;
+            App::before_run(&default_ctx).await.unwrap();
+            assert!(TextReviewers::get(&default_ctx).is_none());
 
-        for (index, declaration) in [
-            (1, json!({"text_safety":true})),
-            (2, json!({"text_safety":true})),
-            (0, json!({"text_saftey":true})),
-            (0, json!({"text_safety":["t1-a"]})),
-        ] {
-            let mut invalid = config.clone();
-            let mut values = settings(&["t1-a"]);
-            values["platform"]["apps"][index]["capabilities"] = declaration;
-            invalid.settings = Some(values);
-            let ctx = context(invalid, &db, server.addr).await;
-            assert!(App::before_run(&ctx).await.is_err());
-            assert!(Sessions::get(&ctx).is_none());
-            assert!(TextReviewers::get(&ctx).is_none());
-        }
+            for (index, declaration) in [
+                // 旧键原样保留：拒启，错误里给出新键路径。
+                (1, json!({"capabilities":{"text_safety":true}})),
+                // 新键拼错域名。
+                (
+                    0,
+                    json!({"platform":{"content_safety":{"text":{"enabledd":true}}}}),
+                ),
+                // 新键类型错误。
+                (
+                    0,
+                    json!({"platform":{"content_safety":{"text":{"enabled":["t1-a"]}}}}),
+                ),
+            ] {
+                let mut invalid = config.clone();
+                let mut values = settings(&["t1-a"]);
+                for (key, value) in declaration.as_object().unwrap() {
+                    values["platform"]["apps"][index][key] = value.clone();
+                }
+                invalid.settings = Some(values);
+                let ctx = context(invalid, &db, server.addr).await;
+                assert!(App::before_run(&ctx).await.is_err());
+                assert!(Sessions::get(&ctx).is_none());
+                assert!(TextReviewers::get(&ctx).is_none());
+            }
 
-        let mut partial = config.clone();
-        partial.settings.as_mut().unwrap()["platform"]["apps"][0]["capabilities"]["text_safety"] =
-            json!(true);
-        let partial_ctx = context(partial, &db, server.addr).await;
-        App::before_run(&partial_ctx).await.unwrap();
-        let disabled = TextReviewers::get(&partial_ctx).unwrap();
+            let mut partial = config.clone();
+            partial.settings.as_mut().unwrap()["platform"]["apps"][0]["platform"]["content_safety"]
+                ["text"]["enabled"] = json!(true);
+            let partial_ctx = context(partial, &db, server.addr).await;
+            App::before_run(&partial_ctx).await.unwrap();
+            let disabled = TextReviewers::get(&partial_ctx).unwrap();
 
-        for app in &mut config.settings.as_mut().unwrap()["platform"]["apps"]
-            .as_array_mut()
-            .unwrap()[..2]
-        {
-            app["capabilities"]["text_safety"] = json!(true);
-        }
-        let ctx = context(config, &db, server.addr).await;
-        App::before_run(&ctx).await.unwrap();
-        let reviewer = TextReviewers::get(&ctx).unwrap();
-        assert!(Arc::ptr_eq(&reviewer, &TextReviewers::get(&ctx).unwrap()));
-        server.no_more().await;
-        let sessions = Sessions::get(&ctx).unwrap();
-        let (a, b) = (
-            sessions.resolve("t1-a").unwrap(),
-            sessions.resolve_id(id(102)).unwrap(),
-        );
-        let (bearer_a, _) = sessions
-            .login(&ctx.db, a, "synthetic-login-a")
-            .await
-            .unwrap();
-        let (bearer_a2, _) = sessions
-            .login(&ctx.db, a, "synthetic-login-a2")
-            .await
-            .unwrap();
-        let (bearer_b, _) = sessions
-            .login(&ctx.db, b, "synthetic-login-b")
-            .await
-            .unwrap();
-        let actor_a = a.authenticate(&ctx.db, &bearer_a).await.unwrap();
-        let actor_a2 = a.authenticate(&ctx.db, &bearer_a2).await.unwrap();
-        let actor_b = b.authenticate(&ctx.db, &bearer_b).await.unwrap();
-        assert_ne!(actor_a.user_id(), actor_b.user_id());
-        assert_ne!(actor_a.user_id(), actor_a2.user_id());
+            for app in &mut config.settings.as_mut().unwrap()["platform"]["apps"]
+                .as_array_mut()
+                .unwrap()[..2]
+            {
+                app["platform"]["content_safety"]["text"]["enabled"] = json!(true);
+            }
+            let ctx = context(config, &db, server.addr).await;
+            App::before_run(&ctx).await.unwrap();
+            let reviewer = TextReviewers::get(&ctx).unwrap();
+            assert!(Arc::ptr_eq(&reviewer, &TextReviewers::get(&ctx).unwrap()));
+            server.no_more().await;
+            let sessions = Sessions::get(&ctx).unwrap();
+            let (a, b) = (
+                sessions.resolve("t1-a").unwrap(),
+                sessions.resolve_id(id(102)).unwrap(),
+            );
+            let (bearer_a, _) = sessions
+                .login(&ctx.db, a, "synthetic-login-a")
+                .await
+                .unwrap();
+            let (bearer_a2, _) = sessions
+                .login(&ctx.db, a, "synthetic-login-a2")
+                .await
+                .unwrap();
+            let (bearer_b, _) = sessions
+                .login(&ctx.db, b, "synthetic-login-b")
+                .await
+                .unwrap();
+            let actor_a = a.authenticate(&ctx.db, &bearer_a).await.unwrap();
+            let actor_a2 = a.authenticate(&ctx.db, &bearer_a2).await.unwrap();
+            let actor_b = b.authenticate(&ctx.db, &bearer_b).await.unwrap();
+            assert_ne!(actor_a.user_id(), actor_b.user_id());
+            assert_ne!(actor_a.user_id(), actor_a2.user_id());
 
-        let partial_sessions = Sessions::get(&partial_ctx).unwrap();
-        let partial_b = partial_sessions.resolve("t1-b").unwrap();
-        assert!(partial_b.stable_token_enabled());
-        let deadline = || Instant::now() + WAIT;
-        for (app, actor) in [(a, &actor_b), (b, &actor_a)] {
+            let partial_sessions = Sessions::get(&partial_ctx).unwrap();
+            let partial_b = partial_sessions.resolve("t1-b").unwrap();
+            assert!(partial_b.stable_token_enabled());
+            let deadline = || Instant::now() + WAIT;
+            for (app, actor) in [(a, &actor_b), (b, &actor_a)] {
+                assert_eq!(
+                    reviewer
+                        .check(&ctx.db, app, actor, TextScene::Profile, TEXT, deadline())
+                        .await,
+                    TextVerdict::Unavailable
+                );
+            }
             assert_eq!(
-                reviewer
-                    .check(&ctx.db, app, actor, TextScene::Profile, TEXT, deadline())
+                disabled
+                    .check(
+                        &ctx.db,
+                        partial_b,
+                        &actor_b,
+                        TextScene::Profile,
+                        TEXT,
+                        deadline()
+                    )
                     .await,
                 TextVerdict::Unavailable
             );
-        }
-        assert_eq!(
-            disabled
-                .check(
+            let oversized = "审".repeat(MAX_CONTENT_CHARS + 1);
+            for text in ["", oversized.as_str()] {
+                assert_eq!(
+                    reviewer
+                        .check(&ctx.db, a, &actor_a, TextScene::Profile, text, deadline())
+                        .await,
+                    TextVerdict::Unavailable
+                );
+            }
+            assert_eq!(
+                reviewer
+                    .check(
+                        &ctx.db,
+                        a,
+                        &actor_a,
+                        TextScene::Profile,
+                        TEXT,
+                        Instant::now()
+                    )
+                    .await,
+                TextVerdict::Unavailable
+            );
+            server.no_more().await;
+
+            let (verdict, ()) = tokio::join!(
+                reviewer.check(&ctx.db, a, &actor_a, TextScene::Profile, TEXT, deadline()),
+                async {
+                    server.next().await.token("t1-fixture-a", SECRET_A, TOKEN_A);
+                    let call = server.next().await;
+                    call.assert_text(TOKEN_A, SAME_OPEN_ID, 1, TEXT);
+                    call.ok(success("pass"));
+                }
+            );
+            assert_eq!(verdict, TextVerdict::Pass);
+
+            let normalized_title = "é 原样\n标题";
+            let (verdict, ()) = tokio::join!(
+                reviewer.check(
                     &ctx.db,
-                    partial_b,
+                    b,
                     &actor_b,
-                    TextScene::Profile,
-                    TEXT,
+                    TextScene::PostOrTopic,
+                    normalized_title,
                     deadline()
-                )
-                .await,
-            TextVerdict::Unavailable
-        );
-        let oversized = "审".repeat(MAX_CONTENT_CHARS + 1);
-        for text in ["", oversized.as_str()] {
-            assert_eq!(
-                reviewer
-                    .check(&ctx.db, a, &actor_a, TextScene::Profile, text, deadline())
-                    .await,
-                TextVerdict::Unavailable
+                ),
+                async {
+                    server.next().await.token("t1-fixture-b", SECRET_B, TOKEN_B);
+                    let call = server.next().await;
+                    call.assert_text(TOKEN_B, SAME_OPEN_ID, 3, normalized_title);
+                    call.ok(success("risky"));
+                }
             );
-        }
-        assert_eq!(
-            reviewer
-                .check(
+            assert_eq!(verdict, TextVerdict::Rejected);
+
+            let maximum = "审".repeat(MAX_CONTENT_CHARS);
+            let (verdict, ()) = tokio::join!(
+                reviewer.check(
                     &ctx.db,
                     a,
-                    &actor_a,
-                    TextScene::Profile,
-                    TEXT,
-                    Instant::now()
-                )
-                .await,
-            TextVerdict::Unavailable
-        );
-        server.no_more().await;
+                    &actor_a2,
+                    TextScene::Reply,
+                    &maximum,
+                    deadline()
+                ),
+                async {
+                    let call = server.next().await;
+                    call.assert_text(TOKEN_A, SECOND_OPEN_ID, 2, &maximum);
+                    call.ok(success("pass"));
+                }
+            );
+            assert_eq!(verdict, TextVerdict::Pass);
 
-        let (verdict, ()) = tokio::join!(
-            reviewer.check(&ctx.db, a, &actor_a, TextScene::Profile, TEXT, deadline()),
-            async {
-                server.next().await.token("t1-fixture-a", SECRET_A, TOKEN_A);
-                let call = server.next().await;
-                call.assert_text(TOKEN_A, SAME_OPEN_ID, 1, TEXT);
-                call.ok(success("pass"));
+            let lease = a.access_token(deadline()).await.unwrap();
+            let b_lease = b.access_token(deadline()).await.unwrap();
+            for (body, expected) in [
+                (success("review"), TextVerdict::Rejected),
+                (success("not-a-decision"), TextVerdict::Unavailable),
+                (
+                    json!({"errcode":61010,"errmsg":SENSITIVE_UPSTREAM}),
+                    TextVerdict::Unavailable,
+                ),
+                (json!({"errcode":40003}), TextVerdict::Unavailable),
+                (json!({"errcode":43104}), TextVerdict::Unavailable),
+                (json!({"errcode":45009}), TextVerdict::Unavailable),
+                (json!({"errcode":48001}), TextVerdict::Unavailable),
+                (
+                    json!({"errcode":99999,"errmsg":"synthetic privacy denial"}),
+                    TextVerdict::Unavailable,
+                ),
+                (json!({"errcode":41001}), TextVerdict::Unavailable),
+                (
+                    json!({"errcode":40001,"result":{"suggest":"pass"}}),
+                    TextVerdict::Unavailable,
+                ),
+            ] {
+                let (verdict, ()) = tokio::join!(
+                    reviewer.check(&ctx.db, a, &actor_a2, TextScene::Reply, TEXT, deadline()),
+                    async {
+                        let call = server.next().await;
+                        call.assert_text(TOKEN_A, SECOND_OPEN_ID, 2, TEXT);
+                        call.ok(body);
+                    }
+                );
+                assert_eq!(verdict, expected);
+                assert!(a.token_for_request(&lease).is_ok());
             }
-        );
-        assert_eq!(verdict, TextVerdict::Pass);
 
-        let normalized_title = "é 原样\n标题";
-        let (verdict, ()) = tokio::join!(
-            reviewer.check(
-                &ctx.db,
-                b,
-                &actor_b,
-                TextScene::PostOrTopic,
-                normalized_title,
-                deadline()
-            ),
-            async {
-                server.next().await.token("t1-fixture-b", SECRET_B, TOKEN_B);
-                let call = server.next().await;
-                call.assert_text(TOKEN_B, SAME_OPEN_ID, 3, normalized_title);
-                call.ok(success("risky"));
-            }
-        );
-        assert_eq!(verdict, TextVerdict::Rejected);
-
-        let maximum = "审".repeat(MAX_CONTENT_CHARS);
-        let (verdict, ()) = tokio::join!(
-            reviewer.check(
-                &ctx.db,
-                a,
-                &actor_a2,
-                TextScene::Reply,
-                &maximum,
-                deadline()
-            ),
-            async {
-                let call = server.next().await;
-                call.assert_text(TOKEN_A, SECOND_OPEN_ID, 2, &maximum);
-                call.ok(success("pass"));
-            }
-        );
-        assert_eq!(verdict, TextVerdict::Pass);
-
-        let lease = a.access_token(deadline()).await.unwrap();
-        let b_lease = b.access_token(deadline()).await.unwrap();
-        for (body, expected) in [
-            (success("review"), TextVerdict::Rejected),
-            (success("not-a-decision"), TextVerdict::Unavailable),
-            (
-                json!({"errcode":61010,"errmsg":SENSITIVE_UPSTREAM}),
-                TextVerdict::Unavailable,
-            ),
-            (json!({"errcode":40003}), TextVerdict::Unavailable),
-            (json!({"errcode":43104}), TextVerdict::Unavailable),
-            (json!({"errcode":45009}), TextVerdict::Unavailable),
-            (json!({"errcode":48001}), TextVerdict::Unavailable),
-            (
-                json!({"errcode":99999,"errmsg":"synthetic privacy denial"}),
-                TextVerdict::Unavailable,
-            ),
-            (json!({"errcode":41001}), TextVerdict::Unavailable),
-            (
-                json!({"errcode":40001,"result":{"suggest":"pass"}}),
-                TextVerdict::Unavailable,
-            ),
-        ] {
             let (verdict, ()) = tokio::join!(
                 reviewer.check(&ctx.db, a, &actor_a2, TextScene::Reply, TEXT, deadline()),
                 async {
-                    let call = server.next().await;
-                    call.assert_text(TOKEN_A, SECOND_OPEN_ID, 2, TEXT);
-                    call.ok(body);
+                    server
+                        .next()
+                        .await
+                        .ok(json!({"errcode":40001,"errmsg":SENSITIVE_UPSTREAM}));
                 }
             );
-            assert_eq!(verdict, expected);
-            assert!(a.token_for_request(&lease).is_ok());
+            assert_eq!(verdict, TextVerdict::Unavailable);
+            assert!(a.token_for_request(&lease).is_err());
+            assert!(b.token_for_request(&b_lease).is_ok());
+            server.no_more().await;
+
+            b.revoke(&ctx.db, &bearer_b).await.unwrap();
+            assert_eq!(
+                reviewer
+                    .check(&ctx.db, b, &actor_b, TextScene::Profile, TEXT, deadline())
+                    .await,
+                TextVerdict::Unavailable
+            );
+            server.no_more().await;
+            tracing::info!("t1_fixture_end");
+            [bearer_a, bearer_a2, bearer_b]
         }
-
-        let (verdict, ()) = tokio::join!(
-            reviewer.check(&ctx.db, a, &actor_a2, TextScene::Reply, TEXT, deadline()),
-            async {
-                server
-                    .next()
-                    .await
-                    .ok(json!({"errcode":40001,"errmsg":SENSITIVE_UPSTREAM}));
-            }
-        );
-        assert_eq!(verdict, TextVerdict::Unavailable);
-        assert!(a.token_for_request(&lease).is_err());
-        assert!(b.token_for_request(&b_lease).is_ok());
-        server.no_more().await;
-
-        b.revoke(&ctx.db, &bearer_b).await.unwrap();
-        assert_eq!(
-            reviewer
-                .check(&ctx.db, b, &actor_b, TextScene::Profile, TEXT, deadline())
-                .await,
-            TextVerdict::Unavailable
-        );
-        server.no_more().await;
-        tracing::info!("t1_fixture_end");
-        [bearer_a, bearer_a2, bearer_b]
-    }
-    .with_subscriber(dispatch)
-    .await;
+        .with_subscriber(dispatch)
+        .await;
 
     let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     assert!(output.contains("t1_fixture_end"));

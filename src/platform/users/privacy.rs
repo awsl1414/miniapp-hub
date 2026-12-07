@@ -17,11 +17,58 @@ use crate::{
     telemetry::LogDomain,
 };
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PrivacySettings {
     pub version: String,
     purposes: Vec<Object<Purpose>>,
+}
+
+/// 资料隐私域的配置声明。
+///
+/// `enabled` 是域开关，`version`/`purposes` 是域内容。默认全开意味着不写 `enabled`
+/// 也会装配，所以内容在装配时才校验：内容不合法的报错不会被读成「域未启用」。
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct PrivacyDomains {
+    pub enabled: Option<bool>,
+    version: Option<String>,
+    purposes: Vec<Object<Purpose>>,
+}
+
+impl PrivacyDomains {
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+
+    pub(crate) fn is_declared(&self) -> bool {
+        self.enabled.is_some() || self.version.is_some() || !self.purposes.is_empty()
+    }
+
+    /// 是否写了具体内容。
+    ///
+    /// 隐私域没有外部依赖，但没有 `version`/`purposes` 就没有可发布的声明：这种
+    /// 「只登记了应用、没配隐私」的部署按未配置处理，而不是替它编一份声明，也不是
+    /// 拿内容错误把启动拦下来。
+    pub(crate) fn is_configured(&self) -> bool {
+        self.version.is_some() || !self.purposes.is_empty()
+    }
+
+    /// 装配时才调用：缺 `version` 是内容错误，不是「域关掉」。
+    pub(crate) fn content(&self) -> loco_rs::Result<PrivacySettings> {
+        let version = self
+            .version
+            .as_ref()
+            .map(|version| version.trim())
+            .filter(|version| !version.is_empty())
+            .ok_or_else(|| {
+                loco_rs::Error::string("资料隐私域已启用，但缺少 platform.profile.privacy.version")
+            })?;
+        Ok(PrivacySettings {
+            version: version.to_owned(),
+            purposes: self.purposes.clone(),
+        })
+    }
 }
 
 impl PrivacySettings {
