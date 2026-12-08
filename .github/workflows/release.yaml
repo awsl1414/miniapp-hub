@@ -69,6 +69,9 @@ jobs:
         with:
           context: .
           push: true
+          # 目标部署环境含 arm64（手机上的 Arch Linux）；多架构产物由同一个 tag
+          # 解析到对应平台的 manifest，部署方无需关心架构差异。
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
