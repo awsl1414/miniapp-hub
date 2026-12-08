@@ -51,6 +51,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE hub_prod_migrate IN SCHEMA public
 
 调度器是独立进程，迁移与 HTTP 副本都不启动它。镜像已内置 `SCHEDULER_CONFIG=/app/config/scheduler.yaml`；从主机二进制启动时要自己设这个变量或传 `--config`，否则 Loco 只从 `{env}.yaml` 读调度段，找不到就报 `Scheduler(Empty)` 退出。调度器用运行角色的连接串，与 HTTP 副本同一份配置。
 
+调度进程不开 HTTP 端口，因此要关掉镜像的 `HEALTHCHECK`（容器编排里设 `healthcheck: disable: true`）。镜像的探针探的是 `/_readiness`，继承下来会让调度器恒报 unhealthy，而它实际上在正常工作。判活看进程是否存活和作业日志里的 `task_started` / `task_completed`。
+
 ### 镜像来源与标签
 
 打 tag 触发 [release 工作流](../../.github/workflows/release.yaml) 构建并推送 `ghcr.io/awsl1414/miniapp-hub`：
