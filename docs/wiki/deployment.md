@@ -7,7 +7,9 @@
 用独立的 PostgreSQL、应用标识、秘密、入口域名和存储。预发布也可选 `production` 模板，在自己的目录和进程环境里注入预发布值；仓库没有 `staging.yaml`。不要把开发 Compose 直接暴露到公网。
 
 1. 确认镜像或主机二进制版本、独立数据库及连通性。部署系统按进程注入 `DATABASE_URL`（见下方权限分工），`HOST` 填外部 HTTPS 基址，例如 `https://hub.example.invalid`（替换为自己的合法域名）；按需注入 `PORT`、`BINDING`、日志和功能秘密。对外 TLS、转发、超时、限体、脱敏日志由入口负责；限制未授权直接访问后端。
-2. 以 [production.yaml](../../config/production.yaml) 为基础，把部署配置放在所选目录，可加同目录 `production.local.yaml`。主机从发布目录执行，或设绝对 `LOCO_CONFIG_FOLDER`；容器默认 `/app/config`，要加配置可挂载完整目录或单个覆盖文件（只读）。挂完整目录需同时提供基础模板以及实际使用的调度文件。容器运行账号是 UID/GID `65532:65532`，只给它必要的配置读取和私有盘访问权限。
+2. 以 [production.yaml](../../config/production.yaml) 为基础，把部署配置放在所选目录，可加同目录 `production.local.yaml`。主机从发布目录执行，或设绝对 `LOCO_CONFIG_FOLDER`；容器默认 `/app/config`，要加配置可挂载完整目录或单个覆盖文件（只读）。挂完整目录需同时提供基础模板以及实际使用的调度文件。容器默认以 UID/GID `65532:65532` 运行，只给它必要的配置读取和私有盘访问权限。
+
+   要映射宿主目录存私有文件时，用 compose 的 `user:` 把容器用户改成该目录的属主，而不是在启动时 chown：容器在启动期就校验私有根能否 `canonicalize`，属主不一致会直接 `PermissionDenied` 退出。宿主目录若位于权限收紧的父目录下（例如家目录是 `0700`），容器用户即使拥有该目录也穿不进去，此时把数据放在父目录不受限的位置。
 3. 首次可保持应用清单为空。启用前逐项验应用归属、所需微信资格及额度、网关、真实凭据和经授权的端到端调用。私有文件需先验独占持久盘和盘库恢复；目录候选、回调、Redis、告警各有自己的[启用边界](status.md)，启动和探针不会替你签收。
 
 ## 迁移、启动与验收
@@ -18,6 +20,19 @@
 | --- | --- | --- |
 | 一次性迁移作业 | 迁移角色连接串，仅发布作业可用 | 目标库连接、目标 schema 的创建对象权限和迁移需修改对象的所有者权限；可更新迁移历史，不使用超级用户。 |
 | HTTP 副本 | 运行角色连接串，仅向服务注入 | 目标库连接与目标 schema 的 `USAGE`；按功能授予所需表读写和序列权限，不授予业务 schema 创建对象权限、所有者权限或迁移角色成员资格。确保没有通过其他角色或 `PUBLIC` 间接得到这些权限。 |
+
+运行角色的表权限要在迁移**之后**授予，因为对象那时才存在。一次性设定默认权限，后续迁移新增的表就自动继承，不必每次发布都补授权。以迁移角色 `hub_prod_migrate`、运行角色 `hub_prod_runtime` 为例：
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO hub_prod_runtime;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO hub_prod_runtime;
+ALTER DEFAULT PRIVILEGES FOR ROLE hub_prod_migrate IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO hub_prod_runtime;
+ALTER DEFAULT PRIVILEGES FOR ROLE hub_prod_migrate IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO hub_prod_runtime;
+```
+
+漏掉这一步的现象是启动即失败，报「无法核对小程序应用登记」：启动时要把应用清单写进 `miniapp_applications`，运行角色没有表权限就写不进去。
 
 1. 备份后，由部署管理器用同一发布物启动一个迁移作业，等待退出码 `0`。主机示例（替换安装路径；作业环境已注入迁移 `DATABASE_URL` 和 `HOST`）：
 
@@ -33,6 +48,8 @@
    ```
 
 容器用同一版本镜像：迁移作业的参数为 `--environment production db migrate`（镜像的入口已是 `miniapp-hub`），HTTP 副本用默认 `start` 和 `LOCO_ENV=production`；两者分别注入各自连接串。容器中的数据库主机是部署网络地址，不是容器回环地址。若改内部 `PORT`，同时改容器映射、服务端口和探针。
+
+调度器是独立进程，迁移与 HTTP 副本都不启动它。镜像已内置 `SCHEDULER_CONFIG=/app/config/scheduler.yaml`；从主机二进制启动时要自己设这个变量或传 `--config`，否则 Loco 只从 `{env}.yaml` 读调度段，找不到就报 `Scheduler(Empty)` 退出。调度器用运行角色的连接串，与 HTTP 副本同一份配置。
 
 ### 镜像来源与标签
 
