@@ -66,6 +66,20 @@ ALTER DEFAULT PRIVILEGES FOR ROLE hub_prod_migrate IN SCHEMA public
 
 仓库的 [Compose](../../compose.yaml) 仅供本机开发。其 `app` 只读挂载 `config/development.yaml`，用 `LOCO_ENV=development` 选模板，以开发账号连 `postgres:5432` 并在首次启动执行缺失迁移。`APP_PORT` 只改宿主映射，不改容器端口。不要将这个启动方式或开发账号用于部署。
 
+### 容器部署与可信代理
+
+启用 [候选与公网出口自查](precision-speed.md#自查本次连接的公网出口)时，`candidates.trusted_proxies` 要填 **Hub 进程看到的直接对端地址**，不是入口的域名，也不是上游代理自己的内网地址。容器部署下这一步容易配错，因为同一份反代链路在不同网络模式下给出不同对端：
+
+| 网络模式 | Hub 看到的对端 |
+| --- | --- |
+| 桥接网络 + `-p 5150:5150` | 容器网桥地址，随网桥重建变化，无法稳定写进配置 |
+| `network_mode: host` | 上游代理的真实地址（例如它的 Tailscale 地址） |
+| 与应用同宿主、直连回环 | `127.0.0.1` |
+
+需要 `ingress: proxy` 时用 `network_mode: host`：只有这时 `trusted_proxies` 能写成一个不随部署变动、又确实等于对端的地址。桥接网络下若非要写死网桥地址，每次重建都要重配，且地址错了表现为**公网出口自查恒 503 而其余接口正常**——很难从症状反推。
+
+填错时 Hub 不报配置错误，只在请求期返回 `503`。判定方法：从入口打一次 `public-egress`，返回 `200` 且 `ipAddress` 是客户端真实公网地址才算对；返回 `503` 说明对端不在列表里。`127.0.0.1` 与上游代理地址按需同时列出，覆盖本机直连和经代理两种来源。
+
 从本机或容器内能访问监听端口的位置验证（替换端口），再从入口验 HTTPS、允许的探针及已授权的功能。镜像健康检查用内部 `/_readiness`。
 
 ```sh
