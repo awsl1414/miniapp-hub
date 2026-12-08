@@ -4,16 +4,17 @@
 
 ## 本人资料与隐私
 
-供需要在小程序展示声明、采集昵称或提供本人行权的接入方使用。默认关闭。先[登记应用并取得会话](applications.md)；在 `config/development.local.yaml` 的目标应用条目内（与 `wechat` 同级；生产选相应配置），合并：
+供需要在小程序展示声明、采集昵称或提供本人行权的接入方使用。资料隐私域缺省开，但没有声明内容不算装配：写了 `version` 与 `purposes` 才生效，不写就跳过。先[登记应用并取得会话](applications.md)；在 `config/development.local.yaml` 的目标应用条目内（与 `wechat` 同级；生产选相应配置），合并：
 
 ```yaml
-capabilities:
-  profile_privacy:
-    version: notice-v1
-    purposes:
-      - id: nickname
-        description: 展示本人昵称
-        dataTypes: [nickname]
+platform:
+  profile:
+    privacy:
+      version: notice-v1
+      purposes:
+        - id: nickname
+          description: 展示本人昵称
+          dataTypes: [nickname]
 ```
 
 示例声明只供本机；实际版本、目的和文案须获批准。非空昵称还需[文本审核](content.md#文本内容安全)，读取、撤回和擦除不需要审核。重启；用实际 URL 替换 `API`，使用当前应用新会话的 `TOKEN`（按[会话页](applications.md#登录与会话)读取，勿记录）。下面的修改和擦除只在自己的隔离账号演练。
@@ -53,22 +54,25 @@ curl -sSi "$API/platform/privacy/data" -H "Authorization: Bearer $TOKEN"
 
 ## 设置和清除本人头像
 
-头像默认关闭。先按[私有文件](content.md#私有文件)准备独占目录，按[图片异步审核](content.md#图片异步审核)配置同一应用的稳定凭证、安全回调和专用 HTTPS 源。真实启用还须通过应用用途与微信资格审批、网关路径及日志验收、R8 盘库恢复和可靠回收验收；没通过时保持关闭，只用下文的受控演练。
+头像域缺省开，但要等图片审核与隐私声明都装配后才成立，缺依赖时跳过并告警。先按[私有文件](content.md#私有文件)准备独占目录，按[图片异步审核](content.md#图片异步审核)配置同一应用的稳定凭证、安全回调和专用 HTTPS 源。真实启用还须通过应用用途与微信资格审批、网关路径及日志验收、R8 盘库恢复和可靠回收验收；没通过时保持关闭，只用下文的受控演练。
 
-在目标应用的 `capabilities` 添加 `profile_avatar: true`，在 `profile_privacy` 用新版本新增 `avatar` 用途。保留原有的 `nickname`、已批准的 `phone` 及其配置。下面是用于本机演练的声明：
+在目标应用的 `platform.profile.privacy` 用新版本新增 `avatar` 用途即可：`platform.profile.avatar` 缺省开，图片审核与声明都装配后随即可用，写 `enabled: false` 才停用。保留原有的 `nickname`、已批准的 `phone` 及其配置。下面是用于本机演练的声明（`content_safety.media.origin` 换成部署批准的 HTTPS 源）：
 
 ```yaml
-capabilities:
-  profile_avatar: true
-  profile_privacy:
-    version: notice-v3
-    purposes:
-      - id: nickname
-        description: 展示本人昵称
-        dataTypes: [nickname]
-      - id: avatar
-        description: 保存仅本人可读的经审核头像
-        dataTypes: [avatar]
+platform:
+  content_safety:
+    media:
+      origin: https://media.example.invalid
+  profile:
+    privacy:
+      version: notice-v3
+      purposes:
+        - id: nickname
+          description: 展示本人昵称
+          dataTypes: [nickname]
+        - id: avatar
+          description: 保存仅本人可读的经审核头像
+          dataTypes: [avatar]
 ```
 
 迁移后重启。先读当前声明；用户确认后，以同应用的 Bearer 提交本版 `avatar` 同意。随后使用本页的 `API` 和 `TOKEN` 运行以下操作；`ORIGIN` 是 `API` 的同源站点，`FILE` 换成合成静态 JPEG，需要 `jq`。PNG、WebP 同样可用，但声明 MIME 必须与文件一致，大小最多 5 MiB。
@@ -95,33 +99,34 @@ printf '%s' "$FORM" | jq -rj '.formFields.uploadGrant' | \
 
 用户可用 `DELETE /platform/avatar` 清除，重复为 `204`；也可撤回 `DELETE /platform/privacy/consents/avatar` 或确认本域擦除。之后读图为 `404`，旧完成与回调不能恢复。`204` 不代表备份或对象已物理删除。
 
-由获准的运维账号在同一环境、数据库和私有根配置下，定期执行[每应用送审](content.md#图片异步审核)、无参 `cargo loco --environment development task reconcile_profile_avatars` 及[私有文件回收](content.md#私有文件回收)。生产替换为实际环境。收敛输出 `checked`，每批最多 32 条；没有默认调度，也没有公开收敛 HTTP。查看积压与失败，不能手工修改尝试或直接删盘文件。停用时先停止旧副本和新增送审，显式关掉 `profile_avatar` 并去掉 `avatar` 用途、发布新声明并统一重启；保留收敛和回收任务直到确认旧引用已经释放。停用时不要提前关私有盘或移除已登记应用。恢复须重新核准并重新征求同意。
+由获准的运维账号在同一环境、数据库和私有根配置下，定期执行[每应用送审](content.md#图片异步审核)、无参 `cargo loco --environment development task reconcile_profile_avatars` 及[私有文件回收](content.md#私有文件回收)。生产替换为实际环境。收敛输出 `checked`，每批最多 32 条；没有默认调度，也没有公开收敛 HTTP。查看积压与失败，不能手工修改尝试或直接删盘文件。停用时先停止旧副本和新增送审，写 `platform.profile.avatar.enabled: false` 并去掉 `avatar` 用途、发布新声明并统一重启；保留收敛和回收任务直到确认旧引用已经释放。停用时不要提前关私有盘或移除已登记应用。恢复须重新核准并重新征求同意。
 
 ## 验证、查看和解绑本人手机号
 
-默认关闭。先由应用负责人核对[微信手机号快速验证组件](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/getPhoneNumber.html)的主体资格、可用额度、费用和隐私指引，再批准一个确需持久号码的用途。手机号不用于登录、找回或跨应用关联。部署前先确认保留与备份到期、撤回渠道、钥匙托管和定期清理；没有审批时不要启用真实微信。
+手机号域缺省开，但要有稳定凭证、独立密钥引用和隐私声明才装配，缺任何一项都会跳过并告警。先由应用负责人核对[微信手机号快速验证组件](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/getPhoneNumber.html)的主体资格、可用额度、费用和隐私指引，再批准一个确需持久号码的用途。手机号不用于登录、找回或跨应用关联。部署前先确认保留与备份到期、撤回渠道、钥匙托管和定期清理；没有审批时不要启用真实微信。
 
 在对应环境配置 `settings.platform.apps` 的目标应用条目中合并下列字段，并保留已经登记的 `wechat.app_id`、`wechat.secret_env` 和昵称用途。声明用途需要发布新版本；不能原地改写已发布版本。
 
 ```yaml
 wechat:
   stable_token: true
-capabilities:
-  profile_privacy:
-    version: notice-v2
-    purposes:
-      - id: nickname
-        description: 展示本人昵称
-        dataTypes: [nickname]
-      - id: phone
-        description: 用于用户主动申请的联系服务
-        dataTypes: [phone]
-  phone_verification:
-    claim_key_env: EXAMPLE_PHONE_CLAIM_KEY
-    current_key_version: 1
-    encryption_keys:
-      - version: 1
-        key_env: EXAMPLE_PHONE_ENCRYPTION_KEY_V1
+platform:
+  profile:
+    privacy:
+      version: notice-v2
+      purposes:
+        - id: nickname
+          description: 展示本人昵称
+          dataTypes: [nickname]
+        - id: phone
+          description: 用于用户主动申请的联系服务
+          dataTypes: [phone]
+    phone:
+      claim_key_env: EXAMPLE_PHONE_CLAIM_KEY
+      current_key_version: 1
+      encryption_keys:
+        - version: 1
+          key_env: EXAMPLE_PHONE_ENCRYPTION_KEY_V1
 ```
 
 上面的用途文案仅为示例。由密钥管理系统独立生成和注入两个 32 字节随机值，采用无填充 Base64URL，不能复用其他应用、微信或加密用途的密钥。运行迁移后重启。小程序先读当前声明，用户确认 `phone` 后按上节提交同意。宿主使用按钮 `open-type="getPhoneNumber"`，在 `bindgetphonenumber` 成功回调取得 `e.detail.code`。只有用户主动触发才会取得该码，微信侧码有效 5 分钟、仅一次。拒绝时不调用 Hub；不使用登录码、旧微信密文或客户端传来的号码。
@@ -140,7 +145,7 @@ Content-Type: application/json
 
 `401` 核同应用会话；`404` 核能力和当前声明；`409` 重读声明及同意。`422` 查字段或码是否无效，`503` 表示处理不可用或结果未确认，可先读本人副本核对。两者都不要自动重发旧码；如仍需操作，由用户确认后主动取新码。未获微信资格时，使用[隔离 Bruno 流程](local.md#api-契约与-bruno)验证宿主接口，不调用真实微信。
 
-要停用，先停止旧副本及流量，在应用仍有显式登记时移除 `phone_verification` 并发布不含 `phone` 的新声明，或显式设该应用 `enabled: false` 并移除其启用能力。重启后核对入口 `404`，保留替代行权渠道。运行无参 `cargo loco --environment development task miniapp_phone_purge` 清理过期认领和尝试（部署用对应环境）；每表每批最多 1000 行，按负载定期运行并监控积压。换防重键前必须停止所有认领与出站，经过至少 6 分钟并确认无旧认领，再统一切换；不能与旧副本并跑。加密轮换先让所有读者具备新旧钥匙，再切写；停用或退役前确认旧绑定、WAL 和备份的保留期限及恢复处理。删除线上绑定不表示备份已物理清除。
+要停用，先停止旧副本及流量，在应用仍有显式登记时写 `platform.profile.phone.enabled: false` 并发布不含 `phone` 的新声明，或显式设该应用 `enabled: false` 并移除其启用能力。重启后核对入口 `404`，保留替代行权渠道。运行无参 `cargo loco --environment development task miniapp_phone_purge` 清理过期认领和尝试（部署用对应环境）；每表每批最多 1000 行，按负载定期运行并监控积压。换防重键前必须停止所有认领与出站，经过至少 6 分钟并确认无旧认领，再统一切换；不能与旧副本并跑。加密轮换先让所有读者具备新旧钥匙，再切写；停用或退役前确认旧绑定、WAL 和备份的保留期限及恢复处理。删除线上绑定不表示备份已物理清除。
 
 ## 清理已过期的擦除栅栏
 

@@ -6,7 +6,7 @@
 
 - **按当前版本操作：** [新版选站与采集桥接](#新版选站与采集桥接)、[证据链的相位与有效期](#证据链的相位与有效期)、[本机联调前的证据准备](#本机联调前的证据准备)、[微信双栏同步作业](#微信双栏同步作业)、[健康测量作业](#健康测量作业)、[匿名选站与小程序配置](#匿名选站)、[公网出口自查](#自查本次连接的公网出口)、[离线 IP 归属](#离线-ip-归属)、[查询参数被拒绝时](#查询参数被拒绝时)。
 - **核对已退役内容：** [目录更新与回退](#目录更新与回退已退役)、[目录调度与发现通知候选](#目录调度与发现通知候选)、[历史节点健康检查](#历史节点健康检查)。文字社区已由 `38dd283` 改为标准装配，举报与维护已由 `cc7c821` 转正式路由，现行状态见[接入报告](../miniapps/precision-speed/api-integration-audit.md)。
-- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由；成绩路由缺部署秘密时返回 `503`，上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭；旧的四张用途登记表与 `consentRevision` 已删除。游客认领尚未实现，返回 `501`。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器已实现；成绩上报与游客认领的页面接线仍未交付。
+- **了解下一版：** [已确认的产品方向和待决合同](../miniapps/precision-speed/dispatch-plan.md#产品方向与待决合同)。成绩与榜单 HTTP 已接入标准路由；成绩路由缺部署秘密时返回 `503`，上报默认接收，由部署配置 `settings.products.precision_speed.results.reporting_enabled` 决定，用户无权关闭；旧的四张用途登记表与 `consentRevision` 已删除。游客认领（`claim-preview`、`claim`）已在 Hub 侧实现，小程序的游客令牌落盘与认领接线仍未交付，见[暂存设计](../pending-guest-claim-design.md)。见[成绩与榜单接口](#成绩与榜单接口)。客户端测量适配器已实现；成绩上报与游客认领的页面接线仍未交付。
 - **查验收证据：** [V0 与待用户实测](../miniapps/precision-speed/verification.md) · [冻结阶段交接与阻断](../miniapps/precision-speed/stage-handoff.md)。项目尚未发版；[本轮按新契约直接替换](../miniapps/precision-speed/dispatch-plan.md#迁移边界)，前端完全剥离 CloudBase，交用户手测。历史 C4 不在本轮实施或验收范围内。
 
 ## 新版选站与采集桥接
@@ -591,7 +591,7 @@ settings:
 
 编辑 `config/development.local.yaml`，在 `settings.platform.apps[]` 的目标条目保留 `key`、`id`、`wechat.app_id` 和各秘密引用，确认 `enabled: true` 并增加 `product: precision-speed`。社区不需要任何秘密或额外的 `products` 配置；不要重复创建 `settings` 或用不完整列表覆盖原应用清单。
 
-仅演练读接口时不启用真实审核。获准启用文字审核后，使用同一应用的 `wechat.stable_token: true` 和 `capabilities.text_safety: true`；缺审核时仍可读，投稿和回复不会公开并返回 `503`。
+仅演练读接口时不启用真实审核。获准启用文字审核后，使用同一应用的 `wechat.stable_token: true` 即可（`platform.content_safety.text` 缺省开，装配只缺稳定凭证；写 `enabled: false` 才停用文本审核）；缺审核时仍可读，投稿和回复不会公开并返回 `503`。
 
 在候选目录以与启动相同的环境、模板和进程变量运行预检，再启动独立开发实例：
 

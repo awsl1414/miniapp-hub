@@ -51,17 +51,17 @@ printf '%s' "$GRANT" | curl -sSi -X PUT "$API/platform/files/$UPLOAD" \
 
 ## 文本内容安全
 
-给需要保存昵称的应用。默认关闭；没有通用审核 HTTP。在本机 `config/development.local.yaml`（部署用对应配置）里，给目标应用条目的 `wechat` 添加 `stable_token: true`，给同一条目的 `capabilities` 添加 `text_safety: true`，并保留原微信秘密和[隐私声明](privacy.md#本人资料与隐私)。重启后按隐私页取得同意并提交 `PATCH /api/v1/apps/{app}/platform/profile`，通过时 `200`；拒绝时 `422`，暂时不可用时 `503`，不保存待审核昵称。生产还需核微信接口资格、近期访问、额度；离线用 `python3 tests/bruno/run.py privacy` 查看通过、拒绝和不可用三种结果，受控社区另用合成判定。
+给需要保存昵称的应用。文本审核域 `platform.content_safety.text` 缺省开，装配只缺稳定凭证，写了 `enabled: false` 才关；没有通用审核 HTTP。在本机 `config/development.local.yaml`（部署用对应配置）里，给目标应用条目的 `wechat` 添加 `stable_token: true`，并保留原微信秘密和[隐私声明](privacy.md#本人资料与隐私)。重启后按隐私页取得同意并提交 `PATCH /api/v1/apps/{app}/platform/profile`，通过时 `200`；拒绝时 `422`，暂时不可用时 `503`，不保存待审核昵称。生产还需核微信接口资格、近期访问、额度；离线用 `python3 tests/bruno/run.py privacy` 查看通过、拒绝和不可用三种结果，受控社区另用合成判定。
 
-不让客户端传 OpenID 或审核场景。拒绝让用户修改；不可用先恢复微信依赖，再由用户重新发起。停用时去掉 `text_safety` 或设为 `false` 并重启，保留声明可继续读取、撤回和擦除，但不能再写非空昵称。[文本审核规格](../../openspec/specs/miniapp-content-safety/spec.md)
+不让客户端传 OpenID 或审核场景。拒绝让用户修改；不可用先恢复微信依赖，再由用户重新发起。停用时写 `platform.content_safety.text.enabled: false` 并重启，保留声明可继续读取、撤回和擦除，但不能再写非空昵称。[文本审核规格](../../openspec/specs/miniapp-content-safety/spec.md)
 
 审核的时限就是请求本身的时限（`REQUEST_TIMEOUT_MS`，默认 30000 毫秒），没有单独的审核预算，全仓对应关系见[请求与依赖超时](timeouts.md)。凭证由进程级缓存后台刷新、约两小时轮换，因此轮换后或进程重启后的第一个提交要连凭证一起等，冷路径约 0.8 秒：这次提交较慢是正常的，应成功。发帖返回 503 且 `details.kind` 为 `review_unavailable` 时是审核链路失败关闭，不是内容被拒；按日志的 `operation=wechat.msg_sec_check.*` 与 `outcome` 判：`upstream_unavailable` 带 `errcode`（`43104` 是 OpenID 与 AppID 不匹配，换过 AppID 时先查旧身份），`token_unavailable` 是取凭证失败，都要先修依赖而不是重试内容，`timeout` 是链路走完了请求总预算。依赖完全挂死、一直等到请求总预算时，请求层直接返回 `408 request_timeout`，同样没有写入内容，客户端换键重试即可。已落成 `reviewUnavailable` 的草稿不用改内容，用同版本 `retryUnchanged` 重提会重新审核；`Idempotency-Key` 相同的重放只返回原结果，重试要换键。
 
 ## 图片异步审核
 
-M1 默认关闭，供已获准的业务后端使用。已接入[本人头像](privacy.md#设置和清除本人头像)，社区未接入；没有通用客户端送审或下载操作。生产须先确认本应用的微信审核许可和额度、业务用途和撤销流程、[私有盘与备份恢复](../private-file-lifecycle-verification.md#升级与签收)，并验收微信能从批准的 HTTPS 主机拉图。
+M1 缺省不装配（缺依赖时跳过并告警），供已获准的业务后端使用。已接入[本人头像](privacy.md#设置和清除本人头像)，社区未接入；没有通用客户端送审或下载操作。生产须先确认本应用的微信审核许可和额度、业务用途和撤销流程、[私有盘与备份恢复](../private-file-lifecycle-verification.md#升级与签收)，并验收微信能从批准的 HTTPS 主机拉图。
 
-1. 启用上方 F1 私有文件和同应用的 [稳定凭证与安全回调](wechat.md)。在该应用的 `capabilities` 配置中加 `media_review.origin`，例如 `https://media.example.invalid`；该值是部署批准的 HTTPS 源，不含路径、凭据、查询或片段。保留该应用的其他配置。
+1. 启用上方 F1 私有文件和同应用的 [稳定凭证与安全回调](wechat.md)。在该应用条目的 `platform.content_safety.media` 下写 `origin`，例如 `https://media.example.invalid`；该值是部署批准的 HTTPS 源，不含路径、凭据、查询或片段。保留该应用的其他配置。
 2. 网关仅在获准主机转发原始精确取图路径，禁止从备用主机或客户端直达原站；不改写、不重定向、不缓存。在访问日志、WAF、限流错误页和追踪里隐藏原始 URL 与票据，不信任外部请求 ID。受控验证不等于生产已允许访问。
 3. 业务后端登记待审核图片后，使用与 HTTP 服务相同的数据库、私有根和应用设置执行领取。默认无定时调度。本机从项目根目录运行，将 `example` 替换为实际应用键：
 
@@ -78,6 +78,6 @@ M1 默认关闭，供已获准的业务后端使用。已接入[本人头像](pr
 
 生产许可和网关验收齐备后再启用。[隔离验收与技术设计](../../openspec/changes/archive/2026-11-30-add-miniapp-private-content/design.md)
 
-取图 `404` 先核目标应用开关、票据和 F1 证据期限、撤销及代次；`503` 查数据库、私有盘完整性和并发预算。受理未确认先核对原尝试，不换尝试补发。停用先暂停该应用的任务并由域撤销相关尝试，再移除 `media_review`、重启并关闭网关入口；若该应用不再有任何回调消费者，也移除其回调声明。恢复前先核对原台账和私有盘。
+取图 `404` 先核目标应用开关、票据和 F1 证据期限、撤销及代次；`503` 查数据库、私有盘完整性和并发预算。受理未确认先核对原尝试，不换尝试补发。停用先暂停该应用的任务并由域撤销相关尝试，再写 `platform.content_safety.media.enabled: false`、重启并关闭网关入口；若该应用不再有任何回调消费者，也移除其回调声明。恢复前先核对原台账和私有盘。
 
 [图片审核规格](../../openspec/specs/miniapp-content-safety/spec.md#requirement-专用审核取图)
