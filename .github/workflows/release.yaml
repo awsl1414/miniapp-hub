@@ -1,0 +1,62 @@
+name: Release
+
+# 打 `v*` tag 时构建生产镜像并推送到 GitHub Container Registry。
+# 镜像名固定为 `ghcr.io/<owner>/<repo>`，与 compose.yaml、部署文档中的 miniapp-hub 对齐。
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    env:
+      TURBOJPEG_SOURCE: vendor
+      TURBOJPEG_STATIC: "1"
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 校验 tag 与 Cargo 版本一致
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          test "$tag" = "$cargo_version" || {
+            echo "tag v$tag 与 Cargo.toml 版本 $cargo_version 不一致" >&2
+            exit 1
+          }
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: 登录 ghcr
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 精确版 1.2.3、主次版 1.2；latest 由 semver 事件默认生成（flavor auto），
+      # 不需要额外写 raw latest。
+      - name: 计算镜像标签
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: 构建并推送
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
