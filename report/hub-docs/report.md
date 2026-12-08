@@ -175,3 +175,89 @@ capabilities.profile_avatar → platform.profile.avatar.enabled；capabilities.p
 ### 6. 链接检查
 
 对 8 个改动文件逐个提取相对链接并检查目标是否存在，全部存在，无 MISSING。
+
+---
+
+## 追加：`platform-capability-roadmap.md` 结构收尾
+
+基线 `dev`（含合并提交 `50769fe`），在原分支 `awsl1414/hub-docs-update` 追加一个提交，未另开分支，未触碰 `AGENTS.md` 与 `.rulesync/rules/overview.md`。只改 `docs/platform-capability-roadmap.md`。
+
+### 做了什么
+
+1. 从第一节（微信能力分类映射表）删掉「能力发现 | `/platform/capabilities` | **契约已冻结** | …待 W2 实施」这一行。该能力不是微信官方能力分类，放进这张表本身也不合适。
+2. 在「二、已实现能力详情」末尾新增 `### 2.8 能力发现`（紧跟 2.7 微信回调，不打断原有 2.1–2.7 顺序）。内容全部取自源码与生成物，未臆测字段。
+3. 删除原「三、规划能力」下的 `### 3.1 能力发现`，并把原 3.2–3.10 顺次重编为 3.1–3.9，保持第三节编号连续。已 grep 全仓：没有任何文档用锚点链接指向本页的 `#3x-…` 小节，只有整页链接，重编号不会打断引用。
+4. 第四节「产品路线图」未动（`miniprogram-demo` 仍为「规划，尚未建页」，核对 `docs/miniapps/` 下只有 `precision-speed`，该标注仍准确）。
+
+### `### 2.8 能力发现` 的事实依据
+
+| 写入的内容 | 依据 |
+| --- | --- |
+| 接口 `GET /platform/capabilities` | `src/controllers/platform/capabilities.rs:22` 的 `CAPABILITIES_PATH`；`docs/api/openapi.json` 同名路径；`docs/api/README.md:62` 计入客户端册 |
+| 分组门 `app_enabled`，与 `platform-auth` 共用 | `src/openapi.rs:97` 的门登记表、`docs/api/api-design.yaml:12395` 与 `:12410` |
+| 匿名（`security: []`） | `#[utoipa::path]` 未声明 `security`；`openspec/changes/rebuild-api-scopes-and-config-domains/specs/capability-discovery/spec.md` 的「能力发现入口」要求；`docs/api/api-scope-design.md:154` 的匿名清单也含能力发现 |
+| 域关闭时仍 `200`、不因域关闭 `404` | 路由无条件挂载（`src/app.rs:315`）；门只取 `app_enabled` |
+| 返回 `app`/`product`/`capabilities`/`modules`，`product` 未绑定为 `null` | `src/dtos/common.rs:61-66` 的 `Capabilities` 结构体与 `docs/api/openapi.json` 的 `Capabilities` schema（`product` 类型为 `["string","null"]`） |
+| `capabilities` 取值为 `profile_privacy`/`phone_verification`/`profile_avatar`/`private_files` | `capabilities.rs` 的 `capability_symbol()` 闭集；`Catalog::from_assembly` 只遍历 `assembly.assembled` |
+| `modules` 为 `platform` 加产品键 | `capabilities.rs` 的 `MODULE_PLATFORM` 与 `module_name()` |
+| 未登记/已停用/非标准装配统一 `404` | `read()` 拿不到 catalog 或查不到键都返回 `404`；`Catalog::from_assembly` 只装 `platform.enabled`（停用应用不在内），且 `src/app.rs:244` 注释「装配成功才发布」 |
+| 规格链接指向未归档变更 | `openspec/specs/` 下无 `capability-discovery`，规格增量在 `openspec/changes/rebuild-api-scopes-and-config-domains/specs/capability-discovery/spec.md`；该变更的 `tasks.md` 里 2.5 已勾选、2.7 验收项仍未勾 |
+| 验收链接 | `tests/bruno/test_capability_skipped.py` 起真实实例，断言 `200` 且只含仍装配的 `profile_privacy`，并与启动日志的 `capability_skipped` 对照；`tests/requests/openapi.rs:788` 断言该操作的 `operationId`、tag 与必填字段 |
+
+### 与任务描述的一处出入（按源码写，未按描述写）
+
+任务里写「返回什么（每应用实际装配的域与**跳过原因**）」。核对后：**响应不返回跳过原因**。`Capabilities` 只有 `app`、`product`、`capabilities`、`modules` 四个字段，跳过原因只出现在启动日志的 `capability_skipped`（warn，原因取 `SkipReason` 闭集）。因此 2.8 的「限制」行写的是「不返回跳过原因——原因只在启动日志里」，没有按描述臆造字段。
+
+### 清单外顺带修正（同一张表内的镜像错误）
+
+第一节表里「安全风控 | `/platform/risk-control` | **内部**」与第三节 `3.8 安全风控` 自称「预留 / 客户端接口 无」自相矛盾。`内部` 的图例是「有实现但不提供客户端 HTTP」，但全仓 `src/`、`tests/`、`openspec/specs/` 都搜不到 `risk_control`／`risk-control`／`恶意注册`／`营销作弊` 的任何实现，也没有对应路由。已改为 **规划**，并把小节标题的「（内部）」去掉。这是「把未实现标的比实际更高」的镜像错误，不是任务点 4 要查的方向，但证据充分，一并改并在报告列出。
+
+### 第三节其余条目的复核（未改，均有依据）
+
+- 客服消息/客服回复：`src/platform/customer_service/` 只有收件实现，`src/app.rs` 未注册任何 `/platform/customer-service` 客户端路由（`docs/api/openapi.json` 也无），「规划·收件已实现（内部）」成立。
+- 订阅消息、微信支付、发货与物流、交易投诉、广告、数据分析：`src/platform/` 下无对应模块（`payments/` 只有 `.gitkeep`），无路由，保持规划。
+- 用户反馈：`src/platform/feedback/` 只有 `.gitkeep`，与 3.4 的「现状」描述一致。
+- 内容安全：`src/platform/content_safety/` 有实现、无客户端 HTTP，`内部` 正确。
+- 第二节其余各节（auth/profile+privacy/phone/avatar/files/wechat 回调）逐项对照 `src/app.rs:312-316` 的已注册路由组，全部成立。
+
+### 确认已过期但未改（超出本页，列出待裁）
+
+`docs/api/api-scope-design.md` 有三处仍把能力发现写成未交付：
+
+- 第 50 行：命名空间树里 `capabilities       能力发现（规划）`
+- 第 156 行：小节标题 `## 六、能力发现（已进入契约，W2 交付）`
+- 第 194 行：分阶段第 5 步 `5. 补能力发现接口。`
+
+已核实该接口存在（同上依据），所以这三处确实是过期标注。**未改的原因**：该页开头自述「状态：已冻结目标态，待实施」，是 `rebuild-api-scopes-and-config-domains` 冻结的设计记录，并明确写「能力清单与实现状态见平台能力路线图」；改它等于改动冻结变更的产物，且本任务只指定了 roadmap 这一页。但本页「五、维护规则」第 1 条要求两页同步更新，所以建议：若要改，把第 50 行改为 `capabilities       能力发现`、第 156 行标题去掉「W2 交付」、第 194 行删掉该步或标为已交付，与 roadmap 的 2.8 对齐后一起提交。
+
+### 验证
+
+#### `timeout 300 make openapi-check`
+
+```text
+exit=0
+  docs/api/README.md:151 路径表与 docs/api/README.md:149 一致（2 路径 / 5 操作）
+  README 路径表覆盖客户端册全部 49 条路径
+
+API 文档的路径与操作计数与生成物一致。
+```
+
+#### grep 确认已无「能力发现」的规划/冻结标注
+
+```text
+$ grep -rn "能力发现.*\(规划\|冻结\)" docs/platform-capability-roadmap.md
+（无匹配）
+
+$ grep -rn "能力发现" docs/platform-capability-roadmap.md
+111:### 2.8 能力发现
+```
+
+全页已无 `契约已冻结` 字样；剩余 `规划`/`内部` 标注逐条对应未实现的域（见上节复核）。
+
+#### 链接检查（2.8 新增的三个相对链接）
+
+```text
+OK  ../openspec/changes/rebuild-api-scopes-and-config-domains/specs/capability-discovery/spec.md
+OK  ../tests/bruno/test_capability_skipped.py
+OK  ../tests/requests/openapi.rs
+```
