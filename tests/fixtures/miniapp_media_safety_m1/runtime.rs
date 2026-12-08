@@ -99,7 +99,11 @@ async fn boot(
         .timeout_request
         .as_mut()
         .unwrap()
-        .timeout = 100;
+        // 这里是「防止测试挂死」的上界，不是被测行为：整个 fixture 没有一条用例断言
+        // 超时本身。图片上传要在一次请求里做 JPEG 净化、封存与送审，实测在本机就要
+        // 100ms 以上，CI runner 更慢；设成 100ms 时 PUT 稳定返回 408，测试随机器快慢
+        // 时红时绿。留足余量让正常路径跑完，超时行为另由中间件自身的用例覆盖。
+        .timeout = 5000;
     let app = |n: u128, key: &str, suffix: &str| {
         let mut value = json!({"key":key,"id":id(n).as_uuid(),"enabled":true,
             "wechat":{"app_id":format!("wxFixtureM1App{n}"),"secret_env":"M1_SECRET","stable_token":true}});
