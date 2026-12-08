@@ -13,7 +13,7 @@
 | 状态 | 含义 |
 | --- | --- |
 | **已实现** | 标准启动注册，有 OpenSpec 规格与验收证据，客户端可调用 |
-| **已实现·默认关闭** | 代码已交付，但需逐应用配置能力开关；未开启时入口 404 |
+| **已实现·需配置** | 代码已交付，域开关缺省开，但要写出声明内容或凑齐依赖才装配；未装配时入口 404 |
 | **规划** | 已预留命名空间，无实现代码 |
 | **内部** | 有实现但不提供客户端 HTTP，仅服务端内部调用 |
 
@@ -24,11 +24,11 @@
 | 微信能力分类 | 平台命名空间 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 登录凭证校验 | `/platform/auth` | **已实现** | `code2Session` 换取会话，会话查询与撤销 |
-| 用户信息 | `/platform/profile` | **已实现·默认关闭** | 本人昵称；需 `profile_privacy` |
-| 隐私与行权 | `/platform/privacy` | **已实现·默认关闭** | 声明、同意、副本、擦除 |
-| 手机号 | `/platform/phone` | **已实现·默认关闭** | 绑定、验证、解绑；需 `phone_verification` |
-| 头像 | `/platform/avatar` | **已实现·默认关闭** | 上传、异步审核、读取；需 `profile_avatar` |
-| 私有文件 | `/platform/files` | **已实现·默认关闭** | 暂存、净化、封存；需 `private_files` |
+| 用户信息 | `/platform/profile` | **已实现·需配置** | 本人昵称；需 `platform.profile.privacy` 的声明内容 |
+| 隐私与行权 | `/platform/privacy` | **已实现·需配置** | 声明、同意、副本、擦除 |
+| 手机号 | `/platform/phone` | **已实现·需配置** | 绑定、验证、解绑；需 `platform.profile.phone` |
+| 头像 | `/platform/avatar` | **已实现·需配置** | 上传、异步审核、读取；需 `platform.profile.avatar` |
+| 私有文件 | `/platform/files` | **已实现·需配置** | 暂存、净化、封存；需 `platform.private_files.enabled` 与本应用 `files.enabled` |
 | 内容安全 | 无客户端入口 | **内部** | 文本审核、图片异步审核；产品和平台在写入路径调用 |
 | 消息推送/回调 | `/webhooks/wechat/apps/{app}` | **已实现** | 服务间册，非客户端接口 |
 | 客服消息 | `/platform/customer-service` | **规划** | 收件已实现（内部），回复未实现 |
@@ -59,16 +59,16 @@
 | 项 | 内容 |
 | --- | --- |
 | 客户端接口 | `GET /platform/privacy/notice`、`GET/PATCH /platform/profile`、`GET/POST /platform/privacy/consents`、`DELETE /platform/privacy/consents/{purpose}`、`GET/DELETE /platform/privacy/data` |
-| 门 | `capabilities.profile_privacy`（需完整声明内容） |
+| 门 | `platform.profile.privacy`（需完整声明内容） |
 | 规格 | [miniapp-profile-privacy](../openspec/specs/miniapp-profile-privacy/spec.md) |
-| 依赖 | 非空昵称写入需文本审核（`text_safety` + 稳定凭证） |
+| 依赖 | 非空昵称写入需文本审核（`platform.content_safety.text` + 稳定凭证） |
 
 ### 2.3 手机号
 
 | 项 | 内容 |
 | --- | --- |
 | 客户端接口 | `POST /platform/phone/verifications`、`DELETE /platform/phone` |
-| 门 | `capabilities.phone_verification`（需稳定凭证 + 隐私声明 + 独立加密密钥） |
+| 门 | `platform.profile.phone`（需稳定凭证 + 隐私声明 + 独立加密密钥） |
 | 规格 | [miniapp-phone-verification](../openspec/specs/miniapp-phone-verification/spec.md) |
 | 限制 | 完整手机号只在有合法绑定的本人副本中返回 |
 
@@ -77,7 +77,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 客户端接口 | `POST /platform/avatar/uploads`、`PUT /platform/avatar/uploads/{uploadId}`、`GET/HEAD/DELETE /platform/avatar` |
-| 门 | `capabilities.profile_avatar`（依赖同应用图片审核 + 隐私声明） |
+| 门 | `platform.profile.avatar`（依赖同应用图片审核 + 隐私声明） |
 | 规格 | [miniapp-profile-privacy](../openspec/specs/miniapp-profile-privacy/spec.md) |
 | 验收 | [头像验收](profile-avatar-verification.md) |
 

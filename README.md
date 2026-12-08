@@ -25,10 +25,11 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `make dev` | 前台启动 Hub；沿用 `.env` 和本机开发配置，需要可用的开发 PostgreSQL。 |
+| `make dev` | 前台启动 Hub；沿用 `.env` 和本机开发配置，需要可用的开发 PostgreSQL。只起 HTTP 服务，定时任务不会运行。 |
+| `make scheduler` | 启动独立调度进程；定时任务只在这里按 `config/scheduler.yaml` 运行，`make dev` 不触发。 |
 | `make routes` / `make health` | 列出开发路由 / 检查运行中服务的健康与就绪。 |
 | `make docs` | 先校验 OpenAPI，再用 Scalar 在 `http://127.0.0.1:8081` 预览；无需启动 Hub 或 PostgreSQL。 |
-| `make openapi` / `make openapi-check` | 生成 / 校验 OpenAPI JSON。 |
+| `make openapi` / `make openapi-check` | 从源码生成 OpenAPI JSON / 核对 API 设计、生成物与源码同步及文档计数。 |
 | `make check` / `make verify` | 依次检查格式、Clippy 和 OpenAPI；`verify` 还运行工作区测试。 |
 | `make bruno SUITE=candidates` / `make spec-check` | 运行指定的 Bruno 回归 / 严格校验 OpenSpec。 |
 

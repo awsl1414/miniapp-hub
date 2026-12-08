@@ -10,7 +10,7 @@
 
 ## 安全回调
 
-供负责微信后台配置和收件的人员使用。默认无绑定。标准服务的回调地址为 `GET/POST /webhooks/wechat/apps/{app}`，与会话的 `/api` 路径分开，不使用 Bearer。先登记应用，在该应用的 `wechat` 下加 `callback`，并启用一个实际消费者；以下用程序客服文本举例（与原有 `wechat` / `capabilities` 合并）：
+供负责微信后台配置和收件的人员使用。默认无绑定。标准服务的回调地址为 `GET/POST /webhooks/wechat/apps/{app}`，与会话的 `/api` 路径分开，不使用 Bearer。先登记应用，在该应用的 `wechat` 下加 `callback`。回调必须有至少一个消费者，只登记 `callback`、又关掉客服收件且没有图片审核时，预检直接报「已启用的微信回调应用缺少消费者」；客服收件域 `platform.customer_service` 缺省开，登记回调后会作为文本消费者自动装配，图片审核消费者另见[图片异步审核](content.md#图片异步审核)。以下用程序客服文本举例（与原有 `wechat` 合并）：
 
 ```yaml
 wechat:
@@ -19,8 +19,6 @@ wechat:
   callback:
     token_env: EXAMPLE_CALLBACK_TOKEN
     encoding_aes_key_env: EXAMPLE_CALLBACK_AES
-capabilities:
-  customer_service_inbox: true
 ```
 
 位于 `config/development.local.yaml` 的应用条目内，部署则用对应配置。图片审核也使用此入口，按[图片审核配置](content.md#图片异步审核)启用独立事件消费者；图片回执 `success` 只证明持久收件。注入独立的回调 Token 和微信后台对应的 EncodingAESKey（43 字符的密钥，不含末尾填充），每个应用分别设置；只把变量名写入 YAML。重启后，在获准的微信小程序后台选安全 JSON 模式，将服务器地址设为自己的 HTTPS 域名加完整路径，例如 `https://hub.example.invalid/webhooks/wechat/apps/example`，用同一套 Token / EncodingAESKey。保存时微信发 GET；有效签名应返回 `200` 和挑战原文，不产生收件。随后从获准的小程序发送一条客服文本；微信 POST 获 `200` 正文 `success` 才是协议确认。检查接收范围仍需获准的维护渠道；不要记录原始报文。
@@ -34,11 +32,11 @@ capabilities:
 | `503` | 查该应用是否支持所收事件、数据库及请求 ID；提交未确认不会成功 ACK，不手工伪造新消息补投。 |
 | `success` 但没看到收件 | 确认是不是明确忽略的事件而非程序文本；GET 成功不代表收件。 |
 
-停用前先协调微信侧流量及在途投递，再关闭消费者、移除回调块、重启。既有记录不删除；恢复使用同一应用绑定并重做握手与文本投递。生产先确认微信资格、TLS、超时与原生转发要求；普通确认不会触发原生客服转发。
+停用前先协调微信侧流量及在途投递，再写 `platform.customer_service.enabled: false` 停收、移除回调块、重启。既有记录不删除；恢复使用同一应用绑定并重做握手与文本投递。生产先确认微信资格、TLS、超时与原生转发要求；普通确认不会触发原生客服转发。
 
 ## 客服收件与维护
 
-用上方 `customer_service_inbox: true` 开始收取该应用的程序客服文本。同 MsgId 重送不会新增一条；图片、卡片、进入会话不算文本收件，也不授予回复资格。没有客服专用查询或回复 HTTP。
+用上面的安全回调开始收取该应用的程序客服文本（`platform.customer_service` 缺省开，写 `enabled: false` 才停收）。同 MsgId 重送不会新增一条；图片、卡片、进入会话不算文本收件，也不授予回复资格。没有客服专用查询或回复 HTTP。
 
 `miniapp_customer_service_inbox` 的 `read` / `clean` 只供预先取得受信单次绑定的维护方；普通 CLI 没有此权限，不提供一条可自行开通的命令。到期内容不再交付。没有获准的维护驱动时不要启用需要长期留存与到期清理的真实收件；遇拒绝应让授权方核对范围和期限，不直接从数据库导出正文。停收按上方停用步骤，清理职责仍要安排。
 
