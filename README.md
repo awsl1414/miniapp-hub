@@ -1,44 +1,41 @@
 # Miniapp Hub
 
-基于 Rust、Loco 和 PostgreSQL 的多微信小程序后端。当前唯一的小程序是 Precision Speed，应用已提供运行探针和 API 文档生成能力。[架构文档](docs/architecture.md)
+基于 Rust、Loco 和 PostgreSQL 的多微信小程序后端。当前唯一的小程序是 Precision Speed。
 
-## 本地启动
+## 使用指南
 
-使用 Compose 启动 API 和 PostgreSQL。
+- [第一次启动：主机 Rust 或 Compose](docs/wiki/local.md#本地启动)
+- [按任务查用法：登记小程序、配置、部署与排错](docs/wiki/README.md)
+- [功能状态与上线边界](docs/wiki/status.md)：区分标准启动、受控候选和尚待验收的生产能力。
 
-```sh
-docker compose up --build --wait
-curl -fsS http://127.0.0.1:5150/_readiness
-```
+## 开发与架构
 
-也可以仅通过 Compose 启动数据库，再在主机上运行 Rust 应用。
+[架构与运行边界](docs/architecture.md) · [接口范围与 OpenAPI 预览](docs/api/README.md) · [隔离验证环境](tests/README.md)
 
-```sh
-docker compose up -d --wait postgres
-cargo loco start
-```
+## 需求与路线
 
-Compose 首次初始化数据库卷时会创建开发库 `miniapp_hub_development` 和测试库 `miniapp_hub_test`。本机可从 `.env.example` 复制 `.env`。Compose 自动读取 `.env`，在主机运行 Cargo 命令时可用以下方式导出变量。[环境变量模板](.env.example)
+- [微信小程序通用能力](docs/miniapp-platform-roadmap.md)：多应用共用的登录、资料、审核、文件、客服、订阅和运维。
+- [Precision Speed 需求](docs/miniapps/precision-speed/README.md)：测速、社区、成绩、榜单和微信云迁移。
 
-```sh
-set -a
-. ./.env
-set +a
-```
+冻结基线和早期调研见[历史文档](docs/archive/README.md)。
 
-- `POSTGRES_PORT` 控制 PostgreSQL 的宿主机映射端口。调整它时，同步修改主机的 `DATABASE_URL` 和 `TEST_DATABASE_URL`。
-- `APP_PORT` 控制 Compose 中应用的宿主机映射端口。在主机直接启动应用时，用 `PORT` 配置监听端口，默认 `5150`。
+## 本机快捷命令
 
-## 开发检查
+在仓库根目录运行 `make` 或 `make help` 查看入口。GNU Make 可选，不替代 [本机开发配置](docs/wiki/local.md#本地启动)。
 
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo api-docs --check
-cargo test --workspace --locked
-```
+| 命令 | 用途 |
+| --- | --- |
+| `make dev` | 前台启动 Hub；沿用 `.env` 和本机开发配置，需要可用的开发 PostgreSQL。只起 HTTP 服务，定时任务不会运行。 |
+| `make scheduler` | 启动独立调度进程；定时任务只在这里按 `config/scheduler.yaml` 运行，`make dev` 不触发。 |
+| `make routes` / `make health` | 列出开发路由 / 检查运行中服务的健康与就绪。 |
+| `make docs` | 先校验 OpenAPI，再用 Scalar 在 `http://127.0.0.1:8081` 预览；无需启动 Hub 或 PostgreSQL。 |
+| `make openapi` / `make openapi-check` | 从源码生成 OpenAPI JSON / 核对 API 设计、生成物与源码同步及文档计数。 |
+| `make check` / `make verify` | 依次检查格式、Clippy 和 OpenAPI；`verify` 还运行工作区测试。 |
+| `make bruno SUITE=candidates` / `make spec-check` | 运行指定的 Bruno 回归 / 严格校验 OpenSpec。 |
 
-测试使用 `TEST_DATABASE_URL` 连接独立测试库。开发库启动后，可用 `cargo loco routes` 查看注册的路由。`/_health` 用于检查进程响应，`/_readiness` 检查 PostgreSQL 等运行时依赖。
+`make dev` 和 `make docs` 各在自己的终端运行，`Ctrl+C` 停止。运行 `make test`、`make verify` 或 `make bruno` 前，按[验证环境](tests/README.md)准备一次性回环专库并注入 `TEST_DATABASE_URL`；不要指向现有开发服务的数据库。
+
+Bruno 的[运行命令与用例目录](tests/bruno/README.md)说明如何使用合成回环夹具及查看脱敏结果。
 
 ### 编辑器诊断
 
@@ -48,10 +45,6 @@ cargo test --workspace --locked
 rust-analyzer --version
 cargo check --workspace --all-targets --all-features --locked
 ```
-
-## API 文档
-
-在项目根目录运行 `cargo api-docs`，将生成的 JSON 随接口变更一起提交。[OpenAPI 文件](docs/api/openapi.json) · [本地预览和接口标注](docs/api/README.md)
 
 ## 项目协作
 
@@ -67,6 +60,7 @@ rulesync generate
 - Supabase PostgreSQL 技能用于 SeaORM 迁移、索引、连接池和查询诊断。
 - CloudBase 技能用于涉及 `wx.cloud` 身份、云函数或 CloudBase Run 托管的任务。
 - `api-design-principles` 用于设计和审查小程序 REST API 契约。
+- `open-code-review` 与 `open-code-review-delegate` 使用 OCR 做改动审查，依赖本机安装的 `ocr` CLI（`npm install -g @alibaba-group/open-code-review@latest`）。没有单独配置 OCR 模型供应商时使用 `open-code-review-delegate`，由当前 agent 的模型完成审查。
 
 工作区使用 Rust 2024 edition。升级依赖时，采用项目兼容的最新稳定版本，同时更新依赖声明和 `Cargo.lock`。升级 `loco-rs` 时，将 `rulesync.jsonc` 中的 Loco 技能标签同步到 `Cargo.lock` 解析的版本。
 
@@ -82,10 +76,11 @@ rulesync generate
 
 - Context7 使用远程 HTTP 和 OAuth。首次使用时，在客户端完成 Context7 授权。
 - Postgres MCP 通过 `uvx` 以受限模式启动。从项目根目录运行客户端，并将 `DATABASE_URI` 放在 Git 已忽略的 `.rulesync/postgres.local.env` 中。
+- Bruno MCP 通过 `npx` 启动。使用工具时，将 `tests/bruno/` 的绝对路径作为 `collectionPath`。
 
 ### OpenSpec
 
-OpenSpec 管理 API 可观察行为的变更。提案、设计、规格增量和验收任务放在 `openspec/changes/`，实施并验证后归档，同步已交付的行为规格到 `openspec/specs/`。项目使用中文撰写 OpenSpec 文档，保留英文结构标题和规范关键词。
+OpenSpec 管理 API 可观察行为的变更。提案、设计、规格增量和验收任务放在 `openspec/changes/`，实施并验证后归档，同步已交付的行为规格到 `openspec/specs/`。项目使用中文撰写 OpenSpec 文档，保留英文结构标题和规范关键词。阶段通过标准及与 Precision Speed 的文档对账见[阶段验收与双仓文档收尾](docs/openspec-stage-closeout.md)。
 
 ```sh
 openspec list

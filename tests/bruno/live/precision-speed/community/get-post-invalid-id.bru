@@ -1,0 +1,25 @@
+meta {
+  name: get-post-invalid-id
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts/bruno-live-post
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("非 UUID 帖子标识按不存在拒绝", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("not_found");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.equal(null);
+  });
+}

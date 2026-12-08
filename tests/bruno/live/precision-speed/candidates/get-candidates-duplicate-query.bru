@@ -1,0 +1,30 @@
+meta {
+  name: get-candidates-duplicate-query
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/candidates?useIpHint=true&use%49pHint=false
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("同一查询键重复出现按 invalid 回显", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.details).to.deep.equal({issues: [{field: "query", key: "useIpHint", reason: "invalid"}]});
+  });
+
+}

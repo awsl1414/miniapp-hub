@@ -1,0 +1,34 @@
+meta {
+  name: submit
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-b2-submit
+  Authorization: Bearer {{topicToken}}
+  Idempotency-Key: f940df29-980a-436d-b346-d7d381c9d20c
+}
+
+body:json {
+  {"draftId":"bruno-topics","title":"合成标题","body":"合成正文","category":"networkExperience","topics":[{"name":"Café"},{"name":"合成宽带"},{"name":"浏览体验"}]}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("核对响应和不可缓存约束", function () {
+    const body = res.getBody();
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-b2-submit");
+    bru.setVar("topicPost", body.postId);
+  });
+}

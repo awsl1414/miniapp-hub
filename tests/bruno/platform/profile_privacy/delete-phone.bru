@@ -1,0 +1,26 @@
+meta {
+  name: delete-phone
+  type: http
+  seq: 36
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/phone
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.equal("");
+  });
+}

@@ -1,0 +1,25 @@
+meta {
+  name: get-leaderboard-cursor-invalid
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/leaderboard?cursor=bruno-live-cursor
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("不透明游标无法解码时提示重读首屏", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.deep.equal({kind: "cursor_invalid"});
+  });
+}

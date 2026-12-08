@@ -1,0 +1,23 @@
+meta {
+  name: head-public-egress
+  type: http
+  seq: 2
+}
+
+head {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/public-egress
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 503
+}
+
+tests {
+  test("HEAD 沿用同一闭锁状态且无正文", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("retry-after") == null).to.equal(true);
+    expect(res.getBody()).to.be.empty;
+  });
+}

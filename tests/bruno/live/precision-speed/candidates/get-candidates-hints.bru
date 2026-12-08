@@ -1,0 +1,28 @@
+meta {
+  name: get-candidates-hints
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/candidates?hasSystemProxy=false&useIpHint=true
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("显式布尔提示按已登记键接受", function () {
+    const body = res.getBody();
+    expect(body.candidates).to.be.an("array");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+
+}

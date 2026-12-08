@@ -1,0 +1,30 @@
+meta {
+  name: post-retired-avatar-path
+  type: http
+  seq: 28
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/bruno-a/me/profile/avatar-uploads
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {"sizeBytes":1,"mime":"image/jpeg","expectedRevision":0}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("旧头像预留路径已退役且不重定向", function () {
+    expect(res.getHeader("location") == null).to.equal(true);
+    expect(res.getBody().code).to.equal("not_found");
+  });
+}

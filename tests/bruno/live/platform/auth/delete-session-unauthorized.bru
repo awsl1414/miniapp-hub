@@ -1,0 +1,28 @@
+meta {
+  name: delete-session-unauthorized
+  type: http
+  seq: 13
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/platform/auth/sessions/current
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("会话撤销需要账号会话", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("unauthorized");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(body.details).to.equal(null);
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+  });
+}

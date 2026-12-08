@@ -1,0 +1,96 @@
+{
+ "node-116-77-75-235.speedtest.cn": {
+  "hello": {
+   "status": 200,
+   "ms": 276.8,
+   "cl": "12",
+   "ct": "text/plain; charset=utf-8",
+   "body": "hello v3.5.5"
+  },
+  "download_size_1024_head": {
+   "status": 200,
+   "ms": 42.3,
+   "cl": "10485760",
+   "ct": "application/octet-stream",
+   "body": ""
+  },
+  "download_size_65536_read": {
+   "status": 200,
+   "ms": 55.1,
+   "cl": "10485760",
+   "ct": "application/octet-stream",
+   "body": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+  },
+  "upload_1024": {
+   "status": 200,
+   "ms": 42.5,
+   "cl": "16",
+   "ct": "text/plain; charset=utf-8",
+   "body": "upload size:1024"
+  },
+  "upload_65536": {
+   "status": 200,
+   "ms": 64.4,
+   "cl": "17",
+   "ct": "text/plain; charset=utf-8",
+   "body": "upload size:65536"
+  },
+  "ws_status": "HTTP/1.1 101 Switching Protocols",
+  "ws_ping": {
+   "opcode": 1,
+   "echo_equal": true,
+   "rtt_ms": 10.1
+  }
+ },
+ "node-111-20-163-124.speedtest.cn": {
+  "hello": {
+   "status": 200,
+   "ms": 357.6,
+   "cl": "12",
+   "ct": "text/plain; charset=utf-8",
+   "body": "hello v3.5.5"
+  },
+  "download_size_1024_head": {
+   "status": 200,
+   "ms": 138.8,
+   "cl": "10485760",
+   "ct": "application/octet-stream",
+   "body": ""
+  },
+  "download_size_65536_read": {
+   "status": 200,
+   "ms": 229.3,
+   "cl": "10485760",
+   "ct": "application/octet-stream",
+   "body": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+  },
+  "upload_1024": {
+   "status": 200,
+   "ms": 121.4,
+   "cl": "16",
+   "ct": "text/plain; charset=utf-8",
+   "body": "upload size:1024"
+  },
+  "upload_65536": {
+   "status": 200,
+   "ms": 590.5,
+   "cl": "17",
+   "ct": "text/plain; charset=utf-8",
+   "body": "upload size:65536"
+  },
+  "ws_status": "HTTP/1.1 101 Switching Protocols",
+  "ws_ping": {
+   "opcode": 1,
+   "echo_equal": true,
+   "rtt_ms": 42.67
+  }
+ },
+ "idle_30s": {
+  "status": "HTTP/1.1 101 Switching Protocols",
+  "idle_seconds": 30,
+  "recv_while_idle": "",
+  "after_idle_ping": {
+   "err": "EOFError: eof"
+  }
+ }
+}

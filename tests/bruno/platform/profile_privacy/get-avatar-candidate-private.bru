@@ -1,0 +1,26 @@
+meta {
+  name: get-avatar-candidate-private
+  type: http
+  seq: 56
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/avatar/platform/avatar
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody().code).to.equal("not_found");
+  });
+}

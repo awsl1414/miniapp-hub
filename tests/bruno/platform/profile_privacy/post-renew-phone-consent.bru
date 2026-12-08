@@ -1,0 +1,30 @@
+meta {
+  name: post-renew-phone-consent
+  type: http
+  seq: 42
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/privacy/consents
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+body:json {
+  {"purpose":"phone","noticeVersion":"p1-v2"}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("核对绑定与授权结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.equal("");
+  });
+}

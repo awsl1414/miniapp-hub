@@ -1,0 +1,29 @@
+meta {
+  name: delete-current-session
+  type: http
+  seq: 22
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/a/platform/auth/sessions/current
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: p1-delete-current-session
+  Authorization: Bearer {{profileTokenA}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("当前会话撤销成功且不返回正文", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("p1-delete-current-session");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+    expect(res.getBody()).to.equal("");
+  });
+}

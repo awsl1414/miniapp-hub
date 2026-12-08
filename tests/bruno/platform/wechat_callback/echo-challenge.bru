@@ -1,0 +1,20 @@
+meta {
+  name: echo-challenge
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/webhooks/wechat/apps/a2-fixture-main?signature=f464b24fc39322e44b38aa78f5edd27bd1441696&echostr=echo%2B4375120948345356249&timestamp=1714036504&nonce=1514711492
+  body: none
+  auth: none
+}
+
+tests {
+  test("状态与确认正文符合协议", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(String(res.getBody() ?? "")).to.equal("echo+4375120948345356249");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("content-type")).to.equal("text/plain");
+  });
+}

@@ -1,0 +1,94 @@
+{
+ "control_ping": {
+  "status": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "ZfoSZ6sZp1xERsHEVoQViCXaARI="
+  },
+  "reply": {
+   "opcode": 10,
+   "len": 3,
+   "data_hex": "616263"
+  }
+ },
+ "idle10s": {
+  "status": "HTTP/1.1 101 Switching Protocols",
+  "reply": {
+   "opcode": 1,
+   "data_text": "PING 111",
+   "wait_ms": 10009.1
+  }
+ },
+ "path_/ws?ver=2": {
+  "status": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "MKrO6XeAnYCCr10Y9me8xUEQSVI="
+  }
+ },
+ "path_/ws/": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "access-control-allow-credentials": "true",
+   "access-control-allow-headers": "content-type",
+   "access-control-allow-methods": "OPTIONS, GET, POST",
+   "access-control-allow-origin": "https://www.speedtest.cn",
+   "connection": "close",
+   "content-type": "text/plain; charset=utf-8",
+   "x-content-type-options": "nosniff",
+   "date": "Tue, 01 Dec 2026 18:40:26 GMT",
+   "content-length": "19"
+  }
+ },
+ "path_/ws?x=1": {
+  "status": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "5mri3Ui5WVB9nxHAXDEuAzSVYw8="
+  }
+ },
+ "no_origin": {
+  "status": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "CZxWeyd+4K0QLUdLCYybGIlmuPs="
+  },
+  "reply": {
+   "opcode": 1,
+   "data_text": "PING 1"
+  }
+ },
+ "subproto": {
+  "status": "HTTP/1.1 101 Switching Protocols",
+  "headers": {
+   "upgrade": "websocket",
+   "connection": "Upgrade",
+   "sec-websocket-accept": "m1XBLG4Gu0d3EXHfEyB6BuIH/XU="
+  }
+ },
+ "plain_ws_get": {
+  "status": 400,
+  "body": "Bad Request\n",
+  "headers": {
+   "content-type": "text/plain; charset=utf-8",
+   "sec-websocket-version": "13",
+   "x-content-type-options": "nosniff",
+   "date": "Tue, 01 Dec 2026 18:40:26 GMT",
+   "content-length": "12"
+  }
+ },
+ "download_content": {
+  "status": 200,
+  "len": 70000,
+  "zero_bytes": 70000,
+  "nonzero_sample_hex": ""
+ },
+ "upload_get": {
+  "status": 405,
+  "body": ""
+ }
+}

@@ -1,0 +1,33 @@
+meta {
+  name: post-comparison-unknown-app
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/bruno-unknown-app/precision-speed/comparisons
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {"summary":{"nodeId":"434015","methodId":"speedtest-cn-v3","completedAtMs":1700000000000,"downloadBps":950000000,"uploadBps":40000000,"latencyMs":18}}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("未登记应用没有比较入口", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("not_found");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.equal(null);
+  });
+}

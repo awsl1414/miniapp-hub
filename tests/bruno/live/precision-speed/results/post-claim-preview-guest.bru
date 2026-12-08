@@ -1,0 +1,31 @@
+meta {
+  name: post-claim-preview-guest
+  type: http
+  seq: 32
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{resultId}}/claim-preview
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  X-Precision-Guest-Token: {{guestToken}}
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("认领预览只接受账号会话", function () {
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    const body = res.getBody();
+    expect(body.code).to.equal("unauthorized");
+    expect(body.details).to.equal(null);
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+  });
+}

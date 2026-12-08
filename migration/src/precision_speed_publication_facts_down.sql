@@ -1,0 +1,2 @@
+DROP TABLE precision_speed_fact_heads;
+DROP TABLE precision_speed_fact_batches;

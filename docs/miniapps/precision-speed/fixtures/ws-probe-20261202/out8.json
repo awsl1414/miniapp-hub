@@ -1,0 +1,132 @@
+[
+ {
+  "cmd": "HI",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 2,
+    "text": "HI"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "download",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 8,
+    "text": "download"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "DOWNLOAD 1024",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 13,
+    "text": "DOWNLOAD 1024"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "download 1024",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 13,
+    "text": "download 1024"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "upload",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 6,
+    "text": "upload"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "start",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 5,
+    "text": "start"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "GET /download?size=1024",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 23,
+    "text": "GET /download?size=1024"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "{}",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 2,
+    "text": "{}"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "ver 2",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 5,
+    "text": "ver 2"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ },
+ {
+  "cmd": "PING",
+  "recv": [
+   {
+    "opcode": 1,
+    "len": 4,
+    "text": "PING"
+   },
+   {
+    "note": "no-more-frames"
+   }
+  ]
+ }
+]

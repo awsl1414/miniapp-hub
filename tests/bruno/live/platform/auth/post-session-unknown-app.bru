@@ -1,0 +1,33 @@
+meta {
+  name: post-session-unknown-app
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/bruno-unknown-app/platform/auth/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {"code":"bruno-live"}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("未登记应用没有登录入口", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("not_found");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.equal(null);
+  });
+}

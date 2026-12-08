@@ -1,0 +1,30 @@
+meta {
+  name: post-phone-rejected
+  type: http
+  seq: 30
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/phone/verifications
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+body:json {
+  {"code":"bruno-invalid-code"}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody().code).to.equal("invalid_phone_code");
+  });
+}

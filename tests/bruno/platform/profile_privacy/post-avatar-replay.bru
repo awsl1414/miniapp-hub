@@ -1,0 +1,31 @@
+meta {
+  name: post-avatar-replay
+  type: http
+  seq: 55
+}
+
+put {
+  url: {{baseUrl}}{{avatarUploadPath}}
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
+}
+
+body:multipart-form {
+  uploadGrant: {{avatarUploadGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 202
+}
+
+tests {
+  test("同一有效完成重放返回原快照", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.deep.equal(bru.getVar("avatarReceipt"));
+  });
+}

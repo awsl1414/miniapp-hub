@@ -1,0 +1,66 @@
+meta {
+  name: get-candidates
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/candidates
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("返回可下发的候选快照和不可缓存约束", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "candidates", "download", "expiresAtMs", "snapshotVersion", "version"]);
+    expect(body.download).to.be.an("object");
+    // 下载方式显式下发（direct 或 node），客户端按它分派下行协议。
+    expect(["direct", "node"]).to.include(body.download.source);
+    // 两种方式各只有一条地址路径：direct 在响应级，node 在每条候选。
+    if (body.download.source === "direct") {
+      expect(Object.keys(body.download).sort()).to.deep.equal(["source", "url"]);
+      expect(body.download.url).to.match(/^https:\/\//);
+    } else {
+      expect(Object.keys(body.download)).to.deep.equal(["source"]);
+    }
+    expect(body.version).to.be.a("number");
+    expect(body.asOfMs).to.be.a("number");
+    expect(body.expiresAtMs).to.be.a("number").and.above(body.asOfMs - 1);
+    expect(body.snapshotVersion).to.be.a("string").and.not.be.empty;
+    expect(body.candidates).to.be.an("array");
+    // 上限由客户端选站阶段的探测预算给定（每条候选各一次延迟交换），与目录成员数无关：
+    // 两种方式都最多 6 条。
+    expect(body.candidates.length).to.be.at.most(6);
+    if (body.candidates.length > 0) {
+      const first = body.candidates[0];
+      expect(first.id).to.be.a("string").and.not.be.empty;
+      expect(first.socketUrl).to.match(/^wss?:\/\//);
+      // 节点模式下每条候选自带自己的 /download，下行与上行因此永远同一个节点。
+      if (body.download.source === "node") {
+        expect(first.downloadUrl).to.match(/^https:\/\/.*\/download/);
+      } else {
+        expect(first.downloadUrl).to.equal(undefined);
+      }
+      expect(first.adapterId).to.be.a("string").and.not.be.empty;
+      expect(first.expiresAtMs).to.be.a("number");
+    }
+  });
+
+  test("响应头不泄露私有输入", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.match(/^[0-9a-f-]{36}$/);
+    expect(res.getHeader("x-request-id")).not.to.equal("bruno-live-request");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+    expect(res.getHeader("retry-after") == null).to.equal(true);
+  });
+
+}

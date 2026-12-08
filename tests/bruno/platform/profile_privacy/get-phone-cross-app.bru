@@ -1,0 +1,26 @@
+meta {
+  name: get-phone-cross-app
+  type: http
+  seq: 33
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/privacy/data
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{profileTokenB}}
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+  });
+}

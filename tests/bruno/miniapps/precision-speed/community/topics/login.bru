@@ -1,0 +1,32 @@
+meta {
+  name: login
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/platform/auth/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-b2-login
+}
+
+body:json {
+  {"code":"text-login-a"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("核对响应和不可缓存约束", function () {
+    const body = res.getBody();
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-b2-login");
+    bru.setVar("topicToken", body.token);
+  });
+}

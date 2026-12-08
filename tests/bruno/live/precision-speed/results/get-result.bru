@@ -1,0 +1,30 @@
+meta {
+  name: get-result
+  type: http
+  seq: 17
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{resultId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("单条读取返回同一版本且未公开", function () {
+    const body = res.getBody();
+    expect(body.resultId).to.equal(bru.getVar("resultId"));
+    expect(body.resultRevision).to.equal(bru.getVar("resultRevision"));
+    expect(body.roundId).to.equal(bru.getVar("roundId"));
+    expect(body.publication.state).to.equal("notPublished");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

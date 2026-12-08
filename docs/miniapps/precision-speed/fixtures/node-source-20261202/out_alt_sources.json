@@ -1,0 +1,78 @@
+{
+ "nodes_api_bare": {
+  "status": 200,
+  "ctype": "application/json",
+  "len_sample": 4096,
+  "head": "{\"data\":\"FAXPoMDfFtzg7IELdxvvNJdq7bBrBqcJ\\/evTILAIY2d15c4YEhrlpG4ZEAdEIPZ2QXJQLmpexxgb5tJtCdrXUhq0H0MBwfhTBiF1UgrTq3jLggZ9O3Fuq0+J0RA5pmSNB8+8+2EMkclOtyIZkAxy3A9Po5JaYPiyJDFY+EMCU2d0eSNLJnKPZF\\/9yCe\\/Mo3D8y97XNRVoHERRBLuDoAAg6sep0XpkgDXws6fngNoAz9SKr2\\/scd7MokorwpWgocCOwFu9PqQfk\\/HCF2bMZGTSl3JppX6lw2+JG\\/eDZgfP+2C7KaSrmY\\/3+vaP9x1cPCJuJcJLX0bACXH+S\\/FGfB01+BfVsR47tor\\/WqPkvO1STZsJ6pH1NGlIx4lSYLwG1"
+ },
+ "app_api_latest": {
+  "status": 200,
+  "ctype": "application/json; charset=UTF-8",
+  "len_sample": 587,
+  "head": "{\"code\":0,\"data\":{\"id\":\"215\",\"type\":\"Android\",\"force\":\"0\",\"version\":\"3.8.1\",\"path\":\"https://file2.speedtest.cn/speedtest_pro/public/20260922764/\\u7f51\\u7ef4\\u52a9\\u624b3.8.1.apk\",\"info\":\"\\u4fee\\u590d\\u5df2\\u77e5bug\\uff0c\\u4f18\\u5316\\u7528\\u6237\\u4f53\\u9a8c\\u3002\",\"tag\":\"www\",\"size\":\"78M\",\"buildId\":\"381\",\"enInfo\":null,\"demoUrl\":null,\"createTime\":\"2026-09-22 14:46:30\",\"btnText\":\"\\u7acb\\u5373\\u4e0b\\u"
+ },
+ "app_api_applist": {
+  "status": 200,
+  "ctype": "application/json; charset=UTF-8",
+  "len_sample": 3502,
+  "head": "{\"code\":0,\"data\":[{\"id\":\"211\",\"type\":\"Android-cellular\",\"version\":\"1.3.1\",\"size\":\"58M\",\"path\":\"https://file2.speedtest.cn/speedtest_pro/public/20260717108/\\u7f51\\u4f18\\u5b9d1.3.1.apk\",\"createTime\":\"2026-07-17 14:28:22\",\"code\":\"https://file2.speedtest.cn/speedtest_pro/app-split/code/\\u7f51\\u4f18\\u5b9d.png\",\"appDownload\":\"com.juqing.mobilewebopt://speedtest:8080/loadspeedtest\"},{\"id\":\"216\",\"type\":\"A"
+ },
+ "api_v3_ip": {
+  "status": 200,
+  "ctype": "application/json",
+  "len_sample": 208,
+  "head": "{\"msg\":\"ok\",\"code\":0,\"data\":{\"ip\":\"14.153.60.*\",\"country\":\"ä¸­å½\",\"province\":\"å¹¿ä¸\",\"city\":\"æ·±å³\",\"district\":\"\",\"isp\":\"ä¸­å½çµä¿¡\",\"operator\":\"ä¸­å½çµä¿¡\",\"countryCode\":\"CN\",\"lon\":\"0.0\",\"lat\":\"0.0\"}}"
+ },
+ "api_v3_nearby": {
+  "status": 200,
+  "ctype": "application/json; charset=UTF-8",
+  "len_sample": 411,
+  "head": "{\"code\":0,\"data\":[{\"id\":\"100705058882\",\"isp\":\"\\u4e2d\\u56fd\\u7535\\u4fe1\",\"network\":\"1\",\"download\":\"59.46\",\"upload\":\"15.72\",\"lon\":113.93029,\"lat\":22.53291,\"createTime\":\"2026-12-02 08:30:52\",\"distance\":\"0.0001\"},{\"id\":\"100705059465\",\"isp\":\"\\u4e2d\\u56fd\\u8054\\u901a\",\"network\":\"1\",\"download\":\"5.18\",\"upload\":\"47.60\",\"lon\":113.88311,\"lat\":22.55371,\"createTime\":\"2026-12-02 08:36:00\",\"distance\":\"5.3705\"}],"
+ },
+ "forge_v2_web_sponsor": {
+  "status": 404,
+  "head": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <title>Page Not Found</title>\n\n        <meta charset=\"utf-8\">\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no\">\n\n        <!-- Fonts -->\n        <link rel=\"dns-prefetch\" href=\"//fonts.gstatic.com\">\n      "
+ },
+ "b_api_root": {
+  "status": 200,
+  "ctype": "text/html; charset=UTF-8",
+  "len_sample": 32,
+  "head": "f473847dfba07ec2e59a71525dc3a87f"
+ },
+ "b_site_root": {
+  "status": 200,
+  "ctype": "text/html",
+  "len_sample": 4096,
+  "head": "<!doctype html>\n<html data-n-head-ssr lang=\"en\" data-n-head=\"%7B%22lang%22:%7B%22ssr%22:%22en%22%7D%7D\">\n  <head>\n    <meta data-n-head=\"ssr\" charset=\"utf-8\"><meta data-n-head=\"ssr\" name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta data-n-head=\"ssr\" data-hid=\"description\" name=\"description\" content=\"\"><meta data-n-head=\"ssr\" name=\"format-detection\" content=\"telephone=no\"><meta dat"
+ },
+ "pro_api_root": {
+  "status": 200,
+  "ctype": "application/json; charset=UTF-8",
+  "len_sample": 31,
+  "head": "{\"code\":0,\"data\":[],\"msg\":\"ok\"}"
+ },
+ "prom_root": {
+  "status": 200,
+  "ctype": "text/html",
+  "len_sample": 4096,
+  "head": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <link rel=\"icon\" href=\"/favicon.ico\">\n    <link rel=\"stylesheet\" href=\"https://file2.speedtest.cn/fonts/NotoSansSC/fonts.css\">\n    <title></title>\n    <script type=\"text/javascript\" src=\"https://file2.speedtest.cn/js/dsbridge.js\"></script>\n    <meta name=\"viewport\" conte"
+ },
+ "m_site": {
+  "status": 200,
+  "ctype": "text/html",
+  "len_sample": 4096,
+  "head": "<!doctype html>\n<html data-n-head-ssr>\n<head>\n<meta data-n-head=\"ssr\" charset=\"utf-8\"><meta data-n-head=\"ssr\" name=\"viewport\" content=\"width=device-width,initial-scale=1,user-scalable=no\"><meta data-n-head=\"ssr\" name=\"keywords\" content=\"æµé,æµç½é,ç½é,ç½ç»è´¨é,5Gç½é,5Gæµé,5Gç½ç»,å¨çº¿æµé,ç½éæµè¯,å®½å¸¦æµé,è§é¢æµè¯,Wi-Fiæµé,èé,çµä¿¡,ç§»å¨,é¿åå®½å¸¦,å"
+ },
+ "ookla_js_servers": {
+  "status": 200,
+  "ctype": "application/json",
+  "len_sample": 591,
+  "head": "[{\"url\":\"http:\\/\\/speedtest1.online.sh.cn:8080\\/speedtest\\/upload.php\",\"lat\":\"31.2000\",\"lon\":\"121.5000\",\"distance\":759,\"name\":\"Shanghai\",\"country\":\"China\",\"cc\":\"CN\",\"sponsor\":\"China Telecom\",\"id\":\"3633\",\"preferred\":0,\"isp_id\":\"7209\",\"host\":\"speedtest1.online.sh.cn:8080\",\"force_ping_select\":1},{\"url\":\"http:\\/\\/speedtest.hk.aixxycode.id:8080\\/speedtest\\/upload.php\",\"lat\":\"22.3964\",\"lon\":\"114.1095\",\""
+ },
+ "ookla_speedtest_root": {
+  "status": 200,
+  "ctype": "text/html; charset=utf-8",
+  "len_sample": 4096,
+  "head": "<!doctype html>\n<html lang=\"en\" data-layout=\"desktop\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <style id=\"st-color-scheme-canvas\">:root, [data-mui-color-scheme=\"light\"]{color-scheme:light;--mui-palette-primary-main:#1cbfff;--mui-palette-primary-light:#26c5dd;--mui-palette-primary-dark:#1a1b2e;--mui-palette-primary-contr"
+ }
+}

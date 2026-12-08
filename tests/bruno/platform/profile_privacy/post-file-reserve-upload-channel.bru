@@ -1,0 +1,28 @@
+meta {
+  name: post-file-reserve-upload-channel
+  type: http
+  seq: 68
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/a/platform/files
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{fileTokenA}}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("为小程序 POST 通道预留独立的槽位", function () {
+    const body = res.getBody();
+    expect(body.uploadUrl).to.equal("/api/v1/apps/a/platform/files/" + body.uploadId);
+    bru.setVar("filePostUploadUrl", body.uploadUrl);
+    bru.setVar("filePostUploadGrant", body.uploadGrant);
+  });
+}

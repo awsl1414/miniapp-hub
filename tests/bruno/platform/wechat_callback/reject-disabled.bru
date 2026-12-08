@@ -1,0 +1,19 @@
+meta {
+  name: reject-disabled
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/webhooks/wechat/apps/a2-fixture-disabled?signature=f464b24fc39322e44b38aa78f5edd27bd1441696&echostr=4375120948345356249&timestamp=1714036504&nonce=1514711492
+  body: none
+  auth: none
+}
+
+tests {
+  test("状态与确认正文符合协议", function () {
+    expect(res.getStatus()).to.equal(404);
+    expect(String(res.getBody() ?? "")).to.equal("");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

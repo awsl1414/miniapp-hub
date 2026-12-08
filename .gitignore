@@ -13,16 +13,37 @@ target/
 *.rs.bk
 *.pdb
 
+# Python 工具与缓存（scripts/、tests/ 下有 Python 脚本）
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
 # 本地数据库与系统文件
 *.sqlite
 *.sqlite-*
 .DS_Store
+Thumbs.db
+# 私有文件本地根：config/development.local.yaml 的 storage.path 指向这里，
+# 存放本机运行时用户上传的字节（社区配图等）。运行时数据，不进版本库。
+/.private-local/
+
+# 编辑器与临时文件
+.idea/
+*.swp
+*.swo
+*~
 
 # 本机代理配置、生成的技能和上游技能缓存
 /AGENTS.local.md
+/AGENTS.override.md
+/CLAUDE.local.md
 /rulesync.local.jsonc
-/.claude/settings.local.json
-/.claude/skills/
-/.agents/skills/
+/.claude/
+/.agents/
 /.rulesync/skills/.curated/
 /.rulesync/*.local.env
+REPORT.md
+/.tmp/

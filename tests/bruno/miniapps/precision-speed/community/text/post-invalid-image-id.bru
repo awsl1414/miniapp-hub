@@ -1,0 +1,39 @@
+meta {
+  name: post-invalid-image-id
+  type: http
+  seq: 21
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-post-unsupported-image
+  Authorization: Bearer {{textTokenA}}
+  Idempotency-Key: 60945d49-5353-40be-8e42-108658dba31f
+}
+
+body:json {
+  {"draftId":"bruno-image","title":"标题","body":"正文","imageIds":["image"],"category":"networkExperience"}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-post-unsupported-image");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("图片槽标识不是 UUID 时按字段回显位置", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("invalid_input");
+    expect(body.details.issues).to.deep.equal([{ field: "imageIds", index: 0, reason: "invalid" }]);
+  });
+}

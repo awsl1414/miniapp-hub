@@ -1,0 +1,26 @@
+meta {
+  name: get-list-cross-app
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b-other/miniprogram-demo/items
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-list-cross-app
+  Authorization: Bearer {{demoBOtherToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("同一产品的另一应用看不到这些条目", function () {
+    expect(res.getBody().items.length).to.equal(0);
+  });
+}

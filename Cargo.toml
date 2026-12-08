@@ -2,7 +2,7 @@
 
 [package]
 name = "miniapp-hub"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 publish = false
 default-run = "miniapp_hub-cli"
@@ -19,11 +19,40 @@ serde_json = { version = "1.0.154" }
 tokio = { version = "1.54.1", default-features = false, features = [
   "macros",
   "rt-multi-thread",
+  "sync",
+  "time",
 ] }
 async-trait = { version = "0.1.92" }
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["non-fips"] }
 axum = { version = "0.8.9" }
+multer = "3.1.0"
+http-body-util = "0.1.5"
+futures-util = "0.3.34"
+tower = "0.5.3"
+tower-http = { version = "0.6.11", features = ["timeout"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"] }
+png = { version = "0.18.1", default-features = false }
+turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake"] }
 tracing = { version = "0.1.44" }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+tracing-opentelemetry = { version = "0.34.0", default-features = false }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["query", "rustls"] }
+redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
+thiserror = "2.0.21"
+url = "2.5.9"
+getrandom = { version = "0.4.3" }
+sha2 = { version = "0.11.2" }
+hmac = "0.13.0"
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.13.3"
+ip2region = { git = "https://github.com/lionsoul2014/ip2region.git", rev = "d003e9ea1cbce169488cea7d7de3ac6d6fd00249" }
+base64 = { version = "0.23.1" }
 migration = { path = "migration" }
+mime = "0.3.17"
 sea-orm = { version = "2.0.4", features = [
   "sqlx-postgres",
   "runtime-tokio-rustls",
@@ -31,6 +60,10 @@ sea-orm = { version = "2.0.4", features = [
 ] }
 ts-rs = { version = "12.0.1", features = ["chrono-impl", "serde-compat"] }
 tempfile = { version = "3.27.0" }
+# 节点探测直连 TLS：信任根取系统信任库（GDCA 等商业 CA 不在 Mozilla 根集内）。
+# 从 reqwest → rustls-platform-verifier 已解析出的版本取用，避免引入重复实现。
+rustls-native-certs = "0.8.5"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 utoipa = { version = "6.0.0", features = ["axum_extras"] }
 
 [[bin]]
@@ -39,12 +72,17 @@ path = "src/bin/main.rs"
 required-features = []
 
 [dev-dependencies]
+sea-orm = { version = "2.0.4", features = ["mock"] }
 # `testing-core` leaves out the HTML selector assertions (`assert_css_*`);
 # switch to `testing` to get them, at the cost of a slower first `cargo test`.
 loco-rs = { workspace = true, features = ["testing-core"] }
 insta = { version = "1.49.0" }
 serial_test = { version = "4.0.1" }
-tracing-subscriber = { version = "0.3.23", features = ["json"] }
+opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "trace"] }
+# 仅用于回归用例对照旧实现：证明夹具 CA 不在 Mozilla 根集内。
+webpki-roots = "1.0.12"
+prost = { version = "0.14.6", default-features = false }
+tokio = { version = "1.54.1", default-features = false, features = ["io-util", "net", "process"] }
 
 # Dependencies build without debug info. Your own crates keep it, so
 # breakpoints and backtraces in app code work as before; this roughly halves

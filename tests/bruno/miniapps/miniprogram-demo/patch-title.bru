@@ -1,0 +1,32 @@
+meta {
+  name: patch-title
+  type: http
+  seq: 9
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/apps/demo-b/miniprogram-demo/items/{{demoBItemId}}
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-patch-title
+  Authorization: Bearer {{demoBToken}}
+}
+
+body:json {
+  {"title":"改过的标题"}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("只写给出的字段", function () {
+    const body = res.getBody();
+    expect(body.title).to.equal("改过的标题");
+    expect(body.done).to.equal(true);
+  });
+}

@@ -1,0 +1,26 @@
+meta {
+  name: get-health
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/_health
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-smoke-health
+}
+
+tests {
+  test("健康探针返回 200 和 ok", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody()).to.have.property("ok", true);
+  });
+
+  test("健康探针回传请求 ID", function () {
+    expect(res.getHeader("x-request-id")).to.equal("bruno-smoke-health");
+  });
+}

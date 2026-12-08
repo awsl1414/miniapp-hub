@@ -1,0 +1,32 @@
+meta {
+  name: post-avatar-upload
+  type: http
+  seq: 53
+}
+
+put {
+  url: {{baseUrl}}{{avatarUploadPath}}
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
+}
+
+body:multipart-form {
+  uploadGrant: {{avatarUploadGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 202
+}
+
+tests {
+  test("暂存即完成：封存并登记审核", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.deep.equal({revision:0,avatar:{state:"pending",candidate:{review:"pending"}}});
+    bru.setVar("avatarReceipt", res.getBody());
+  });
+}

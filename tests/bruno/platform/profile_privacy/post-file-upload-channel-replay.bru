@@ -1,0 +1,31 @@
+meta {
+  name: post-file-upload-channel-replay
+  type: http
+  seq: 71
+}
+
+post {
+  url: {{baseUrl}}{{filePostUploadUrl}}
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{fileTokenA}}
+}
+
+body:multipart-form {
+  uploadGrant: {{filePostUploadGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 409
+}
+
+tests {
+  test("同一槽已封存时重复 POST 是封存冲突，与 PUT 结果一致", function () {
+    expect(res.getBody().code).to.equal("conflict");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

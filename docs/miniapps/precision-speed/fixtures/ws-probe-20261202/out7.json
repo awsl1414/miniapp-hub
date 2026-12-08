@@ -1,0 +1,59 @@
+{
+ "tls_verified": {
+  "ok": true,
+  "version": "TLSv1.3",
+  "cipher": "TLS_AES_128_GCM_SHA256",
+  "subject": "((('commonName', '*.speedtest.cn'),),)",
+  "issuer": "((('countryName', 'CN'),), (('organizationName', 'Global Digital Cybersecurity Authority Co., Ltd.'),), (('commonName', 'GDCA TrustAUTH R4 DV SSL CA G2'),))",
+  "notAfter": "Feb 11 02:56:24 2027 GMT",
+  "san": [
+   [
+    "DNS",
+    "*.speedtest.cn"
+   ],
+   [
+    "DNS",
+    "speedtest.cn"
+   ]
+  ]
+ },
+ "range_0_65535": {
+  "status": 200,
+  "headers": {
+   "access-control-allow-credentials": "true",
+   "access-control-allow-headers": "content-type",
+   "access-control-allow-methods": "OPTIONS, GET, POST",
+   "connection": "close",
+   "content-disposition": "attachment; filename=download",
+   "content-length": "10485760",
+   "content-type": "application/octet-stream",
+   "date": "Tue, 01 Dec 2026 18:41:50 GMT"
+  },
+  "bytes": 70000
+ },
+ "range_0_1023": {
+  "status": 200,
+  "headers": {
+   "access-control-allow-credentials": "true",
+   "access-control-allow-headers": "content-type",
+   "access-control-allow-methods": "OPTIONS, GET, POST",
+   "connection": "close",
+   "content-disposition": "attachment; filename=download",
+   "content-length": "10485760",
+   "content-type": "application/octet-stream",
+   "date": "Tue, 01 Dec 2026 18:41:50 GMT"
+  },
+  "bytes": 4096
+ },
+ "multipart_upload": {
+  "sent_body_bytes": 1145,
+  "status": 200,
+  "body": "upload size:1145"
+ },
+ "invalid_opcode": {
+  "opcode": 8,
+  "len": 14,
+  "data_hex": "03ea626164206f70636f64652033",
+  "text": "\u0003êbad opcode 3"
+ }
+}

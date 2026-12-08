@@ -1,0 +1,3 @@
+DROP TABLE precision_speed_private_actions;
+DROP TABLE precision_speed_private_rounds;
+DROP TABLE precision_speed_reporting_subjects;

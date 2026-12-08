@@ -1,0 +1,3 @@
+DROP TABLE precision_speed_web_job_node_probes;
+DROP TABLE precision_speed_web_job_heads;
+DROP TABLE precision_speed_web_job_batches;

@@ -1,0 +1,37 @@
+meta {
+  name: resolve-replay
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/reports/{{modReport}}/resolution
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-mod-resolve-replay
+  Authorization: Bearer {{modA}}
+  Idempotency-Key: fdf09cdf-c26c-4cf6-90ed-ccd7f9b558e1
+}
+
+body:json {
+  {"expectedTargetRevision":1}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("响应不可缓存且可以关联请求", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-mod-resolve-replay");
+  });
+
+  test("举报与维护契约", function () {
+    const body = res.getBody();
+    expect(body.outcome).to.equal("takenDown"); expect(body.processedAtMs).to.equal(bru.getVar("modProcessed"));
+  });
+}

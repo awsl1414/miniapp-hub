@@ -1,0 +1,26 @@
+meta {
+  name: get-bound-profile
+  type: http
+  seq: 34
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/profile
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.deep.equal({revision:0,nickname:null});
+  });
+}

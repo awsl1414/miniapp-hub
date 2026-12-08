@@ -1,0 +1,31 @@
+meta {
+  name: get-candidates-unknown-app
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/bruno-unknown-app/precision-speed/candidates
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("未登记应用不暴露路由存在性", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("not_found");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(body.details).to.equal(null);
+  });
+
+}

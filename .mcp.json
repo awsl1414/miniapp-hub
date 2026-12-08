@@ -1,5 +1,13 @@
 {
   "mcpServers": {
+    "bruno": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@usebruno/mcp@latest"
+      ]
+    },
     "context7": {
       "type": "http",
       "url": "https://mcp.context7.com/mcp/oauth"

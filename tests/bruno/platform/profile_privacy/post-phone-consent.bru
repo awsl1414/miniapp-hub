@@ -1,0 +1,30 @@
+meta {
+  name: post-phone-consent
+  type: http
+  seq: 26
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/privacy/consents
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+body:json {
+  {"purpose":"phone","noticeVersion":"p1-v2"}
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.equal("");
+  });
+}

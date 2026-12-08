@@ -1,0 +1,26 @@
+meta {
+  name: wrong-app
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{baseUrl}}{{wrongUrl}}
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{f1Token}}
+}
+
+body:multipart-form {
+  uploadGrant: {{validGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/progressive.jpg)
+}
+
+assert {
+  res.status: eq 401
+  res.headers["cache-control"]: eq no-store
+  res.body.code: eq unauthorized
+}

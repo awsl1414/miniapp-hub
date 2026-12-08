@@ -1,0 +1,33 @@
+meta {
+  name: post-login-b
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/b/platform/auth/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: p1-post-login-b
+}
+
+body:json {
+  {"code":"gamma"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("核对响应头与业务结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("p1-post-login-b");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+    expect(res.getBody().user.id === bru.getVar("profileUserA")).to.equal(false);
+    bru.setVar("profileTokenB", res.getBody().token);
+  });
+}

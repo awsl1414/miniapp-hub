@@ -1,0 +1,28 @@
+meta {
+  name: topic-before-removal
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts/{{modPost}}
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-mod-topic-before-removal
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("记录下架前已公开的话题地址", function () {
+    const topic = res.getBody().topics[0];
+    expect(topic.name).to.equal("维护合成话题");
+    expect(Object.keys(topic).sort()).to.deep.equal(["name", "topicId"]);
+    bru.setVar("modTopic", topic.topicId);
+  });
+}

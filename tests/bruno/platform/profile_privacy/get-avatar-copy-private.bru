@@ -1,0 +1,26 @@
+meta {
+  name: get-avatar-copy-private
+  type: http
+  seq: 57
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/avatar/platform/privacy/data
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{avatarToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("核对本人头像契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody().profile).to.deep.equal({revision:0,nickname:null});
+  });
+}

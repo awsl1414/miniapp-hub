@@ -1,0 +1,27 @@
+meta {
+  name: delete-data-with-phone
+  type: http
+  seq: 44
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/privacy/data
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+  X-Confirm-Erase: profile-privacy
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("核对绑定与授权结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody()).to.equal("");
+  });
+}

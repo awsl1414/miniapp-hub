@@ -1,0 +1,38 @@
+meta {
+  name: list-shows-saved
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("列表包含刚上报的私存记录", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["asOfMs", "items", "nextCursor"]);
+    expect(body.asOfMs).to.be.a("number");
+    expect(body.items).to.be.an("array").and.not.be.empty;
+    expect(body.items.map(function (item) { return item.resultId; })).to.include(bru.getVar("resultId"));
+    expect(body.nextCursor === null || typeof body.nextCursor === "string").to.equal(true);
+  });
+
+  test("记录字段与上报回执一致", function () {
+    const item = res.getBody().items.filter(function (entry) { return entry.resultId === bru.getVar("resultId"); })[0];
+    expect(item.roundId).to.equal(bru.getVar("roundId"));
+    expect(item.publication.state).to.equal("notPublished");
+    expect(item.summary.downloadBps).to.equal(950000000);
+    expect(item.summary.nodeId).to.equal("434015");
+  });
+}

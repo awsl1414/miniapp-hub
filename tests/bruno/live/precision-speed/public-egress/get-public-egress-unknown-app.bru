@@ -1,0 +1,25 @@
+meta {
+  name: get-public-egress-unknown-app
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/bruno-unknown-app/precision-speed/public-egress
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("未登记应用没有自查入口", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("not_found");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.equal(null);
+  });
+}

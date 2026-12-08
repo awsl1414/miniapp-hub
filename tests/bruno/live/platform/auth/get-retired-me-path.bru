@@ -1,0 +1,22 @@
+meta {
+  name: get-retired-me-path
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/me
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("已部署实例上旧 /me 已退役且不重定向", function () {
+    expect(res.getHeader("location") == null).to.equal(true);
+    expect(res.getBody().code).to.equal("not_found");
+  });
+}

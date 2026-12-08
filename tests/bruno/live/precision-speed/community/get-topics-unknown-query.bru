@@ -1,0 +1,25 @@
+meta {
+  name: get-topics-unknown-query
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/topics?q=cafe
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("话题搜索只接受已登记查询键", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.deep.equal({issues: [{field: "query", key: "q", reason: "unknown"}]});
+  });
+}

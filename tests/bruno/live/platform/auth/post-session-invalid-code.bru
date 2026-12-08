@@ -1,0 +1,38 @@
+meta {
+  name: post-session-invalid-code
+  type: http
+  seq: 15
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/platform/auth/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {"code":"bruno-live-invalid-code"}
+}
+
+assert {
+  res.status: eq 400
+}
+
+tests {
+  test("无效登录码按登录失败拒绝且不建会话", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_login_code");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(res.getBody().details).to.equal(null);
+    expect(res.getBody()).to.not.have.property("token");
+  });
+
+  test("登录失败不回认证挑战", function () {
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+  });
+}

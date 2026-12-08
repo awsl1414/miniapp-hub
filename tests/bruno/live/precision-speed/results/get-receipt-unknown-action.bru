@@ -1,0 +1,29 @@
+meta {
+  name: get-receipt-unknown-action
+  type: http
+  seq: 21
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/receipts/archive/{{roundId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("契约外的动作名按请求无效拒绝", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(body.details).to.deep.equal({issues: [{field: "input", reason: "invalid"}]});
+  });
+}

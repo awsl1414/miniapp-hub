@@ -1,0 +1,1 @@
+DROP TABLE precision_speed_domain_missing;

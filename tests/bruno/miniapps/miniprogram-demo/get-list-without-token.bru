@@ -1,0 +1,30 @@
+meta {
+  name: get-list-without-token
+  type: http
+  seq: 20
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/demo-b/miniprogram-demo/items
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-demo-b-list-without-token
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("未认证返回稳定挑战", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("unauthorized");
+    expect(body.details).to.equal(null);
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+  });
+}

@@ -1,0 +1,30 @@
+meta {
+  name: get-candidates-tool-injected-query
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/candidates?_wx_redirect=manual&network_type=wifi
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("开发者工具自动追加的键不被接受", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.details.issues).to.deep.include({field: "query", key: "_wx_redirect", reason: "unknown"});
+  });
+
+}

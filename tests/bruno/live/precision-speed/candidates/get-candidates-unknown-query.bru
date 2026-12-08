@@ -1,0 +1,30 @@
+meta {
+  name: get-candidates-unknown-query
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/candidates?node_id=434015
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-live-request
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("退役或未知查询键按 unknown 回显键名", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.details).to.deep.equal({issues: [{field: "query", key: "node_id", reason: "unknown"}]});
+  });
+
+}

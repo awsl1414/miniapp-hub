@@ -1,0 +1,30 @@
+meta {
+  name: post-retired-sessions-path
+  type: http
+  seq: 26
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/bruno-a/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {"code":"retired"}
+}
+
+assert {
+  res.status: eq 404
+}
+
+tests {
+  test("旧 /sessions 已退役且不重定向", function () {
+    expect(res.getHeader("location") == null).to.equal(true);
+    expect(res.getBody().code).to.equal("not_found");
+  });
+}

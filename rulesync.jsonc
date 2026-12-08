@@ -59,6 +59,13 @@
       ]
     },
     {
+      "source": "https://github.com/wechatpay-apiv3/wechatpay-skills.git",
+      "transport": "git",
+      "ref": "main",
+      "path": ".",
+      "skills": ["wechatpay-payment-integration"]
+    },
+    {
       "source": "https://github.com/wshobson/agents.git",
       "transport": "git",
       "ref": "main",
@@ -76,6 +83,50 @@
       "transport": "git",
       "path": ".",
       "skills": ["humanizer"]
+    },
+    {
+      "source": "https://github.com/chituai/prd-writer.git",
+      "transport": "git",
+      "path": ".",
+      "skills": ["prd-writer"]
+    },
+    {
+      "source": "https://github.com/naodeng/awesome-qa-skills.git",
+      "skills": [
+        "api-test-bruno",
+        "api-testing",
+        "test-case-reviewer"
+      ],
+      "transport": "git",
+      "ref": "v2.0",
+      "path": "skills/zh/testing-types"
+    },
+    {
+      "source": "https://github.com/mblode/agent-skills.git",
+      "skills": [
+        "agents-md"
+      ],
+      "transport": "git",
+      "ref": "main",
+      "path": "skills"
+    },
+    {
+      "source": "usekaneo/kaneo",
+      "skills": [
+        "kaneo-cli"
+      ],
+      "ref": "main",
+      "path": "skills"
+    },
+    {
+      "source": "https://github.com/alibaba/open-code-review.git",
+      "skills": [
+        "open-code-review",
+        "open-code-review-delegate"
+      ],
+      "transport": "git",
+      "ref": "main",
+      "path": "skills"
     }
   ],
   "outputRoots": ["."],

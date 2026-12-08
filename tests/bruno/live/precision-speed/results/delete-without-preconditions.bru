@@ -1,0 +1,29 @@
+meta {
+  name: delete-without-preconditions
+  type: http
+  seq: 23
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{resultId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("删除缺少版本与幂等前置条件时拒绝", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["code", "details", "message"]);
+    expect(body.code).to.equal("invalid_input");
+    expect(body.message).to.be.a("string").and.not.be.empty;
+    expect(body.details).to.deep.equal({issues: [{field: "input", reason: "invalid"}]});
+  });
+}

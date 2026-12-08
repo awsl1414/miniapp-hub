@@ -1,0 +1,27 @@
+{
+ "alpn": "h2",
+ "tls_version": "TLSv1.3",
+ "unmasked_binary": {
+  "opcode": 8,
+  "len": 10,
+  "text": "\u0003êbad MASK"
+ },
+ "binary_64k_frames": {
+  "count": 1,
+  "frames": [
+   {
+    "opcode": 2,
+    "len": 65536,
+    "fin": true
+   }
+  ],
+  "ms": 52.4
+ },
+ "binary_256k": {
+  "opcode": 2,
+  "len": 262144,
+  "echo": true,
+  "fin": true,
+  "ms": 133.0
+ }
+}

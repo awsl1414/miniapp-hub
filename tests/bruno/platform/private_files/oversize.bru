@@ -1,0 +1,26 @@
+meta {
+  name: oversize
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}{{oversizeUrl}}
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{f1Token}}
+}
+
+body:multipart-form {
+  uploadGrant: {{oversizeGrant}}
+  file: @file(../fixtures/miniapp_private_files_f1/images/oversize.jpg)
+}
+
+assert {
+  res.status: eq 413
+  res.headers["cache-control"]: eq no-store
+  res.body.code: eq payload_too_large
+}

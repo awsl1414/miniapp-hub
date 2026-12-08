@@ -1,1 +1,26 @@
 pub mod _entities;
+pub mod demo_b_items;
+pub mod miniapp_applications;
+pub(crate) mod miniapp_customer_service_inboxes;
+pub mod miniapp_identities;
+pub(crate) mod miniapp_media_reviews;
+pub(crate) mod miniapp_phone_bindings;
+pub(crate) mod miniapp_phone_claims;
+pub(crate) mod miniapp_privacy;
+pub(crate) mod miniapp_private_files;
+pub(crate) mod miniapp_profile;
+pub(crate) mod miniapp_profile_avatars;
+pub mod miniapp_sessions;
+#[cfg(test)]
+pub(crate) mod miniapp_trusted_jobs;
+pub mod precision_speed_community_moderation_actions;
+pub mod precision_speed_community_moderation_cases;
+pub mod precision_speed_community_moderation_maintainers;
+pub mod precision_speed_community_moderation_reports;
+pub mod precision_speed_community_text_posts;
+pub mod precision_speed_community_text_profiles;
+pub mod precision_speed_community_text_receipts;
+pub mod precision_speed_community_text_replies;
+pub mod precision_speed_community_topic_links;
+pub mod precision_speed_community_topic_names;
+pub mod precision_speed_community_topic_snapshots;

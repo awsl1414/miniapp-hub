@@ -1,0 +1,26 @@
+meta {
+  name: get-bound-phone-copy
+  type: http
+  seq: 35
+}
+
+get {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/privacy/data
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody().phone).to.deep.equal({number:"+12025550107",purpose:"phone",verifiedAtMs:bru.getVar("phoneVerifiedAtMs")});
+  });
+}

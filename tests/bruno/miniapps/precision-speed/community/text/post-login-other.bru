@@ -1,0 +1,37 @@
+meta {
+  name: post-login-other
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/text-other/platform/auth/sessions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-post-login-other
+}
+
+body:json {
+  {"code":"text-login-other"}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-post-login-other");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("校验文字社区契约", function () {
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["expires_at", "token", "token_type", "user"]);
+    bru.setVar("textTokenOther", body.token);
+  });
+}

@@ -11,29 +11,80 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18-trixie
-        env:
-          POSTGRES_DB: miniapp_hub_test
-          POSTGRES_USER: loco
-          POSTGRES_PASSWORD: loco
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U loco -d miniapp_hub_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    env:
+      TURBOJPEG_SOURCE: vendor
+      TURBOJPEG_STATIC: "1"
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: rustup show
+      - run: cmake --version
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: f1-turbojpeg-vendor-static-v1
+          env-vars: TURBOJPEG_ ImageOS
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo api-docs --check
-      - run: cargo test --workspace --locked
-        env:
-          TEST_DATABASE_URL: postgres://loco:loco@127.0.0.1:5432/miniapp_hub_test
+      - name: 核对 API 设计与生成物
+        # 设计是目标态：实现未跟进时只列差异、不失败。W5 完成后改回严格。
+        run: python3 -B scripts/check-api-design.py --allow-drift
+      - name: 校验 API 文档的路径与操作计数
+        run: python3 -B scripts/check-api-docs-counts.py
+      - name: 验证会话清理调度单飞和超时
+        run: python3 -B tests/schedule_session_purge_test.py
+      - name: 验证 JPEG 净化及静态链接
+        shell: bash
+        run: |
+          cargo test --locked --lib platform::storage::images::tests 2>&1 \
+            | tee /tmp/f1-native-test.log
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' \
+            /tmp/f1-native-test.log
+          binary=$(awk '/Running unittests src\/lib.rs/{print $NF;exit}' \
+            /tmp/f1-native-test.log | tr -d '()')
+          test -x "$binary"
+          nm "$binary" > /tmp/f1-native-symbols.log
+          grep -Eq '[[:space:]][Tt][[:space:]]tj3Decompress8$' \
+            /tmp/f1-native-symbols.log
+          deps=$(ldd "$binary")
+          ! printf '%s\n' "$deps" | grep -Ei 'libturbojpeg|not found'
+      - name: 验证最终容器和 CLI
+        run: |
+          docker build -t miniapp-hub:f1-native .
+          docker run --rm --entrypoint /bin/sh miniapp-hub:f1-native -ec '
+            deps=$(ldd /usr/local/bin/miniapp-hub)
+            ! printf "%s\n" "$deps" | grep -Ei "libturbojpeg|not found"
+          '
+          docker run --rm miniapp-hub:f1-native --help
+      - name: 运行回环 PostgreSQL 验证
+        shell: bash
+        run: |
+          set -euo pipefail
+          database=miniapp_hub_test
+          role=miniapp_hub_test_runner
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          export POSTGRES_PASSWORD
+          db=$(docker run -d --rm --network host \
+            -e POSTGRES_PASSWORD -e POSTGRES_DB="$database" \
+            postgres:18-trixie -c listen_addresses=127.0.0.1 -p 55432)
+          unset POSTGRES_PASSWORD
+          trap 'docker stop "$db" >/dev/null' EXIT
+          admin=(-p 55432 -U postgres -d "$database")
+          for _ in {1..30}; do
+            if docker exec "$db" pg_isready -q -h 127.0.0.1 "${admin[@]}"; then
+              break
+            fi
+            sleep 1
+          done
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          sql() { docker exec -i "$db" psql -q -v ON_ERROR_STOP=1 "$@"; }
+          printf "CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$role" "$password" \
+            | sql "${admin[@]}"
+          sql "${admin[@]}" -c 'REVOKE CREATE ON SCHEMA public FROM PUBLIC' \
+            -c "GRANT CONNECT, CREATE ON DATABASE $database TO $role"
+          endpoint="127.0.0.1:55432/$database"
+          export TEST_DATABASE_URL="postgres://$role:$password@$endpoint"
+          cargo test --workspace --locked

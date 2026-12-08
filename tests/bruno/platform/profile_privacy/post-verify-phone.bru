@@ -1,0 +1,34 @@
+meta {
+  name: post-verify-phone
+  type: http
+  seq: 28
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/phone/verifications
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+body:json {
+  {"code":"bruno-valid-code"}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    const body = res.getBody();
+    expect(Object.keys(body).sort()).to.deep.equal(["maskedPhone","verifiedAtMs"]);
+    expect(body.maskedPhone).to.equal("****0107");
+    expect(body.verifiedAtMs).to.be.greaterThan(0);
+    bru.setVar("phoneVerifiedAtMs", body.verifiedAtMs);
+  });
+}

@@ -1,0 +1,22 @@
+meta {
+  name: get-file-without-token
+  type: http
+  seq: 67
+}
+
+get {
+  url: {{baseUrl}}{{fileUploadUrl}}
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 401
+}
+
+tests {
+  test("读取要求同应用会话", function () {
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
+    expect(res.getBody().code).to.equal("unauthorized");
+  });
+}

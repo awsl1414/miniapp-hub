@@ -1,0 +1,39 @@
+meta {
+  name: post-rejected
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-post-rejected
+  Authorization: Bearer {{textTokenA}}
+  Idempotency-Key: a7937b64-b8ca-458f-8372-1bb6bacf5c78
+}
+
+body:json {
+  {"draftId":"bruno-draft","title":"拒绝样本","body":"正文","category":"networkExperience"}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-post-rejected");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("校验文字社区契约", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal("content_rejected");
+    expect(body.details.issues).to.deep.equal([{field:"title",reason:"rejected"}]);
+  });
+}

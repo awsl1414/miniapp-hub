@@ -1,0 +1,35 @@
+meta {
+  name: delete-post
+  type: http
+  seq: 22
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts/{{textPost}}
+  body: none
+  auth: none
+}
+
+headers {
+  X-Expected-Revision: 2
+  x-request-id: bruno-text-delete-post
+  Authorization: Bearer {{textTokenA}}
+  Idempotency-Key: 8e2731b6-3606-46e5-b17a-6016e5b9ec77
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-delete-post");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("校验文字社区契约", function () {
+    const body = res.getBody();
+    expect(body).to.deep.equal({removed:true});
+  });
+}

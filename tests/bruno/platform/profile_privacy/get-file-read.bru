@@ -1,0 +1,29 @@
+meta {
+  name: get-file-read
+  type: http
+  seq: 65
+}
+
+get {
+  url: {{baseUrl}}{{fileUploadUrl}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{fileTokenA}}
+}
+
+assert {
+  res.status: eq 200
+  res.headers["content-type"]: eq image/jpeg
+  res.headers["x-content-type-options"]: eq nosniff
+}
+
+tests {
+  test("只返回净化字节，不带存储路径", function () {
+    const headers = res.getHeaders();
+    expect(Object.keys(headers)).not.to.include("content-disposition");
+    expect(headers["cache-control"]).to.equal("private, no-store");
+  });
+}

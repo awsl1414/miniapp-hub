@@ -1,0 +1,39 @@
+meta {
+  name: post-revise
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/community/posts/{{textPost}}/revisions
+  body: json
+  auth: none
+}
+
+headers {
+  x-request-id: bruno-text-post-revise
+  Authorization: Bearer {{textTokenA}}
+  Idempotency-Key: aa53d35c-decf-44a2-bc65-f25f9a20e040
+}
+
+body:json {
+  {"mode":"revise","title":"修订标题","expectedRevision":1}
+}
+
+assert {
+  res.status: eq 201
+}
+
+tests {
+  test("校验响应头", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("bruno-text-post-revise");
+    expect(res.getHeader("www-authenticate") == null ? null : res.getHeader("www-authenticate")).to.equal(null);
+  });
+
+  test("校验文字社区契约", function () {
+    const body = res.getBody();
+    expect(body.state).to.equal("published");
+    expect(body.revision).to.equal(2);
+  });
+}

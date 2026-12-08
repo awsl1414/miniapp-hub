@@ -1,0 +1,33 @@
+meta {
+  name: save-replay
+  type: http
+  seq: 9
+}
+
+put {
+  url: {{baseUrl}}/api/v1/apps/precision-speed/precision-speed/me/results/{{roundId}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: PrecisionGuest {{guestToken}}
+  content-type: application/json
+}
+
+body:json {
+  {"summary":{"nodeId":"434015","methodId":"speedtest-cn-v3","completedAtMs":{{completedAtMs}},"downloadBps":950000000,"uploadBps":40000000,"latencyMs":18},"intent":"explicit"}
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("同一键同一请求按原回执幂等返回", function () {
+    const body = res.getBody();
+    expect(body.outcome).to.equal("applied");
+    expect(body.appliedAtMs).to.equal(bru.getVar("appliedAtMs"));
+    expect(body.result.resultId).to.equal(bru.getVar("resultId"));
+  });
+}

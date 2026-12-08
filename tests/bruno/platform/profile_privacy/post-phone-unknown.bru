@@ -1,0 +1,31 @@
+meta {
+  name: post-phone-unknown
+  type: http
+  seq: 31
+}
+
+post {
+  url: {{baseUrl}}/api/v1/apps/phone/platform/phone/verifications
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{phoneToken}}
+}
+
+body:json {
+  {"code":"bruno-unknown-code"}
+}
+
+assert {
+  res.status: eq 503
+}
+
+tests {
+  test("核对手机号契约", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getBody().code).to.equal("service_unavailable");
+    expect(res.getHeader("retry-after") == null).to.equal(true);
+  });
+}

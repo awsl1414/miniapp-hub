@@ -1,4 +1,8 @@
 FROM rust:1-trixie AS build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake \
+    && rm -rf /var/lib/apt/lists/*
+ENV TURBOJPEG_SOURCE=vendor TURBOJPEG_STATIC=1
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY migration ./migration

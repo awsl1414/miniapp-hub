@@ -1,0 +1,29 @@
+meta {
+  name: delete-without-confirmation
+  type: http
+  seq: 17
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/apps/a/platform/privacy/data
+  body: none
+  auth: none
+}
+
+headers {
+  x-request-id: p1-delete-without-confirmation
+  Authorization: Bearer {{profileTokenA}}
+}
+
+assert {
+  res.status: eq 422
+}
+
+tests {
+  test("核对响应头与业务结果", function () {
+    expect(res.getHeader("cache-control")).to.equal("no-store");
+    expect(res.getHeader("x-request-id")).to.equal("p1-delete-without-confirmation");
+    expect(res.getHeader("www-authenticate") == null).to.equal(true);
+    expect(res.getBody().code).to.equal("invalid_input");
+  });
+}

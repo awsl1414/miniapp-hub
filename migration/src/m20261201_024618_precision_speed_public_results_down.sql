@@ -1,0 +1,3 @@
+DROP TABLE precision_speed_public_actions;
+DROP TABLE precision_speed_public_results;
+ALTER TABLE precision_speed_private_rounds DROP CONSTRAINT precision_speed_private_rounds_scope_result_key;

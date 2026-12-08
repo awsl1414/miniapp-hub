@@ -1,0 +1,22 @@
+meta {
+  name: get-readiness
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/_readiness
+  body: none
+  auth: none
+}
+
+tests {
+  test("就绪探针返回 200 和 ok", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody()).to.have.property("ok", true);
+  });
+
+  test("就绪探针生成请求 ID", function () {
+    expect(res.getHeader("x-request-id")).to.be.a("string").and.not.be.empty;
+  });
+}

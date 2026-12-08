@@ -17,7 +17,7 @@ server:
       enable: true
     timeout_request:
       enable: true
-      timeout: <%= get_env(name="REQUEST_TIMEOUT_MS", default="5000") %>
+      timeout: <%= get_env(name="REQUEST_TIMEOUT_MS", default="30000") %>
     limit_payload:
       body_limit: '<%= get_env(name="REQUEST_BODY_LIMIT", default="2mb") %>'
     fallback:
@@ -27,7 +27,8 @@ workers:
   mode: BackgroundAsync
 
 database:
-  uri: '<%= get_env(name="DATABASE_URL", default="postgres://loco:loco@127.0.0.1:5432/miniapp_hub_development") %>'
+  uri: '<%= get_env(name="DATABASE_URL",
+    default="postgres://loco:loco@127.0.0.1:5432/miniapp_hub_development") %>'
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="3000") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
@@ -36,3 +37,57 @@ database:
   auto_migrate: true
   dangerously_truncate: false
   dangerously_recreate: false
+
+settings:
+  products:
+    # 采集作业参数：超时与探测并发。运行周期见 scheduler.yaml。
+    precision_speed:
+      catalog:
+        timeout_ms: <%= get_env(name="PS_CATALOG_TIMEOUT_MS", default="4000") %>
+        concurrency: <%= get_env(name="PS_CATALOG_CONCURRENCY", default="3") %>
+      # 健康测量作业：单次连接超时、每轮最多测量节点数、健康证据有效期。
+      # 有效期必须大于「覆盖轮数 × 周期(30 分钟) + 余量(10 分钟)」：名额盖住整份目录时
+      # 覆盖轮数为 1，下限 40 分钟；默认 60 分钟，等于允许连续漏掉一轮。写小了作业
+      # 直接拒跑并说明下限。max_nodes 必须盖住目录成员数：不够时本轮拒跑并点名被排除的
+      # 节点，不会静默只测一部分。
+      health:
+        timeout_ms: <%= get_env(name="PS_HEALTH_TIMEOUT_MS", default="4000") %>
+        max_nodes: <%= get_env(name="PS_HEALTH_MAX_NODES", default="16") %>
+        ttl_ms: <%= get_env(name="PS_HEALTH_TTL_MS", default="3600000") %>
+      # 候选下发的测速预算：上行、下行各最多测 10 秒，或下行累计 10 GB、上行累计
+      # 1 GB 先到先停；总量是两个方向之和，不单独配置。
+      budget:
+        download_max_ms: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_MS", default="10000") %>
+        upload_max_ms: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_MS", default="10000") %>
+        download_max_bytes: <%= get_env(name="PS_BUDGET_DOWNLOAD_MAX_BYTES", default="10000000000") %>
+        upload_max_bytes: <%= get_env(name="PS_BUDGET_UPLOAD_MAX_BYTES", default="1000000000") %>
+      # 下行方式二选一，按协议而非供应商命名：direct 是部署方配置的一个固定直链地址
+      # （Range 分段读），node 用本轮候选所属节点的 /download。配置键本身没有缺省值，
+      # 缺了即拒启；这里给的默认是 node，因为直链要先由部署方选定一个可达地址。
+      # direct 时 download_url 必填，且必须是 https 绝对地址、带路径、不带 query 与
+      # fragment，主机已登记在小程序 requestdomain 里，否则候选整条 503。换 CDN 只改
+      # PS_DOWNLOAD_URL，不改代码；模板故意不给默认地址。
+      candidates:
+        download_source: <%= get_env(name="PS_DOWNLOAD_SOURCE", default="node") %>
+        download_url: <%= get_env(name="PS_DOWNLOAD_URL", default="") %>
+      # 社区是部署级模块开关：关闭时整组 /community/** 路由不注册（404）；默认开启。
+      # 与小程序仓 community-env.ts 的 communityEnabled 必须同值。
+      community:
+        enabled: <%= get_env(name="PS_COMMUNITY_ENABLED", default="true") %>
+      # 成绩域：是否接收上报由部署总开关控制（默认接收）；上报是唯一的受理开关，
+      # 上榜与匿名比较是产品直接功能，不设开关。
+      results:
+        reporting_enabled: <%= get_env(name="PS_RESULTS_REPORTING", default="true") %>
+        retention_ms: <%= get_env(name="PS_RESULTS_RETENTION_MS", default="2592000000") %>
+        max_future_skew_ms: <%= get_env(name="PS_RESULTS_FUTURE_SKEW_MS", default="300000") %>
+        guest_ttl_ms: <%= get_env(name="PS_RESULTS_GUEST_TTL_MS", default="86400000") %>
+        claim_ticket_ttl_ms: <%= get_env(name="PS_RESULTS_CLAIM_TTL_MS", default="86400000") %>
+        receipt_ttl_ms: <%= get_env(name="PS_RESULTS_RECEIPT_TTL_MS", default="604800000") %>
+        max_download_bps: <%= get_env(name="PS_RESULTS_MAX_DOWNLOAD_BPS", default="8000000000") %>
+        max_upload_bps: <%= get_env(name="PS_RESULTS_MAX_UPLOAD_BPS", default="800000000") %>
+        max_latency_ms: <%= get_env(name="PS_RESULTS_MAX_LATENCY_MS", default="6000") %>
+  telemetry:
+    otlp_traces_endpoint: >-
+      <%= get_env(name="MINIAPP_OTLP_TRACES_ENDPOINT", default="") %>
+  platform:
+    apps: []
