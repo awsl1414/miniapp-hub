@@ -1,10 +1,15 @@
 name: Release
 
-# 打 `v*` tag 时构建生产镜像并推送到 GitHub Container Registry。
-# 镜像名固定为 `ghcr.io/<owner>/<repo>`，与 compose.yaml、部署文档中的 miniapp-hub 对齐。
+# 分支区分的镜像发布：
+# - 打 `dev` tag（开发线）→ 推送 `dev` 镜像标签。
+# - 打 `v<版本>` tag（正式线）→ 校验 tag 与 Cargo.toml 版本一致后，推送精确版、
+#   `main` 与 `latest` 三个标签。
+# 版本号的唯一真相源是 Cargo.toml；tag 只作触发与校验，不一致直接失败。
 on:
   push:
-    tags: ['v*']
+    tags:
+      - dev
+      - 'v*'
 
 permissions:
   contents: read
@@ -22,15 +27,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 校验 tag 与 Cargo 版本一致
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          cargo_version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-          test "$tag" = "$cargo_version" || {
-            echo "tag v$tag 与 Cargo.toml 版本 $cargo_version 不一致" >&2
-            exit 1
-          }
-
       - uses: docker/setup-buildx-action@v4
 
       - name: 登录 ghcr
@@ -40,23 +36,42 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # 精确版 1.2.3、主次版 1.2；latest 由 semver 事件默认生成（flavor auto），
-      # 不需要额外写 raw latest。
+      # 按触发 tag 决定镜像标签。正式线先校验版本一致，避免错版发布。
       - name: 计算镜像标签
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+        id: tags
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_NAME" = "dev" ]; then
+            {
+              echo "tags<<EOF"
+              echo "${IMAGE}:dev"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="${REF_NAME#v}"
+          cargo_version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "$tag" != "$cargo_version" ]; then
+            echo "tag $REF_NAME 与 Cargo.toml 版本 $cargo_version 不一致" >&2
+            exit 1
+          fi
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE}:${cargo_version}"
+            echo "${IMAGE}:main"
+            echo "${IMAGE}:latest"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: 构建并推送
         uses: docker/build-push-action@v7
         with:
           context: .
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
