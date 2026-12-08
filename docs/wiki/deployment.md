@@ -34,6 +34,17 @@
 
 容器用同一版本镜像：迁移作业的参数为 `--environment production db migrate`（镜像的入口已是 `miniapp-hub`），HTTP 副本用默认 `start` 和 `LOCO_ENV=production`；两者分别注入各自连接串。容器中的数据库主机是部署网络地址，不是容器回环地址。若改内部 `PORT`，同时改容器映射、服务端口和探针。
 
+### 镜像来源与标签
+
+打 tag 触发 [release 工作流](../../.github/workflows/release.yaml) 构建并推送 `ghcr.io/awsl1414/miniapp-hub`：
+
+| 触发 tag | 推送的镜像标签 | 版本校验 |
+| --- | --- | --- |
+| `dev` | `dev` | 无，跟进开发线 |
+| `v<版本>` | `<版本>`、`main`、`latest` | tag 去掉 `v` 后必须等于 `Cargo.toml` 的 `version`，不一致直接失败 |
+
+版本号唯一真相源是 `Cargo.toml`；tag 只作触发与校验。`main` 和 `latest` 始终指向最近一次通过的版本 tag。部署固定使用精确版本号标签，不要用 `latest` 或 `dev`，否则无法从运行中的容器反查代码版本。
+
 仓库的 [Compose](../../compose.yaml) 仅供本机开发。其 `app` 只读挂载 `config/development.yaml`，用 `LOCO_ENV=development` 选模板，以开发账号连 `postgres:5432` 并在首次启动执行缺失迁移。`APP_PORT` 只改宿主映射，不改容器端口。不要将这个启动方式或开发账号用于部署。
 
 从本机或容器内能访问监听端口的位置验证（替换端口），再从入口验 HTTPS、允许的探针及已授权的功能。镜像健康检查用内部 `/_readiness`。
@@ -53,4 +64,3 @@ curl --noproxy '*' -fsSi http://127.0.0.1:5150/_readiness
 
 升级前记录版本、配置引用、目录版本和恢复点；由数据库负责人为目标库制作并验证备份，如 [PostgreSQL pg_dump/pg_restore](https://www.postgresql.org/docs/current/backup-dump.html)。不要把密码放在备份命令、日志或归档里。启用私有文件时安排一致的 PostgreSQL 与私有盘恢复点，参见[盘库升级与签收](../private-file-lifecycle-verification.md#升级与签收)。只回滚镜像不会逆转迁移或重新批准节点；先确认旧版兼容当前库，必要时隔离恢复演练、验探针及已登记应用和授权数据，再按批准流程切回。不要使用 `db reset` 或删除卷作回退。
 
-本轮未实跑预发布、生产镜像、真实微信或多副本，不应将本机探针结果用作部署签收。
