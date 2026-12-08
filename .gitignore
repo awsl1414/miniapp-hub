@@ -26,6 +26,9 @@ venv/
 *.sqlite-*
 .DS_Store
 Thumbs.db
+# 私有文件本地根：config/development.local.yaml 的 storage.path 指向这里，
+# 存放本机运行时用户上传的字节（社区配图等）。运行时数据，不进版本库。
+/.private-local/
 
 # 编辑器与临时文件
 .idea/
