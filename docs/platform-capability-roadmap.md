@@ -37,10 +37,9 @@
 | 发货与物流 | `/platform/logistics` | **规划** | 发货信息录入、确认收货提醒 |
 | 交易投诉 | `/platform/complaints` | **规划** | 投诉查询、回应、完成 |
 | 广告 | `/platform/ads` | **规划** | 广告位清单、结算数据 |
-| 安全风控 | `/platform/risk-control` | **内部** | 恶意注册、营销作弊检测 |
+| 安全风控 | `/platform/risk-control` | **规划** | 恶意注册、营销作弊检测 |
 | 数据分析 | `/platform/analytics` | **规划** | 访问趋势、留存 |
 | 用户反馈 | `/platform/feedback` | **规划** | 反馈提交与同步 |
-| 能力发现 | `/platform/capabilities` | **契约已冻结** | 返回当前应用实际启用的能力与模块；待 W2 实施 |
 
 ## 二、已实现能力详情
 
@@ -109,21 +108,22 @@
 | 规格 | [wechat-openapi-foundation](../openspec/specs/wechat-openapi-foundation/spec.md) |
 | 限制 | 不使用 Bearer 或 JSON 错误信封；`text/plain success` |
 
+### 2.8 能力发现
+
+| 项 | 内容 |
+| --- | --- |
+| 客户端接口 | `GET /platform/capabilities` |
+| 门 | 分组门 `app_enabled`（与 `platform-auth` 共用），操作匿名（`security: []`），不要求会话或游客凭据；任一平台域或产品域关闭时仍返回 `200`，不因域关闭而 `404` |
+| 返回 | `app`、`product`（未声明产品为 `null`）、`capabilities`（实际装配的域：`profile_privacy`、`phone_verification`、`profile_avatar`、`private_files`）、`modules`（URL 第一段：`platform` 加产品键） |
+| 规格 | [capability-discovery](../openspec/changes/rebuild-api-scopes-and-config-domains/specs/capability-discovery/spec.md)（该变更未归档，规格增量尚未并入 `openspec/specs/`） |
+| 验收 | [缺依赖实例的装配与发现](../tests/bruno/test_capability_skipped.py)：真实进程同时核对启动日志与响应；[OpenAPI 形状断言](../tests/requests/openapi.rs) |
+| 限制 | 只报告装配结果：显式 `enabled: false` 与因缺依赖被跳过的域都不出现，也不返回跳过原因——原因只在启动日志的 `capability_skipped`（warn）里。未登记、已停用与非标准装配统一 `404`，不区分「不存在」与「已停用」 |
+
 ## 三、规划能力
 
 每项标注：预留命名空间、需要解决的硬门、依赖的微信能力。
 
-### 3.1 能力发现
-
-| 项 | 内容 |
-| --- | --- |
-| 契约 | `GET /platform/capabilities`，响应 schema `Capabilities` |
-| 价值 | 客户端一次取回门状态，不必试错判断入口可用性 |
-| 门 | 应用启用（`x-gate: app_enabled`）；不因其他域关闭而 404 |
-| 依赖 | 无 |
-| 交付 | W2 与平台下移一并实施，见变更 `rebuild-api-scopes-and-config-domains` 的 `tasks.md` |
-
-### 3.2 微信支付
+### 3.1 微信支付
 
 | 项 | 内容 |
 | --- | --- |
@@ -133,7 +133,7 @@
 | 依赖 | 微信支付 APIv3 |
 | 参考 | 项目已有 `wechatpay-payment-integration` 技能 |
 
-### 3.3 订阅消息
+### 3.2 订阅消息
 
 | 项 | 内容 |
 | --- | --- |
@@ -143,7 +143,7 @@
 | 依赖 | R4 可信执行（同应用出站授权） |
 | 现状 | [订阅进展](../openspec/changes/archive/2026-11-29-add-miniapp-customer-text-inbox/proposal.md) |
 
-### 3.4 客服回复
+### 3.3 客服回复
 
 | 项 | 内容 |
 | --- | --- |
@@ -152,7 +152,7 @@
 | 硬门 | R4 可信操作者与独立回复权限；会话窗口与额度 |
 | 现状文档 | [客服与反馈进展](../openspec/changes/archive/2026-11-29-add-miniapp-customer-text-inbox/proposal.md) |
 
-### 3.5 用户反馈
+### 3.4 用户反馈
 
 | 项 | 内容 |
 | --- | --- |
@@ -161,7 +161,7 @@
 | 硬门 | R4 三向分权；分页同步、受控查询、留存清理 |
 | 限制 | 无公开 HTTP，仅内部同步 |
 
-### 3.6 发货与物流
+### 3.5 发货与物流
 
 | 项 | 内容 |
 | --- | --- |
@@ -170,7 +170,7 @@
 | 依赖 | 微信 `/wxa/sec/order/**` |
 | 触发条件 | 小程序有实物交易时 |
 
-### 3.7 交易投诉
+### 3.6 交易投诉
 
 | 项 | 内容 |
 | --- | --- |
@@ -179,7 +179,7 @@
 | 依赖 | 微信交易保障接口 |
 | 触发条件 | 小程序有交易时 |
 
-### 3.8 广告
+### 3.7 广告
 
 | 项 | 内容 |
 | --- | --- |
@@ -188,7 +188,7 @@
 | 依赖 | 微信广告数据接口 |
 | 触发条件 | 小程序开通流量主时 |
 
-### 3.9 安全风控（内部）
+### 3.8 安全风控
 
 | 项 | 内容 |
 | --- | --- |
@@ -196,7 +196,7 @@
 | 客户端接口 | 无 |
 | 用途 | 恶意注册、营销作弊检测，在写入路径内部调用 |
 
-### 3.10 数据分析
+### 3.9 数据分析
 
 | 项 | 内容 |
 | --- | --- |
